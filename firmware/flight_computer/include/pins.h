@@ -46,9 +46,17 @@ static constexpr uint8_t BUZZER = 28;
 static constexpr uint8_t SERVO_1 = 18;
 static constexpr uint8_t SERVO_2 = 19;
 
-// Parachute deployment servo (J6). Replaces the pyro channels — see
-// .claude/docs/hardware-defects.md HW-003. J7 is still free.
-static constexpr uint8_t DEPLOY_SERVO = SERVO_1;
+// TVC gimbal servos: X axis on J6, Y axis on J7.
+static constexpr uint8_t GIMBAL_SERVO_X = SERVO_1;
+static constexpr uint8_t GIMBAL_SERVO_Y = SERVO_2;
+
+// Parachute deployment servo. Replaces the pyro channels (see
+// .claude/docs/hardware-defects.md HW-003); moved off J6 to free both servo
+// headers for the TVC gimbal. Pin 2 is FlexPWM4.2-capable and otherwise
+// unused; the servo is wired externally — signal direct from pin 2 (no series
+// resistor on this path), power tapped from the +6V rail, so like J6/J7 it
+// only moves on battery power.
+static constexpr uint8_t DEPLOY_SERVO = 2;
 
 // Deployment servo travel, degrees. PLACEHOLDERS — calibrate against the
 // actual release mechanism and update before any flight. STOWED must be the
