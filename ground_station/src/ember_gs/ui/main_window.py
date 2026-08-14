@@ -17,7 +17,9 @@ from . import theme
 
 # Bumped whenever the default dock layout changes, so stale saved states
 # from older layouts are discarded instead of scrambling the new design.
-_STATE_VERSION = 2
+# (The chart docks inside the central area version separately:
+# charts.CHARTS_STATE_VERSION.)
+_STATE_VERSION = 3
 
 
 class MainWindow(QMainWindow):
@@ -47,6 +49,7 @@ class MainWindow(QMainWindow):
         self._build_panels()
         if restore_geometry:
             self._restore_geometry()
+            self.charts.restore_layout()
 
     # -- panels (filled in by ui modules) ------------------------------------
 
@@ -112,5 +115,6 @@ class MainWindow(QMainWindow):
         settings = QSettings("ember", "ground_station")
         settings.setValue("geometry", self.saveGeometry())
         settings.setValue("windowState", self.saveState(_STATE_VERSION))
+        self.charts.save_layout()
         self.disconnect_transport()
         super().closeEvent(event)

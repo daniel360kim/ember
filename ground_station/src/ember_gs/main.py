@@ -75,7 +75,7 @@ def _screenshot(app, path: str) -> int:
     from ember_gs.ui.main_window import MainWindow
 
     win = MainWindow(restore_geometry=False)
-    win.resize(1440, 900)
+    win.resize(1600, 950)
     win.show()
     win.connect_bar.mode.set_current_index(1)  # SIM
     win.connect_bar._mode_changed(1)
@@ -83,7 +83,7 @@ def _screenshot(app, path: str) -> int:
     win.connect_bar._set_connected(True)
 
     def grab():
-        win.resize(1440, 900)
+        win.resize(1600, 950)
         app.processEvents()
         ok = win.grab().save(path)
         print(f"screenshot {'saved to ' + path if ok else 'FAILED'}")

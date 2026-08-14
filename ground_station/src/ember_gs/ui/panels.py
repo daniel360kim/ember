@@ -37,11 +37,11 @@ def install(win) -> None:
     win.connect_bar = ConnectBar(win)
     win.addToolBar(win.connect_bar)
 
+    from .charts import ChartsArea
     from .command_panel import CommandPanel
     from .inspector_panel import InspectorPanel
     from .logs_panel import LogsPanel
     from .pid_panel import PidPanel
-    from .plots_panel import PlotsPanel
     from .selftest_panel import SelfTestPanel
     from .state_panel import StatePanel
     from .tools_panel import ToolsPanel
@@ -55,9 +55,9 @@ def install(win) -> None:
     docks: list[QDockWidget] = []
     win._docks = docks
 
-    # Center: plots dominate.
-    win.plots_panel = PlotsPanel(win)
-    win.setCentralWidget(win.plots_panel)
+    # Center: dockable chart cards dominate.
+    win.charts = ChartsArea(win)
+    win.setCentralWidget(win.charts)
 
     # Left column: mission + commands.
     mission = _add_dock(win, StatePanel(win), "Mission", left, "state_panel", docks)
