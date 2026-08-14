@@ -40,3 +40,12 @@ def install(win) -> None:
     _add_dock(win, StatePanel(win), "Flight State", left, "state_panel", docks)
     _add_dock(win, CommandPanel(win), "Commands", left, "command_panel", docks)
     _add_dock(win, PlotsPanel(win), "Telemetry Plots", right, "plots_panel", docks)
+
+    from .inspector_panel import InspectorPanel
+    from .pid_panel import PidPanel
+    from .tools_panel import ToolsPanel
+
+    bottom = Qt.DockWidgetArea.BottomDockWidgetArea
+    _add_dock(win, PidPanel(win), "PID Tuning", left, "pid_panel", docks)
+    _add_dock(win, ToolsPanel(win), "Ground Tools", left, "tools_panel", docks)
+    _add_dock(win, InspectorPanel(win), "Packet Inspector", bottom, "inspector_panel", docks)
