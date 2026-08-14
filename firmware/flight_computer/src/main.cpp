@@ -6,13 +6,14 @@
 // unless already deployed, ERROR indicated).
 //
 // Loop architecture: the LSM6DSR gyro-DRDY interrupt only sets a flag; all
-// SPI happens in loop(). Attitude updates run at the IMU ODR (1.66 kHz),
+// SPI happens in loop(). Attitude updates run at the IMU ODR (6.66 kHz),
 // control at 1 kHz, baro at 50 Hz (INT pin), SD draining and telemetry at
 // their own dividers. loop() itself stays thin — subsystems live in src/.
 
 #include <Arduino.h>
 
 #include "actuators/servos.h"
+#include "app/builtin_tests.h"
 #include "comms/commands.h"
 #include "comms/rf24_transport.h"
 #include "comms/telemetry.h"
@@ -70,6 +71,7 @@ struct {
   float vz_mps = 0.0f;
   bool baro_ok = false;
   bool imu_ok = false;
+  bool radio_ok = false;
 
   ctrl::GimbalCmd gimbal_cmd{};  // controller output (pre-slew), for logging
   float jog_x_deg = 0.0f;        // ground-test jog targets (IDLE only)
@@ -177,12 +179,16 @@ LogTransfer g_log_transfer;
 
 // --- Built-in component tests (GUI test pane) ------------------------------
 
-struct BuiltinTest {
-  const char* name;
-};
-constexpr BuiltinTest kBuiltinTests[] = {
-    {"baro read"}, {"imu read"}, {"sd card"}, {"radio init"}, {"rails"}};
-constexpr uint8_t kBuiltinTestCount = sizeof(kBuiltinTests) / sizeof(kBuiltinTests[0]);
+app::BuiltinTests g_tests(app::BuiltinTests::Deps{&g_baro,
+                                                  &g_imu,
+                                                  &g_logger,
+                                                  &g_gimbal,
+                                                  &g_power,
+                                                  &g_state.radio_ok,
+                                                  &g_state.imu_ok,
+                                                  &g_state.baro_ok,
+                                                  &g_state.accel_mag,
+                                                  &g_state.gyro_mag});
 
 void SendTestResult(comms::Transport& t, uint8_t id, uint8_t verdict, const char* detail) {
   proto::TestResult r{};
@@ -350,51 +356,21 @@ public:
   proto::AckStatus RunTest(uint8_t id) override {
     if (Armed() || reply_to == nullptr)
       return proto::AckStatus::kWrongState;
-    comms::Transport& t = *reply_to;
-    char d[24];
-    switch (id) {
-      case 0: {
-        drivers::BaroSample s{};
-        const bool ok = g_baro.ReadSample(&s) && s.pressure_pa > 60000 && s.pressure_pa < 108000;
-        snprintf(
-            d, sizeof(d), "%.1fkPa %.1fC", (double)s.pressure_pa / 1000.0, (double)s.temperature_c);
-        SendTestResult(t, id, ok ? 0 : 1, d);
-        break;
-      }
-      case 1: {
-        const bool ok = g_state.imu_ok && fabsf(g_state.accel_mag - 9.81f) < 1.5f;
-        snprintf(
-            d, sizeof(d), "|a|=%.2f |g|=%.2f", (double)g_state.accel_mag, (double)g_state.gyro_mag);
-        SendTestResult(t, id, ok ? 0 : 1, d);
-        break;
-      }
-      case 2:
-        snprintf(d, sizeof(d), "card %s", g_logger.card_ok() ? "ok" : "missing");
-        SendTestResult(t, id, g_logger.card_ok() ? 0 : 1, d);
-        break;
-      case 3:
-        SendTestResult(t, id, g_radio.ok() ? 0 : 1, g_radio.ok() ? "nrf24 up" : "nrf24 down");
-        break;
-      case 4: {
-        const bool on_batt = status::Power::OnBattery(g_state.rails);
-        snprintf(d, sizeof(d), "%.1fV %s", (double)g_state.rails.vbatt, on_batt ? "batt" : "usb");
-        SendTestResult(t, id, 0, d);
-        break;
-      }
-      default:
-        return proto::AckStatus::kBadParam;
-    }
-    return proto::AckStatus::kOk;
+    // Actuator tests additionally require IDLE (not ERROR): they move things.
+    if (id >= app::kTestGimbalSweep && g_fsm.state() != proto::FlightState::kIdle)
+      return proto::AckStatus::kWrongState;
+    return g_tests.Start(id, *reply_to);
   }
 
   // Contract note (mirrored in ground_station/docs/protocol.md): the test
   // list is delivered as one TestResult per test with verdict=2 (skip) and
-  // the name in detail, followed by the Ack.
+  // the name in detail, followed by the Ack. The deploy-servo cycle is not a
+  // runnable test id — it stays behind CMD_DEPLOY_TEST (magic + confirm).
   proto::AckStatus ListTests() override {
     if (reply_to == nullptr)
       return proto::AckStatus::kWrongState;
-    for (uint8_t i = 0; i < kBuiltinTestCount; ++i) {
-      SendTestResult(*reply_to, i, 2, kBuiltinTests[i].name);
+    for (uint8_t i = 0; i < app::kTestCount; ++i) {
+      SendTestResult(*reply_to, i, 2, app::TestName(i));
     }
     return proto::AckStatus::kOk;
   }
@@ -486,6 +462,7 @@ void setup() {
   g_deploy.Begin();  // commands STOWED
   g_gimbal.Begin();  // centers both axes
   g_indicators.Begin();
+  g_indicators.PlayBootMelody();
   g_power.Begin();
   g_usb.Begin();
 
@@ -495,8 +472,8 @@ void setup() {
 
   g_state.imu_ok = g_imu.Begin();
   g_state.baro_ok = g_baro.Begin();
-  g_logger.Begin();  // no card is non-fatal; kFlagSdOk stays clear
-  g_radio.Begin();   // no radio is non-fatal; USB still works
+  g_logger.Begin();                    // no card is non-fatal; kFlagSdOk stays clear
+  g_state.radio_ok = g_radio.Begin();  // no radio is non-fatal; USB still works
 
   g_fsm.SetTransitionCallback(OnTransition, nullptr);
 
@@ -646,13 +623,22 @@ void loop() {
     t.flags = Flags();
     return t;
   };
+  const auto build_imu = [] {
+    proto::TelemImu t{};
+    t.t_ms = millis();
+    for (int i = 0; i < 3; ++i)
+      t.accel[i] = g_state.imu.raw_accel[i];
+    return t;
+  };
   if (s_usb_telem_timer >= 20) {  // 50 Hz
     s_usb_telem_timer = 0;
     g_usb.Send(proto::MsgType::kTelemFast, build_fast());
+    g_usb.Send(proto::MsgType::kTelemImu, build_imu());
   }
   if (s_radio_telem_timer >= (1000u / g_state.radio_hz)) {
     s_radio_telem_timer = 0;
     g_radio.Send(proto::MsgType::kTelemFast, build_fast());
+    g_radio.Send(proto::MsgType::kTelemImu, build_imu());
   }
   if (s_status_timer >= 1000 || g_state.status_requested) {
     s_status_timer = 0;
@@ -678,6 +664,7 @@ void loop() {
   // -- Housekeeping ---------------------------------------------------------
   g_logger.Poll();
   g_log_transfer.Service();
+  g_tests.Service();
 
   if (g_state.deploy_test_restow_ms != 0 && millis() >= g_state.deploy_test_restow_ms) {
     g_state.deploy_test_restow_ms = 0;
@@ -685,7 +672,7 @@ void loop() {
       g_deploy.Stow();
   }
 
-  if (s_indicator_timer >= 20) {
+  if (s_indicator_timer >= 20 && !g_tests.owns_indicators()) {
     s_indicator_timer = 0;
     g_indicators.Update(g_fsm.state(), g_logger.card_ok(), millis());
   }

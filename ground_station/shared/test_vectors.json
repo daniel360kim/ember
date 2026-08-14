@@ -36,6 +36,12 @@
       "hex": "eb9018100140e20100e80330f8b80b640038ff2c016aff1301d2040205cc82"
     },
     {
+      "name": "telem_imu",
+      "type": 18,
+      "fields": { "t_ms": 55555, "accel": [120, -80, 20100] },
+      "hex": "eb900a120103d900007800b0ff844edf88"
+    },
+    {
       "name": "pid_set",
       "type": 37,
       "fields": { "axis": 0, "kp": 4.0, "ki": 0.5, "kd": 1.25 },

@@ -28,6 +28,7 @@ station opens a COM port and does not care which transport is behind it.
 |------|------|-----|---------|
 | 0x10 | TELEM_FAST | down | `t_ms u32, q_xyz 3×i16, gyro 3×i16, gimbal_x i16, gimbal_y i16, alt_dm i16, state u8, flags u8` (24 B) |
 | 0x11 | TELEM_STATUS | down | `t_ms u32, vbatt_mV u16, v6_mV u16, v5_mV u16, v3_mV u16, temp_cC i16, vz_cms i16, alt_max_dm i16, loop_us_max u16, log_state u8, flags u8` (22 B) |
+| 0x12 | TELEM_IMU | down | `t_ms u32, accel 3×i16` (10 B) — raw LSM6DSR ±16 g LSB, 0.488 mg/LSB; sent at the telemetry rate on both transports |
 | 0x20 | CMD_PING | up | none |
 | 0x21 | CMD_ARM | up | `magic u32` = 0x41524D21 ("ARM!") |
 | 0x22 | CMD_DISARM | up | none (always allowed) |
@@ -53,6 +54,14 @@ station opens a COM port and does not care which transport is behind it.
 CMD_TEST_LIST is answered with one TEST_RESULT per available test carrying
 verdict 2 (skip) and the test name in `detail`, followed by the Ack — there is
 no separate list-info message type. CMD_TEST_RUN then re-uses the same ids.
+
+Test ids: 0 baro read, 1 imu read, 2 sd card, 3 radio init, 4 rails,
+5 baro interrupt, 6 imu interrupt, 7 sd bench, 8 gimbal sweep, 9 buzzer,
+10 led cycle. Phased tests (5-10) first send a TEST_RESULT with verdict 3
+(running), then the final verdict when done; only one test runs at a time
+(kBusy otherwise). Ids 8-10 are actuator tests and are NACKed kWrongState
+unless the vehicle is IDLE. The deploy-servo cycle is intentionally NOT a
+test id — use CMD_DEPLOY_TEST (magic + confirmation) for it.
 
 ## Enums / scales
 

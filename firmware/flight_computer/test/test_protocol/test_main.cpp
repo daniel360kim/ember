@@ -93,6 +93,15 @@ static void test_golden_telem_fast() {
               "eb9018100140e20100e80330f8b80b640038ff2c016aff1301d2040205cc82");
 }
 
+static void test_golden_telem_imu() {
+  TelemImu t{};
+  t.t_ms = 55555;
+  t.accel[0] = 120;
+  t.accel[1] = -80;
+  t.accel[2] = 20100;
+  CheckGolden(MsgType::kTelemImu, &t, sizeof(t), "eb900a120103d900007800b0ff844edf88");
+}
+
 static void test_golden_pid_set() {
   CmdPidSet c{0, 4.0f, 0.5f, 1.25f};
   CheckGolden(MsgType::kCmdPidSet, &c, sizeof(c), "eb900d250100000080400000003f0000a03f7a88");
@@ -220,6 +229,7 @@ int main() {
   RUN_TEST(test_golden_arm);
   RUN_TEST(test_golden_ack);
   RUN_TEST(test_golden_telem_fast);
+  RUN_TEST(test_golden_telem_imu);
   RUN_TEST(test_golden_pid_set);
   RUN_TEST(test_parser_resyncs_after_garbage);
   RUN_TEST(test_parser_rejects_corrupt_byte_everywhere);

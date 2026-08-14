@@ -38,6 +38,7 @@ enum class MsgType : uint8_t {
   // Telemetry (downlink) 0x10–0x1F
   kTelemFast = 0x10,    // full rate: attitude, gyro, gimbal, alt, state
   kTelemStatus = 0x11,  // 1 Hz: rails, temp, vz, max alt, loop health
+  kTelemImu = 0x12,     // full rate: raw accelerometer
 
   // Commands (uplink) 0x20–0x3F
   kCmdPing = 0x20,
@@ -96,10 +97,11 @@ enum class AckStatus : uint8_t {
 };
 
 // Fixed-point scale factors
-inline constexpr float kQuatScale = 32767.0f;  // unit quat component -> i16
-inline constexpr float kGyroLsbDps = 0.061f;   // i16 -> deg/s (LSM6DSR ±2000 dps)
-inline constexpr float kCenti = 100.0f;        // deg -> centideg i16
-inline constexpr float kDeci = 10.0f;          // m -> decimeter i16
+inline constexpr float kQuatScale = 32767.0f;   // unit quat component -> i16
+inline constexpr float kAccelLsbG = 0.488e-3f;  // TelemImu accel LSB -> g (±16 g)
+inline constexpr float kGyroLsbDps = 0.061f;    // i16 -> deg/s (LSM6DSR ±2000 dps)
+inline constexpr float kCenti = 100.0f;         // deg -> centideg i16
+inline constexpr float kDeci = 10.0f;           // m -> decimeter i16
 
 #pragma pack(push, 1)
 
@@ -134,6 +136,14 @@ struct TelemStatus {
   uint8_t flags;         // same bits as TelemFast.flags
 };  // 22 B
 static_assert(sizeof(TelemStatus) == 22);
+
+// 0x12 — sent alongside TelemFast on both transports. Accel is the raw
+// LSM6DSR ±16 g reading: multiply by kAccelLsbG to get g (0.488 mg/LSB).
+struct TelemImu {
+  uint32_t t_ms;
+  int16_t accel[3];  // raw sensor LSB
+};  // 10 B
+static_assert(sizeof(TelemImu) == 10);
 
 struct CmdArm {
   uint32_t magic;  // ARM_MAGIC
