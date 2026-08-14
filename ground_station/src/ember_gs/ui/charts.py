@@ -181,6 +181,7 @@ class ChartsArea(QWidget):
         layout.addWidget(self.inner, 1)
 
         self._docks: dict[str, QDockWidget] = {}
+        self._cmd_xy = (0.0, 0.0)
         self._build_docks()
         self._default_layout()
         for dock in self._docks.values():
@@ -246,10 +247,35 @@ class ChartsArea(QWidget):
 
     def _build_view_docks(self) -> None:
         """Non-chart docks (3D orientation, gimbal scope)."""
+        from .gimbal_scope import GimbalScope
         from .orientation_panel import OrientationView
 
         self.orientation = OrientationView(self._win)
         self.add_dock("orient", "Orientation", self.orientation)
+        self.scope = GimbalScope(interactive=False)
+        self.add_dock("scope", "Gimbal", self.scope)
+        self._win.connection_listeners.append(self._wire_link)
+
+    def _wire_link(self) -> None:
+        link = self._win.link
+        if link is not None:
+            link.sent.connect(self._on_sent)
+
+    def _on_sent(self, _raw: bytes, msg: object) -> None:
+        """Track commanded gimbal targets (jog / servo test) for the scope."""
+        cx, cy = self._cmd_xy
+        if isinstance(msg, m.CmdGimbalJog):
+            cx, cy = msg.x_cdeg / 100.0, msg.y_cdeg / 100.0
+        elif isinstance(msg, m.CmdServoTest) and msg.servo in (1, 2):
+            angle = max(-500, min(500, msg.angle_cdeg)) / 100.0
+            if msg.servo == 1:
+                cx = angle
+            else:
+                cy = angle
+        else:
+            return
+        self._cmd_xy = (cx, cy)
+        self.scope.set_command(cx, cy)
 
     # -- layout persistence ------------------------------------------------------
 
@@ -257,8 +283,9 @@ class ChartsArea(QWidget):
         d = self._docks
         v, h = Qt.Orientation.Vertical, Qt.Orientation.Horizontal
         col1 = [d[k] for k in ("orient", "alt", "accel") if k in d]
-        col2 = [d[k] for k in ("att", "gyro", "rails") if k in d]
-        tabs = [(d[a], d[b]) for a, b in (("gyro", "gimbal"),) if a in d and b in d]
+        col2 = [d[k] for k in ("scope", "att", "gyro") if k in d]
+        tabs = [(d[a], d[b]) for a, b in (("gyro", "gimbal"), ("accel", "rails"))
+                if a in d and b in d]
         # Two columns via dock splitting.
         self.inner.splitDockWidget(col1[0], col2[0], h)
         for top, below in zip(col1, col1[1:]):
@@ -303,6 +330,7 @@ class ChartsArea(QWidget):
             self.gyro[i].add(ts, t.gyro[i] * m.GYRO_LSB_DPS)
         self.gx.add(ts, t.gimbal_x / 100.0)
         self.gy.add(ts, t.gimbal_y / 100.0)
+        self.scope.set_actual(t.gimbal_x / 100.0, t.gimbal_y / 100.0)
 
     def _on_imu(self, t: m.TelemImu) -> None:
         if self._paused:

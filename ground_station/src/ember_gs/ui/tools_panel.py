@@ -19,6 +19,7 @@ from ember_proto import messages as m
 from ember_gs.core.recorder import Recorder, default_recording_path
 
 from . import theme
+from .gimbal_scope import GimbalScope
 from .widgets import Chip, hairline, section_label
 
 
@@ -66,6 +67,12 @@ class ToolsPanel(QWidget):
 
         # --- Gimbal jog ---
         layout.addWidget(section_label("Gimbal jog · disarmed only"))
+        # Scope input: click/drag jogs live, release inside the deadzone (or
+        # double-click) re-centers. Sliders below remain the fine control.
+        self.scope = GimbalScope(interactive=True)
+        self.scope.setFixedHeight(190)
+        self.scope.jog.connect(self._scope_jog)
+        layout.addWidget(self.scope)
         jg = QGridLayout()
         jg.setHorizontalSpacing(8)
         jg.setVerticalSpacing(6)
@@ -134,6 +141,7 @@ class ToolsPanel(QWidget):
         self._update_enables()
 
     def _on_fast(self, t: m.TelemFast) -> None:
+        self.scope.set_actual(t.gimbal_x / 100.0, t.gimbal_y / 100.0)
         # Ground-test commands are only accepted while IDLE (disarmed).
         armed = bool(t.flags & m.FLAG_ARMED) or t.state != int(m.FlightState.IDLE)
         if armed != self._armed:
@@ -144,6 +152,7 @@ class ToolsPanel(QWidget):
         connected = self._win.commander is not None
         ground_ok = connected and not self._armed
         self.servo_send.setEnabled(ground_ok)
+        self.scope.set_input_enabled(ground_ok)
         self.jog_x.setEnabled(ground_ok)
         self.jog_y.setEnabled(ground_ok)
         self.center_btn.setEnabled(ground_ok)
@@ -163,6 +172,11 @@ class ToolsPanel(QWidget):
         if cmdr is None or self._armed:
             return
         cmdr.servo_test(self.servo_sel.currentIndex(), self.servo_slider.value())
+
+    def _scope_jog(self, x_deg: float, y_deg: float) -> None:
+        self.jog_x.setValue(int(round(x_deg * 100)))
+        self.jog_y.setValue(int(round(y_deg * 100)))
+        self._jog()
 
     def _center(self) -> None:
         self.jog_x.setValue(0)
