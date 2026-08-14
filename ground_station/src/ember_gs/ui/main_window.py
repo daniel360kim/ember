@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 from typing import Callable, Optional
 
 from PySide6.QtCore import QSettings, QTimer
@@ -58,6 +59,12 @@ class MainWindow(QMainWindow):
             self._restore_geometry()
             self.charts.restore_layout()
 
+        # The full widget tree (thousands of Qt/pyqtgraph wrappers) exists for
+        # the life of the window; without this, every gen-2 GC re-scans it and
+        # stalls the event loop for tens of milliseconds every few seconds.
+        gc.collect()
+        gc.freeze()
+
     # -- panels (filled in by ui modules) ------------------------------------
 
     def _build_panels(self) -> None:
@@ -99,6 +106,39 @@ class MainWindow(QMainWindow):
         panels connect to this via the `connection_listeners` list."""
         for cb in getattr(self, "connection_listeners", []):
             cb()
+
+    # -- operator-gated actions (used by CommandPanel and the assistant) --------
+
+    def confirm_and_arm(self) -> bool:
+        """Typed ARM confirmation, then arm. Returns whether the operator
+        confirmed. Every arm request — human or assistant — goes through here."""
+        from .dialogs import TypedConfirmDialog
+
+        if self.commander is None:
+            return False
+        ok = TypedConfirmDialog.confirm(
+            self, "Arm vehicle",
+            "Arming makes the vehicle LIVE: the deployment servo will actuate on "
+            "flight events and the flight state machine can enter BOOST. "
+            "Ensure the pad area is clear before arming.",
+            "ARM")
+        if ok:
+            self.commander.arm(confirmed=True)
+        return ok
+
+    def confirm_and_deploy_test(self) -> bool:
+        from .dialogs import TypedConfirmDialog
+
+        if self.commander is None:
+            return False
+        ok = TypedConfirmDialog.confirm(
+            self, "Deploy test",
+            "This actuates the parachute deployment servo NOW. Keep hands and "
+            "the recovery bay clear. Only allowed on the ground while disarmed.",
+            "DEPLOY")
+        if ok:
+            self.commander.deploy_test(confirmed=True)
+        return ok
 
     def _check_version_errors(self) -> None:
         if self.link is not None and self.link.parser.version_errors > 0:

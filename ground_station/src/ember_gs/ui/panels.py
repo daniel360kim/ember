@@ -64,13 +64,17 @@ def install(win) -> None:
     commands = _add_dock(win, CommandPanel(win), "Commands", left, "command_panel", docks)
 
     # Right column: tabbed utility panels.
+    from .assistant_panel import AssistantPanel
+
     pid = _add_dock(win, PidPanel(win), "PID", right, "pid_panel", docks)
     tools = _add_dock(win, ToolsPanel(win), "Tools", right, "tools_panel", docks)
     selftest = _add_dock(win, SelfTestPanel(win), "Self test", right, "selftest_panel", docks)
     logs = _add_dock(win, LogsPanel(win), "Logs", right, "logs_panel", docks)
+    assistant = _add_dock(win, AssistantPanel(win), "Assistant", right, "assistant_panel", docks)
     win.tabifyDockWidget(pid, tools)
     win.tabifyDockWidget(tools, selftest)
     win.tabifyDockWidget(selftest, logs)
+    win.tabifyDockWidget(logs, assistant)
     pid.raise_()
 
     # Bottom strip: packet inspector, kept short by default.

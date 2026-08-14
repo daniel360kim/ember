@@ -16,7 +16,6 @@ from PySide6.QtWidgets import (
 from ember_proto import messages as m
 
 from . import theme
-from .dialogs import TypedConfirmDialog
 from .widgets import hairline, section_label, set_variant
 
 
@@ -125,29 +124,11 @@ class CommandPanel(QWidget):
         self._cmd("ping")
 
     def _arm(self) -> None:
-        cmdr = self._win.commander
-        if cmdr is None:
-            return
-        ok = TypedConfirmDialog.confirm(
-            self, "Arm vehicle",
-            "Arming makes the vehicle LIVE: the deployment servo will actuate on "
-            "flight events and the flight state machine can enter BOOST. "
-            "Ensure the pad area is clear before arming.",
-            "ARM")
-        if ok:
-            cmdr.arm(confirmed=True)
+        # Single gate for every arm request (buttons and the assistant alike).
+        self._win.confirm_and_arm()
 
     def _deploy_test(self) -> None:
-        cmdr = self._win.commander
-        if cmdr is None:
-            return
-        ok = TypedConfirmDialog.confirm(
-            self, "Deploy test",
-            "This actuates the parachute deployment servo NOW. Keep hands and "
-            "the recovery bay clear. Only allowed on the ground while disarmed.",
-            "DEPLOY")
-        if ok:
-            cmdr.deploy_test(confirmed=True)
+        self._win.confirm_and_deploy_test()
 
     def _on_ack(self, cmd: int, status: int) -> None:
         try:
