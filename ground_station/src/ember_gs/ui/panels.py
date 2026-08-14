@@ -27,3 +27,16 @@ def install(win) -> None:
 
     win.connect_bar = ConnectBar(win)
     win.addToolBar(win.connect_bar)
+
+    from .command_panel import CommandPanel
+    from .plots_panel import PlotsPanel
+    from .state_panel import StatePanel
+
+    left = Qt.DockWidgetArea.LeftDockWidgetArea
+    right = Qt.DockWidgetArea.RightDockWidgetArea
+    docks: list[QDockWidget] = []
+    win._docks = docks
+
+    _add_dock(win, StatePanel(win), "Flight State", left, "state_panel", docks)
+    _add_dock(win, CommandPanel(win), "Commands", left, "command_panel", docks)
+    _add_dock(win, PlotsPanel(win), "Telemetry Plots", right, "plots_panel", docks)
