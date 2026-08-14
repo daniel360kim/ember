@@ -245,24 +245,32 @@ class ChartsArea(QWidget):
         self.add_dock("rails", "Rails", self.rails_card)
 
     def _build_view_docks(self) -> None:
-        """Non-chart docks (3D orientation, gimbal scope) — filled in by
-        their own modules; kept separate so chart cards stay pure plots."""
+        """Non-chart docks (3D orientation, gimbal scope)."""
+        from .orientation_panel import OrientationView
+
+        self.orientation = OrientationView(self._win)
+        self.add_dock("orient", "Orientation", self.orientation)
 
     # -- layout persistence ------------------------------------------------------
 
     def _default_layout(self) -> None:
         d = self._docks
         v, h = Qt.Orientation.Vertical, Qt.Orientation.Horizontal
-        col1 = [d[k] for k in ("alt", "gyro", "gimbal") if k in d]
-        col2 = [d[k] for k in ("att", "accel", "rails") if k in d]
+        col1 = [d[k] for k in ("orient", "alt", "accel") if k in d]
+        col2 = [d[k] for k in ("att", "gyro", "rails") if k in d]
+        tabs = [(d[a], d[b]) for a, b in (("gyro", "gimbal"),) if a in d and b in d]
         # Two columns via dock splitting.
         self.inner.splitDockWidget(col1[0], col2[0], h)
         for top, below in zip(col1, col1[1:]):
             self.inner.splitDockWidget(top, below, v)
         for top, below in zip(col2, col2[1:]):
             self.inner.splitDockWidget(top, below, v)
-        self.inner.resizeDocks(col1 + col2, [1] * (len(col1) + len(col2)),
-                               Qt.Orientation.Vertical)
+        for base, extra in tabs:
+            self.inner.tabifyDockWidget(base, extra)
+            base.raise_()
+        # Orientation gets the tall top-left slot.
+        self.inner.resizeDocks(col1, [340, 220, 220], v)
+        self.inner.resizeDocks(col2, [260, 260, 260], v)
         self.inner.resizeDocks([col1[0], col2[0]], [1, 1], h)
 
     def restore_layout(self) -> None:
