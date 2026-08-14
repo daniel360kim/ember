@@ -514,6 +514,10 @@ void setup() {
   if (g_state.imu_ok) {
     g_bias_cal.Start();  // applied by the DRDY path once 2 s of stillness accrue
     attachInterrupt(digitalPinToInterrupt(pins::INT_IMU_1), ImuDrdyIsr, RISING);
+    // DRDY is latched: if a sample landed before attachInterrupt, INT1 is
+    // already high and no rising edge will ever come. Prime one read so the
+    // latch clears and subsequent samples generate edges.
+    g_imu_drdy = true;
   }
   if (g_state.baro_ok)
     CaptureGroundPressure();
@@ -532,6 +536,7 @@ void loop() {
   static elapsedMillis s_radio_telem_timer;
   static elapsedMillis s_status_timer;
   static elapsedMillis s_indicator_timer;
+  static elapsedMillis s_imu_read_timer;
   static float s_prev_alt = 0.0f;
   static uint32_t s_last_baro_us = 0;
 
@@ -540,6 +545,7 @@ void loop() {
   // -- IMU / attitude at ODR ------------------------------------------------
   if (g_imu_drdy) {
     g_imu_drdy = false;
+    s_imu_read_timer = 0;
     g_imu.ReadSample(&g_state.imu);
     // Sensor -> body frame (single remap point; see drivers/imu_mounting.h).
     drivers::ImuToBody(g_state.imu.accel_mps2);
@@ -556,6 +562,13 @@ void loop() {
     g_state.accel_mag = sqrtf(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
     g_state.gyro_mag = sqrtf(g[0] * g[0] + g[1] * g[1] + g[2] * g[2]);
     g_bias_cal.Feed(g_state.imu.gyro_rps, g_state.gyro_mag);
+  }
+
+  // DRDY stall watchdog: a missed edge with the latch high would freeze the
+  // attitude path forever. If no read happened for 10 ms and INT1 sits high
+  // (data waiting), force a read — clearing the latch re-arms the edges.
+  if (g_state.imu_ok && s_imu_read_timer >= 10 && digitalReadFast(pins::INT_IMU_1)) {
+    g_imu_drdy = true;
   }
 
   // -- Baro at 50 Hz (INT pin, status-poll fallback) -------------------------
