@@ -1,0 +1,45 @@
+{
+  "_comment": "Golden protocol frames shared by firmware native tests (test/test_protocol/test_main.cpp) and ground station pytest. Hex = full frame bytes. Keep in sync with include/protocol.h.",
+  "protocol_version": 1,
+  "vectors": [
+    {
+      "name": "ping",
+      "type": 32,
+      "fields": {},
+      "hex": "eb900020015bda"
+    },
+    {
+      "name": "arm",
+      "type": 33,
+      "fields": { "magic": 1095978273 },
+      "hex": "eb90042101214d5241cfc4"
+    },
+    {
+      "name": "ack_ping_ok",
+      "type": 64,
+      "fields": { "cmd": 32, "status": 0 },
+      "hex": "eb900240012000c50a"
+    },
+    {
+      "name": "telem_fast",
+      "type": 16,
+      "fields": {
+        "t_ms": 123456,
+        "q_xyz": [1000, -2000, 3000],
+        "gyro": [100, -200, 300],
+        "gimbal_x": -150,
+        "gimbal_y": 275,
+        "alt_dm": 1234,
+        "state": 2,
+        "flags": 5
+      },
+      "hex": "eb9018100140e20100e80330f8b80b640038ff2c016aff1301d2040205cc82"
+    },
+    {
+      "name": "pid_set",
+      "type": 37,
+      "fields": { "axis": 0, "kp": 4.0, "ki": 0.5, "kd": 1.25 },
+      "hex": "eb900d250100000080400000003f0000a03f7a88"
+    }
+  ]
+}
