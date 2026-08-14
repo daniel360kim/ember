@@ -14,6 +14,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="ember-gs", description="Ember ground station")
     parser.add_argument("--smoke", action="store_true",
                         help="headless smoke test: sim transport, ~2 s, exit")
+    parser.add_argument("--port", help="serial port to auto-connect on startup")
+    parser.add_argument("--baud", type=int, default=115200, help="baud for --port")
     args = parser.parse_args(argv)
 
     from PySide6.QtWidgets import QApplication
@@ -26,6 +28,14 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.smoke:
         return _smoke(app, win)
+
+    if args.port:
+        from ember_gs.core.transport import SerialTransport
+
+        def factory(port=args.port, baud=args.baud):
+            return SerialTransport(port, baud)
+
+        win.connect_transport(factory(), factory=factory)
 
     win.show()
     return app.exec()
