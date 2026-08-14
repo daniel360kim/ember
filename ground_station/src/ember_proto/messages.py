@@ -23,6 +23,7 @@ class MsgType(IntEnum):
     # Telemetry (downlink) 0x10-0x1F
     TELEM_FAST = 0x10
     TELEM_STATUS = 0x11
+    TELEM_IMU = 0x12
     # Commands (uplink) 0x20-0x3F
     CMD_PING = 0x20
     CMD_ARM = 0x21
@@ -87,6 +88,7 @@ FLAG_TVC_ACTIVE = 1 << 5
 # Fixed-point scale factors
 QUAT_SCALE = 32767.0
 GYRO_LSB_DPS = 0.061  # LSM6DSR +/-2000 dps
+ACCEL_LSB_G = 0.488e-3  # LSM6DSR +/-16 g, g per raw LSB
 LOG_CHUNK_DATA = 21
 
 
@@ -194,6 +196,30 @@ class TelemFast(_Fixed):
     @property
     def quat(self) -> tuple[float, float, float, float]:
         return quat_from_xyz(self.q_xyz)
+
+
+@_register
+@dataclass
+class TelemImu(_Fixed):
+    TYPE = MsgType.TELEM_IMU
+    FMT = "<I3h"
+
+    t_ms: int = 0
+    accel: tuple[int, int, int] = (0, 0, 0)  # raw LSM6DSR +/-16 g LSB
+
+    def pack(self) -> bytes:
+        return struct.pack(self.FMT, self.t_ms, *self.accel)
+
+    @classmethod
+    def unpack(cls, payload: bytes) -> "TelemImu":
+        if len(payload) != struct.calcsize(cls.FMT):
+            raise DecodeError(f"TelemImu: bad payload length {len(payload)}")
+        v = struct.unpack(cls.FMT, payload)
+        return cls(t_ms=v[0], accel=(v[1], v[2], v[3]))
+
+    @property
+    def accel_g(self) -> tuple[float, float, float]:
+        return tuple(a * ACCEL_LSB_G for a in self.accel)
 
 
 @_register

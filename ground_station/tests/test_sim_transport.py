@@ -49,6 +49,18 @@ def test_telemetry_flows_and_parses(sim):
     assert all(f.state == int(m.FlightState.IDLE) for f in fast)
 
 
+def test_telem_imu_emitted_with_fast(sim):
+    msgs = drain(sim, duration=1.5)
+    fast = [x for x in msgs if isinstance(x, m.TelemFast)]
+    imu = [x for x in msgs if isinstance(x, m.TelemImu)]
+    # Same cadence as TELEM_FAST (allow one packet of slack at the edges).
+    assert abs(len(imu) - len(fast)) <= 1
+    # On the pad: ~1 g on body Z, near-zero X/Y.
+    gz = [t.accel_g[2] for t in imu]
+    assert all(0.9 < g < 1.1 for g in gz)
+    assert all(abs(t.accel_g[0]) < 0.2 and abs(t.accel_g[1]) < 0.2 for t in imu)
+
+
 def test_telem_rate_command(sim):
     send(sim, m.CmdTelemRate(hz=40))
     drain(sim, duration=0.3)  # let the ack and rate change settle
@@ -127,10 +139,12 @@ def test_test_list_then_run(sim):
     listing = [x for x in msgs if isinstance(x, m.TestResult)]
     assert [(r.test_id, r.detail) for r in listing] == [
         (0, "baro read"), (1, "imu read"), (2, "sd card"),
-        (3, "radio init"), (4, "rails")]
+        (3, "radio init"), (4, "rails"), (5, "baro interrupt"),
+        (6, "imu interrupt"), (7, "sd bench"), (8, "gimbal sweep"),
+        (9, "buzzer"), (10, "led cycle")]
     assert all(r.verdict == int(m.TestVerdict.SKIP) for r in listing)
 
-    # TEST_RUN: exactly one TEST_RESULT (pass/fail) then the Ack.
+    # Instant TEST_RUN: exactly one TEST_RESULT (pass/fail) then the Ack.
     send(sim, m.CmdTestRun(test_id=3))
     msgs = drain(sim, duration=2.0,
                  want=lambda ms: acks_for(ms, m.MsgType.CMD_TEST_RUN))
@@ -138,6 +152,48 @@ def test_test_list_then_run(sim):
     assert len(results) == 1
     assert results[0].test_id == 3
     assert results[0].verdict == int(m.TestVerdict.FAIL)
+
+
+def test_phased_test_running_then_final(sim):
+    # Phased test (id 5, baro interrupt): RUNNING first, PASS after ~0.7 s.
+    send(sim, m.CmdTestRun(test_id=5))
+    msgs = drain(sim, duration=3.0,
+                 want=lambda ms: any(
+                     isinstance(x, m.TestResult)
+                     and x.verdict != int(m.TestVerdict.RUNNING) for x in ms))
+    results = [x for x in msgs if isinstance(x, m.TestResult)]
+    assert [r.verdict for r in results] == [
+        int(m.TestVerdict.RUNNING), int(m.TestVerdict.PASS)]
+    assert all(r.test_id == 5 for r in results)
+    (ack,) = acks_for(msgs, m.MsgType.CMD_TEST_RUN)
+    assert ack.status == int(m.AckStatus.OK)
+
+
+def test_second_test_while_running_is_busy(sim):
+    send(sim, m.CmdTestRun(test_id=8))  # gimbal sweep, ~4 s
+    drain(sim, duration=1.0, want=lambda ms: acks_for(ms, m.MsgType.CMD_TEST_RUN))
+    send(sim, m.CmdTestRun(test_id=0))
+    msgs = drain(sim, duration=1.0,
+                 want=lambda ms: acks_for(ms, m.MsgType.CMD_TEST_RUN))
+    (ack,) = acks_for(msgs, m.MsgType.CMD_TEST_RUN)
+    assert ack.status == int(m.AckStatus.BUSY)
+
+
+def test_actuator_test_wrong_state_when_armed(sim):
+    send(sim, m.CmdArm(magic=m.ARM_MAGIC))
+    drain(sim, duration=1.0, want=lambda ms: acks_for(ms, m.MsgType.CMD_ARM))
+    for tid in (8, 9, 10):
+        send(sim, m.CmdTestRun(test_id=tid))
+        msgs = drain(sim, duration=1.0,
+                     want=lambda ms: acks_for(ms, m.MsgType.CMD_TEST_RUN))
+        (ack,) = acks_for(msgs, m.MsgType.CMD_TEST_RUN)
+        assert ack.status == int(m.AckStatus.WRONG_STATE)
+    # Non-actuator tests still run while armed.
+    send(sim, m.CmdTestRun(test_id=0))
+    msgs = drain(sim, duration=1.0,
+                 want=lambda ms: acks_for(ms, m.MsgType.CMD_TEST_RUN))
+    (ack,) = acks_for(msgs, m.MsgType.CMD_TEST_RUN)
+    assert ack.status == int(m.AckStatus.OK)
 
 
 def test_log_download_chunks_and_crc(sim):

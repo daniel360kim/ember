@@ -10,6 +10,7 @@ from ember_proto.errors import DecodeError, UnknownMessageError
 SAMPLES = [
     m.TelemFast(t_ms=12345, q_xyz=(100, -200, 300), gyro=(-1, 2, -3),
                 gimbal_x=-500, gimbal_y=500, alt_dm=987, state=3, flags=0b101),
+    m.TelemImu(t_ms=55555, accel=(120, -80, 20100)),
     m.TelemStatus(t_ms=99, vbatt_mV=8200, v6_mV=6010, v5_mV=4990, v3_mV=3300,
                   temp_cC=2150, vz_cms=-320, alt_max_dm=1500, loop_us_max=850,
                   log_state=1, flags=m.FLAG_SD_OK),
@@ -88,6 +89,21 @@ def test_quat_reconstruction():
     # numerical safety: never sqrt a negative
     w, *_ = m.quat_from_xyz((32767, 32767, 32767))
     assert w == 0.0
+
+
+def test_accel_scale():
+    # LSM6DSR +/-16 g range: 0.488 mg/LSB.
+    assert m.ACCEL_LSB_G == pytest.approx(0.488e-3)
+    t = m.TelemImu(t_ms=0, accel=(2049, 0, -2049))  # ~1 g
+    gx, gy, gz = t.accel_g
+    assert gx == pytest.approx(1.0, abs=1e-3)
+    assert gy == 0.0
+    assert gz == pytest.approx(-1.0, abs=1e-3)
+
+
+def test_telem_imu_wrong_length_raises():
+    with pytest.raises(DecodeError):
+        m.TelemImu.unpack(b"\x00" * 9)
 
 
 def test_lognames_nul_padded():

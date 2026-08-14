@@ -14,6 +14,7 @@ from ember_proto import messages as m
 class MessageBus(QObject):
     telem_fast = Signal(object)     # m.TelemFast
     telem_status = Signal(object)   # m.TelemStatus
+    telem_imu = Signal(object)      # m.TelemImu
     ack = Signal(object)            # m.Ack
     pid_gains = Signal(object)      # m.PidGains
     log_info = Signal(object)       # m.LogInfo
@@ -25,6 +26,7 @@ class MessageBus(QObject):
     _MAP = {
         m.TelemFast: "telem_fast",
         m.TelemStatus: "telem_status",
+        m.TelemImu: "telem_imu",
         m.Ack: "ack",
         m.PidGains: "pid_gains",
         m.LogInfo: "log_info",

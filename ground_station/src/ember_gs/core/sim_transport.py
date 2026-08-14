@@ -78,6 +78,7 @@ class SimTransport(Transport):
 
                 if now >= next_fast:
                     self._emit(self.model.telem_fast())
+                    self._emit(self.model.telem_imu())  # same cadence as TELEM_FAST
                     period = 1.0 / max(1, self.model.telem_hz)
                     next_fast = max(next_fast + period, now - period)
                 if now >= next_status:

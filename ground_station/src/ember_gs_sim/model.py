@@ -65,14 +65,26 @@ def _make_logs() -> list[SimLogFile]:
     return logs
 
 
-# Firmware's built-in self tests: (id, name, sim run verdict, sim run detail)
+# Firmware's built-in self tests, mirroring docs/protocol.md:
+# (id, name, sim run verdict, sim run detail, duration_s)
+# duration_s == 0.0 -> instant test (single final TEST_RESULT);
+# duration_s > 0.0  -> phased test: verdict RUNNING first, final after the delay.
 TESTS = [
-    (0, "baro read", m.TestVerdict.PASS, "BMP388 998.2 hPa ok"),
-    (1, "imu read", m.TestVerdict.PASS, "LSM6DSR whoami ok"),
-    (2, "sd card", m.TestVerdict.PASS, "write 4kB ok"),
-    (3, "radio init", m.TestVerdict.FAIL, "no ack from relay"),
-    (4, "rails", m.TestVerdict.PASS, "all rails nominal"),
+    (0, "baro read", m.TestVerdict.PASS, "BMP388 998.2 hPa ok", 0.0),
+    (1, "imu read", m.TestVerdict.PASS, "LSM6DSR whoami ok", 0.0),
+    (2, "sd card", m.TestVerdict.PASS, "write 4kB ok", 0.0),
+    (3, "radio init", m.TestVerdict.FAIL, "no ack from relay", 0.0),
+    (4, "rails", m.TestVerdict.PASS, "all rails nominal", 0.0),
+    (5, "baro interrupt", m.TestVerdict.PASS, "drdy 50/50 in 620ms", 0.7),
+    (6, "imu interrupt", m.TestVerdict.PASS, "int1 104/104 ok", 0.7),
+    (7, "sd bench", m.TestVerdict.PASS, "write 2.1 MB/s", 1.8),
+    (8, "gimbal sweep", m.TestVerdict.PASS, "sweep +/-5deg ok", 4.0),
+    (9, "buzzer", m.TestVerdict.PASS, "3 tones played", 1.2),
+    (10, "led cycle", m.TestVerdict.PASS, "rgb cycle ok", 1.5),
 ]
+
+# Actuator tests move hardware: firmware NACKs them kWrongState unless IDLE.
+ACTUATOR_TEST_IDS = frozenset({8, 9, 10})
 
 
 class SimFlightModel:
@@ -97,6 +109,7 @@ class SimFlightModel:
         self.telem_hz = 10
         self.logs = _make_logs()
         self._launch_requested = False
+        self._test_busy_until = 0.0  # model time until which a self test runs
 
     # -- sim-only controls ----------------------------------------------------
 
@@ -201,6 +214,30 @@ class SimFlightModel:
             alt_dm=max(-32768, min(32767, int((self.alt - self.alt_offset) * 10))),
             state=int(self.state),
             flags=self._flags(),
+        )
+
+    def _accel_lsb(self) -> tuple[int, int, int]:
+        """Raw LSM6DSR accel counts. Body Z carries thrust/gravity."""
+        if self.state == m.FlightState.BOOST:
+            az = BOOST_ACCEL / G  # ~5.6 g of thrust felt on the pad axis
+            vib = 0.25
+        elif self.state in (m.FlightState.COAST, m.FlightState.APOGEE):
+            az = 0.02  # near free-fall
+            vib = 0.03
+        elif self.state == m.FlightState.DESCENT:
+            az = 1.0 + 0.15 * math.sin(3.0 * self.t)  # swinging under canopy
+            vib = 0.08
+        else:
+            az = 1.0  # sitting on the pad: 1 g on +Z
+            vib = 0.01
+        gs = (self._rng.gauss(0, vib), self._rng.gauss(0, vib), az + self._rng.gauss(0, vib))
+        return tuple(
+            max(-32768, min(32767, int(g / m.ACCEL_LSB_G))) for g in gs)
+
+    def telem_imu(self) -> m.TelemImu:
+        return m.TelemImu(
+            t_ms=int(self.t * 1000) & 0xFFFFFFFF,
+            accel=self._accel_lsb(),
         )
 
     def telem_status(self) -> m.TelemStatus:
@@ -334,7 +371,7 @@ class SimFlightModel:
         if isinstance(msg, m.CmdTestList):
             # One TEST_RESULT per test (verdict = skip, detail = name), then Ack.
             replies = []
-            for i, (tid, name, _verdict, _detail) in enumerate(TESTS):
+            for i, (tid, name, _verdict, _detail, _dur) in enumerate(TESTS):
                 replies.append((0.01 * (i + 1), m.TestResult(
                     test_id=tid, verdict=int(m.TestVerdict.SKIP), detail=name)))
             replies.append(ack(m.AckStatus.OK, delay=0.01 * (len(TESTS) + 1)))
@@ -344,8 +381,26 @@ class SimFlightModel:
             entry = next((e for e in TESTS if e[0] == msg.test_id), None)
             if entry is None:
                 return [ack(m.AckStatus.BAD_PARAM)]
-            tid, _name, verdict, detail = entry
-            # Exactly one TEST_RESULT (pass/fail) then the Ack.
+            tid, _name, verdict, detail, duration = entry
+            # Only one test at a time.
+            if self.t < self._test_busy_until:
+                return [ack(m.AckStatus.BUSY)]
+            # Actuator tests move hardware: refused unless IDLE.
+            if tid in ACTUATOR_TEST_IDS and self.state != m.FlightState.IDLE:
+                return [ack(m.AckStatus.WRONG_STATE)]
+            if duration > 0.0:
+                # Phased: RUNNING first, then the final verdict when done.
+                self._test_busy_until = self.t + duration
+                return [
+                    ack(m.AckStatus.OK),
+                    (0.05, m.TestResult(test_id=tid,
+                                        verdict=int(m.TestVerdict.RUNNING),
+                                        detail="running")),
+                    (duration, m.TestResult(test_id=tid, verdict=int(verdict),
+                                            detail=detail)),
+                ]
+            # Instant: exactly one final TEST_RESULT then the Ack.
+            self._test_busy_until = self.t + 0.35
             return [
                 (0.3, m.TestResult(test_id=tid, verdict=int(verdict), detail=detail)),
                 ack(m.AckStatus.OK, delay=0.35),
