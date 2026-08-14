@@ -19,6 +19,28 @@ public:
     }
   }
 
+  // Blocking (~0.5 s); call once from setup(). Rising arpeggio with the LED
+  // stepping green -> white in sync with the notes.
+  void PlayBootMelody() {
+    struct Note {
+      uint16_t hz;
+      uint8_t r, g, b;
+    };
+    static constexpr Note kMelody[] = {
+        {1568, 0, 60, 0},       // G6
+        {2093, 0, 140, 20},     // C7
+        {2637, 40, 220, 60},    // E7
+        {3136, 255, 255, 255},  // G7
+    };
+    for (const auto& n : kMelody) {
+      Rgb(n.r, n.g, n.b);
+      tone(pins::BUZZER, n.hz);
+      delay(120);
+    }
+    noTone(pins::BUZZER);
+    Rgb(0, 0, 0);
+  }
+
   void Update(proto::FlightState state, bool sd_ok, uint32_t now_ms) {
     // Colors: IDLE breathing green; ARMED solid red + slow beep; BOOST/COAST
     // solid white; DESCENT blue blink; LANDED green blink + chirp (locator);
@@ -65,9 +87,22 @@ private:
     analogWrite(pins::LED_G, g);
     analogWrite(pins::LED_B, b);
   }
+  // BZ1 is a passive transducer: a DC level only holds the diaphragm displaced
+  // (inaudible click), so it must be driven with tone() at resonance.
   static void Buzzer(bool on) {
-    digitalWriteFast(pins::BUZZER, on ? HIGH : LOW);
+    static bool s_on = false;
+    if (on == s_on)
+      return;
+    s_on = on;
+    if (on)
+      tone(pins::BUZZER, kBeepHz);
+    else
+      noTone(pins::BUZZER);
   }
+
+  // Tune to the fitted part's resonant frequency (selftest sweep 1-4 kHz can
+  // find it by ear).
+  static constexpr uint16_t kBeepHz = 4000;
 };
 
 }  // namespace status

@@ -13,8 +13,8 @@ bool Lsm6dsr::Begin() {
   // BDU + IF_INC (block update, register auto-increment for burst reads).
   dev_.WriteReg(kRegCtrl3C, 0x44);
   dev_.WriteReg(kRegCtrl4C, 0x04);    // I2C_disable — SPI-only, avoids bus glitches
-  dev_.WriteReg(kRegCtrl1Xl, 0x84);   // ODR 1.66 kHz, FS ±16 g
-  dev_.WriteReg(kRegCtrl2G, 0x8C);    // ODR 1.66 kHz, FS ±2000 dps
+  dev_.WriteReg(kRegCtrl1Xl, 0xA4);   // ODR 6.66 kHz, FS ±16 g
+  dev_.WriteReg(kRegCtrl2G, 0xAC);    // ODR 6.66 kHz, FS ±2000 dps
   dev_.WriteReg(kRegInt1Ctrl, 0x02);  // gyro DRDY -> INT1
   return true;
 }

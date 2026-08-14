@@ -214,10 +214,15 @@ void BuiltinTests::Service() {
     }
 
     case kTestBuzzer: {
+      // BZ1 is a passive transducer — a DC level is inaudible; drive with
+      // tone() near resonance (see status/indicators.h).
       const uint32_t cycle = in_phase / 200;  // 100ms on / 100ms off
-      digitalWriteFast(pins::BUZZER, (in_phase % 200) < 100 ? HIGH : LOW);
+      if ((in_phase % 200) < 100)
+        tone(pins::BUZZER, 4000);
+      else
+        noTone(pins::BUZZER);
       if (cycle >= 3) {
-        digitalWriteFast(pins::BUZZER, LOW);
+        noTone(pins::BUZZER);
         Finish(kPass, "chirped (audible?)");
       }
       break;

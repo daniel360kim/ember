@@ -1,5 +1,5 @@
 // Register-level LSM6DSR IMU driver (SPI). Configuration: accel ±16 g, gyro
-// ±2000 dps, both at 1.66 kHz ODR, BDU on, I2C interface disabled, gyro DRDY
+// ±2000 dps, both at 6.66 kHz ODR, BDU on, I2C interface disabled, gyro DRDY
 // routed to INT1 (pins::INT_IMU_1) to pace the control loop.
 
 #pragma once

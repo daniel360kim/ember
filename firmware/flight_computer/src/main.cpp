@@ -122,6 +122,57 @@ bool DeployGroundTestPrecondition() {
   return g_fsm.state() == proto::FlightState::kIdle;
 }
 
+// Motion-guarded, non-blocking gyro bias calibration. The old blocking
+// boot-time cal silently captured garbage if the board was being handled
+// during the 2 s window (seen on the bench: a ~25 deg/s phantom bias held the
+// attitude ~25 deg off gravity). This version restarts the window whenever
+// the gyro shows motion and only applies a bias measured fully at rest.
+// Runs at boot and again on CMD_ALT_ZERO (pre-flight, vehicle on the pad).
+struct GyroBiasCal {
+  static constexpr float kMotionRps = 0.05f;  // ~3 deg/s aborts the window
+  static constexpr uint32_t kWindowMs = 2000;
+  static constexpr int kMinSamples = 1000;
+
+  bool active = false;
+  uint32_t window_start_ms = 0;
+  float sum[3] = {0, 0, 0};
+  int n = 0;
+
+  void Start() {
+    active = true;
+    Restart();
+  }
+
+  void Restart() {
+    window_start_ms = millis();
+    sum[0] = sum[1] = sum[2] = 0;
+    n = 0;
+  }
+
+  // Feed body-frame, un-bias-subtracted gyro from the DRDY path.
+  void Feed(const float gyro_rps[3], float gyro_mag) {
+    if (!active)
+      return;
+    if (gyro_mag > kMotionRps) {
+      Restart();  // board moved — measurement void, try again
+      return;
+    }
+    for (int i = 0; i < 3; ++i)
+      sum[i] += gyro_rps[i];
+    ++n;
+    if (millis() - window_start_ms >= kWindowMs) {
+      if (n >= kMinSamples) {
+        const float bias[3] = {sum[0] / n, sum[1] / n, sum[2] / n};
+        g_filter.SetGyroBias(bias);
+        active = false;
+      } else {
+        Restart();  // too few samples (loop starved) — retry
+      }
+    }
+  }
+};
+GyroBiasCal g_bias_cal;
+
 // --- Log download over USB (IDLE only, streamed a few chunks per loop) -----
 
 struct LogTransfer {
@@ -282,6 +333,7 @@ public:
       return proto::AckStatus::kBusy;
     g_state.ground_pressure_pa = g_state.pressure_pa;
     g_apogee.Reset();
+    g_bias_cal.Start();  // vehicle is on the pad and still — refresh gyro bias too
     return proto::AckStatus::kOk;
   }
 
@@ -417,26 +469,6 @@ void PyroSafe() {
   }
 }
 
-void CalibrateGyroBias() {
-  float sum[3] = {0, 0, 0};
-  int n = 0;
-  const uint32_t t0 = millis();
-  while (millis() - t0 < 2000) {
-    if (g_imu.DataReady()) {
-      drivers::ImuSample s{};
-      g_imu.ReadSample(&s);
-      drivers::ImuToBody(s.gyro_rps);  // bias must live in body frame
-      for (int i = 0; i < 3; ++i)
-        sum[i] += s.gyro_rps[i];
-      ++n;
-    }
-  }
-  if (n > 100) {
-    const float bias[3] = {sum[0] / n, sum[1] / n, sum[2] / n};
-    g_filter.SetGyroBias(bias);
-  }
-}
-
 void CaptureGroundPressure() {
   float sum = 0;
   int n = 0;
@@ -480,7 +512,7 @@ void setup() {
   g_fsm.SetTransitionCallback(OnTransition, nullptr);
 
   if (g_state.imu_ok) {
-    CalibrateGyroBias();
+    g_bias_cal.Start();  // applied by the DRDY path once 2 s of stillness accrue
     attachInterrupt(digitalPinToInterrupt(pins::INT_IMU_1), ImuDrdyIsr, RISING);
   }
   if (g_state.baro_ok)
@@ -523,6 +555,7 @@ void loop() {
     const auto& g = g_state.imu.gyro_rps;
     g_state.accel_mag = sqrtf(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
     g_state.gyro_mag = sqrtf(g[0] * g[0] + g[1] * g[1] + g[2] * g[2]);
+    g_bias_cal.Feed(g_state.imu.gyro_rps, g_state.gyro_mag);
   }
 
   // -- Baro at 50 Hz (INT pin, status-poll fallback) -------------------------
