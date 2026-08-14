@@ -1,76 +1,696 @@
+// Ember flight computer — flight application.
+//
+// Boot order and error handling follow .claude/docs/safety.md: pyro lines are
+// safed before anything else, the deploy servo is commanded STOWED on attach,
+// and every fatal path lands in SafeState() (gimbal centered, chute stowed
+// unless already deployed, ERROR indicated).
+//
+// Loop architecture: the LSM6DSR gyro-DRDY interrupt only sets a flag; all
+// SPI happens in loop(). Attitude updates run at the IMU ODR (1.66 kHz),
+// control at 1 kHz, baro at 50 Hz (INT pin), SD draining and telemetry at
+// their own dividers. loop() itself stays thin — subsystems live in src/.
+
 #include <Arduino.h>
 
+#include "actuators/servos.h"
+#include "comms/commands.h"
+#include "comms/rf24_transport.h"
+#include "comms/telemetry.h"
+#include "comms/usb_transport.h"
+#include "control/attitude_filter.h"
+#include "control/pid_controller.h"
+#include "drivers/bmp388.h"
+#include "drivers/lsm6dsr.h"
+#include "flight/detect.h"
+#include "flight/state_machine.h"
+#include "log/sd_logger.h"
 #include "pins.h"
-
-// LED demo sketch — smooth rainbow cycle on the RGB status LED + a strobing
-// flash on the signal LED. Not the sensor-streaming build; swap back with
-// `git checkout -- src/main.cpp` when done recording.
+#include "protocol.h"
+#include "status/indicators.h"
+#include "status/power.h"
 
 namespace {
 
-void hsvToRgb(float h, uint8_t& r, uint8_t& g, uint8_t& b) {
-  h = fmodf(h, 360.0f);
-  float c = 1.0f;  // full saturation/value
-  float x = c * (1.0f - fabsf(fmodf(h / 60.0f, 2.0f) - 1.0f));
-  float rf, gf, bf;
-  if (h < 60) {
-    rf = c; gf = x; bf = 0;
-  } else if (h < 120) {
-    rf = x; gf = c; bf = 0;
-  } else if (h < 180) {
-    rf = 0; gf = c; bf = x;
-  } else if (h < 240) {
-    rf = 0; gf = x; bf = c;
-  } else if (h < 300) {
-    rf = x; gf = 0; bf = c;
-  } else {
-    rf = c; gf = 0; bf = x;
+// --- Subsystems -----------------------------------------------------------
+
+drivers::Bmp388 g_baro(pins::CS_BARO);
+drivers::Lsm6dsr g_imu(pins::CS_IMU);
+actuators::DeployServo g_deploy;
+actuators::GimbalServos g_gimbal;
+ctrl::MahonyFilter g_filter;
+ctrl::PidController g_controller;
+flight::FlightStateMachine g_fsm;
+flight::LaunchDetector g_launch;
+flight::BurnoutDetector g_burnout;
+flight::ApogeeDetector g_apogee;
+flight::LandedDetector g_landed;
+logging::SdLogger g_logger;
+status::Indicators g_indicators;
+status::Power g_power;
+comms::UsbTransport g_usb;
+comms::Rf24Transport g_radio;
+
+// --- Shared state ---------------------------------------------------------
+
+volatile bool g_imu_drdy = false;
+void ImuDrdyIsr() {
+  g_imu_drdy = true;
+}
+
+struct {
+  drivers::ImuSample imu{};
+  float quat[4] = {1, 0, 0, 0};
+  float accel_mag = 0.0f;
+  float gyro_mag = 0.0f;
+
+  float ground_pressure_pa = 101325.0f;
+  float pressure_pa = 0.0f;
+  float temperature_c = 0.0f;
+  float alt_m = 0.0f;
+  float vz_mps = 0.0f;
+  bool baro_ok = false;
+  bool imu_ok = false;
+
+  ctrl::GimbalCmd gimbal_cmd{};  // controller output (pre-slew), for logging
+  float jog_x_deg = 0.0f;        // ground-test jog targets (IDLE only)
+  float jog_y_deg = 0.0f;
+
+  status::Rails rails{};
+  uint16_t log_seq = 0;
+  uint32_t loop_us_max = 0;
+  uint8_t radio_hz = 20;
+  bool status_requested = false;
+  uint32_t deploy_test_restow_ms = 0;  // 0 = no pending restow
+} g_state;
+
+bool Armed() {
+  const auto s = g_fsm.state();
+  return s != proto::FlightState::kIdle && s != proto::FlightState::kError;
+}
+
+bool TvcActive() {
+  const auto s = g_fsm.state();
+  return s == proto::FlightState::kBoost || s == proto::FlightState::kCoast;
+}
+
+uint8_t Flags() {
+  uint8_t f = 0;
+  if (Armed())
+    f |= proto::kFlagArmed;
+  if (g_deploy.released())
+    f |= proto::kFlagDeployed;
+  if (g_logger.card_ok())
+    f |= proto::kFlagSdOk;
+  if (g_state.rails.vbatt > 1.0f && g_state.rails.vbatt < status::Power::kLowBattV)
+    f |= proto::kFlagLowBatt;
+  if (!g_state.baro_ok || !g_state.imu_ok)
+    f |= proto::kFlagSensorErr;
+  if (TvcActive())
+    f |= proto::kFlagTvcActive;
+  return f;
+}
+
+// Deploy preconditions — evaluated by DeployServo::Release immediately before
+// the servo write (safety.md), reading live state.
+bool DeployFlightPrecondition() {
+  return g_fsm.state() == proto::FlightState::kDescent;
+}
+bool DeployGroundTestPrecondition() {
+  return g_fsm.state() == proto::FlightState::kIdle;
+}
+
+// --- Log download over USB (IDLE only, streamed a few chunks per loop) -----
+
+struct LogTransfer {
+  bool active = false;
+  FsFile file;
+  uint16_t index = 0;
+  uint16_t seq = 0;
+  uint32_t crc = 0;
+
+  void Service() {
+    if (!active)
+      return;
+    for (int i = 0; i < 4 && active; ++i) {
+      proto::LogChunk chunk{};
+      chunk.index = index;
+      chunk.seq = seq;
+      const int n = file.read(chunk.data, proto::kLogChunkData);
+      if (n > 0) {
+        // Frame length carries the true chunk size for the final short chunk.
+        uint8_t buf[proto::MAX_FRAME];
+        const size_t len =
+            proto::EncodeFrame(proto::MsgType::kLogChunk, &chunk, static_cast<uint8_t>(4 + n), buf);
+        g_usb.SendFrame(buf, len);
+        for (int b = 0; b < n; ++b)
+          UpdateCrc(chunk.data[b]);
+        ++seq;
+      }
+      if (n < static_cast<int>(proto::kLogChunkData)) {
+        proto::LogEnd end{index, crc ^ 0xFFFFFFFFu};
+        g_usb.Send(proto::MsgType::kLogEnd, end);
+        file.close();
+        active = false;
+      }
+    }
   }
-  r = static_cast<uint8_t>(rf * 255);
-  g = static_cast<uint8_t>(gf * 255);
-  b = static_cast<uint8_t>(bf * 255);
+
+  bool Start(const char* name, uint16_t idx) {
+    if (!file.open(name, O_RDONLY))
+      return false;
+    index = idx;
+    seq = 0;
+    crc = 0xFFFFFFFFu;
+    active = true;
+    return true;
+  }
+
+private:
+  // CRC-32 (zlib), bitwise — log transfer is not rate-critical.
+  void UpdateCrc(uint8_t byte) {
+    crc ^= byte;
+    for (int k = 0; k < 8; ++k)
+      crc = (crc >> 1) ^ (0xEDB88320u & (~(crc & 1) + 1));
+  }
+};
+LogTransfer g_log_transfer;
+
+// --- Built-in component tests (GUI test pane) ------------------------------
+
+struct BuiltinTest {
+  const char* name;
+};
+constexpr BuiltinTest kBuiltinTests[] = {
+    {"baro read"}, {"imu read"}, {"sd card"}, {"radio init"}, {"rails"}};
+constexpr uint8_t kBuiltinTestCount = sizeof(kBuiltinTests) / sizeof(kBuiltinTests[0]);
+
+void SendTestResult(comms::Transport& t, uint8_t id, uint8_t verdict, const char* detail) {
+  proto::TestResult r{};
+  r.test_id = id;
+  r.verdict = verdict;
+  strncpy(r.detail, detail, sizeof(r.detail) - 1);
+  t.Send(proto::MsgType::kTestResult, r);
+}
+
+// --- Command handling ------------------------------------------------------
+
+class AppActions : public comms::CommandActions {
+public:
+  comms::Transport* reply_to = nullptr;  // set by the dispatch loop
+
+  proto::AckStatus Arm() override {
+    if (g_fsm.state() != proto::FlightState::kIdle)
+      return proto::AckStatus::kWrongState;
+    if (!g_state.imu_ok || !g_state.baro_ok)
+      return proto::AckStatus::kWrongState;
+    g_launch.Reset();
+    g_burnout.Reset();
+    g_apogee.Reset();
+    g_landed.Reset();
+    g_controller.Reset();
+    g_fsm.ExternalArm();
+    g_logger.StartLogging();
+    return proto::AckStatus::kOk;
+  }
+
+  proto::AckStatus Disarm() override {
+    const auto s = g_fsm.state();
+    if (s == proto::FlightState::kIdle)
+      return proto::AckStatus::kOk;  // already safe
+    if (s == proto::FlightState::kError) {
+      g_fsm.GroundReset();
+      return proto::AckStatus::kOk;
+    }
+    if (s != proto::FlightState::kArmed && s != proto::FlightState::kLanded)
+      return proto::AckStatus::kWrongState;  // never mid-flight
+    flight::FsmInput in{};
+    in.disarm_request = true;
+    if (s == proto::FlightState::kLanded)
+      g_fsm.GroundReset();
+    else
+      g_fsm.Update(in, 0.0f);
+    g_logger.StopLogging();
+    return proto::AckStatus::kOk;
+  }
+
+  proto::AckStatus DeployTest() override {
+    if (g_fsm.state() != proto::FlightState::kIdle)
+      return proto::AckStatus::kWrongState;
+    if (!g_deploy.Release(DeployGroundTestPrecondition))
+      return proto::AckStatus::kWrongState;
+    g_state.deploy_test_restow_ms = millis() + 3000;
+    return proto::AckStatus::kOk;
+  }
+
+  proto::AckStatus ServoTest(uint8_t servo, int16_t angle_cdeg) override {
+    if (g_fsm.state() != proto::FlightState::kIdle)
+      return proto::AckStatus::kWrongState;
+    switch (servo) {
+      case 0:
+        g_deploy.TestAngle(angle_cdeg / 100);
+        return proto::AckStatus::kOk;
+      case 1:
+        g_state.jog_x_deg = angle_cdeg / 100.0f;
+        return proto::AckStatus::kOk;
+      case 2:
+        g_state.jog_y_deg = angle_cdeg / 100.0f;
+        return proto::AckStatus::kOk;
+      default:
+        return proto::AckStatus::kBadParam;
+    }
+  }
+
+  proto::AckStatus GimbalJog(int16_t x_cdeg, int16_t y_cdeg) override {
+    if (g_fsm.state() != proto::FlightState::kIdle)
+      return proto::AckStatus::kWrongState;
+    g_state.jog_x_deg = x_cdeg / 100.0f;
+    g_state.jog_y_deg = y_cdeg / 100.0f;
+    return proto::AckStatus::kOk;
+  }
+
+  proto::AckStatus AltZero() override {
+    if (Armed())
+      return proto::AckStatus::kWrongState;
+    if (!g_state.baro_ok)
+      return proto::AckStatus::kBusy;
+    g_state.ground_pressure_pa = g_state.pressure_pa;
+    g_apogee.Reset();
+    return proto::AckStatus::kOk;
+  }
+
+  proto::AckStatus SetTelemRate(uint8_t hz) override {
+    if (hz < 1 || hz > 50)
+      return proto::AckStatus::kBadParam;
+    g_state.radio_hz = hz;
+    return proto::AckStatus::kOk;
+  }
+
+  proto::AckStatus SetPid(const proto::CmdPidSet& g) override {
+    if (g.axis > 1)
+      return proto::AckStatus::kBadParam;
+    g_controller.SetGains(g.axis, g.kp, g.ki, g.kd);
+    return proto::AckStatus::kOk;
+  }
+
+  proto::AckStatus GetPid(uint8_t axis, proto::PidGains* out) override {
+    if (axis > 1)
+      return proto::AckStatus::kBadParam;
+    out->axis = axis;
+    g_controller.GetGains(axis, &out->kp, &out->ki, &out->kd);
+    return proto::AckStatus::kOk;
+  }
+
+  proto::AckStatus RequestStatus() override {
+    g_state.status_requested = true;
+    return proto::AckStatus::kOk;
+  }
+
+  proto::AckStatus StartLogList() override {
+    if (Armed() || !g_logger.card_ok())
+      return proto::AckStatus::kWrongState;
+    uint16_t index = 0;
+    char name[16];
+    for (int i = 0; i < 1000; ++i) {
+      snprintf(name, sizeof(name), "flight%03d.bin", i);
+      FsFile f = g_logger.fs().open(name, O_RDONLY);
+      if (!f)
+        continue;
+      proto::LogInfo info{};
+      info.index = index++;
+      info.size_bytes = f.size();
+      strncpy(info.name, name, sizeof(info.name) - 1);
+      g_usb.Send(proto::MsgType::kLogInfo, info);
+      f.close();
+    }
+    return proto::AckStatus::kOk;
+  }
+
+  proto::AckStatus StartLogRead(uint16_t index) override {
+    if (Armed() || !g_logger.card_ok())
+      return proto::AckStatus::kWrongState;
+    if (g_log_transfer.active)
+      return proto::AckStatus::kBusy;
+    // Index maps in the same existence order as StartLogList.
+    uint16_t seen = 0;
+    char name[16];
+    for (int i = 0; i < 1000; ++i) {
+      snprintf(name, sizeof(name), "flight%03d.bin", i);
+      FsFile f = g_logger.fs().open(name, O_RDONLY);
+      if (!f)
+        continue;
+      f.close();
+      if (seen == index) {
+        return g_log_transfer.Start(name, index) ? proto::AckStatus::kOk : proto::AckStatus::kBusy;
+      }
+      ++seen;
+    }
+    return proto::AckStatus::kBadParam;
+  }
+
+  proto::AckStatus RunTest(uint8_t id) override {
+    if (Armed() || reply_to == nullptr)
+      return proto::AckStatus::kWrongState;
+    comms::Transport& t = *reply_to;
+    char d[24];
+    switch (id) {
+      case 0: {
+        drivers::BaroSample s{};
+        const bool ok = g_baro.ReadSample(&s) && s.pressure_pa > 60000 && s.pressure_pa < 108000;
+        snprintf(
+            d, sizeof(d), "%.1fkPa %.1fC", (double)s.pressure_pa / 1000.0, (double)s.temperature_c);
+        SendTestResult(t, id, ok ? 0 : 1, d);
+        break;
+      }
+      case 1: {
+        const bool ok = g_state.imu_ok && fabsf(g_state.accel_mag - 9.81f) < 1.5f;
+        snprintf(
+            d, sizeof(d), "|a|=%.2f |g|=%.2f", (double)g_state.accel_mag, (double)g_state.gyro_mag);
+        SendTestResult(t, id, ok ? 0 : 1, d);
+        break;
+      }
+      case 2:
+        snprintf(d, sizeof(d), "card %s", g_logger.card_ok() ? "ok" : "missing");
+        SendTestResult(t, id, g_logger.card_ok() ? 0 : 1, d);
+        break;
+      case 3:
+        SendTestResult(t, id, g_radio.ok() ? 0 : 1, g_radio.ok() ? "nrf24 up" : "nrf24 down");
+        break;
+      case 4: {
+        const bool on_batt = status::Power::OnBattery(g_state.rails);
+        snprintf(d, sizeof(d), "%.1fV %s", (double)g_state.rails.vbatt, on_batt ? "batt" : "usb");
+        SendTestResult(t, id, 0, d);
+        break;
+      }
+      default:
+        return proto::AckStatus::kBadParam;
+    }
+    return proto::AckStatus::kOk;
+  }
+
+  // Contract note (mirrored in ground_station/docs/protocol.md): the test
+  // list is delivered as one TestResult per test with verdict=2 (skip) and
+  // the name in detail, followed by the Ack.
+  proto::AckStatus ListTests() override {
+    if (reply_to == nullptr)
+      return proto::AckStatus::kWrongState;
+    for (uint8_t i = 0; i < kBuiltinTestCount; ++i) {
+      SendTestResult(*reply_to, i, 2, kBuiltinTests[i].name);
+    }
+    return proto::AckStatus::kOk;
+  }
+};
+
+AppActions g_actions;
+comms::CommandDispatcher g_dispatcher(g_actions);
+
+// --- Transitions -----------------------------------------------------------
+
+void OnTransition(proto::FlightState from, proto::FlightState to, void*) {
+  (void)from;
+  switch (to) {
+    case proto::FlightState::kApogee:
+      g_gimbal.Center();
+      break;
+    case proto::FlightState::kDescent:
+      // The recovery event. Precondition re-checked at the write.
+      g_deploy.Release(DeployFlightPrecondition);
+      break;
+    case proto::FlightState::kLanded:
+      g_logger.StopLogging();
+      break;
+    case proto::FlightState::kError:
+      g_gimbal.Center();
+      if (!g_deploy.released())
+        g_deploy.Stow();
+      g_logger.StopLogging();
+      break;
+    default:
+      break;
+  }
+}
+
+// --- Boot ------------------------------------------------------------------
+
+void PyroSafe() {
+  // safety.md: LOW before pinMode so the lines never float high, first thing.
+  for (uint8_t p : {pins::FIRE_1, pins::ARM_1, pins::FIRE_2, pins::ARM_2}) {
+    digitalWrite(p, LOW);
+    pinMode(p, OUTPUT);
+    digitalWrite(p, LOW);
+  }
+}
+
+void CalibrateGyroBias() {
+  float sum[3] = {0, 0, 0};
+  int n = 0;
+  const uint32_t t0 = millis();
+  while (millis() - t0 < 2000) {
+    if (g_imu.DataReady()) {
+      drivers::ImuSample s{};
+      g_imu.ReadSample(&s);
+      for (int i = 0; i < 3; ++i)
+        sum[i] += s.gyro_rps[i];
+      ++n;
+    }
+  }
+  if (n > 100) {
+    const float bias[3] = {sum[0] / n, sum[1] / n, sum[2] / n};
+    g_filter.SetGyroBias(bias);
+  }
+}
+
+void CaptureGroundPressure() {
+  float sum = 0;
+  int n = 0;
+  const uint32_t t0 = millis();
+  while (millis() - t0 < 1000) {
+    if (digitalReadFast(pins::INT_BARO) || g_baro.DataReady()) {
+      drivers::BaroSample s{};
+      if (g_baro.ReadSample(&s)) {
+        sum += s.pressure_pa;
+        ++n;
+      }
+      delay(21);  // one 50 Hz period
+    }
+  }
+  if (n > 10)
+    g_state.ground_pressure_pa = sum / n;
 }
 
 }  // namespace
 
 void setup() {
-  // SAFETY (.claude/docs/safety.md): pyro outputs to a known-safe state
-  // before anything else, even in this LED-only demo build.
-  digitalWrite(pins::FIRE_1, LOW);
-  digitalWrite(pins::FIRE_2, LOW);
-  pinMode(pins::FIRE_1, OUTPUT);
-  pinMode(pins::FIRE_2, OUTPUT);
-  digitalWrite(pins::ARM_1, LOW);
-  digitalWrite(pins::ARM_2, LOW);
-  pinMode(pins::ARM_1, OUTPUT);
-  pinMode(pins::ARM_2, OUTPUT);
+  PyroSafe();
 
-  pinMode(pins::LED_R, OUTPUT);
-  pinMode(pins::LED_G, OUTPUT);
-  pinMode(pins::LED_B, OUTPUT);
-  pinMode(pins::LED_SIGNAL, OUTPUT);
+  // Recovery-critical actuators to safe positions before anything can fail.
+  g_deploy.Begin();  // commands STOWED
+  g_gimbal.Begin();  // centers both axes
+  g_indicators.Begin();
+  g_power.Begin();
+  g_usb.Begin();
+
+  SPI.begin();
+  pinMode(pins::INT_BARO, INPUT);
+  pinMode(pins::INT_IMU_1, INPUT);
+
+  g_state.imu_ok = g_imu.Begin();
+  g_state.baro_ok = g_baro.Begin();
+  g_logger.Begin();  // no card is non-fatal; kFlagSdOk stays clear
+  g_radio.Begin();   // no radio is non-fatal; USB still works
+
+  g_fsm.SetTransitionCallback(OnTransition, nullptr);
+
+  if (g_state.imu_ok) {
+    CalibrateGyroBias();
+    attachInterrupt(digitalPinToInterrupt(pins::INT_IMU_1), ImuDrdyIsr, RISING);
+  }
+  if (g_state.baro_ok)
+    CaptureGroundPressure();
+
+  if (!g_state.imu_ok || !g_state.baro_ok) {
+    flight::FsmInput in{};
+    in.sensor_fatal = true;
+    g_fsm.Update(in, 0.0f);  // -> ERROR; indicators show it, GUI can query
+  }
 }
 
 void loop() {
-  uint32_t t = millis();
+  static elapsedMicros s_loop_timer;
+  static elapsedMicros s_control_timer;
+  static elapsedMillis s_usb_telem_timer;
+  static elapsedMillis s_radio_telem_timer;
+  static elapsedMillis s_status_timer;
+  static elapsedMillis s_indicator_timer;
+  static float s_prev_alt = 0.0f;
+  static uint32_t s_last_baro_us = 0;
 
-  // Smooth rainbow cycle, ~6s per full loop.
-  float hue = fmodf(t / 6000.0f * 360.0f, 360.0f);
-  uint8_t r, g, b;
-  hsvToRgb(hue, r, g, b);
-  analogWrite(pins::LED_R, r);
-  analogWrite(pins::LED_G, g);
-  analogWrite(pins::LED_B, b);
+  s_loop_timer = 0;
 
-  // Signal LED: fast triple-flash, then a pause, on repeat.
-  static constexpr uint32_t kFlashOn = 80;
-  static constexpr uint32_t kFlashOff = 120;
-  static constexpr uint32_t kFlashesPerBurst = 3;
-  static constexpr uint32_t kBurstPeriod = 2000;
-  uint32_t phase = t % kBurstPeriod;
-  uint32_t slot = kFlashOn + kFlashOff;
-  bool on = (phase < kFlashesPerBurst * slot) && ((phase % slot) < kFlashOn);
-  digitalWrite(pins::LED_SIGNAL, on ? HIGH : LOW);
+  // -- IMU / attitude at ODR ------------------------------------------------
+  if (g_imu_drdy) {
+    g_imu_drdy = false;
+    g_imu.ReadSample(&g_state.imu);
+    static elapsedMicros s_imu_dt;
+    const float dt = min(static_cast<uint32_t>(s_imu_dt), 10000u) * 1e-6f;
+    s_imu_dt = 0;
+    g_filter.Update(g_state.imu.gyro_rps, g_state.imu.accel_mps2, dt);
+    g_filter.quat(g_state.quat);
+    const auto& a = g_state.imu.accel_mps2;
+    const auto& g = g_state.imu.gyro_rps;
+    g_state.accel_mag = sqrtf(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
+    g_state.gyro_mag = sqrtf(g[0] * g[0] + g[1] * g[1] + g[2] * g[2]);
+  }
 
-  delay(10);
+  // -- Baro at 50 Hz (INT pin, status-poll fallback) -------------------------
+  if (g_state.baro_ok && digitalReadFast(pins::INT_BARO)) {
+    drivers::BaroSample s{};
+    if (g_baro.ReadSample(&s)) {
+      g_state.pressure_pa = s.pressure_pa;
+      g_state.temperature_c = s.temperature_c;
+      const float alt = bmp388::PressureToAltitude(s.pressure_pa, g_state.ground_pressure_pa);
+      const uint32_t now_us = micros();
+      const float dt = (now_us - s_last_baro_us) * 1e-6f;
+      if (s_last_baro_us != 0 && dt > 1e-3f && dt < 1.0f) {
+        // Light low-pass on the derivative; good enough for apogee detection.
+        g_state.vz_mps += 0.25f * ((alt - s_prev_alt) / dt - g_state.vz_mps);
+      }
+      s_last_baro_us = now_us;
+      s_prev_alt = alt;
+      g_state.alt_m = alt;
+    }
+  }
+
+  // -- Control + FSM + logging at 1 kHz -------------------------------------
+  if (s_control_timer >= 1000) {
+    const float dt = min(static_cast<uint32_t>(s_control_timer), 5000u) * 1e-6f;
+    s_control_timer = 0;
+
+    const auto state = g_fsm.state();
+
+    // Detectors, gated by state like the flight tests do.
+    flight::FsmInput in{};
+    if (state == proto::FlightState::kArmed) {
+      in.launch_detected = g_launch.Update(g_state.accel_mag, dt);
+    } else if (state == proto::FlightState::kBoost) {
+      in.burnout_detected = g_burnout.Update(g_state.imu.accel_mps2[2], dt);
+    }
+    if (state == proto::FlightState::kBoost || state == proto::FlightState::kCoast) {
+      in.apogee_detected = g_apogee.Update(g_state.alt_m, g_state.vz_mps);
+    } else if (state == proto::FlightState::kDescent) {
+      in.landed_detected = g_landed.Update(g_state.alt_m, g_state.gyro_mag, dt);
+    }
+    g_fsm.Update(in, dt);
+
+    // TVC
+    if (TvcActive()) {
+      ctrl::CtrlInput ci{};
+      for (int i = 0; i < 4; ++i)
+        ci.quat[i] = g_state.quat[i];
+      for (int i = 0; i < 3; ++i) {
+        ci.gyro_rps[i] = g_state.imu.gyro_rps[i];
+        ci.accel_mps2[i] = g_state.imu.accel_mps2[i];
+      }
+      ci.alt_m = g_state.alt_m;
+      ci.vz_mps = g_state.vz_mps;
+      g_state.gimbal_cmd = g_controller.Update(ci, dt);
+      g_gimbal.SetDeflection(g_state.gimbal_cmd.x_deg, g_state.gimbal_cmd.y_deg, dt);
+    } else if (g_fsm.state() == proto::FlightState::kIdle &&
+               (g_state.jog_x_deg != 0.0f || g_state.jog_y_deg != 0.0f)) {
+      g_gimbal.SetDeflection(g_state.jog_x_deg, g_state.jog_y_deg, dt);
+    }
+
+    // Log record
+    if (g_logger.logging()) {
+      logging::LogRecord r{};
+      r.magic = logging::kRecordMagic;
+      r.seq = g_state.log_seq++;
+      r.t_us = micros();
+      for (int i = 0; i < 3; ++i) {
+        r.raw_accel[i] = g_state.imu.raw_accel[i];
+        r.raw_gyro[i] = g_state.imu.raw_gyro[i];
+      }
+      comms::PackQuat(g_state.quat, r.q_xyz);
+      r.press_pa = g_state.pressure_pa;
+      r.temp_cC = comms::SaturateI16(g_state.temperature_c * 100.0f);
+      r.alt_cm = static_cast<int32_t>(g_state.alt_m * 100.0f);
+      r.gimbal_cmd_x_cdeg = comms::PackCentiDeg(g_state.gimbal_cmd.x_deg);
+      r.gimbal_cmd_y_cdeg = comms::PackCentiDeg(g_state.gimbal_cmd.y_deg);
+      r.vz_cms = comms::SaturateI16(g_state.vz_mps * 100.0f);
+      r.state = static_cast<uint8_t>(g_fsm.state());
+      r.flags = Flags();
+      g_logger.WriteRecord(r);
+    }
+  }
+
+  // -- Commands (both transports, one dispatcher) ---------------------------
+  for (comms::Transport* t :
+       {static_cast<comms::Transport*>(&g_usb), static_cast<comms::Transport*>(&g_radio)}) {
+    if (t->Poll()) {
+      g_actions.reply_to = t;
+      g_dispatcher.Handle(*t);
+      g_actions.reply_to = nullptr;
+    }
+  }
+
+  // -- Telemetry ------------------------------------------------------------
+  const auto build_fast = [] {
+    proto::TelemFast t{};
+    t.t_ms = millis();
+    comms::PackQuat(g_state.quat, t.q_xyz);
+    for (int i = 0; i < 3; ++i)
+      t.gyro[i] = comms::PackGyro(g_state.imu.gyro_rps[i]);
+    t.gimbal_x = comms::PackCentiDeg(g_gimbal.x_deg());
+    t.gimbal_y = comms::PackCentiDeg(g_gimbal.y_deg());
+    t.alt_dm = comms::PackDeciMeters(g_state.alt_m);
+    t.state = static_cast<uint8_t>(g_fsm.state());
+    t.flags = Flags();
+    return t;
+  };
+  if (s_usb_telem_timer >= 20) {  // 50 Hz
+    s_usb_telem_timer = 0;
+    g_usb.Send(proto::MsgType::kTelemFast, build_fast());
+  }
+  if (s_radio_telem_timer >= (1000u / g_state.radio_hz)) {
+    s_radio_telem_timer = 0;
+    g_radio.Send(proto::MsgType::kTelemFast, build_fast());
+  }
+  if (s_status_timer >= 1000 || g_state.status_requested) {
+    s_status_timer = 0;
+    g_state.status_requested = false;
+    g_state.rails = g_power.Read();
+    proto::TelemStatus st{};
+    st.t_ms = millis();
+    st.vbatt_mV = comms::PackMilliVolts(g_state.rails.vbatt);
+    st.v6_mV = comms::PackMilliVolts(g_state.rails.v6);
+    st.v5_mV = comms::PackMilliVolts(g_state.rails.v5);
+    st.v3_mV = comms::PackMilliVolts(g_state.rails.v3);
+    st.temp_cC = comms::SaturateI16(g_state.temperature_c * 100.0f);
+    st.vz_cms = comms::SaturateI16(g_state.vz_mps * 100.0f);
+    st.alt_max_dm = comms::PackDeciMeters(g_apogee.max_alt_m() > -1e8f ? g_apogee.max_alt_m() : 0);
+    st.loop_us_max = static_cast<uint16_t>(min(g_state.loop_us_max, 65535u));
+    g_state.loop_us_max = 0;
+    st.log_state = g_logger.logging() ? 1 : (g_logger.card_ok() ? 0 : 2);
+    st.flags = Flags();
+    g_usb.Send(proto::MsgType::kTelemStatus, st);
+    g_radio.Send(proto::MsgType::kTelemStatus, st);
+  }
+
+  // -- Housekeeping ---------------------------------------------------------
+  g_logger.Poll();
+  g_log_transfer.Service();
+
+  if (g_state.deploy_test_restow_ms != 0 && millis() >= g_state.deploy_test_restow_ms) {
+    g_state.deploy_test_restow_ms = 0;
+    if (g_fsm.state() == proto::FlightState::kIdle)
+      g_deploy.Stow();
+  }
+
+  if (s_indicator_timer >= 20) {
+    s_indicator_timer = 0;
+    g_indicators.Update(g_fsm.state(), g_logger.card_ok(), millis());
+  }
+
+  const uint32_t loop_us = s_loop_timer;
+  if (loop_us > g_state.loop_us_max)
+    g_state.loop_us_max = loop_us;
 }

@@ -50,6 +50,10 @@ station opens a COM port and does not care which transport is behind it.
 | 0x48 | LOG_END | down | `index u16, crc32 u32` (zlib CRC-32 of whole file) |
 | 0x49 | TEST_RESULT | down | `test_id u8, verdict u8 (0 pass, 1 fail, 2 skip, 3 running), detail char[23]` |
 
+CMD_TEST_LIST is answered with one TEST_RESULT per available test carrying
+verdict 2 (skip) and the test name in `detail`, followed by the Ack — there is
+no separate list-info message type. CMD_TEST_RUN then re-uses the same ids.
+
 ## Enums / scales
 
 - FlightState: 0 IDLE, 1 ARMED, 2 BOOST, 3 COAST, 4 APOGEE, 5 DESCENT,
