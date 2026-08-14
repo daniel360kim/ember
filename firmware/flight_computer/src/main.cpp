@@ -21,6 +21,7 @@
 #include "control/attitude_filter.h"
 #include "control/pid_controller.h"
 #include "drivers/bmp388.h"
+#include "drivers/imu_mounting.h"
 #include "drivers/lsm6dsr.h"
 #include "flight/detect.h"
 #include "flight/state_machine.h"
@@ -424,6 +425,7 @@ void CalibrateGyroBias() {
     if (g_imu.DataReady()) {
       drivers::ImuSample s{};
       g_imu.ReadSample(&s);
+      drivers::ImuToBody(s.gyro_rps);  // bias must live in body frame
       for (int i = 0; i < 3; ++i)
         sum[i] += s.gyro_rps[i];
       ++n;
@@ -507,6 +509,11 @@ void loop() {
   if (g_imu_drdy) {
     g_imu_drdy = false;
     g_imu.ReadSample(&g_state.imu);
+    // Sensor -> body frame (single remap point; see drivers/imu_mounting.h).
+    drivers::ImuToBody(g_state.imu.accel_mps2);
+    drivers::ImuToBody(g_state.imu.gyro_rps);
+    drivers::ImuToBodyRaw(g_state.imu.raw_accel);
+    drivers::ImuToBodyRaw(g_state.imu.raw_gyro);
     static elapsedMicros s_imu_dt;
     const float dt = min(static_cast<uint32_t>(s_imu_dt), 10000u) * 1e-6f;
     s_imu_dt = 0;

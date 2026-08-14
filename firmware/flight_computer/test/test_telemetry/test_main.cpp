@@ -5,6 +5,7 @@
 #include <cmath>
 
 #include "../../src/comms/telemetry.h"
+#include "../../src/drivers/imu_mounting.h"
 
 using namespace comms;
 
@@ -60,6 +61,25 @@ static void test_saturation() {
   TEST_ASSERT_EQUAL_UINT16(8100, PackMilliVolts(8.1f));
 }
 
+static void test_imu_mounting_remap() {
+  // body X = imu X, body Y = -imu Y, body Z = -imu Z (180 deg about X).
+  float v[3] = {1.0f, 2.0f, 3.0f};
+  drivers::ImuToBody(v);
+  TEST_ASSERT_FLOAT_WITHIN(1e-6f, 1.0f, v[0]);
+  TEST_ASSERT_FLOAT_WITHIN(1e-6f, -2.0f, v[1]);
+  TEST_ASSERT_FLOAT_WITHIN(1e-6f, -3.0f, v[2]);
+  // On the pad, IMU z reads -1 g (flipped); body z must come out +1 g.
+  float f[3] = {0.0f, 0.0f, -9.81f};
+  drivers::ImuToBody(f);
+  TEST_ASSERT_FLOAT_WITHIN(1e-4f, 9.81f, f[2]);
+  // Raw negation saturates INT16_MIN instead of overflowing.
+  int16_t r[3] = {5, -32768, -32768};
+  drivers::ImuToBodyRaw(r);
+  TEST_ASSERT_EQUAL_INT16(5, r[0]);
+  TEST_ASSERT_EQUAL_INT16(32767, r[1]);
+  TEST_ASSERT_EQUAL_INT16(32767, r[2]);
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_quat_w_positive_passthrough);
@@ -67,5 +87,6 @@ int main() {
   RUN_TEST(test_quat_roundtrip_reconstruction);
   RUN_TEST(test_gyro_scale);
   RUN_TEST(test_saturation);
+  RUN_TEST(test_imu_mounting_remap);
   return UNITY_END();
 }
