@@ -6,6 +6,8 @@ same interface, so the rest of the app never knows which one it is on.
 
 from __future__ import annotations
 
+import os
+import time
 from abc import ABC, abstractmethod
 
 import serial
@@ -52,13 +54,25 @@ class SerialTransport(Transport):
         except serial.SerialException as e:
             raise TransportError(f"cannot open {port}: {e}") from e
         self._port = port
+        self._last_probe = 0.0
 
     def read(self) -> bytes:
         try:
             n = self._ser.in_waiting
-            return self._ser.read(n or 1)  # blocks at most `timeout`
+            data = self._ser.read(n or 1)  # blocks at most `timeout`
         except (serial.SerialException, OSError) as e:
             raise TransportError(f"read failed on {self._port}: {e}") from e
+        if not data:
+            # macOS quirk: after the USB device is unplugged the stale fd
+            # reads empty forever instead of raising, so a dead link looks
+            # identical to a quiet one. Probe the device node (rate-limited)
+            # and raise so LinkWorker's reconnect loop takes over.
+            now = time.monotonic()
+            if now - self._last_probe > 0.5:
+                self._last_probe = now
+                if not os.path.exists(self._port):
+                    raise TransportError(f"{self._port} disappeared (device unplugged)")
+        return data
 
     def write(self, data: bytes) -> None:
         try:
