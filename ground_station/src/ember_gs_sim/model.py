@@ -36,22 +36,42 @@ class SimLogFile:
         return zlib.crc32(self.data) & 0xFFFFFFFF
 
 
+def _make_log_data(rng: random.Random, n_records: int) -> bytes:
+    """Generate valid 44-byte SD log records (see ember_gs.core.log_store)."""
+    import struct
+
+    out = bytearray()
+    for seq in range(n_records):
+        out += struct.pack(
+            "<HHI3h3h3hfhihhhBB",
+            0x4C45, seq & 0xFFFF, seq * 5000,
+            *(rng.randint(-2000, 2000) for _ in range(3)),   # raw accel
+            *(rng.randint(-500, 500) for _ in range(3)),     # raw gyro
+            *(rng.randint(-3000, 3000) for _ in range(3)),   # q_xyz
+            101_325.0 - seq * 2.0,                            # press_pa
+            2200, seq * 12,                                   # temp_cC, alt_cm
+            rng.randint(-300, 300), rng.randint(-300, 300),   # gimbal cmd x/y
+            rng.randint(-500, 500),                           # vz_cms
+            2, 0x05)                                          # state, flags
+    return bytes(out)
+
+
 def _make_logs() -> list[SimLogFile]:
     rng = random.Random(42)
     logs = []
-    for i, (name, size) in enumerate(
-            [("flight_001.bin", 1490), ("flight_002.bin", 5210), ("bench_test.bin", 830)]):
-        logs.append(SimLogFile(i, name, bytes(rng.getrandbits(8) for _ in range(size))))
+    for i, (name, n_records) in enumerate(
+            [("flight001.bin", 34), ("flight002.bin", 118), ("flight003.bin", 19)]):
+        logs.append(SimLogFile(i, name, _make_log_data(rng, n_records)))
     return logs
 
 
+# Firmware's built-in self tests: (id, name, sim run verdict, sim run detail)
 TESTS = [
-    (0, "baro comms", m.TestVerdict.PASS, "BMP388 id 0x50 ok"),
-    (1, "imu comms", m.TestVerdict.PASS, "LSM6DSR whoami ok"),
-    (2, "gps fix", m.TestVerdict.SKIP, "no fix indoors"),
-    (3, "sd card", m.TestVerdict.PASS, "write 4kB ok"),
-    (4, "radio link", m.TestVerdict.FAIL, "no ack from relay"),
-    (5, "deploy servo", m.TestVerdict.SKIP, "requires disarm+ground"),
+    (0, "baro read", m.TestVerdict.PASS, "BMP388 998.2 hPa ok"),
+    (1, "imu read", m.TestVerdict.PASS, "LSM6DSR whoami ok"),
+    (2, "sd card", m.TestVerdict.PASS, "write 4kB ok"),
+    (3, "radio init", m.TestVerdict.FAIL, "no ack from relay"),
+    (4, "rails", m.TestVerdict.PASS, "all rails nominal"),
 ]
 
 
@@ -208,7 +228,9 @@ class SimFlightModel:
         def ack(status: m.AckStatus, delay: float = 0.0):
             return (delay, m.Ack(cmd=cmd, status=int(status)))
 
-        on_ground_disarmed = self.state in (m.FlightState.IDLE, m.FlightState.LANDED)
+        # Ground-test commands (servo test, jog, deploy test) are only allowed
+        # while IDLE (disarmed on the ground).
+        on_ground_disarmed = self.state == m.FlightState.IDLE
 
         if isinstance(msg, m.CmdPing):
             return [ack(m.AckStatus.OK)]
@@ -257,10 +279,17 @@ class SimFlightModel:
                 return [ack(m.AckStatus.WRONG_STATE)]
             if msg.servo not in (0, 1, 2):
                 return [ack(m.AckStatus.BAD_PARAM)]
-            if msg.servo == 1:
-                self.gimbal_cmd_x = msg.angle_cdeg / 100.0
-            elif msg.servo == 2:
-                self.gimbal_cmd_y = msg.angle_cdeg / 100.0
+            if msg.servo == 0:
+                # deploy: angle_cdeg/100 = raw servo degrees, 0..180
+                if not 0 <= msg.angle_cdeg <= 18000:
+                    return [ack(m.AckStatus.BAD_PARAM)]
+            else:
+                # gimbal: deflection centidegrees, clamped to +/-500
+                angle = max(-500, min(500, msg.angle_cdeg))
+                if msg.servo == 1:
+                    self.gimbal_cmd_x = angle / 100.0
+                else:
+                    self.gimbal_cmd_y = angle / 100.0
             return [ack(m.AckStatus.OK)]
 
         if isinstance(msg, m.CmdGimbalJog):
@@ -281,10 +310,12 @@ class SimFlightModel:
             return [ack(m.AckStatus.OK)]
 
         if isinstance(msg, m.CmdLogList):
-            replies = [ack(m.AckStatus.OK)]
+            # One LOG_INFO per file, then the Ack.
+            replies: list[tuple[float, object]] = []
             for i, log in enumerate(self.logs):
                 replies.append((0.01 * (i + 1), m.LogInfo(
                     index=log.index, size_bytes=len(log.data), name=log.name)))
+            replies.append(ack(m.AckStatus.OK, delay=0.01 * (len(self.logs) + 1)))
             return replies
 
         if isinstance(msg, m.CmdLogRead):
@@ -301,22 +332,23 @@ class SimFlightModel:
             return replies
 
         if isinstance(msg, m.CmdTestList):
-            replies = [ack(m.AckStatus.OK)]
+            # One TEST_RESULT per test (verdict = skip, detail = name), then Ack.
+            replies = []
             for i, (tid, name, _verdict, _detail) in enumerate(TESTS):
                 replies.append((0.01 * (i + 1), m.TestResult(
                     test_id=tid, verdict=int(m.TestVerdict.SKIP), detail=name)))
+            replies.append(ack(m.AckStatus.OK, delay=0.01 * (len(TESTS) + 1)))
             return replies
 
         if isinstance(msg, m.CmdTestRun):
             entry = next((e for e in TESTS if e[0] == msg.test_id), None)
             if entry is None:
                 return [ack(m.AckStatus.BAD_PARAM)]
-            tid, name, verdict, detail = entry
+            tid, _name, verdict, detail = entry
+            # Exactly one TEST_RESULT (pass/fail) then the Ack.
             return [
-                ack(m.AckStatus.OK),
-                (0.05, m.TestResult(test_id=tid, verdict=int(m.TestVerdict.RUNNING),
-                                    detail=name)),
-                (0.6, m.TestResult(test_id=tid, verdict=int(verdict), detail=detail)),
+                (0.3, m.TestResult(test_id=tid, verdict=int(verdict), detail=detail)),
+                ack(m.AckStatus.OK, delay=0.35),
             ]
 
         return [ack(m.AckStatus.UNKNOWN_CMD)]

@@ -33,12 +33,15 @@ class ToolsPanel(QWidget):
         sg = QGridLayout(servo_box)
         self.servo_sel = QComboBox()
         self.servo_sel.addItems(["0: deploy", "1: gimbal X", "2: gimbal Y"])
+        self.servo_sel.currentIndexChanged.connect(self._servo_sel_changed)
         sg.addWidget(QLabel("Servo:"), 0, 0)
         sg.addWidget(self.servo_sel, 0, 1)
         self.servo_slider = QSlider(Qt.Orientation.Horizontal)
-        self.servo_slider.setRange(-9000, 9000)  # centidegrees
-        self.servo_slider.setValue(0)
-        self.servo_angle_lbl = QLabel("0.00 deg")
+        # deploy: raw servo degrees 0-180 (sent as centidegrees);
+        # gimbal: deflection clamped +/-5 deg by firmware.
+        self.servo_slider.setRange(0, 18000)
+        self.servo_slider.setValue(9000)
+        self.servo_angle_lbl = QLabel("90.00 deg")
         self.servo_slider.valueChanged.connect(
             lambda v: self.servo_angle_lbl.setText(f"{v / 100:.2f} deg"))
         sg.addWidget(self.servo_slider, 1, 0, 1, 2)
@@ -54,7 +57,7 @@ class ToolsPanel(QWidget):
         self.jog_x = QSlider(Qt.Orientation.Horizontal)
         self.jog_y = QSlider(Qt.Orientation.Horizontal)
         for i, (name, slider) in enumerate((("X", self.jog_x), ("Y", self.jog_y))):
-            slider.setRange(-800, 800)  # +/- 8 deg in centideg
+            slider.setRange(-500, 500)  # firmware clamps gimbal to +/-5 deg
             slider.setValue(0)
             slider.sliderReleased.connect(self._jog)
             jg.addWidget(QLabel(name), i, 0)
@@ -91,8 +94,8 @@ class ToolsPanel(QWidget):
         self._update_enables()
 
     def _on_fast(self, t: m.TelemFast) -> None:
-        armed = bool(t.flags & m.FLAG_ARMED) or t.state not in (
-            int(m.FlightState.IDLE), int(m.FlightState.LANDED))
+        # Ground-test commands are only accepted while IDLE (disarmed).
+        armed = bool(t.flags & m.FLAG_ARMED) or t.state != int(m.FlightState.IDLE)
         if armed != self._armed:
             self._armed = armed
             self._update_enables()
@@ -105,6 +108,14 @@ class ToolsPanel(QWidget):
         self.jog_y.setEnabled(ground_ok)
         self.alt_zero_btn.setEnabled(connected)
         self.record_btn.setEnabled(connected or self.recorder.active)
+
+    def _servo_sel_changed(self, idx: int) -> None:
+        if idx == 0:  # deploy: raw 0-180 deg
+            self.servo_slider.setRange(0, 18000)
+            self.servo_slider.setValue(9000)
+        else:  # gimbal deflection: firmware clamps to +/-500 cdeg
+            self.servo_slider.setRange(-500, 500)
+            self.servo_slider.setValue(0)
 
     def _servo_test(self) -> None:
         cmdr = self._win.commander

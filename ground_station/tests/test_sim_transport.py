@@ -86,6 +86,29 @@ def test_arm_then_deploy_test_wrong_state(sim):
     assert ack.status == int(m.AckStatus.WRONG_STATE)
 
 
+def test_servo_test_semantics(sim):
+    # deploy servo: raw degrees 0-180 -> out-of-range angle is BAD_PARAM
+    send(sim, m.CmdServoTest(servo=0, angle_cdeg=-100))
+    msgs = drain(sim, duration=1.0,
+                 want=lambda ms: acks_for(ms, m.MsgType.CMD_SERVO_TEST))
+    assert acks_for(msgs, m.MsgType.CMD_SERVO_TEST)[0].status == int(m.AckStatus.BAD_PARAM)
+
+    # gimbal: clamped, always OK while IDLE
+    send(sim, m.CmdServoTest(servo=1, angle_cdeg=2000))
+    msgs = drain(sim, duration=1.0,
+                 want=lambda ms: acks_for(ms, m.MsgType.CMD_SERVO_TEST))
+    assert acks_for(msgs, m.MsgType.CMD_SERVO_TEST)[0].status == int(m.AckStatus.OK)
+    assert sim.model.gimbal_cmd_x == 5.0  # clamped to +5 deg
+
+    # while armed: WRONG_STATE
+    send(sim, m.CmdArm(magic=m.ARM_MAGIC))
+    drain(sim, duration=1.0, want=lambda ms: acks_for(ms, m.MsgType.CMD_ARM))
+    send(sim, m.CmdServoTest(servo=0, angle_cdeg=9000))
+    msgs = drain(sim, duration=1.0,
+                 want=lambda ms: acks_for(ms, m.MsgType.CMD_SERVO_TEST))
+    assert acks_for(msgs, m.MsgType.CMD_SERVO_TEST)[0].status == int(m.AckStatus.WRONG_STATE)
+
+
 def test_pid_set_get_roundtrip(sim):
     send(sim, m.CmdPidSet(axis=1, kp=9.0, ki=0.25, kd=2.0))
     drain(sim, duration=0.5, want=lambda ms: acks_for(ms, m.MsgType.CMD_PID_SET))
@@ -96,15 +119,25 @@ def test_pid_set_get_roundtrip(sim):
     assert (gains.axis, gains.kp, gains.ki, gains.kd) == (1, 9.0, 0.25, 2.0)
 
 
-def test_test_run_running_then_verdict(sim):
-    send(sim, m.CmdTestRun(test_id=4))
+def test_test_list_then_run(sim):
+    # TEST_LIST: one TestResult per test (verdict skip, detail = name), then Ack.
+    send(sim, m.CmdTestList())
+    msgs = drain(sim, duration=1.0,
+                 want=lambda ms: acks_for(ms, m.MsgType.CMD_TEST_LIST))
+    listing = [x for x in msgs if isinstance(x, m.TestResult)]
+    assert [(r.test_id, r.detail) for r in listing] == [
+        (0, "baro read"), (1, "imu read"), (2, "sd card"),
+        (3, "radio init"), (4, "rails")]
+    assert all(r.verdict == int(m.TestVerdict.SKIP) for r in listing)
+
+    # TEST_RUN: exactly one TEST_RESULT (pass/fail) then the Ack.
+    send(sim, m.CmdTestRun(test_id=3))
     msgs = drain(sim, duration=2.0,
-                 want=lambda ms: any(isinstance(x, m.TestResult)
-                                     and x.verdict != int(m.TestVerdict.RUNNING)
-                                     for x in ms))
+                 want=lambda ms: acks_for(ms, m.MsgType.CMD_TEST_RUN))
     results = [x for x in msgs if isinstance(x, m.TestResult)]
-    assert results[0].verdict == int(m.TestVerdict.RUNNING)
-    assert results[-1].verdict == int(m.TestVerdict.FAIL)
+    assert len(results) == 1
+    assert results[0].test_id == 3
+    assert results[0].verdict == int(m.TestVerdict.FAIL)
 
 
 def test_log_download_chunks_and_crc(sim):
@@ -114,7 +147,7 @@ def test_log_download_chunks_and_crc(sim):
     msgs = drain(sim, duration=1.0,
                  want=lambda ms: len([x for x in ms if isinstance(x, m.LogInfo)]) >= 3)
     infos = [x for x in msgs if isinstance(x, m.LogInfo)]
-    assert [i.name for i in infos] == ["flight_001.bin", "flight_002.bin", "bench_test.bin"]
+    assert [i.name for i in infos] == ["flight001.bin", "flight002.bin", "flight003.bin"]
 
     target = infos[0]
     send(sim, m.CmdLogRead(index=target.index))

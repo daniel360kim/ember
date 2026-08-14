@@ -49,3 +49,9 @@ def install(win) -> None:
     _add_dock(win, PidPanel(win), "PID Tuning", left, "pid_panel", docks)
     _add_dock(win, ToolsPanel(win), "Ground Tools", left, "tools_panel", docks)
     _add_dock(win, InspectorPanel(win), "Packet Inspector", bottom, "inspector_panel", docks)
+
+    from .logs_panel import LogsPanel
+    from .selftest_panel import SelfTestPanel
+
+    _add_dock(win, SelfTestPanel(win), "Self Test", bottom, "selftest_panel", docks)
+    _add_dock(win, LogsPanel(win), "SD Logs", bottom, "logs_panel", docks)
