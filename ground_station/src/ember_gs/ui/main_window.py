@@ -4,34 +4,49 @@ from __future__ import annotations
 
 from typing import Callable, Optional
 
-from PySide6.QtCore import QSettings, Qt
+from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QLabel, QMainWindow, QStatusBar
 
+from ember_proto.messages import PROTOCOL_VERSION
 from ember_gs.core.bus import MessageBus
 from ember_gs.core.commander import Commander
 from ember_gs.core.link import LinkWorker
 from ember_gs.core.transport import Transport
 
+from . import theme
+
+# Bumped whenever the default dock layout changes, so stale saved states
+# from older layouts are discarded instead of scrambling the new design.
+_STATE_VERSION = 2
+
 
 class MainWindow(QMainWindow):
-    def __init__(self) -> None:
+    def __init__(self, restore_geometry: bool = True) -> None:
         super().__init__()
         self.setWindowTitle("Ember Ground Station")
-        self.resize(1400, 900)
+        self.setMinimumSize(1280, 800)
+        self.resize(1440, 900)
 
         self.bus = MessageBus(parent=self)
         self.link: Optional[LinkWorker] = None
         self.commander: Optional[Commander] = None
 
         self._status_conn = QLabel("disconnected")
+        self._status_conn.setFont(theme.mono_font(px=11))
         self._status_proto = QLabel("")
+        self._status_proto.setFont(theme.mono_font(px=11))
+        self._status_version = QLabel(f"PROTO v{PROTOCOL_VERSION}")
+        self._status_version.setFont(theme.mono_font(px=11))
         bar = QStatusBar()
+        bar.setSizeGripEnabled(False)
         bar.addWidget(self._status_conn)
         bar.addPermanentWidget(self._status_proto)
+        bar.addPermanentWidget(self._status_version)
         self.setStatusBar(bar)
 
         self._build_panels()
-        self._restore_geometry()
+        if restore_geometry:
+            self._restore_geometry()
 
     # -- panels (filled in by ui modules) ------------------------------------
 
@@ -48,7 +63,7 @@ class MainWindow(QMainWindow):
         self.disconnect_transport()
         self.link = LinkWorker(transport, transport_factory=factory)
         self.link.message_received.connect(self.bus.dispatch)
-        self.link.link_up.connect(lambda d: self._status_conn.setText(f"connected: {d}"))
+        self.link.link_up.connect(lambda d: self._status_conn.setText(d))
         self.link.link_down.connect(lambda: self._status_conn.setText("disconnected"))
         self.link.link_error.connect(lambda e: self._status_conn.setText(f"link error: {e}"))
         self.commander = Commander(self.link)
@@ -79,8 +94,8 @@ class MainWindow(QMainWindow):
     def _check_version_errors(self, _msg: object) -> None:
         if self.link is not None and self.link.parser.version_errors > 0:
             self._status_proto.setText(
-                f"PROTOCOL VERSION MISMATCH ({self.link.parser.version_errors} frames dropped)")
-            self._status_proto.setStyleSheet("color: red; font-weight: bold;")
+                f"VERSION MISMATCH · {self.link.parser.version_errors} frames dropped")
+            self._status_proto.setStyleSheet(f"color: {theme.WARN}; font-weight: bold;")
 
     # -- geometry ------------------------------------------------------------
 
@@ -91,11 +106,11 @@ class MainWindow(QMainWindow):
         if geo is not None:
             self.restoreGeometry(geo)
         if state is not None:
-            self.restoreState(state)
+            self.restoreState(state, _STATE_VERSION)
 
     def closeEvent(self, event) -> None:  # noqa: N802 (Qt naming)
         settings = QSettings("ember", "ground_station")
         settings.setValue("geometry", self.saveGeometry())
-        settings.setValue("windowState", self.saveState())
+        settings.setValue("windowState", self.saveState(_STATE_VERSION))
         self.disconnect_transport()
         super().closeEvent(event)

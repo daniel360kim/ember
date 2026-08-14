@@ -16,13 +16,21 @@ def main(argv: list[str] | None = None) -> int:
                         help="headless smoke test: sim transport, ~2 s, exit")
     parser.add_argument("--port", help="serial port to auto-connect on startup")
     parser.add_argument("--baud", type=int, default=115200, help="baud for --port")
+    parser.add_argument("--screenshot", metavar="PATH", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
 
     from PySide6.QtWidgets import QApplication
 
     app = QApplication.instance() or QApplication(sys.argv[:1])
 
+    from ember_gs.ui import theme
+
+    theme.apply(app)
+
     from ember_gs.ui.main_window import MainWindow
+
+    if args.screenshot:
+        return _screenshot(app, args.screenshot)
 
     win = MainWindow()
 
@@ -56,6 +64,35 @@ def _smoke(app, win) -> int:
         print("SMOKE FAIL: no frames received from simulator", file=sys.stderr)
         return 1
     print(f"SMOKE OK: {frames} frames received")
+    return 0
+
+
+def _screenshot(app, path: str) -> int:
+    """Hidden dev flag: sim telemetry for ~3 s, grab the window, exit."""
+    from PySide6.QtCore import QTimer
+
+    from ember_gs.core.sim_transport import SimTransport
+    from ember_gs.ui.main_window import MainWindow
+
+    win = MainWindow(restore_geometry=False)
+    win.resize(1440, 900)
+    win.show()
+    win.connect_bar.mode.set_current_index(1)  # SIM
+    win.connect_bar._mode_changed(1)
+    win.connect_transport(SimTransport())
+    win.connect_bar._set_connected(True)
+
+    def grab():
+        win.resize(1440, 900)
+        app.processEvents()
+        ok = win.grab().save(path)
+        print(f"screenshot {'saved to ' + path if ok else 'FAILED'}")
+        win.disconnect_transport()
+        win.close()
+        app.quit()
+
+    QTimer.singleShot(3000, grab)
+    app.exec()
     return 0
 
 
