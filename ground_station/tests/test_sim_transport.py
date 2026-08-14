@@ -1,0 +1,127 @@
+"""SimTransport behaves like the flight computer over the wire. No Qt."""
+
+import time
+
+import pytest
+
+from ember_proto import messages as m
+from ember_proto.framing import FrameParser, encode_frame
+from ember_gs.core.sim_transport import SimTransport
+
+
+@pytest.fixture
+def sim():
+    t = SimTransport()
+    yield t
+    t.close()
+
+
+def drain(sim, duration=0.5, want=None, parser=None):
+    """Collect decoded messages for `duration` s (or until want(msgs) is true)."""
+    parser = parser or FrameParser()
+    msgs = []
+    deadline = time.monotonic() + duration
+    while time.monotonic() < deadline:
+        data = sim.read()
+        for frame in parser.feed(data):
+            msg = m.try_decode(frame.type, frame.payload)
+            if msg is not None:
+                msgs.append(msg)
+        if want is not None and want(msgs):
+            break
+    return msgs
+
+
+def send(sim, msg):
+    sim.write(encode_frame(int(type(msg).TYPE), msg.pack()))
+
+
+def acks_for(msgs, cmd_type):
+    return [x for x in msgs if isinstance(x, m.Ack) and x.cmd == int(cmd_type)]
+
+
+def test_telemetry_flows_and_parses(sim):
+    msgs = drain(sim, duration=1.5)
+    fast = [x for x in msgs if isinstance(x, m.TelemFast)]
+    status = [x for x in msgs if isinstance(x, m.TelemStatus)]
+    assert len(fast) >= 5
+    assert len(status) >= 1
+    assert all(f.state == int(m.FlightState.IDLE) for f in fast)
+
+
+def test_telem_rate_command(sim):
+    send(sim, m.CmdTelemRate(hz=40))
+    drain(sim, duration=0.3)  # let the ack and rate change settle
+    msgs = drain(sim, duration=1.0)
+    fast = [x for x in msgs if isinstance(x, m.TelemFast)]
+    # commanded 40 Hz over 1 s; allow generous scheduling slack
+    assert 25 <= len(fast) <= 55
+
+
+def test_ping_ack_ok(sim):
+    send(sim, m.CmdPing())
+    msgs = drain(sim, duration=1.0,
+                 want=lambda ms: acks_for(ms, m.MsgType.CMD_PING))
+    (ack,) = acks_for(msgs, m.MsgType.CMD_PING)
+    assert ack.status == int(m.AckStatus.OK)
+
+
+def test_wrong_arm_magic_bad_magic(sim):
+    send(sim, m.CmdArm(magic=0x12345678))
+    msgs = drain(sim, duration=1.0, want=lambda ms: acks_for(ms, m.MsgType.CMD_ARM))
+    (ack,) = acks_for(msgs, m.MsgType.CMD_ARM)
+    assert ack.status == int(m.AckStatus.BAD_MAGIC)
+    assert sim.model.state == m.FlightState.IDLE
+
+
+def test_arm_then_deploy_test_wrong_state(sim):
+    send(sim, m.CmdArm(magic=m.ARM_MAGIC))
+    msgs = drain(sim, duration=1.0, want=lambda ms: acks_for(ms, m.MsgType.CMD_ARM))
+    assert acks_for(msgs, m.MsgType.CMD_ARM)[0].status == int(m.AckStatus.OK)
+
+    send(sim, m.CmdDeployTest(magic=m.DEPLOY_MAGIC))
+    msgs = drain(sim, duration=1.0,
+                 want=lambda ms: acks_for(ms, m.MsgType.CMD_DEPLOY_TEST))
+    (ack,) = acks_for(msgs, m.MsgType.CMD_DEPLOY_TEST)
+    assert ack.status == int(m.AckStatus.WRONG_STATE)
+
+
+def test_pid_set_get_roundtrip(sim):
+    send(sim, m.CmdPidSet(axis=1, kp=9.0, ki=0.25, kd=2.0))
+    drain(sim, duration=0.5, want=lambda ms: acks_for(ms, m.MsgType.CMD_PID_SET))
+    send(sim, m.CmdPidGet(axis=1))
+    msgs = drain(sim, duration=1.0,
+                 want=lambda ms: any(isinstance(x, m.PidGains) for x in ms))
+    gains = next(x for x in msgs if isinstance(x, m.PidGains))
+    assert (gains.axis, gains.kp, gains.ki, gains.kd) == (1, 9.0, 0.25, 2.0)
+
+
+def test_test_run_running_then_verdict(sim):
+    send(sim, m.CmdTestRun(test_id=4))
+    msgs = drain(sim, duration=2.0,
+                 want=lambda ms: any(isinstance(x, m.TestResult)
+                                     and x.verdict != int(m.TestVerdict.RUNNING)
+                                     for x in ms))
+    results = [x for x in msgs if isinstance(x, m.TestResult)]
+    assert results[0].verdict == int(m.TestVerdict.RUNNING)
+    assert results[-1].verdict == int(m.TestVerdict.FAIL)
+
+
+def test_log_download_chunks_and_crc(sim):
+    import zlib
+
+    send(sim, m.CmdLogList())
+    msgs = drain(sim, duration=1.0,
+                 want=lambda ms: len([x for x in ms if isinstance(x, m.LogInfo)]) >= 3)
+    infos = [x for x in msgs if isinstance(x, m.LogInfo)]
+    assert [i.name for i in infos] == ["flight_001.bin", "flight_002.bin", "bench_test.bin"]
+
+    target = infos[0]
+    send(sim, m.CmdLogRead(index=target.index))
+    msgs = drain(sim, duration=5.0,
+                 want=lambda ms: any(isinstance(x, m.LogEnd) for x in ms))
+    chunks = sorted((x for x in msgs if isinstance(x, m.LogChunk)), key=lambda c: c.seq)
+    end = next(x for x in msgs if isinstance(x, m.LogEnd))
+    data = b"".join(c.data for c in chunks)
+    assert len(data) == target.size_bytes
+    assert zlib.crc32(data) & 0xFFFFFFFF == end.crc32
