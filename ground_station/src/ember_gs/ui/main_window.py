@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Callable, Optional
 
-from PySide6.QtCore import QSettings
+from PySide6.QtCore import QSettings, QTimer
 from PySide6.QtWidgets import QLabel, QMainWindow, QStatusBar
 
 from ember_proto.messages import PROTOCOL_VERSION
@@ -46,6 +46,13 @@ class MainWindow(QMainWindow):
         bar.addPermanentWidget(self._status_version)
         self.setStatusBar(bar)
 
+        # Version-error banner: polled at 1 Hz (checking on every message —
+        # ~100/s — wasted main-thread time for a counter that rarely changes).
+        self._version_timer = QTimer(self)
+        self._version_timer.setInterval(1000)
+        self._version_timer.timeout.connect(self._check_version_errors)
+        self._version_timer.start()
+
         self._build_panels()
         if restore_geometry:
             self._restore_geometry()
@@ -72,7 +79,6 @@ class MainWindow(QMainWindow):
         self.commander = Commander(self.link)
         self.commander.setParent(self)
         self.bus.ack.connect(self.commander.on_ack)
-        self.bus.any_message.connect(self._check_version_errors)
         self.link.start()
         self.connection_changed()
 
@@ -94,7 +100,7 @@ class MainWindow(QMainWindow):
         for cb in getattr(self, "connection_listeners", []):
             cb()
 
-    def _check_version_errors(self, _msg: object) -> None:
+    def _check_version_errors(self) -> None:
         if self.link is not None and self.link.parser.version_errors > 0:
             self._status_proto.setText(
                 f"VERSION MISMATCH · {self.link.parser.version_errors} frames dropped")

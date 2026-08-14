@@ -10,6 +10,7 @@ window's dock state).
 from __future__ import annotations
 
 import math
+import time
 from collections import deque
 
 import numpy as np
@@ -106,6 +107,14 @@ class ChartCard(QFrame):
         self.curves = [
             p.plot(pen=pg.mkPen(color, width=1.5)) for _name, color in series
         ]
+        for curve in self.curves:
+            curve.setDownsampling(auto=True, method="peak")
+            curve.setClipToView(True)
+        # X range is driven explicitly on each redraw tick (autorange on every
+        # setData is the main paint-churn source); Y stays auto.
+        vb = p.getViewBox()
+        vb.disableAutoRange(axis=pg.ViewBox.XAxis)
+        vb.enableAutoRange(y=True)
 
     def set_readout(self, name: str, text: str) -> None:
         self._readouts[name].setText(f"{name} {text}")
@@ -204,8 +213,39 @@ class ChartsArea(QWidget):
         win.bus.telem_status.connect(self._on_status)
         win.bus.telem_imu.connect(self._on_imu)
 
+        # Card spec: (card, [(curve, series), ...], [(readout name, series, fmt), ...])
+        self._card_specs = [
+            (self.alt_card,
+             [(self.alt_card.curves[0], self.alt), (self.alt_card.curves[1], self.vz)],
+             [("ALT", self.alt, "{:.1f}"), ("VZ", self.vz, "{:+.1f}")]),
+            (self.att_card,
+             list(zip(self.att_card.curves, (self.roll, self.pitch, self.yaw))),
+             [(n, s, "{:+.1f}") for n, s in
+              zip(("ROLL", "PITCH", "YAW"), (self.roll, self.pitch, self.yaw))]),
+            (self.gyro_card,
+             list(zip(self.gyro_card.curves, self.gyro)),
+             [(n, s, "{:+.1f}") for n, s in zip(("X", "Y", "Z"), self.gyro)]),
+            (self.accel_card,
+             list(zip(self.accel_card.curves, [*self.accel, self.accel_mag])),
+             [(n, s, "{:+.2f}") for n, s in zip(("X", "Y", "Z"), self.accel)]
+             + [("|A|", self.accel_mag, "{:.2f}")]),
+            (self.gimbal_card,
+             [(self.gimbal_card.curves[0], self.gx), (self.gimbal_card.curves[1], self.gy)],
+             [("X", self.gx, "{:+.2f}"), ("Y", self.gy, "{:+.2f}")]),
+            (self.rails_card,
+             list(zip(self.rails_card.curves, self.rails)),
+             [(n, s, "{:.2f}") for n, s in
+              zip(("VBATT", "6V", "5V", "3V3"), self.rails)]),
+        ]
+
+        # Round-robin: one visible card per 16 ms tick. With ~4 cards visible
+        # each still refreshes at ~15 fps, but a single event-loop iteration
+        # only ever pays for one plot's paint pass instead of all of them —
+        # that is what keeps the loop responsive.
+        self._skip_next = False
+        self._rr = 0
         self._timer = QTimer(self)
-        self._timer.setInterval(66)  # ~15 fps redraw
+        self._timer.setInterval(16)
         self._timer.timeout.connect(self._redraw)
         self._timer.start()
 
@@ -354,38 +394,28 @@ class ChartsArea(QWidget):
     def _redraw(self) -> None:
         if self._paused:
             return
+        if self._skip_next:  # previous tick ran long — let the loop breathe
+            self._skip_next = False
+            return
         all_t = self.alt.t or self.vz.t or self.accel_mag.t
         if not all_t:
             return
+        started = time.perf_counter()
         t_max = all_t[-1]
         window = float(self.window_spin.value())
 
-        def upd(curve, series):
+        # Hidden / closed / behind-a-tab cards get no paint work at all.
+        visible = [spec for spec in self._card_specs
+                   if not spec[0].visibleRegion().isEmpty()]
+        if not visible:
+            return
+        card, curves, readouts = visible[self._rr % len(visible)]
+        self._rr += 1
+        card.plot.setXRange(t_max - window, t_max, padding=0)
+        for curve, series in curves:
             curve.setData(*_windowed(series, t_max, window))
+        for name, series, fmt in readouts:
+            card.set_readout(name, _last(series, fmt))
 
-        upd(self.alt_card.curves[0], self.alt)
-        upd(self.alt_card.curves[1], self.vz)
-        for curve, s in zip(self.att_card.curves, (self.roll, self.pitch, self.yaw)):
-            upd(curve, s)
-        for curve, s in zip(self.gyro_card.curves, self.gyro):
-            upd(curve, s)
-        for curve, s in zip(self.accel_card.curves, [*self.accel, self.accel_mag]):
-            upd(curve, s)
-        upd(self.gimbal_card.curves[0], self.gx)
-        upd(self.gimbal_card.curves[1], self.gy)
-        for curve, s in zip(self.rails_card.curves, self.rails):
-            upd(curve, s)
-
-        self.alt_card.set_readout("ALT", _last(self.alt, "{:.1f}"))
-        self.alt_card.set_readout("VZ", _last(self.vz, "{:+.1f}"))
-        for name, s in zip(("ROLL", "PITCH", "YAW"), (self.roll, self.pitch, self.yaw)):
-            self.att_card.set_readout(name, _last(s, "{:+.1f}"))
-        for name, s in zip(("X", "Y", "Z"), self.gyro):
-            self.gyro_card.set_readout(name, _last(s, "{:+.1f}"))
-        for name, s in zip(("X", "Y", "Z"), self.accel):
-            self.accel_card.set_readout(name, _last(s, "{:+.2f}"))
-        self.accel_card.set_readout("|A|", _last(self.accel_mag, "{:.2f}"))
-        self.gimbal_card.set_readout("X", _last(self.gx, "{:+.2f}"))
-        self.gimbal_card.set_readout("Y", _last(self.gy, "{:+.2f}"))
-        for name, s in zip(("VBATT", "6V", "5V", "3V3"), self.rails):
-            self.rails_card.set_readout(name, _last(s, "{:.2f}"))
+        if time.perf_counter() - started > 0.030:
+            self._skip_next = True

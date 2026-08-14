@@ -214,6 +214,7 @@ class OrientationView(QWidget):
         self._quat = (1.0, 0.0, 0.0, 0.0)
         self._gimbal = (0.0, 0.0)
         self._dirty = False
+        self._applied: tuple | None = None  # last (quat, gimbal) actually drawn
 
         self._layout = QVBoxLayout(self)
         self._layout.setContentsMargins(0, 0, 0, 0)
@@ -264,6 +265,16 @@ class OrientationView(QWidget):
     def _apply(self) -> None:
         if not self._dirty:
             return
+        # Hidden/tabbed-behind dock: skip the work, stay dirty for showtime.
+        if self.visibleRegion().isEmpty():
+            return
+        if self._applied is not None:
+            lq, lg = self._applied
+            if (all(abs(a - b) < 1e-4 for a, b in zip(self._quat, lq))
+                    and all(abs(a - b) < 1e-3 for a, b in zip(self._gimbal, lg))):
+                self._dirty = False
+                return
+        self._applied = (self._quat, self._gimbal)
         self._dirty = False
         if self._gl_view is not None:
             try:

@@ -34,6 +34,19 @@ class Commander(QObject):
     ACK_TIMEOUT_S = 0.5
     MAX_RETRIES = 2
 
+    # Stateful commands are never auto-retried: if the event loop stalls, the
+    # first send's ack arrives late, the timeout would retransmit, and the
+    # firmware would receive the command TWICE. A duplicate ARM / DEPLOY_TEST /
+    # TEST_RUN then NACKs (WRONG_STATE / BUSY) and the GUI would surface a
+    # failure even though the first send worked. Timeouts on these are
+    # surfaced to the operator instead. DISARM stays retryable: it is
+    # idempotent and the safe direction — we want it to get through.
+    NO_RETRY_TYPES = frozenset({
+        int(m.MsgType.CMD_ARM),
+        int(m.MsgType.CMD_DEPLOY_TEST),
+        int(m.MsgType.CMD_TEST_RUN),
+    })
+
     ack_received = Signal(int, int)     # cmd type, AckStatus
     command_timeout = Signal(int)       # cmd type (after all retries)
     ping_rtt = Signal(float)            # seconds
@@ -58,7 +71,7 @@ class Commander(QObject):
             raw=raw,
             msg=msg,
             deadline=time.monotonic() + self.ACK_TIMEOUT_S,
-            retries_left=self.MAX_RETRIES,
+            retries_left=0 if cmd_type in self.NO_RETRY_TYPES else self.MAX_RETRIES,
         )
         self._link.send_frame(raw, msg)
 

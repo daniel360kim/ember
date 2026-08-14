@@ -12,7 +12,7 @@ from __future__ import annotations
 import time
 from collections import deque
 
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
@@ -63,20 +63,34 @@ class GimbalScope(QWidget):
         self._trail: deque[tuple[float, float, float]] = deque(maxlen=120)
         self._dragging = False
         self._last_emit = 0.0
+        self._dirty = False
         self.setMinimumSize(160, 180)
         if interactive:
             self.setCursor(Qt.CursorShape.CrossCursor)
+        # Telemetry pushes set_actual at up to 50 Hz; repainting per call
+        # floods the event loop. Repaint from a ~30 fps timer instead, and
+        # only while the widget is actually visible.
+        self._repaint_timer = QTimer(self)
+        self._repaint_timer.setInterval(33)
+        self._repaint_timer.timeout.connect(self._maybe_repaint)
+        self._repaint_timer.start()
 
     # -- data ------------------------------------------------------------
 
     def set_actual(self, x_deg: float, y_deg: float) -> None:
         self._actual = (x_deg, y_deg)
         self._trail.append((time.monotonic(), x_deg, y_deg))
-        self.update()
+        self._dirty = True
 
     def set_command(self, x_deg: float, y_deg: float) -> None:
         self._cmd = (x_deg, y_deg)
-        self.update()
+        self._dirty = True
+
+    def _maybe_repaint(self) -> None:
+        # `self._trail` keeps the fade animating for ~1 s after the last point.
+        if (self._dirty or self._trail) and not self.visibleRegion().isEmpty():
+            self._dirty = False
+            self.update()
 
     def set_input_enabled(self, enabled: bool) -> None:
         self._input_enabled = enabled

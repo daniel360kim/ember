@@ -38,7 +38,11 @@ class InspectorPanel(QWidget):
         super().__init__()
         self._win = win
         self._paused = False
-        self._entries: deque = deque(maxlen=MAX_ROWS)  # (t, dir, type, len, hex)
+        # (seq, t, dir, type, len, hex); seq is monotonically increasing so
+        # the periodic refresh can append only rows the table hasn't seen.
+        self._entries: deque = deque(maxlen=MAX_ROWS)
+        self._seq = 0
+        self._last_seq_shown = -1
         self._dirty = False
 
         layout = QVBoxLayout(self)
@@ -107,8 +111,9 @@ class InspectorPanel(QWidget):
         # raw = sync(2) len type ver payload crc(2)
         msg_type = raw[3] if len(raw) > 3 else 0
         payload = raw[5:-2]
-        self._entries.append((time.strftime("%H:%M:%S"), direction, msg_type,
-                              len(payload), payload.hex(" ")))
+        self._entries.append((self._seq, time.strftime("%H:%M:%S"), direction,
+                              msg_type, len(payload), payload.hex(" ")))
+        self._seq += 1
         self._dirty = True
 
     def _set_paused(self, paused: bool) -> None:
@@ -133,29 +138,65 @@ class InspectorPanel(QWidget):
             self.len_chip.setText(f"LEN {p.length_errors}")
             self.len_chip.set_colors(
                 theme.WARN if p.length_errors else theme.TEXT_DIM, theme.SURFACE)
-        if self._dirty:
-            self._dirty = False
+        if not self._dirty:
+            return
+        # Entries keep accumulating while hidden; the table catches up in
+        # showEvent. No point building rows nobody can see.
+        if self.visibleRegion().isEmpty():
+            return
+        self._dirty = False
+        self._append_new()
+
+    @staticmethod
+    def _row_items(entry) -> tuple:
+        _seq, ts, direction, msg_type, ln, hexstr = entry
+        dim = QColor(theme.TEXT_DIM)
+        up = direction == "tx"
+        arrow = QTableWidgetItem("↑" if up else "↓")
+        arrow.setForeground(QColor(theme.ACCENT) if up else dim)
+        type_item = QTableWidgetItem(_type_name(msg_type))
+        type_item.setForeground(QColor(theme.TEXT))
+        ts_item = QTableWidgetItem(ts)
+        ts_item.setForeground(dim)
+        hex_item = QTableWidgetItem(hexstr)
+        hex_item.setForeground(dim)
+        len_item = QTableWidgetItem(str(ln))
+        len_item.setForeground(dim)
+        return (ts_item, arrow, type_item, len_item, hex_item)
+
+    def _append_new(self) -> None:
+        """Append entries the table hasn't shown yet (no full rebuild)."""
+        want = self.filter.currentData()
+        new = [e for e in self._entries
+               if e[0] > self._last_seq_shown and (want is None or e[3] == want)]
+        if self._entries:
+            self._last_seq_shown = self._entries[-1][0]
+        if not new:
+            return
+        if len(new) >= 200:  # burst larger than the view: cheaper to rebuild
             self._rebuild()
+            return
+        for entry in new:
+            row = self.table.rowCount()
+            self.table.insertRow(row)
+            for c, item in enumerate(self._row_items(entry)):
+                self.table.setItem(row, c, item)
+        while self.table.rowCount() > 200:  # cap the visible rows
+            self.table.removeRow(0)
+        self.table.scrollToBottom()
 
     def _rebuild(self) -> None:
         want = self.filter.currentData()
-        rows = [e for e in self._entries if want is None or e[2] == want]
+        rows = [e for e in self._entries if want is None or e[3] == want]
         rows = rows[-200:]  # keep the view light
         self.table.setRowCount(len(rows))
-        dim = QColor(theme.TEXT_DIM)
-        accent = QColor(theme.ACCENT)
-        for r, (ts, direction, msg_type, ln, hexstr) in enumerate(rows):
-            up = direction == "tx"
-            arrow = QTableWidgetItem("↑" if up else "↓")
-            arrow.setForeground(accent if up else dim)
-            type_item = QTableWidgetItem(_type_name(msg_type))
-            type_item.setForeground(QColor(theme.TEXT))
-            ts_item = QTableWidgetItem(ts)
-            ts_item.setForeground(dim)
-            hex_item = QTableWidgetItem(hexstr)
-            hex_item.setForeground(dim)
-            len_item = QTableWidgetItem(str(ln))
-            len_item.setForeground(dim)
-            for c, item in enumerate((ts_item, arrow, type_item, len_item, hex_item)):
+        for r, entry in enumerate(rows):
+            for c, item in enumerate(self._row_items(entry)):
                 self.table.setItem(r, c, item)
+        self._last_seq_shown = self._entries[-1][0] if self._entries else -1
+        self._dirty = False
         self.table.scrollToBottom()
+
+    def showEvent(self, event) -> None:  # noqa: N802 (Qt naming)
+        super().showEvent(event)
+        self._rebuild()  # catch up on everything collected while hidden
