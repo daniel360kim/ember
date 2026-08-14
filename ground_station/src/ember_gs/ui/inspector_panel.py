@@ -6,10 +6,11 @@ import time
 from collections import deque
 
 from PySide6.QtCore import QTimer
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QComboBox,
     QHBoxLayout,
-    QLabel,
+    QHeaderView,
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
@@ -18,6 +19,9 @@ from PySide6.QtWidgets import (
 )
 
 from ember_proto import messages as m
+
+from . import theme
+from .widgets import Chip, section_label
 
 MAX_ROWS = 500
 
@@ -38,13 +42,18 @@ class InspectorPanel(QWidget):
         self._dirty = False
 
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 12, 16, 12)
+        layout.setSpacing(8)
+
         top = QHBoxLayout()
-        top.addWidget(QLabel("Filter:"))
+        top.setSpacing(8)
+        top.addWidget(section_label("Filter"))
         self.filter = QComboBox()
         self.filter.addItem("all", None)
         for t in m.MsgType:
             self.filter.addItem(t.name, int(t))
         self.filter.currentIndexChanged.connect(lambda _: self._rebuild())
+        self.filter.setFixedWidth(160)
         top.addWidget(self.filter)
 
         self.pause_btn = QPushButton("Pause")
@@ -55,17 +64,27 @@ class InspectorPanel(QWidget):
         clear_btn = QPushButton("Clear")
         clear_btn.clicked.connect(self._clear)
         top.addWidget(clear_btn)
-
-        self.err_lbl = QLabel("crc 0  ver 0  len 0")
         top.addStretch(1)
-        top.addWidget(self.err_lbl)
+
+        self.crc_chip = Chip("CRC 0")
+        self.ver_chip = Chip("VER 0")
+        self.len_chip = Chip("LEN 0")
+        for chip in (self.crc_chip, self.ver_chip, self.len_chip):
+            top.addWidget(chip)
         layout.addLayout(top)
 
         self.table = QTableWidget(0, 5)
-        self.table.setHorizontalHeaderLabels(["time", "dir", "type", "len", "payload hex"])
-        self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.setHorizontalHeaderLabels(["TIME", "DIR", "TYPE", "LEN", "PAYLOAD"])
+        header = self.table.horizontalHeader()
+        header.setStretchLastSection(True)
+        header.setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
+        for col, width in enumerate((80, 44, 130, 48)):
+            self.table.setColumnWidth(col, width)
         self.table.verticalHeader().setVisible(False)
+        self.table.verticalHeader().setDefaultSectionSize(22)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.table.setAlternatingRowColors(True)
+        self.table.setShowGrid(False)
         layout.addWidget(self.table)
 
         win.connection_listeners.append(self._wire)
@@ -104,8 +123,16 @@ class InspectorPanel(QWidget):
         link = self._win.link
         if link is not None:
             p = link.parser
-            self.err_lbl.setText(
-                f"crc {p.crc_errors}  ver {p.version_errors}  len {p.length_errors}")
+            self.crc_chip.setText(f"CRC {p.crc_errors}")
+            self.crc_chip.set_colors(
+                theme.DANGER if p.crc_errors else theme.TEXT_DIM,
+                theme.DANGER_DIM if p.crc_errors else theme.SURFACE)
+            self.ver_chip.setText(f"VER {p.version_errors}")
+            self.ver_chip.set_colors(
+                theme.WARN if p.version_errors else theme.TEXT_DIM, theme.SURFACE)
+            self.len_chip.setText(f"LEN {p.length_errors}")
+            self.len_chip.set_colors(
+                theme.WARN if p.length_errors else theme.TEXT_DIM, theme.SURFACE)
         if self._dirty:
             self._dirty = False
             self._rebuild()
@@ -115,7 +142,20 @@ class InspectorPanel(QWidget):
         rows = [e for e in self._entries if want is None or e[2] == want]
         rows = rows[-200:]  # keep the view light
         self.table.setRowCount(len(rows))
+        dim = QColor(theme.TEXT_DIM)
+        accent = QColor(theme.ACCENT)
         for r, (ts, direction, msg_type, ln, hexstr) in enumerate(rows):
-            for c, text in enumerate((ts, direction, _type_name(msg_type), str(ln), hexstr)):
-                self.table.setItem(r, c, QTableWidgetItem(text))
+            up = direction == "tx"
+            arrow = QTableWidgetItem("↑" if up else "↓")
+            arrow.setForeground(accent if up else dim)
+            type_item = QTableWidgetItem(_type_name(msg_type))
+            type_item.setForeground(QColor(theme.TEXT))
+            ts_item = QTableWidgetItem(ts)
+            ts_item.setForeground(dim)
+            hex_item = QTableWidgetItem(hexstr)
+            hex_item.setForeground(dim)
+            len_item = QTableWidgetItem(str(ln))
+            len_item.setForeground(dim)
+            for c, item in enumerate((ts_item, arrow, type_item, len_item, hex_item)):
+                self.table.setItem(r, c, item)
         self.table.scrollToBottom()
