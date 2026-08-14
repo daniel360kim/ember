@@ -79,5 +79,5 @@ def install(win) -> None:
 
     win.resizeDocks([mission, commands], [320, 320], Qt.Orientation.Horizontal)
     win.resizeDocks([mission, commands], [300, 400], Qt.Orientation.Vertical)
-    win.resizeDocks([pid], [360], Qt.Orientation.Horizontal)
+    win.resizeDocks([pid], [392], Qt.Orientation.Horizontal)
     win.resizeDocks([inspector], [200], Qt.Orientation.Vertical)
