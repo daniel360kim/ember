@@ -71,7 +71,8 @@ class ToolsPanel(QWidget):
         # double-click) re-centers. Sliders below remain the fine control.
         self.scope = GimbalScope(interactive=True)
         self.scope.setFixedHeight(190)
-        self.scope.jog.connect(self._scope_jog)
+        self.scope.jog.connect(self._scope_jog_live)
+        self.scope.jog_final.connect(self._scope_jog)
         layout.addWidget(self.scope)
         jg = QGridLayout()
         jg.setHorizontalSpacing(8)
@@ -172,6 +173,19 @@ class ToolsPanel(QWidget):
         if cmdr is None or self._armed:
             return
         cmdr.servo_test(self.servo_sel.currentIndex(), self.servo_slider.value())
+
+    def _scope_jog_live(self, x_deg: float, y_deg: float) -> None:
+        """High-rate drag updates: fire-and-forget, no ack tracking, so a
+        fast drag can't queue retries behind stale pending commands."""
+        self.jog_x.setValue(int(round(x_deg * 100)))
+        self.jog_y.setValue(int(round(y_deg * 100)))
+        cmdr = self._win.commander
+        if cmdr is None or self._armed:
+            return
+        x, y = self.jog_x.value(), self.jog_y.value()
+        self.jog_lbl.setText(f"x {x / 100:+.2f}° · y {y / 100:+.2f}°")
+        from ember_proto import messages as m
+        cmdr.send_untracked(m.CmdGimbalJog(x_cdeg=x, y_cdeg=y))
 
     def _scope_jog(self, x_deg: float, y_deg: float) -> None:
         self.jog_x.setValue(int(round(x_deg * 100)))

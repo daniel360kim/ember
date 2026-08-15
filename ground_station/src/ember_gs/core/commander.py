@@ -75,6 +75,13 @@ class Commander(QObject):
         )
         self._link.send_frame(raw, msg)
 
+    def send_untracked(self, msg) -> None:
+        """Fire-and-forget send: no pending entry, no retry, no timeout signal.
+        For high-rate live-drag jogs where a lost frame is immediately
+        superseded by the next one."""
+        raw = encode_frame(int(type(msg).TYPE), msg.pack())
+        self._link.send_frame(raw, msg)
+
     # -- specific commands ---------------------------------------------------
 
     def ping(self) -> None:

@@ -77,6 +77,7 @@ struct {
   ctrl::GimbalCmd gimbal_cmd{};  // controller output (pre-slew), for logging
   float jog_x_deg = 0.0f;        // ground-test jog targets (IDLE only)
   float jog_y_deg = 0.0f;
+  bool jog_active = false;  // set by jog/servo-test commands; cleared on arm
 
   status::Rails rails{};
   uint16_t log_seq = 0;
@@ -266,6 +267,9 @@ public:
     g_apogee.Reset();
     g_landed.Reset();
     g_controller.Reset();
+    g_state.jog_x_deg = g_state.jog_y_deg = 0.0f;
+    g_state.jog_active = false;
+    g_gimbal.Center();
     g_fsm.ExternalArm();
     g_logger.StartLogging();
     return proto::AckStatus::kOk;
@@ -309,9 +313,11 @@ public:
         return proto::AckStatus::kOk;
       case 1:
         g_state.jog_x_deg = angle_cdeg / 100.0f;
+        g_state.jog_active = true;
         return proto::AckStatus::kOk;
       case 2:
         g_state.jog_y_deg = angle_cdeg / 100.0f;
+        g_state.jog_active = true;
         return proto::AckStatus::kOk;
       default:
         return proto::AckStatus::kBadParam;
@@ -323,6 +329,7 @@ public:
       return proto::AckStatus::kWrongState;
     g_state.jog_x_deg = x_cdeg / 100.0f;
     g_state.jog_y_deg = y_cdeg / 100.0f;
+    g_state.jog_active = true;
     return proto::AckStatus::kOk;
   }
 
@@ -624,8 +631,7 @@ void loop() {
       ci.vz_mps = g_state.vz_mps;
       g_state.gimbal_cmd = g_controller.Update(ci, dt);
       g_gimbal.SetDeflection(g_state.gimbal_cmd.x_deg, g_state.gimbal_cmd.y_deg, dt);
-    } else if (g_fsm.state() == proto::FlightState::kIdle &&
-               (g_state.jog_x_deg != 0.0f || g_state.jog_y_deg != 0.0f)) {
+    } else if (g_fsm.state() == proto::FlightState::kIdle && g_state.jog_active) {
       g_gimbal.SetDeflection(g_state.jog_x_deg, g_state.jog_y_deg, dt);
     }
 

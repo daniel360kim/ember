@@ -52,7 +52,8 @@ def px_to_deg(dx_px: float, dy_px: float, radius_px: float,
 
 
 class GimbalScope(QWidget):
-    jog = Signal(float, float)  # x_deg, y_deg (interactive mode only)
+    jog = Signal(float, float)        # live drag (fire-and-forget sends)
+    jog_final = Signal(float, float)  # release/center (tracked send, acked)
 
     def __init__(self, interactive: bool = False) -> None:
         super().__init__()
@@ -182,8 +183,8 @@ class GimbalScope(QWidget):
 
     def _emit_from_pos(self, pos, *, force: bool = False) -> None:
         now = time.monotonic()
-        if not force and now - self._last_emit < 0.05:
-            return  # throttle live-drag jogs to ~20 Hz
+        if not force and now - self._last_emit < 0.033:
+            return  # throttle live-drag jogs to ~30 Hz
         self._last_emit = now
         center, radius = self._scope()
         x, y = px_to_deg(pos.x() - center.x(), pos.y() - center.y(), radius)
@@ -207,13 +208,13 @@ class GimbalScope(QWidget):
             pos = event.position()
             x, y = px_to_deg(pos.x() - center.x(), pos.y() - center.y(), radius)
             if (x * x + y * y) ** 0.5 < DEADZONE_DEG:
-                self.jog.emit(0.0, 0.0)  # release near center -> snap to zero
+                self.jog_final.emit(0.0, 0.0)  # release near center -> snap to zero
             else:
-                self.jog.emit(x, y)  # release outside deadzone keeps it
+                self.jog_final.emit(x, y)  # release outside deadzone keeps it
         super().mouseReleaseEvent(event)
 
     def mouseDoubleClickEvent(self, event) -> None:  # noqa: N802 (Qt naming)
         if self._interactive and self._input_enabled:
             self._dragging = False
-            self.jog.emit(0.0, 0.0)
+            self.jog_final.emit(0.0, 0.0)
         super().mouseDoubleClickEvent(event)
