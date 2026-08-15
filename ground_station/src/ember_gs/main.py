@@ -20,6 +20,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--port", help="serial port to auto-connect on startup")
     parser.add_argument("--baud", type=int, default=115200, help="baud for --port")
     parser.add_argument("--screenshot", metavar="PATH", help=argparse.SUPPRESS)
+    parser.add_argument("--screenshot-assistant", metavar="PATH", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
 
     from PySide6.QtWidgets import QApplication
@@ -34,6 +35,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.screenshot:
         return _screenshot(app, args.screenshot)
+    if args.screenshot_assistant:
+        return _screenshot(app, args.screenshot_assistant, assistant=True)
 
     win = MainWindow()
 
@@ -70,12 +73,19 @@ def _smoke(app, win) -> int:
     return 0
 
 
-def _screenshot(app, path: str) -> int:
-    """Hidden dev flag: sim telemetry for ~3 s, grab the window, exit."""
+def _screenshot(app, path: str, assistant: bool = False) -> int:
+    """Hidden dev flag: sim telemetry for ~3 s, grab the window, exit.
+    With assistant=True the Assistant tab is raised and populated with a
+    canned local conversation (no API calls)."""
     from PySide6.QtCore import QTimer
+
+    import os
 
     from ember_gs.core.sim_transport import SimTransport
     from ember_gs.ui.main_window import MainWindow
+
+    # Never pull the developer's real conversation into a screenshot.
+    os.environ.setdefault("EMBER_GS_ASSISTANT_HISTORY", "/dev/null/none.json")
 
     win = MainWindow(restore_geometry=False)
     win.resize(1600, 950)
@@ -84,6 +94,12 @@ def _screenshot(app, path: str) -> int:
     win.connect_bar._mode_changed(1)
     win.connect_transport(SimTransport())
     win.connect_bar._set_connected(True)
+
+    if assistant:
+        for dock in win._docks:
+            if dock.widget() is win.assistant_panel:
+                dock.raise_()
+        win.assistant_panel.demo_populate()
 
     def grab():
         win.resize(1600, 950)
