@@ -89,6 +89,12 @@ class SelfTestPanel(QWidget):
         self._running: dict[int, float] = {}  # test_id -> start monotonic
         self._queue: list[int] = []  # pending Run All sequence
         self._active: int | None = None  # test id awaiting its final verdict
+        # A test is only complete once BOTH its final verdict and its Ack have
+        # arrived (instant tests ack after the result; phased tests before).
+        # Advancing on the result alone fires the next CMD_TEST_RUN while the
+        # firmware is still busy and earns a spurious BUSY NACK.
+        self._active_acked = False
+        self._active_done = False
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 12, 16, 12)
@@ -163,6 +169,7 @@ class SelfTestPanel(QWidget):
             b.setEnabled(enabled)
         if cmdr is not None:
             cmdr.ack_received.connect(self._on_ack)
+            cmdr.command_timeout.connect(self._on_timeout)
             self._list()  # auto-populate on connect
         else:
             self._queue.clear()
@@ -226,6 +233,8 @@ class SelfTestPanel(QWidget):
             return
         self._listing = False
         self._active = test_id
+        self._active_acked = False
+        self._active_done = False
         self._running[test_id] = time.monotonic()
         row = self._ensure_row(test_id)
         self._set_verdict(row, "RUNNING 0s", theme.WARN)
@@ -236,15 +245,21 @@ class SelfTestPanel(QWidget):
         ids = sorted(self._rows)
         if not ids:
             return
+        skip_actuators = False
         if any(t in ACTUATOR_TEST_IDS for t in ids):
             dlg = _RunAllDialog(self)
             if dlg.exec() != QDialog.DialogCode.Accepted:
                 return
-            if dlg.skip_box.isChecked():
-                ids = [t for t in ids if t not in ACTUATOR_TEST_IDS]
-                for t in sorted(self._rows):
-                    if t in ACTUATOR_TEST_IDS:
-                        self._set_verdict(self._rows[t], "SKIPPED", theme.TEXT_DIM)
+            skip_actuators = dlg.skip_box.isChecked()
+        self._run_ids(ids, skip_actuators)
+
+    def _run_ids(self, ids: list[int], skip_actuators: bool) -> None:
+        """Post-confirmation Run All body (dialog-free, testable)."""
+        if skip_actuators:
+            ids = [t for t in ids if t not in ACTUATOR_TEST_IDS]
+            for t in sorted(self._rows):
+                if t in ACTUATOR_TEST_IDS:
+                    self._set_verdict(self._rows[t], "SKIPPED", theme.TEXT_DIM)
         if not ids:
             return
         # Sequential: run one, wait for its final verdict, then the next.
@@ -263,6 +278,10 @@ class SelfTestPanel(QWidget):
             self._run(self._queue.pop(0))
         else:
             self._active = None
+
+    def _maybe_advance(self) -> None:
+        if self._active is not None and self._active_acked and self._active_done:
+            self._advance_queue()
 
     # -- results -----------------------------------------------------------
 
@@ -287,7 +306,8 @@ class SelfTestPanel(QWidget):
         detail_item.setToolTip(r.detail)
         self.table.setItem(row, 2, detail_item)
         if r.test_id == self._active:
-            self._advance_queue()
+            self._active_done = True
+            self._maybe_advance()
 
     def _on_ack(self, cmd: int, status: int) -> None:
         if cmd == int(m.MsgType.CMD_DEPLOY_TEST):
@@ -300,7 +320,11 @@ class SelfTestPanel(QWidget):
             self.deploy_result.setStyleSheet(
                 f"color: {theme.OK if ok else theme.DANGER};")
             return
-        if cmd != int(m.MsgType.CMD_TEST_RUN) or status == int(m.AckStatus.OK):
+        if cmd != int(m.MsgType.CMD_TEST_RUN):
+            return
+        if status == int(m.AckStatus.OK):
+            self._active_acked = True
+            self._maybe_advance()
             return
         # NACK (BUSY / WRONG_STATE / …): no TEST_RESULT will follow.
         if self._active is not None:
@@ -313,6 +337,16 @@ class SelfTestPanel(QWidget):
                     name = str(status)
                 self._set_verdict(row, f"NACK · {name}", theme.DANGER)
             self._advance_queue()
+
+    def _on_timeout(self, cmd: int) -> None:
+        """No ack ever arrived for CMD_TEST_RUN — don't stall the queue."""
+        if cmd != int(m.MsgType.CMD_TEST_RUN) or self._active is None:
+            return
+        row = self._rows.get(self._active)
+        self._running.pop(self._active, None)
+        if row is not None:
+            self._set_verdict(row, "TIMEOUT", theme.DANGER)
+        self._advance_queue()
 
     # -- deploy servo cycle ---------------------------------------------------
 

@@ -297,6 +297,10 @@ class ChartsArea(QWidget):
         self._win.connection_listeners.append(self._wire_link)
 
     def _wire_link(self) -> None:
+        # A new (or dropped) connection invalidates the last commanded target:
+        # the marker must not carry over from the previous session.
+        self._cmd_xy = (0.0, 0.0)
+        self.scope.clear_command()
         link = self._win.link
         if link is not None:
             link.sent.connect(self._on_sent)

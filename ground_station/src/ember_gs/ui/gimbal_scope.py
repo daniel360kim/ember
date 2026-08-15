@@ -86,6 +86,11 @@ class GimbalScope(QWidget):
         self._cmd = (x_deg, y_deg)
         self._dirty = True
 
+    def clear_command(self) -> None:
+        """Remove the commanded-target marker (e.g. on a new connection)."""
+        self._cmd = None
+        self._dirty = True
+
     def _maybe_repaint(self) -> None:
         # `self._trail` keeps the fade animating for ~1 s after the last point.
         if (self._dirty or self._trail) and not self.visibleRegion().isEmpty():
