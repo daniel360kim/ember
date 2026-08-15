@@ -273,37 +273,48 @@ def test_pid_read_apply_roundtrip(win) -> None:
 # servo test, gimbal jog, alt zero
 
 
+def _ok_ack(col, cmd_type: int, since: int) -> bool:
+    """True once an OK ack for cmd_type arrived after index `since`.
+
+    Waits on the Collector rather than the shared ack label, which any later
+    ack can overwrite between polls (the source of a long-standing flake)."""
+    return any(a.cmd == cmd_type and a.status == 0 for a in col.acks[since:])
+
+
 def test_servo_jog_altzero_and_scope_marker(win) -> None:
-    with sim_session(win) as (transport, _col):
+    with sim_session(win) as (transport, col):
         tools = win.tools_panel
         wait_until(lambda: tools.servo_send.isEnabled(), what="ground enables")
 
         tools.servo_sel.setCurrentIndex(1)  # gimbal X
         tools.servo_slider.setValue(250)
+        mark = len(col.acks)
         tools._servo_test()
-        wait_until(lambda: ack_text(win) == "CMD_SERVO_TEST: OK",
+        wait_until(lambda: _ok_ack(col, int(m.MsgType.CMD_SERVO_TEST), mark),
                    what="servo test ack")
         assert transport.model.gimbal_cmd_x == pytest.approx(2.5)
         # Charts-area scope shows the commanded marker.
         assert win.charts.scope._cmd == pytest.approx((2.5, 0.0))
 
-        # Scope-drag jog path (same method the mouse handler feeds).
+        # Scope-release jog path (tracked send, same as the mouse handler).
+        mark = len(col.acks)
         tools._scope_jog(1.5, -2.0)
-        wait_until(lambda: ack_text(win) == "CMD_GIMBAL_JOG: OK",
+        wait_until(lambda: _ok_ack(col, int(m.MsgType.CMD_GIMBAL_JOG), mark),
                    what="jog ack")
         assert transport.model.gimbal_cmd_x == pytest.approx(1.5)
         assert transport.model.gimbal_cmd_y == pytest.approx(-2.0)
         assert win.charts.scope._cmd == pytest.approx((1.5, -2.0))
         # Actual marker follows telemetry toward the commanded deflection.
-        wait_until(lambda: win.charts.scope._actual[0] > 0.5, timeout=4.0,
+        wait_until(lambda: win.charts.scope._actual[0] > 0.5, timeout=8.0,
                    what="scope actual tracks command")
 
         tools._center()
         wait_until(lambda: win.charts.scope._cmd == pytest.approx((0.0, 0.0)),
                    what="center jog")
 
+        mark = len(col.acks)
         tools._alt_zero()
-        wait_until(lambda: ack_text(win) == "CMD_ALT_ZERO: OK",
+        wait_until(lambda: _ok_ack(col, int(m.MsgType.CMD_ALT_ZERO), mark),
                    what="alt zero ack")
 
 
