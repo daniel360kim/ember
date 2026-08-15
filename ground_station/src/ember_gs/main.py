@@ -11,6 +11,9 @@ import sys
 
 
 def main(argv: list[str] | None = None) -> int:
+    from ember_gs.core.dotenv import load_dotenv
+
+    load_dotenv()  # per-developer .env (API keys etc.); real env vars win
     parser = argparse.ArgumentParser(prog="ember-gs", description="Ember ground station")
     parser.add_argument("--smoke", action="store_true",
                         help="headless smoke test: sim transport, ~2 s, exit")

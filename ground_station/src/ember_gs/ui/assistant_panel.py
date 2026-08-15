@@ -105,8 +105,9 @@ class AssistantPanel(QWidget):
             self.notice.hide()
         else:
             self.notice.setText(
-                "ANTHROPIC_API_KEY is not set - export it and restart to enable the "
-                "assistant. Usage is billed to your key.")
+                "ANTHROPIC_API_KEY is not set. Copy ground_station/.env.example to "
+                ".env and add your key (or export it), then restart. Usage is billed "
+                "to your key.")
             self.notice.show()
 
     # -- chat flow -----------------------------------------------------------------
