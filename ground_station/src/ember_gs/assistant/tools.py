@@ -25,6 +25,15 @@ from .context import AssistantContext
 ACK_STATUS = {0: "OK", 1: "BAD_MAGIC", 2: "WRONG_STATE", 3: "BAD_PARAM",
               4: "UNKNOWN_CMD", 5: "BUSY", 6: "NOT_SUPPORTED"}
 VERDICT = {0: "PASS", 1: "FAIL", 2: "SKIP", 3: "RUNNING"}
+SAFE_TEST_NAMES = {0: "baro read", 1: "imu read", 2: "sd card", 3: "radio init",
+                   4: "rails", 5: "baro interrupt", 6: "imu interrupt", 7: "sd bench"}
+
+
+def summarize_samples(values: list[float]) -> tuple[float, float, float]:
+    """(min, max, mean) of watch_telemetry samples. Raises on empty input."""
+    if not values:
+        raise ValueError("no samples collected")
+    return min(values), max(values), sum(values) / len(values)
 
 
 def _obj(props: dict, required: list[str]) -> dict:
@@ -100,6 +109,59 @@ TOOLS: list[dict] = [
                     "starts launch detection. Only request this when the user explicitly "
                     "asked to arm.",
      "input_schema": _obj({}, [])},
+    {"name": "run_all_safe_tests", "strict": True,
+     "description": "Run the sensor/storage/comms self tests (ids 0-7: baro read, imu "
+                    "read, sd card, radio init, rails, baro interrupt, imu interrupt, "
+                    "sd bench) sequentially and return a verdict table. No actuators "
+                    "move. Use for a quick vehicle health check; takes ~15-30 s.",
+     "input_schema": _obj({}, [])},
+    {"name": "get_recent_errors", "strict": True,
+     "description": "Report recent problems: link error counters (CRC/version/length) "
+                    "plus any non-OK command acks (NACKs) seen in the last 10 minutes. "
+                    "Use when the user asks 'is anything wrong?' or a command failed.",
+     "input_schema": _obj({}, [])},
+    {"name": "start_recording", "strict": True,
+     "description": "Start recording live telemetry to a timestamped .embr file (same "
+                    "as the Tools panel record button; file lands in the working "
+                    "directory). Returns the file path. No-op message if already "
+                    "recording.",
+     "input_schema": _obj({}, [])},
+    {"name": "stop_recording", "strict": True,
+     "description": "Stop the telemetry recording and return the file path and frame "
+                    "count. No-op message if not recording.",
+     "input_schema": _obj({}, [])},
+    {"name": "download_log", "strict": True,
+     "description": "Download one SD flight log by index (USB link only; run "
+                    "list_sd_logs first to see indices). Waits for completion and CRC "
+                    "verification (can take a while for big logs), then returns summary "
+                    "statistics from the decoded records: record count, duration, max "
+                    "altitude, max |accel|, max gyro rate, flight states seen, CRC "
+                    "status. Falls back to raw size + CRC if records don't decode.",
+     "input_schema": _obj({"index": {"type": "integer"}}, ["index"])},
+    {"name": "get_app_status", "strict": True,
+     "description": "Read the ground-station app's own status: connection description, "
+                    "armed state, telemetry recording state, which chart docks are "
+                    "visible, and protocol version-error count. Use when the question "
+                    "is about the app rather than the vehicle.",
+     "input_schema": _obj({}, [])},
+    {"name": "set_chart_visibility", "strict": True,
+     "description": "Show or hide one of the dockable chart cards in the main window. "
+                    "Charts: alt (altitude), att (attitude), gyro, accel, gimbal, "
+                    "rails (voltages), orient (3D orientation), scope (gimbal scope).",
+     "input_schema": _obj({"chart": {"type": "string",
+                                     "enum": ["alt", "att", "gyro", "accel", "gimbal",
+                                              "rails", "orient", "scope"]},
+                           "visible": {"type": "boolean"}}, ["chart", "visible"])},
+    {"name": "watch_telemetry", "strict": True,
+     "description": "Sample one telemetry field at ~2 Hz for N seconds (1-30) and "
+                    "return min/max/mean plus first/last values. Fields: alt (m AGL), "
+                    "tilt (deg from vertical), gyro_mag (dps), accel_mag (g), vbatt "
+                    "(V). Use to answer drift/stability questions ('is the baro "
+                    "drifting?', 'is it holding still?').",
+     "input_schema": _obj({"field": {"type": "string",
+                                     "enum": ["alt", "tilt", "gyro_mag",
+                                              "accel_mag", "vbatt"]},
+                           "seconds": {"type": "integer"}}, ["field", "seconds"])},
     {"name": "request_deploy_test", "strict": True,
      "description": "Request a parachute deploy-servo test cycle (release, auto-restow "
                     "after 3 s). Opens the operator's typed confirmation dialog - the "
@@ -266,6 +328,187 @@ class ToolExecutor:
         ack = self._send_and_wait_ack(c.log_list, int(m.MsgType.CMD_LOG_LIST), timeout=3.0)
         time.sleep(0.3)  # let LOG_INFO frames land
         return f"{ack}\n{self._ctx.log_files_text()}"
+
+    def _t_run_all_safe_tests(self) -> str:
+        lines = ["Safe test sweep (ids 0-7, no actuators):"]
+        passed = failed = 0
+        for tid in sorted(SAFE_TEST_NAMES):
+            res = self._t_run_self_test(tid)
+            if ": PASS" in res:
+                passed += 1
+            elif ": SKIP" not in res:
+                failed += 1
+            lines.append(f"  [{tid}] {SAFE_TEST_NAMES[tid]:<14} {res}")
+        lines.append(f"verdict: {passed} passed, {failed} failed/no-verdict, "
+                     f"{len(SAFE_TEST_NAMES) - passed - failed} skipped")
+        return "\n".join(lines)
+
+    def _t_get_recent_errors(self) -> str:
+        lines = [f"link: {self._ctx.link_text()}"]
+        bad = [a for a in self._ctx.recent_acks(since=time.monotonic() - 600)
+               if a.status != 0]
+        if bad:
+            lines.append("non-OK acks in the last 10 min:")
+            now = time.monotonic()
+            for a in bad[-15:]:
+                lines.append(f"  {now - a.t:5.0f}s ago  cmd 0x{a.cmd:02X} -> "
+                             f"{ACK_STATUS.get(a.status, a.status)}")
+        else:
+            lines.append("no NACKs in the last 10 minutes")
+        return "\n".join(lines)
+
+    def _t_start_recording(self) -> str:
+        from ember_gs.core.recorder import default_recording_path
+
+        def job():
+            panel = self._win.tools_panel
+            rec = panel.recorder
+            if rec.active:
+                return f"already recording to {rec.path}"
+            path = default_recording_path().resolve()
+            rec.start(path)
+            panel.record_btn.blockSignals(True)
+            panel.record_btn.setChecked(True)
+            panel.record_btn.blockSignals(False)
+            panel.record_btn.setText("Stop recording")
+            panel.record_chip.show()
+            panel.record_lbl.setText(str(path))
+            connected = self._win.link is not None
+            note = "" if connected else " (note: not connected — no frames will land)"
+            return f"recording started: {path}{note}"
+
+        return self._bridge.call(job)
+
+    def _t_stop_recording(self) -> str:
+        def job():
+            panel = self._win.tools_panel
+            rec = panel.recorder
+            if not rec.active:
+                return "not recording"
+            path, frames = rec.path, rec.frames_written
+            rec.stop()
+            panel.record_btn.blockSignals(True)
+            panel.record_btn.setChecked(False)
+            panel.record_btn.blockSignals(False)
+            panel.record_btn.setText("Record telemetry")
+            panel.record_chip.hide()
+            panel.record_lbl.setText(f"stopped · {frames} frames")
+            return f"recording stopped: {path} ({frames} frames)"
+
+        return self._bridge.call(job)
+
+    def _t_download_log(self, index: int) -> str:
+        from ember_gs.core.log_store import LogStore
+
+        c = self._commander()
+        store = LogStore()
+        info = self._ctx.log_info_for(index)
+        if info is not None:
+            store.on_log_info(info)
+        dl = store.start_download(index)
+        done = threading.Event()
+
+        def on_chunk(chunk):
+            store.on_log_chunk(chunk)
+
+        def on_end(end):
+            store.on_log_end(end)
+            if end.index == index:
+                done.set()
+
+        self._bridge.call(lambda: (self._win.bus.log_chunk.connect(on_chunk),
+                                   self._win.bus.log_end.connect(on_end)))
+        try:
+            self._bridge.call(lambda: c.log_read(index))
+            if not done.wait(180.0):
+                got = dl.bytes_received
+                return (f"log {index}: no LOG_END within 180 s "
+                        f"({got} bytes received) — USB link only, and large logs "
+                        "can be slow; check list_sd_logs output")
+        finally:
+            self._bridge.call(lambda: (self._win.bus.log_chunk.disconnect(on_chunk),
+                                       self._win.bus.log_end.disconnect(on_end)))
+
+        if dl.gaps:
+            return (f"log {index}: download INCOMPLETE — missing chunks "
+                    f"{dl.gaps[:10]} ({dl.bytes_received} bytes received)")
+        data = dl.assemble()
+        crc = "OK" if dl.crc_ok else "MISMATCH"
+        try:
+            recs = dl.decode()
+        except Exception:
+            recs = None
+        if recs is None or len(recs) == 0:
+            return f"log {index}: {len(data)} bytes, CRC {crc}; no records decoded"
+
+        import numpy as np
+        dur = float(recs["t_us"][-1] - recs["t_us"][0]) / 1e6
+        max_alt = float(recs["alt_cm"].max()) / 100.0
+        accel = recs["raw_accel"].astype(np.float64) * 0.488e-3
+        max_acc = float(np.sqrt((accel ** 2).sum(axis=1)).max())
+        gyro = recs["raw_gyro"].astype(np.float64) * 0.061
+        max_gyro = float(np.sqrt((gyro ** 2).sum(axis=1)).max())
+        state_names = []
+        for sid in sorted(set(int(v) for v in recs["state"])):
+            state_names.append(m.FlightState(sid).name if sid < 8 else str(sid))
+        return (f"log {index}: {len(data)} bytes, CRC {crc}\n"
+                f"  records: {len(recs)}  duration: {dur:.1f} s\n"
+                f"  max altitude: {max_alt:.1f} m  max |accel|: {max_acc:.2f} g  "
+                f"max gyro: {max_gyro:.0f} dps\n"
+                f"  states seen: {', '.join(state_names)}")
+
+    def _t_get_app_status(self) -> str:
+        def job():
+            win = self._win
+            conn = win._status_conn.text()
+            recorder = win.tools_panel.recorder
+            rec = (f"recording to {recorder.path} ({recorder.frames_written} frames)"
+                   if recorder.active else "not recording")
+            visible = [k for k, d in win.charts._docks.items() if d.isVisible()]
+            hidden = [k for k in win.charts._docks if k not in visible]
+            verr = win.link.parser.version_errors if win.link is not None else 0
+            return conn, rec, visible, hidden, verr
+
+        conn, rec, visible, hidden, verr = self._bridge.call(job)
+        armed = self._ctx.armed()
+        armed_txt = "unknown (no telemetry)" if armed is None else \
+            ("ARMED" if armed else "disarmed")
+        return (f"connection: {conn}\n"
+                f"vehicle: {armed_txt}\n"
+                f"recording: {rec}\n"
+                f"charts visible: {', '.join(visible) or 'none'}"
+                + (f"  hidden: {', '.join(hidden)}" if hidden else "") + "\n"
+                f"protocol version errors: {verr}")
+
+    def _t_set_chart_visibility(self, chart: str, visible: bool) -> str:
+        def job():
+            docks = self._win.charts._docks
+            if chart not in docks:
+                return f"error: unknown chart {chart!r} (have {sorted(docks)})"
+            docks[chart].setVisible(visible)
+            return f"chart {chart!r} is now {'visible' if visible else 'hidden'}"
+
+        return self._bridge.call(job)
+
+    def _t_watch_telemetry(self, field: str, seconds: int) -> str:
+        if not 1 <= seconds <= 30:
+            return "error: seconds must be 1-30"
+        if field not in self._ctx.SAMPLE_FIELDS:
+            return f"error: field must be one of {self._ctx.SAMPLE_FIELDS}"
+        values: list[float] = []
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            v = self._ctx.sample(field)
+            if v is not None:
+                values.append(v)
+            time.sleep(0.5)
+        if not values:
+            return f"no {field} samples — link down or telemetry missing"
+        lo, hi, mean = summarize_samples(values)
+        return (f"{field} over {seconds} s ({len(values)} samples @ ~2 Hz): "
+                f"min={lo:.3f} max={hi:.3f} mean={mean:.3f} "
+                f"first={values[0]:.3f} last={values[-1]:.3f} "
+                f"drift={values[-1] - values[0]:+.3f}")
 
     # -- human-gated tools -------------------------------------------------------
 

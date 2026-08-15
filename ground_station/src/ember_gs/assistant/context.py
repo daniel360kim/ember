@@ -155,6 +155,60 @@ class AssistantContext(QObject):
                 f"last frame {age:.1f}s ago; crc errors: {p.crc_errors}; "
                 f"version errors: {p.version_errors}; length errors: {p.length_errors}")
 
+    SAMPLE_FIELDS = ("alt", "tilt", "gyro_mag", "accel_mag", "vbatt")
+
+    def sample(self, field: str) -> float | None:
+        """One numeric telemetry sample for watch_telemetry (None if absent)."""
+        with self._lock:
+            s = self._s
+            if field == "alt":
+                return s.fast.alt_dm / 10.0 if s.fast else None
+            if field == "tilt":
+                if s.fast is None:
+                    return None
+                qx, qy = s.fast.q_xyz[0] / 32767.0, s.fast.q_xyz[1] / 32767.0
+                return math.degrees(math.acos(
+                    max(-1.0, min(1.0, 1 - 2 * (qx * qx + qy * qy)))))
+            if field == "gyro_mag":
+                if s.fast is None:
+                    return None
+                gx, gy, gz = (v * 0.061 for v in s.fast.gyro)
+                return math.sqrt(gx * gx + gy * gy + gz * gz)
+            if field == "accel_mag":
+                if s.imu is None:
+                    return None
+                ax, ay, az = (v * 0.488e-3 for v in s.imu.accel)
+                return math.sqrt(ax * ax + ay * ay + az * az)
+            if field == "vbatt":
+                return s.status.vbatt_mV / 1000.0 if s.status else None
+        return None
+
+    def armed(self) -> bool | None:
+        with self._lock:
+            f = self._s.fast
+        return None if f is None else bool(f.flags & 1)
+
+    def live_line(self) -> str:
+        """Compact one-line vehicle snapshot for automatic context injection."""
+        link = self._win.link
+        link_ok = link is not None and link.last_frame_time and \
+            (time.monotonic() - link.last_frame_time) < 1.5
+        with self._lock:
+            f = self._s.fast
+        if f is None:
+            return f"link={'ok' if link_ok else 'down'} no-telemetry"
+        state = m.FlightState(f.state).name if f.state < 8 else str(f.state)
+        armed = "armed" if f.flags & 1 else "disarmed"
+        return (f"state={state} alt={f.alt_dm / 10.0:.1f}m {armed} "
+                f"link={'ok' if link_ok else 'down'}")
+
+    def log_info_for(self, index: int):
+        with self._lock:
+            for info in self._s.log_infos:
+                if info.index == index:
+                    return info
+        return None
+
     def recent_acks(self, since: float) -> list[AckRecord]:
         with self._lock:
             return [a for a in self._s.acks if a.t >= since]

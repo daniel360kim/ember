@@ -37,3 +37,80 @@ def test_tool_executor_covers_every_tool():
 def test_ack_and_verdict_tables():
     assert ACK_STATUS[0] == "OK" and ACK_STATUS[6] == "NOT_SUPPORTED"
     assert VERDICT == {0: "PASS", 1: "FAIL", 2: "SKIP", 3: "RUNNING"}
+
+
+def test_new_tools_registered():
+    names = {t["name"] for t in TOOLS}
+    assert {"run_all_safe_tests", "get_recent_errors", "start_recording",
+            "stop_recording", "download_log", "get_app_status",
+            "set_chart_visibility", "watch_telemetry"} <= names
+
+
+def test_prompt_describes_new_capabilities_and_keeps_safety():
+    p = build_system_prompt()
+    for word in ("run_all_safe_tests", "watch_telemetry", "download_log",
+                 "Flight prep", "[live:"):
+        assert word in p, word
+    assert "Safety rules" in p and "request_arm" in p
+
+
+def test_summarize_samples_math():
+    import pytest
+
+    from ember_gs.assistant.tools import summarize_samples
+
+    lo, hi, mean = summarize_samples([2.0, 4.0, 6.0])
+    assert (lo, hi, mean) == (2.0, 6.0, 4.0)
+    with pytest.raises(ValueError):
+        summarize_samples([])
+
+
+def test_watch_telemetry_on_fake_context():
+    from ember_gs.assistant.tools import ToolExecutor
+
+    class FakeCtx:
+        SAMPLE_FIELDS = ("alt", "tilt", "gyro_mag", "accel_mag", "vbatt")
+
+        def __init__(self):
+            self._values = iter([10.0, 12.0, 11.0, 13.0, 12.5, 12.0])
+
+        def sample(self, field):
+            assert field == "alt"
+            return next(self._values, 12.0)
+
+    ex = ToolExecutor(win=None, context=FakeCtx(), bridge=None)
+    out = ex._t_watch_telemetry(field="alt", seconds=1)
+    assert "min=10.000" in out and "mean=" in out and "drift=" in out
+    # bounds and field validation
+    assert "error" in ex._t_watch_telemetry(field="alt", seconds=0)
+    assert "error" in ex._t_watch_telemetry(field="nope", seconds=5)
+
+
+def test_history_persistence_round_trip(tmp_path):
+    from ember_gs.assistant import history
+
+    path = tmp_path / "hist.json"
+    transcript = [{"kind": "user", "text": "hi"},
+                  {"kind": "tool", "name": "ping", "args": "", "result": "ok",
+                   "error": False},
+                  {"kind": "assistant", "text": "**hello**"}]
+    messages = [{"role": "user", "content": f"msg {i}"} for i in range(60)]
+    history.save_history(transcript, messages, path=path)
+    t2, m2 = history.load_history(path=path)
+    assert t2 == transcript
+    assert len(m2) == history.MAX_MESSAGES  # capped
+    assert m2[-1]["content"] == "msg 59"
+
+    history.clear_history(path=path)
+    assert history.load_history(path=path) == ([], [])
+
+
+def test_history_load_rejects_garbage(tmp_path):
+    from ember_gs.assistant import history
+
+    path = tmp_path / "hist.json"
+    path.write_text("not json at all {")
+    assert history.load_history(path=path) == ([], [])
+    path.write_text('{"messages": [{"role": "tool", "content": 5}], "transcript": [1]}')
+    t, m = history.load_history(path=path)
+    assert m == [] and t == []
