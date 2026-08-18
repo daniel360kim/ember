@@ -549,7 +549,7 @@
     "last_paths": {
       "idf": "",
       "netlist": "",
-      "plot": "exports/fab/",
+      "plot": "exports/pdf/",
       "specctra_dsn": "",
       "vrml": ""
     },

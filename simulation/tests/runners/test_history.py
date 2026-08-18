@@ -18,11 +18,15 @@ def _state(i):
     )
 
 
+def _command(i):
+    return torch.tensor([0.01 * i, -0.01 * i])
+
+
 @pytest.fixture
 def history():
     h = SimulationHistory()
     for i in range(5):
-        h.add(_state(i))
+        h.add(_state(i), command=_command(i), done=torch.tensor([False]))
     return h
 
 
@@ -77,5 +81,5 @@ def test_history_detaches_gradients():
         angular_velocity=torch.zeros(3),
         gimbal_angle=torch.zeros(2),
         extras={"total_mass": torch.tensor(1.0)},
-    ))
+    ), command=torch.zeros(2), done=torch.tensor([False]))
     np.testing.assert_allclose(h.get_position_history(), np.zeros((1, 3)))

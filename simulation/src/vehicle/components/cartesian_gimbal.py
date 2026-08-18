@@ -5,17 +5,30 @@ from vehicle.state import S
 from vehicle.components.base_component import Component, Wrench
 from vehicle.components.motor import Motor
 from vehicle.config import LocationConfig, GimbalConfig
+from vehicle.domain_randomization import EpisodePerturbation
 from utils.math import quat_rotate, quat_inv
 
 class CartesianGimbal(Component):
     def __init__(self, gimbal_config: GimbalConfig, motor: Motor):
-        ## TODO: in config add max_deflection, initial angles
         self.tau = gimbal_config.tau
         self.max_deflection = np.deg2rad(gimbal_config.angle_limit_deg)
         gimbal_location = gimbal_config.gimbal_location
         self.motor = motor
-        # TODO: wire into location config
         self.gimbal_location = torch.tensor([gimbal_location.x, gimbal_location.y, gimbal_location.z])
+        self.clear_perturbation()
+
+    def set_perturbation(self, p: EpisodePerturbation) -> None:
+        self.tau_scale = p.gimbal_tau_scale
+        self.rate_limit_rad_s = p.gimbal_rate_limit_rad_s
+        self.misalign_rad = p.gimbal_misalign_rad
+        self.bias_rad = p.gimbal_bias_rad
+
+    def clear_perturbation(self) -> None:
+        ident = EpisodePerturbation.identity(1)
+        self.tau_scale = ident.gimbal_tau_scale
+        self.rate_limit_rad_s = ident.gimbal_rate_limit_rad_s
+        self.misalign_rad = ident.gimbal_misalign_rad
+        self.bias_rad = ident.gimbal_bias_rad
         
     def get_wrench(self, X: torch.tensor, t: torch.tensor) -> Wrench:
         orientation_quat = X[..., S.ORI]
@@ -37,12 +50,15 @@ class CartesianGimbal(Component):
             torque_cmd[..., 0] * inv[..., 0],   # y_angle (δy) from  τx
         ], dim=-1)
         gimbal_cmd = torch.clamp(gimbal_cmd, -self.max_deflection, self.max_deflection)
-        return (gimbal_cmd - gimbal_state) / self.tau
+        tau = self.tau * self.tau_scale
+        d_delta = (gimbal_cmd - gimbal_state) / tau
+        return torch.clamp(d_delta, -self.rate_limit_rad_s, self.rate_limit_rad_s)
 
     def get_thrust_body(self, gimbal_state: torch.tensor, t: torch.tensor, ):
         thrust_magnitude = self.motor.get_thrust(t) # (B, 1)
-        x_angle = gimbal_state[..., 0]
-        y_angle = gimbal_state[..., 1]
+        # True nozzle angles: servo state + mount misalignment + null bias
+        x_angle = gimbal_state[..., 0] + self.misalign_rad[..., 0] + self.bias_rad[..., 0]
+        y_angle = gimbal_state[..., 1] + self.misalign_rad[..., 1] + self.bias_rad[..., 1]
         
         thrust_body = torch.stack([
             torch.sin(x_angle),
@@ -54,5 +70,3 @@ class CartesianGimbal(Component):
         thrust_body = thrust_magnitude * thrust_body
         
         return thrust_body
-        
-        

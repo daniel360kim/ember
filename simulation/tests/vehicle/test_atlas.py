@@ -68,11 +68,6 @@ def test_output_is_finite(vehicle):
     assert torch.isfinite(xd).all()
 
 
-@pytest.mark.xfail(
-    reason="ground clamp writes deriv.acceleration[..., 2] in place, breaking autograd; "
-           "remove this marker once the clamp is moved out-of-place",
-    strict=True,
-)
 def test_dynamics_is_differentiable(vehicle):
     X = _rest_state(altitude=50.0).requires_grad_(True)
     xd = vehicle.dynamics(X, torch.tensor([[0.3, -0.2]]), _t(0.5))

@@ -2,14 +2,30 @@ import numpy as np
 import torch
 
 from vehicle.state import State
+from runners.episode_result import EpisodeResult
 from utils.math import quat_to_euler, quat_rotate
 
 class SimulationHistory:
     def __init__(self):
         self.states = []
+        self.commands = []
+        self.done = []
         
-    def add(self, state: State):
-        self.states.append(state)
+    def add(self, state: State, command: torch.Tensor, done: torch.Tensor):
+        self.states.append(state) 
+        self.commands.append(command)
+        self.done.append(done)
+        
+    def to_episode_result(self) -> EpisodeResult:
+        states = torch.stack([state.to_tensor() for state in self.states], dim=0) # (T, B, S.DIM)
+        commands = torch.stack([command for command in self.commands], dim=0) # (T, B, U.DIM)
+        dones = torch.stack([done for done in self.done], dim=0) #(T, B, 1)
+        
+        return EpisodeResult(
+            states=states,
+            commands=commands, 
+            done=dones
+        )
         
     def get_position_history(self):
         return np.stack([state.position.detach().cpu().numpy() for state in self.states])

@@ -1,0 +1,2 @@
+# Deterministic eval: same schema as default.yaml, but no randomization.
+enabled: false

@@ -3,8 +3,10 @@ import numpy as np
 
 from vehicle.state import S
 from vehicle.components.base_component import Component, Wrench
-from vehicle.config import NoseConeConfig, BodyTubeConfig, AeroConfig, LocationConfig, MomentInertiaConfig
-from utils.math import quat_rotate, quat_inv
+from vehicle.config import NoseConeConfig, BodyTubeConfig, AeroConfig, LocationConfig
+from vehicle.domain_randomization import EpisodePerturbation
+from utils.math import quat_rotate
+
 
 class Aero(Component):
     def __init__(self, 
@@ -20,10 +22,30 @@ class Aero(Component):
         self.ref_area = np.pi * nose_cone_config.radius ** 2 # for normal force calculation
         
         self.aoa_warned = False # printed a warning if aoa is greater than approximation threshold
+        self.clear_perturbation()
+
+    def set_perturbation(self, p: EpisodePerturbation) -> None:
+        self.wind_world = p.wind_world
+        self.density_scale = p.aero_density_scale
+        self.drag_scale = p.aero_drag_scale
+        self.normal_scale = p.aero_normal_scale
+        self.damping_scale = p.aero_damping_scale
+
+    def clear_perturbation(self) -> None:
+        ident = EpisodePerturbation.identity(1)
+        self.wind_world = ident.wind_world
+        self.density_scale = ident.aero_density_scale
+        self.drag_scale = ident.aero_drag_scale
+        self.normal_scale = ident.aero_normal_scale
+        self.damping_scale = ident.aero_damping_scale
+
+    def _air_density(self) -> torch.Tensor:
+        return self.aero_config.air_density * self.density_scale
         
     def get_wrench(self, X: torch.tensor, t: torch.tensor) -> Wrench:
         orientation_quat = X[..., S.ORI]
-        velocity = X[..., S.VEL]
+        # Air-relative velocity (inertial velocity minus wind)
+        velocity = X[..., S.VEL] - self.wind_world
         angular_vel = X[..., S.ANG_VEL]
         
         # Get unit body axis vector
@@ -49,78 +71,37 @@ class Aero(Component):
         )
         
     def _get_drag_force(self, b_hat: torch.tensor, v_hat: torch.tensor, speed: torch.tensor, t: torch.tensor) -> torch.tensor:
-        """
-        Gets the drag force based on the rocket state in world frame
-        
-        Args:
-            b_hat (tensor): Unit body axis vector in world frame (B, 3)
-            v_hat (tensor): Unit velocity vector in world frame (B, 3)
-            speed (tensor): Magnitude of velocity (B, 1)
-            t: tensor holding time in seconds (B, 1)
-            
-        Returns the drag force in Newtons
-        """
-
-        
         area = self._get_cross_sectional_area(b_hat, v_hat)
-        return -0.5 * self.aero_config.air_density * self.aero_config.drag_coeff * speed**2 * area * v_hat
+        cd = self.aero_config.drag_coeff * self.drag_scale
+        return -0.5 * self._air_density() * cd * speed**2 * area * v_hat
     
     def _get_normal_force(self, b_hat: torch.tensor, v_hat: torch.tensor, speed: torch.tensor, t: torch.tensor) -> torch.tensor:
-        """
-        Gets the normal force from aerodynamics based on the rocket state in world frame
-        
-        Args:
-            b_hat (tensor): Unit body axis vector in world frame (B, 3)
-            v_hat (tensor): Unit velocity vector in world frame (B, 3)
-            speed (tensor): Magnitude of velocity (B, 1)
-            t (tensor): tensor holding time in seconds (B, 1)
-            
-        Returns the normal force in Newtons
-
-        """
         normal = b_hat - torch.sum(b_hat * v_hat, dim=-1, keepdim=True) * v_hat
         angle_of_attack = self._get_angle_of_attack(b_hat, v_hat)
         
-        # When vel = 0, angle of attack is 90 deg, so we also check speed 
-        out_of_range = angle_of_attack > np.deg2rad(15.0)
-        if torch.any(out_of_range) and not self.aoa_warned and speed > 5:
+        # When vel = 0, angle of attack is 90 deg, so we also gate on speed.
+        # Both terms are per-sample (B, 1); reduce with torch.any so the guard is
+        # a scalar and stays valid for batched rollouts.
+        out_of_range = (angle_of_attack > np.deg2rad(15.0)) & (speed > 5)
+        if not self.aoa_warned and torch.any(out_of_range):
             print("Warning: angle of attack greater than 15 violates Barrowman approximation")
             self.aoa_warned = True
-        
-        return 0.5 * self.aero_config.air_density * speed**2 * self.ref_area * self.aero_config.normal_force_coeff * normal
+
+        cn = self.aero_config.normal_force_coeff * self.normal_scale
+        return 0.5 * self._air_density() * speed**2 * self.ref_area * cn * normal
         
     
     def _get_damping_torque(self, angular_vel: torch.tensor, speed: torch.tensor):
-        """
-        Get 
-        """
-        
         ang_vel_perp = angular_vel * torch.tensor([1., 1., 0.], device=angular_vel.device)
         ref_length = (2 * self.body_tube_config.radius)**2 # diameter^2
-        return -0.25 * self.aero_config.air_density * speed * self.ref_area * ref_length * self.aero_config.pitch_damping_coeff * ang_vel_perp
+        c_damp = self.aero_config.pitch_damping_coeff * self.damping_scale
+        return -0.25 * self._air_density() * speed * self.ref_area * ref_length * c_damp * ang_vel_perp
         
     def _get_angle_of_attack(self, b_hat: torch.tensor, v_hat: torch.tensor) -> torch.tensor:
-        """
-        Get the angle of attack of the rocket in radians 
-        Args:
-            b_hat (tensor): Unit body axis vector in world frame (B, 3)
-            v_hat (tensor): Unit velocity vector in world frame (B, 3)
-            
-        Returns the angle of attack in radians
-        """
         # Prevent gradient explosion at end points of arccos 
         return torch.arccos(torch.clamp(torch.sum(b_hat * v_hat, dim=-1, keepdim=True), min=-1.0 + 1e-6, max=1.0 - 1e-6))
     
     def _get_cross_sectional_area(self, b_hat: torch.tensor, v_hat: torch.tensor) -> torch.tensor:
-        """
-        Gets the cross sectional area of the rocket.
-        
-        Args:
-            b_hat (tensor): Unit body axis vector in world frame (B, 3)
-            v_hat (tensor): Unit velocity vector in world frame (B, 3)
-            
-        Returns: the cross sectional area of the rocket for a given velocity and orientation
-        """
         # Prevent gradient explosion at end points of arccos 
         angle_of_attack = self._get_angle_of_attack(b_hat, v_hat)
         
@@ -134,8 +115,3 @@ class Aero(Component):
         end_cap_projection = torch.where(angle_of_attack <= threshold, end_cap_projection_low, end_cap_projection_high)
         
         return body_tube_projection + end_cap_projection
-    
-
-        
-    
-    

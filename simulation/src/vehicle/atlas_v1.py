@@ -7,6 +7,7 @@ from vehicle.components.cartesian_gimbal import CartesianGimbal
 from vehicle.components.motor import Motor
 from vehicle.components.aero import Aero
 from vehicle.config import VehicleConfig
+from vehicle.domain_randomization import EpisodePerturbation
 from vehicle.state import S
 from vehicle.mass_properties import MassProperties
 from utils.math import quat_deriv, quat_rotate, quat_inv
@@ -21,6 +22,20 @@ class Atlas(BaseVehicle):
         self.aero = aero
         
         self.mass_properties = mass_properties
+
+    def set_perturbation(self, p: EpisodePerturbation) -> None:
+        """Apply an episode-level domain-randomization sample to all subsystems."""
+        self.gimbal.set_perturbation(p)
+        self.gimbal.motor.set_perturbation(p)
+        self.aero.set_perturbation(p)
+        self.mass_properties.set_perturbation(p)
+
+    def clear_perturbation(self) -> None:
+        """Restore nominal (identity) plant parameters."""
+        self.gimbal.clear_perturbation()
+        self.gimbal.motor.clear_perturbation()
+        self.aero.clear_perturbation()
+        self.mass_properties.clear_perturbation()
         
     def dynamics(self, X: torch.tensor, U: torch.tensor, t: torch.tensor):
         position = X[..., S.POS]
@@ -59,12 +74,12 @@ class Atlas(BaseVehicle):
         on_ground = (position[..., 2] <= 0) & (velocity[..., 2] <= 0)
         accel_z_clamped = torch.where(on_ground, accel_clamped, deriv.acceleration[..., 2])
         
-        deriv.acceleration[..., 2] = accel_z_clamped
-        
+        accel = torch.cat([deriv.acceleration[..., :2], accel_z_clamped[..., None]], dim=-1)
+
         # Gimbal dynamics
         gimbal_delta = self.gimbal.dynamics(gimbal_state=gimbal_angle, torque_cmd=U, cg=cg, t=t)
         
-        return torch.cat((deriv.velocity, deriv.quat_deriv, deriv.acceleration, deriv.angular_acceleration, gimbal_delta), dim=-1)
+        return torch.cat((deriv.velocity, deriv.quat_deriv, accel, deriv.angular_acceleration, gimbal_delta), dim=-1)
     
 
     def get_extras(self, t):
@@ -85,5 +100,3 @@ def build_vehicle(config: VehicleConfig) -> Atlas:
                 cp=config.cp)
     mass_properties = MassProperties(mass_airframe=config.vehicle_mass, motor=motor, cg_airframe=config.cg_airframe, mmoi_airframe=config.mmoi_airframe)
     return Atlas(mass_properties=mass_properties, gimbal=gimbal, aero=aero)
-    
-    

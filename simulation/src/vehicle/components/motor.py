@@ -1,6 +1,8 @@
 import torch
 
 from vehicle.config import MotorConfig
+from vehicle.domain_randomization import EpisodePerturbation
+
 
 class Motor:
     def __init__(self, config: MotorConfig):
@@ -20,6 +22,36 @@ class Motor:
         # CG of the whole motor (casing + propellant) and stays fixed as it burns.
         self.location = torch.tensor([config.motor_location.x, config.motor_location.y, config.motor_location.z])
 
+        self.clear_perturbation()
+
+    def set_perturbation(self, p: EpisodePerturbation) -> None:
+        self.thrust_scale = p.thrust_scale
+        self.thrust_time_scale = p.thrust_time_scale
+        self.ignition_delay_s = p.ignition_delay_s
+
+    def clear_perturbation(self) -> None:
+        ident = EpisodePerturbation.identity(1)
+        self.thrust_scale = ident.thrust_scale
+        self.thrust_time_scale = ident.thrust_time_scale
+        self.ignition_delay_s = ident.ignition_delay_s
+
+    @staticmethod
+    def _align_param(param: torch.Tensor, ref: torch.Tensor) -> torch.Tensor:
+        """Broadcast episode (B, 1) params onto ``ref``.
+
+        Batched sim uses ``t`` as (B, 1). Motor unit tests pass 0-D / 1-D time
+        vectors — those use the first env's scalar parameter so shapes are preserved.
+        """
+        if ref.ndim <= 1:
+            return param.reshape(-1)[0]
+        return param
+
+    def _effective_time(self, t: torch.Tensor) -> torch.Tensor:
+        """Wall-clock → motor timeline after ignition delay and time stretch."""
+        delay = self._align_param(self.ignition_delay_s, t)
+        time_scale = self._align_param(self.thrust_time_scale, t)
+        t_eff = (t - delay) * time_scale
+        return torch.clamp(t_eff, min=0.0)
 
     def get_thrust(self, t: torch.tensor) -> torch.tensor:
         """
@@ -31,21 +63,22 @@ class Motor:
             
         Output: the thrust of the rocket motor in seconds
         """
-        thrust = torch.zeros_like(t)
+        t_m = self._effective_time(t)
+        thrust = torch.zeros_like(t_m)
         
-        c1 = (t >= 0.063) & (t < 0.386)
-        c2 = (t >= 0.386) & (t < 3.35)
-        c3 = (t >= 3.35) & (t <= 3.4)
+        c1 = (t_m >= 0.063) & (t_m < 0.386)
+        c2 = (t_m >= 0.386) & (t_m < 3.35)
+        c3 = (t_m >= 3.35) & (t_m <= 3.4)
         
-        p1 =  -(44919 * t**5) + (60753 * t**4) - (30010 * t**3) + (6689.8 * t**2) - (588.2 * t) + 19.224
-        p2 = (1.203 * t**6) - (15.6 * t**5) + (81.307 * t**4) - (216.29 * t**3) + (306.73 * t**2) - (218.82 * t) + 76.536
-        p3 = -(11750 * t**2) + (79053 * t) - 132949
+        p1 =  -(44919 * t_m**5) + (60753 * t_m**4) - (30010 * t_m**3) + (6689.8 * t_m**2) - (588.2 * t_m) + 19.224
+        p2 = (1.203 * t_m**6) - (15.6 * t_m**5) + (81.307 * t_m**4) - (216.29 * t_m**3) + (306.73 * t_m**2) - (218.82 * t_m) + 76.536
+        p3 = -(11750 * t_m**2) + (79053 * t_m) - 132949
         
         thrust = torch.where(c1, p1, thrust)
         thrust = torch.where(c2, p2, thrust)
         thrust = torch.where(c3, p3, thrust)
-        
-        return thrust
+
+        return thrust * self._align_param(self.thrust_scale, t)
     
     def get_cumulative_impulse(self, t: torch.tensor) -> torch.tensor:
         """
@@ -62,13 +95,14 @@ class Motor:
         # to land on ~48 N*s. In float32 (~7 significant digits) that subtraction loses
         # all precision and makes the curve wobble, so do the algebra in float64 and cast
         # back to the caller's dtype at the end.
-        orig_dtype = t.dtype
-        t = t.to(torch.float64)
+        t_m = self._effective_time(t)
+        orig_dtype = t_m.dtype
+        t_m = t_m.to(torch.float64)
 
         # Antiderivatives of the thrust polynomials from get_thrust, each referenced to t=0
-        P1 = -7486.5 * t**6 + 12150.6 * t**5 - 7502.5 * t**4 + 2229.93333333333 * t**3 - 294.1 * t**2 + 19.224 * t
-        P2 = 0.171857142857143 * t**7 - 2.6 * t**6 + 16.2614 * t**5 - 54.0725 * t**4 + 102.243333333333 * t**3 - 109.41 * t**2 + 76.536 * t
-        P3 = -11750 * t**3 / 3 + 79053 * t**2 / 2 - 132949 * t
+        P1 = -7486.5 * t_m**6 + 12150.6 * t_m**5 - 7502.5 * t_m**4 + 2229.93333333333 * t_m**3 - 294.1 * t_m**2 + 19.224 * t_m
+        P2 = 0.171857142857143 * t_m**7 - 2.6 * t_m**6 + 16.2614 * t_m**5 - 54.0725 * t_m**4 + 102.243333333333 * t_m**3 - 109.41 * t_m**2 + 76.536 * t_m
+        P3 = -11750 * t_m**3 / 3 + 79053 * t_m**2 / 2 - 132949 * t_m
 
         # The thrust polynomial p1 is nonzero at t=0, but the motor does not ignite
         # until t=0.063. Anchor segment 1 to zero impulse at ignition by removing the
@@ -80,15 +114,15 @@ class Motor:
         offset2 = -13.89421761117859
         offset3 = 149089.7194417575
 
-        c1 = (t >= 0.063) & (t < 0.386)
-        c2 = (t >= 0.386) & (t < 3.35)
-        c3 = (t >= 3.35) & (t <= 3.4)
+        c1 = (t_m >= 0.063) & (t_m < 0.386)
+        c2 = (t_m >= 0.386) & (t_m < 3.35)
+        c3 = (t_m >= 3.35) & (t_m <= 3.4)
 
-        impulse_cum = torch.zeros_like(t)
+        impulse_cum = torch.zeros_like(t_m)
         impulse_cum = torch.where(c1, P1 + offset1, impulse_cum)
         impulse_cum = torch.where(c2, P2 + offset2, impulse_cum)
         impulse_cum = torch.where(c3, P3 + offset3, impulse_cum)
-        impulse_cum = torch.where(t >= 3.4, torch.full_like(t, self.config.total_impulse), impulse_cum)
+        impulse_cum = torch.where(t_m >= 3.4, torch.full_like(t_m, self.config.total_impulse), impulse_cum)
 
         return impulse_cum.to(orig_dtype)
 
@@ -159,12 +193,3 @@ class Motor:
         m_prop_remaining = self.get_prop_mass(t)
 
         return (self.config.total_mass - self.config.propellant_mass) + m_prop_remaining
-    
-    
-        
-        
-
-
-
-        
-    

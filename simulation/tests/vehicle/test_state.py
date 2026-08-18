@@ -44,8 +44,7 @@ def test_from_tensor_is_a_view():
     assert s.position[0].item() == 42.0
 
 
-@pytest.mark.xfail(reason="to_tensor stacks components of unequal length (3 vs 4) -- bug", strict=True)
 def test_to_tensor_roundtrip():
     X = torch.arange(15).float()
     s = State.from_tensor(X, extras={})
-    torch.testing.assert_close(s.to_tensor().squeeze(0), X)
+    torch.testing.assert_close(s.to_tensor(), X)

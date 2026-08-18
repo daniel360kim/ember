@@ -20,7 +20,7 @@ class State:
     extras: dict[str, torch.tensor]
     
     def to_tensor(self) -> torch.tensor:
-        return torch.stack([self.position, self.orientation_quat, self.velocity, self.angular_velocity, self.gimbal_angle], dim=-1).unsqueeze(0)
+        return torch.cat([self.position, self.orientation_quat, self.velocity, self.angular_velocity, self.gimbal_angle], dim=-1)
     
     @classmethod
     def from_tensor(cls, X: torch.tensor, extras: dict[str, torch.tensor]):

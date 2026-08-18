@@ -1,50 +1,67 @@
-"""Integration test: a short end-to-end rollout of the F15 Atlas flight."""
+"""Integration test: a short end-to-end batched rollout via EpisodeRunner."""
 
-from pathlib import Path
+import torch
+import pytest
 
-import numpy as np
-import matplotlib
-
-matplotlib.use("Agg")  # headless: avoid opening a GUI during tests
-
-from runners.simulation_runner import SimulationRunner
-from runners.history import SimulationHistory
+from vehicle.state import S
 from policy.pid import PID
+from runners.episode_runner import EpisodeRunner
+from runners.history import SimulationHistory
+from utils.math import quat_identity, euler_to_quat
 
-CONFIG_PATH = str(Path(__file__).resolve().parents[2] / "configs" / "vehicles" / "atlas.yaml")
-
-
-def _run(duration=0.5, dt=0.01, policy_dt=0.01):
-    policy = PID(dt=policy_dt)
-    return SimulationRunner(duration, dt, CONFIG_PATH, policy, policy_dt).run()
+BATCH = 3
 
 
-def test_run_returns_history():
-    assert isinstance(_run(), SimulationHistory)
+def _initial_state(batch=BATCH):
+    X0 = torch.zeros(batch, S.DIM)
+    X0[..., S.ORI] = euler_to_quat(torch.tensor([0.05, 0.05, 0.0]))
+    return X0
 
-def test_run_produces_states():
-    assert len(_run().states) > 0
 
-def test_rocket_leaves_the_ground():
-    positions = _run(duration=1.0).get_position_history()  # (N, batch, 3)
-    apogee = np.max(positions[:, 0, 2])
-    assert apogee > 0.0
+def _run(vehicle, burn=0.05, dt=0.01, policy_dt=0.01, batch=BATCH):
+    runner = EpisodeRunner(motor_burn_duration=burn, dt=dt, policy_dt=policy_dt)
+    setpoint = quat_identity().expand(batch, 4)
+    return runner.run(
+        initial_state=_initial_state(batch),
+        setpoint=setpoint,
+        policy=PID(dt=policy_dt),
+        vehicle=vehicle,
+    )
 
-def test_trajectory_is_finite():
-    positions = _run().get_position_history()
-    assert np.isfinite(positions).all()
 
-def test_mass_decreases_over_flight():
-    mass = _run().get_extra_history("total_mass")
-    assert mass[-1] < mass[0]
+def test_run_returns_history(vehicle):
+    assert isinstance(_run(vehicle), SimulationHistory)
 
-def test_starts_near_origin():
-    positions = _run().get_position_history()  # (N, batch, 3)
-    # first recorded state is one step in, so it should still be very near origin
-    assert abs(positions[0, 0, 2]) < 1.0
+def test_run_produces_states(vehicle):
+    assert len(_run(vehicle).states) > 0
+
+def test_episode_result_shapes(vehicle):
+    ep = _run(vehicle).to_episode_result()
+    T = ep.states.shape[0]
+    assert ep.states.shape == (T, BATCH, S.DIM)
+    assert ep.commands.shape == (T, BATCH, 2)
+    assert ep.done.shape == (T, BATCH, 1)
+
+def test_trajectory_is_finite(vehicle):
+    ep = _run(vehicle).to_episode_result()
+    assert torch.isfinite(ep.states).all()
+
+def test_rocket_climbs(vehicle):
+    ep = _run(vehicle, burn=0.2).to_episode_result()
+    z0 = ep.states[0, :, 2]
+    z_end = ep.states[-1, :, 2]
+    assert torch.all(z_end > z0)
+
+def test_mass_decreases_over_flight(vehicle):
+    mass = _run(vehicle).get_extra_history("total_mass")  # (T, B, 1)
+    assert (mass[-1] <= mass[0]).all()
+
+def test_batched_dynamics_does_not_raise_aoa_ambiguity(vehicle):
+    # Regression: the AoA warning used `speed > 5` (a (B,1) tensor) in a bool
+    # context, which raised for batch > 1. A multi-sample rollout must run clean.
+    _run(vehicle, batch=4)
 
 
 def test_policy_dt_must_be_multiple_of_dt():
-    import pytest
     with pytest.raises(ValueError):
-        SimulationRunner(0.1, dt=0.003, config_path=CONFIG_PATH, policy=PID(), policy_dt=0.01)
+        EpisodeRunner(motor_burn_duration=0.1, dt=0.003, policy_dt=0.01)

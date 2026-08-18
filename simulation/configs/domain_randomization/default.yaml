@@ -1,0 +1,41 @@
+# Domain randomization ranges for boost-phase TVC training.
+# Nominal vehicle YAML is unchanged; these are episode-level multipliers / offsets.
+#
+# No fins / launch rail — wind + plant uncertainty only.
+# Set enabled: false for deterministic eval.
+
+enabled: true
+seed: null
+
+wind:
+  # Horizontal wind: random heading, speed ~ U(lo, hi) m/s
+  horizontal_speed_mps: [0.0, 4.0]
+  # Vertical component ~ U(-v, v) m/s
+  vertical_speed_mps: 0.5
+
+thrust:
+  # Multiplies force magnitude (mass burn schedule still follows time-warped curve)
+  scale: [0.90, 1.10]
+  # >1 advances the thrust curve faster in wall-clock time
+  time_scale: [0.95, 1.05]
+  ignition_delay_s: [0.0, 0.04]
+
+gimbal:
+  tau_scale: [0.70, 1.30]
+  # Servo rate saturation (deg/s)
+  rate_limit_deg_s: [80.0, 250.0]
+  # Fixed nozzle / mount misalignment, per axis ~ U(-a, a) deg
+  misalign_deg: 0.5
+  # Servo null / zero-offset, per axis ~ U(-a, a) deg
+  bias_deg: 0.25
+
+mass:
+  airframe_scale: [0.95, 1.05]
+  # CG offset per axis ~ U(-a, a) m
+  cg_offset_m: 0.005
+
+aero:
+  density_scale: [0.90, 1.10]
+  drag_scale: [0.85, 1.15]
+  normal_scale: [0.85, 1.15]
+  damping_scale: [0.80, 1.20]
