@@ -1,0 +1,16 @@
+.progress {
+  display: grid;
+  gap: 6px;
+}
+
+.progress > div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s4);
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+}
+
+.time {
+  flex: none;
+}

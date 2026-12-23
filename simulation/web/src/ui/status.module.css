@@ -10,12 +10,28 @@
   gap: 5px;
 }
 
+/* One line high: a delta without room wraps out of sight instead of being cut in two. */
 .readoutValue {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 20px 5px;
+  height: 23px;
+  margin-top: 1px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.lg .readoutValue {
+  height: 32px;
+}
+
+.readoutMain {
   display: flex;
   align-items: baseline;
   gap: 5px;
-  margin-top: 1px;
-  white-space: nowrap;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .readoutNumber {

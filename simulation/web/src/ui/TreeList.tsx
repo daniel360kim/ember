@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useImperativeHandle, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type ReactNode, type Ref } from "react";
 import { cx } from "../lib/dom";
 import { ChevronRightIcon, type Icon } from "./icons";
 import styles from "./table.module.css";
@@ -12,6 +12,8 @@ export interface TreeNode {
   children?: TreeNode[];
   /** May be dragged among its siblings. */
   movable?: boolean;
+  /** May be dragged onto other nodes, those that `accepts` names. */
+  detachable?: boolean;
 }
 
 interface TreeListProps {
@@ -26,6 +28,11 @@ interface TreeListProps {
    * its new position among its siblings.
    */
   onMove?: (id: string, index: number) => void;
+  /** Whether a detachable node may be dropped onto another, to belong to it from then on. */
+  accepts?: (id: string, onto: string) => boolean;
+  onMoveInto?: (id: string, onto: string) => void;
+  /** To give it the focus. */
+  ref?: Ref<HTMLElement>;
 }
 
 interface FlatNode {
@@ -43,13 +50,35 @@ function flatten(nodes: TreeNode[], closed: ReadonlySet<string>, depth = 0, pare
   ]);
 }
 
-/** A hierarchy with single selection, keyboard navigation and reordering among siblings. */
-export function TreeList({ label, nodes, selected, onSelect, actions, onMove }: TreeListProps) {
+/** Ids of the nodes that a node lies under, outermost first; null when it is not in the tree. */
+function ancestorsOf(nodes: readonly TreeNode[], id: string): string[] | null {
+  for (const node of nodes) {
+    if (node.id === id) return [];
+    const inside = node.children && ancestorsOf(node.children, id);
+    if (inside) return [node.id, ...inside];
+  }
+  return null;
+}
+
+/** A hierarchy with single selection, keyboard navigation and dragging, among siblings or to another parent. */
+export function TreeList({ label, nodes, selected, onSelect, actions, onMove, accepts, onMoveInto, ref }: TreeListProps) {
   const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
-  const [drag, setDrag] = useState<{ from: FlatNode; over: string | null; side: "before" | "after" } | null>(null);
+  const [drag, setDrag] = useState<{ from: FlatNode; over: string | null; side: "before" | "after" | "into" } | null>(null);
   const root = useRef<HTMLDivElement>(null);
+  useImperativeHandle(ref, () => root.current!);
   const rows = useMemo(() => flatten(nodes, closed), [nodes, closed]);
   const current = rows.findIndex((r) => r.node.id === selected);
+
+  // A node that was selected elsewhere may be out of sight, or in a branch that is closed.
+  const above = selected === null ? null : ancestorsOf(nodes, selected);
+  const known = above !== null;
+  useEffect(() => {
+    if (above?.some((id) => closed.has(id))) setClosed(new Set([...closed].filter((id) => !above.includes(id))));
+  }, [selected, known]);
+  const visible = current >= 0;
+  useEffect(() => {
+    if (visible) root.current!.querySelector("[data-cursor]")?.scrollIntoView({ block: "nearest" });
+  }, [selected, visible]);
 
   const toggle = (id: string) =>
     setClosed((s) => {
@@ -60,9 +89,7 @@ export function TreeList({ label, nodes, selected, onSelect, actions, onMove }: 
   const go = (index: number) => {
     if (index < 0 && current >= 0) return; // a node at the top has nowhere to go
     const row = rows[Math.max(0, Math.min(index, rows.length - 1))];
-    if (!row) return;
-    onSelect(row.node.id);
-    root.current!.querySelector(`[data-node="${CSS.escape(row.node.id)}"]`)?.scrollIntoView({ block: "nearest" });
+    if (row) onSelect(row.node.id);
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
@@ -92,14 +119,25 @@ export function TreeList({ label, nodes, selected, onSelect, actions, onMove }: 
   };
 
   const onDragOver = (event: DragEvent<HTMLDivElement>, row: FlatNode) => {
-    if (!drag || row.parent !== drag.from.parent || !row.node.movable) return;
+    if (!drag) return;
+    const into = drag.from.node.detachable && accepts?.(drag.from.node.id, row.node.id);
+    const among = drag.from.node.movable && row.node.movable && row.parent === drag.from.parent;
+    if (!into && !among) {
+      if (drag.over) setDrag({ ...drag, over: null });
+      return;
+    }
     event.preventDefault();
     const box = event.currentTarget.getBoundingClientRect();
-    const side = event.clientY < box.top + box.height / 2 ? "before" : "after";
+    const side = into ? "into" : event.clientY < box.top + box.height / 2 ? "before" : "after";
     if (drag.over !== row.node.id || drag.side !== side) setDrag({ ...drag, over: row.node.id, side });
   };
   const onDrop = (row: FlatNode) => {
-    if (!drag) return;
+    if (!drag || drag.over !== row.node.id) return;
+    if (drag.side === "into") {
+      setDrag(null);
+      onMoveInto?.(drag.from.node.id, row.node.id);
+      return;
+    }
     const from = drag.from.index;
     const slot = row.index + (drag.side === "after" ? 1 : 0);
     const index = slot > from ? slot - 1 : slot; // taking it out moves the later ones up
@@ -112,7 +150,7 @@ export function TreeList({ label, nodes, selected, onSelect, actions, onMove }: 
       {rows.map((row) => {
         const { node, depth } = row;
         const open = node.children && !closed.has(node.id);
-        const movable = Boolean(node.movable && onMove);
+        const movable = Boolean((node.movable && onMove) || (node.detachable && onMoveInto));
         const IconShape = node.icon;
         return (
           <div

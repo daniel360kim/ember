@@ -1,4 +1,4 @@
-import { SERIES } from "../../lib/theme";
+import { SERIES } from "../lib/theme";
 
 /**
  * Runs picked for comparison, by colour slot. A slot that becomes free stays empty until the
@@ -25,5 +25,5 @@ export function assignSlots(slots: Slots, ids: ReadonlySet<string>): Slots | nul
   return next;
 }
 
-/** Colour of every picked run. */
-export const slotColors = (slots: Slots): Map<string, string> => new Map(slots.flatMap((id, i) => (id ? [[id, SERIES[i]!]] : [])));
+/** Colour of every picked run. Pages that use the first colours for something else pass the others. */
+export const slotColors = (slots: Slots, colors: readonly string[] = SERIES): Map<string, string> => new Map(slots.flatMap((id, i) => (id && colors[i] ? [[id, colors[i]]] : [])));

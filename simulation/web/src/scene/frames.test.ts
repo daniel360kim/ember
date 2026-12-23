@@ -1,6 +1,6 @@
 import { Quaternion, Vector3 } from "three";
 import { expect, test } from "vitest";
-import { bodyToWorld, gimbalRotation, heading, launchAttitude, NOSE, type Quat } from "./frames";
+import { bodyToWorld, gimbalRotation, heading, launchAttitude, NOSE, tunnelAttitude, type Quat } from "./frames";
 
 const close = (v: Vector3, x: number, y: number, z: number) => {
   expect(v.x).toBeCloseTo(x, 9);
@@ -50,4 +50,13 @@ test("positive deflection tilts the thrust towards +x and +y, and the nozzle the
   const torque = new Vector3(0, 0, -0.5).cross(thrust);
   expect(torque.y).toBeLessThan(0);
   expect(new Vector3(0, 0, -0.5).cross(NOSE.clone().applyQuaternion(gimbalRotation([0, 5 * rad]))).x).toBeGreaterThan(0);
+});
+
+test("in the wind tunnel the nose points into the wind and the normal force up", () => {
+  const [alpha, phi] = [0.2, 0.7];
+  const turned = (x: number, y: number, z: number) => new Vector3(x, y, z).applyQuaternion(tunnelAttitude(alpha, phi));
+  close(turned(-Math.sin(alpha) * Math.cos(phi), -Math.sin(alpha) * Math.sin(phi), -Math.cos(alpha)), 1, 0, 0); // air relative to the vehicle
+  close(turned(0, 0, 1), -Math.cos(alpha), 0, Math.sin(alpha));
+  close(turned(-Math.cos(phi), -Math.sin(phi), 0), Math.sin(alpha), 0, Math.cos(alpha)); // where a positive cn pushes
+  close(NOSE.clone().applyQuaternion(tunnelAttitude(Math.PI / 2, 0)), 0, 0, 1); // broadside to the wind
 });

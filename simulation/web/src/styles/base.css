@@ -58,11 +58,12 @@ a:hover {
   text-decoration: underline;
 }
 
-:focus {
+/* Without weight, so that a component that shows the focus in its own way can say so. */
+:where(:focus) {
   outline: none;
 }
 
-:focus-visible {
+:where(:focus-visible) {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }

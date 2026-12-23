@@ -1,0 +1,669 @@
+/* --- sources ---------------------------------------------------------------------- */
+
+.sources {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow-y: auto;
+}
+
+.entry {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex: none;
+  min-height: 34px;
+  padding: 0 var(--s4);
+  color: var(--text);
+  font-weight: 500;
+}
+
+.entry:hover {
+  background: var(--surface);
+  text-decoration: none;
+}
+
+.entry[aria-current] {
+  background: var(--accent-dim);
+}
+
+.lineKey {
+  flex: none;
+  width: 12px;
+  height: 2px;
+  border-radius: 1px;
+}
+
+.dotKey {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.dotKey[data-off] {
+  border: 1px solid var(--border-strong);
+}
+
+.correction {
+  display: grid;
+  gap: 5px;
+  flex: none;
+  padding: 6px var(--s4) var(--s3) 37px;
+  border-bottom: 1px solid var(--border-soft);
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+}
+
+.correction > button {
+  color: var(--text);
+}
+
+.note {
+  line-height: 1.45;
+}
+
+.listHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: none;
+  min-height: 34px;
+  padding: 0 var(--s2) 0 var(--s4);
+}
+
+.nothing {
+  padding: 2px var(--s4) var(--s4);
+  color: var(--text-dim);
+  line-height: 1.5;
+}
+
+.others {
+  margin-top: var(--s2);
+  border-top: 1px solid var(--border-soft);
+}
+
+.others > header {
+  padding-left: var(--s3);
+}
+
+.run {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  padding-right: var(--s3);
+}
+
+.tickable {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  padding-left: var(--s4);
+}
+
+.run:hover {
+  background: var(--surface);
+}
+
+.run[data-selected] {
+  background: var(--accent-dim);
+}
+
+.run > a {
+  display: grid;
+  grid-template-columns: 12px minmax(0, 1fr);
+  align-items: center;
+  justify-items: start;
+  gap: 1px 9px;
+  min-width: 0;
+  padding: 6px var(--s2) 6px var(--s4);
+  color: var(--text);
+}
+
+.tickable > a {
+  padding-left: 9px;
+}
+
+.run > a:hover {
+  text-decoration: none;
+}
+
+.run > a > .dotKey {
+  justify-self: center;
+}
+
+.run > a > :nth-child(n + 2) {
+  max-width: 100%;
+}
+
+.runMeta {
+  grid-column: 2;
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+}
+
+.runState {
+  font-size: var(--fs-sm);
+}
+
+.runProgress {
+  display: block;
+  width: 48px;
+}
+
+/* --- coefficients ------------------------------------------------------------------- */
+
+.coefficients {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.reading {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s5);
+  flex: none;
+  padding: 10px var(--s4);
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.altitude {
+  flex: none;
+  width: 96px;
+}
+
+.figures {
+  flex: 1;
+  min-width: 0;
+}
+
+.scroll {
+  container: charts / inline-size;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.axes {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  flex: none;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.axes > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px var(--s2);
+  min-height: 38px;
+  padding: 6px var(--s2) 6px var(--s3);
+  border-bottom: 1px solid var(--border-soft);
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+}
+
+.position {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.position > div {
+  width: 68px;
+}
+
+.position > button {
+  margin-left: -5px;
+}
+
+.axisEnd {
+  width: 74px;
+  margin-left: auto;
+}
+
+@container charts (max-width: 860px) {
+  .axes h2 {
+    flex-basis: 100%;
+  }
+}
+
+/* Fills the window, and scrolls where that would leave the plots too low to read. */
+.charts {
+  --least-plot: 118px;
+  flex: 1 0 auto;
+  grid-template: repeat(3, minmax(min-content, 1fr)) / repeat(2, minmax(0, 1fr));
+  gap: 0 1px;
+}
+
+.charts > * {
+  padding: 6px 2px 2px 0;
+}
+
+/* --- a run ----------------------------------------------------------------------------- */
+
+.runView {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  flex: none;
+  min-height: 46px;
+  padding: 0 var(--s3) 0 var(--s4);
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.head h2 {
+  font-size: var(--fs-lg);
+  font-weight: 600;
+}
+
+.headFacts {
+  flex: 1;
+  font-size: var(--fs-sm);
+}
+
+.headActions {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 4px;
+}
+
+.progress {
+  flex: none;
+  padding: var(--s3) var(--s4);
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.solutions {
+  flex: 1;
+  min-height: 0;
+}
+
+.stage {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.tabs {
+  flex: none;
+  padding: 0 6px;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.stageBody {
+  flex: 1;
+  min-height: 0;
+}
+
+.inspector {
+  height: 100%;
+  overflow-y: auto;
+}
+
+.part {
+  padding: 0 var(--s4);
+}
+
+section.part:not(:has(> header)) {
+  padding: var(--s3) var(--s4);
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.part > h3 {
+  margin-bottom: var(--s2);
+}
+
+/* --- conditions --------------------------------------------------------------------------- */
+
+.conditions {
+  display: grid;
+  gap: var(--s2);
+}
+
+.conditions > div {
+  margin: -3px;
+  overflow-x: auto;
+}
+
+.conditions table {
+  width: max-content;
+  max-width: 100%;
+  border-spacing: 3px;
+}
+
+/* As wide as there is room for, down to the numbers above. */
+.conditions td {
+  width: 32px;
+}
+
+.conditions th {
+  padding: 0 6px 0 0;
+  color: var(--text-dim);
+  font-size: var(--fs-xs);
+  font-weight: 400;
+  text-align: right;
+}
+
+.conditions thead th:not(:first-child) {
+  padding: 0;
+  text-align: center;
+}
+
+.solved,
+.unsolved {
+  display: grid;
+  place-content: center;
+  width: 100%;
+  min-width: 20px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+}
+
+.solved {
+  background: var(--card);
+  cursor: pointer;
+}
+
+.solved:hover {
+  border-color: var(--border-strong);
+  background: var(--hover);
+}
+
+.solved[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-dim);
+}
+
+.failed {
+  background: none;
+}
+
+.unsolved {
+  border-style: dashed;
+  border-color: var(--border-soft);
+}
+
+.doubt {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--warn);
+}
+
+.failed .doubt {
+  background: var(--danger);
+}
+
+.roll {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+}
+
+/* --- numbers ----------------------------------------------------------------------------------- */
+
+.result {
+  display: grid;
+  gap: var(--s2);
+  font-size: var(--fs-sm);
+}
+
+.numbers {
+  border-spacing: 0;
+}
+
+.numbers th {
+  height: 24px;
+  padding: 0;
+  font-weight: 400;
+  text-align: left;
+}
+
+.numbers thead th {
+  color: var(--text-dim);
+  font-size: var(--fs-xs);
+  text-align: right;
+}
+
+.numbers td {
+  padding: 0 0 0 var(--s2);
+  font-size: var(--fs-md);
+  text-align: right;
+}
+
+.numbers td:last-child {
+  font-size: var(--fs-sm);
+}
+
+.facts > div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s3);
+  min-height: 21px;
+  font-size: var(--fs-sm);
+}
+
+.facts dt {
+  color: var(--text-dim);
+}
+
+/* --- picture -------------------------------------------------------------------------------------- */
+
+.picture {
+  display: grid;
+  justify-items: start;
+  gap: 2px;
+}
+
+.picture > div:first-child {
+  margin-bottom: 4px;
+}
+
+.plane {
+  display: grid;
+  width: 100%;
+}
+
+.slide {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 58px;
+  align-items: center;
+  gap: var(--s2);
+  padding: 0 0 4px 23px;
+  font-size: var(--fs-sm);
+}
+
+.slide > span {
+  text-align: right;
+}
+
+.legends {
+  position: absolute;
+  bottom: var(--s3);
+  left: var(--s3);
+  display: flex;
+  align-items: flex-end;
+  gap: var(--s2);
+}
+
+.legend {
+  position: relative;
+}
+
+.legend > button {
+  position: absolute;
+  top: 4px;
+  right: 3px;
+}
+
+/* Room for the lock next to the title. */
+.legend > div {
+  padding-right: 34px;
+}
+
+/* Laid over the picture by the viewer, which lets its children catch the pointer. */
+div.probe {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: max-content;
+  padding: 5px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+  pointer-events: none;
+}
+
+.convergence {
+  height: 100%;
+  padding: var(--s3) var(--s2);
+  overflow-y: auto;
+}
+
+/* --- a new run ---------------------------------------------------------------------------------------- */
+
+.setup {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.setupBody {
+  display: grid;
+  flex: 1;
+  align-content: start;
+  gap: var(--s4);
+  min-height: 0;
+  padding: var(--s4) var(--s5) var(--s5);
+  overflow-y: auto;
+}
+
+.setupBody > * {
+  width: 100%;
+  max-width: 880px;
+}
+
+.setupBody > h2 {
+  font-size: var(--fs-lg);
+  font-weight: 600;
+}
+
+.solvers {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.solver {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 2px 11px;
+  width: 100%;
+  padding: 10px 14px;
+  border: 0;
+  border-top: 1px solid var(--border-soft);
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.solver:first-child {
+  border-top: 0;
+  border-radius: 5px 5px 0 0;
+}
+
+.solver:last-child {
+  border-radius: 0 0 5px 5px;
+}
+
+.solver:hover {
+  background: var(--surface);
+}
+
+.solver[aria-checked="true"] {
+  background: var(--accent-dim);
+}
+
+.radio {
+  width: 14px;
+  height: 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+}
+
+.solver[aria-checked="true"] .radio {
+  border: 4px solid var(--accent);
+  background: var(--bg);
+}
+
+.solverName {
+  font-weight: 500;
+}
+
+.solverTime {
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+}
+
+.solverPurpose {
+  grid-column: 2 / -1;
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+}
+
+.absent .solverName {
+  color: var(--text-dim);
+}
+
+.method {
+  justify-self: start;
+}
+
+.settings {
+  display: grid;
+  gap: var(--s2);
+}
+
+.settings > p {
+  font-size: var(--fs-sm);
+}
+
+.runTitle {
+  max-width: 478px;
+  margin-bottom: 4px;
+}
+
+.setupFooter {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  flex: none;
+  padding: var(--s3) var(--s5);
+  border-top: 1px solid var(--border-soft);
+}
+
+.setupFooter > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.refusal {
+  color: var(--danger);
+}

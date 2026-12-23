@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { fieldLabel, formatAgo, formatDuration, formatFixed, formatNumber, formatQuantity, humanize } from "./format";
+import { fieldLabel, formatAgo, formatDuration, formatFixed, formatNumber, formatQuantity, humanize, sentence } from "./format";
 
 test("formatNumber keeps the integer part and significant figures", () => {
   expect(formatNumber(12345.6)).toBe("12,346");
@@ -31,6 +31,12 @@ test("durations and ages", () => {
   expect(formatAgo("2026-05-01T11:59:50Z", now)).toBe("just now");
   expect(formatAgo("2026-05-01T11:48:00Z", now)).toBe("12 min ago");
   expect(formatAgo("2026-05-01T09:00:00Z", now)).toBe("3 h ago");
+});
+
+test("messages of the server become sentences, with fields in words and names as they are", () => {
+  expect(sentence("throat_diameter is too small, set unit_scale")).toBe("Throat diameter is too small, set unit scale");
+  expect(sentence("'left_fin' is not in cad/my_rocket.step")).toBe("'left_fin' is not in cad/my_rocket.step");
+  expect(sentence("bad.eng, line 1: no header")).toBe("bad.eng, line 1: no header");
 });
 
 test("humanize knows our abbreviations and leaves other text alone", () => {

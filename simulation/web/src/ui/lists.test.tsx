@@ -65,6 +65,30 @@ const NODES: TreeNode[] = [
   { id: "stage", label: "Stage", children: [{ id: "nose", label: "Nose", movable: true }, { id: "tube", label: "Tube", movable: true, children: [{ id: "chute", label: "Chute" }] }] },
 ];
 
+test("a node is dropped onto another parent only where that accepts it", async () => {
+  const moved = vi.fn();
+  const nodes: TreeNode[] = [
+    { id: "nose", label: "Nose", movable: true, children: [{ id: "altimeter", label: "Altimeter", detachable: true }] },
+    { id: "tube", label: "Tube", movable: true, children: [{ id: "chute", label: "Chute", detachable: true }] },
+  ];
+  const { get } = await render(
+    <TreeList label="Parts" nodes={nodes} selected={null} onSelect={() => {}} onMove={() => {}} accepts={(_, onto) => onto === "tube"} onMoveInto={moved} />,
+  );
+  const drag = (type: string, id: string) => act(async () => {
+    const event = new Event(type, { bubbles: true, cancelable: true });
+    Object.assign(event, { dataTransfer: {}, clientY: 0 });
+    get(`[data-node="${id}"]`).dispatchEvent(event);
+  });
+  await drag("dragstart", "altimeter");
+  await drag("dragover", "chute");
+  await drag("drop", "chute");
+  expect(moved).not.toHaveBeenCalled();
+  await drag("dragover", "tube");
+  expect(get('[data-node="tube"]').dataset.drop).toBe("into");
+  await drag("drop", "tube");
+  expect(moved).toHaveBeenCalledExactlyOnceWith("altimeter", "tube");
+});
+
 test("a tree is walked, folded and rearranged with the keyboard", async () => {
   const moves = vi.fn();
   function Host() {
@@ -93,4 +117,18 @@ test("a tree is walked, folded and rearranged with the keyboard", async () => {
   expect(moves).toHaveBeenCalledWith("tube", 0);
   await press(tree, "ArrowDown", { altKey: true });
   expect(moves).toHaveBeenCalledTimes(1); // already last
+});
+
+test("a node selected elsewhere comes into view, out of a closed branch if need be", async () => {
+  const tree = (selected: string) => <TreeList label="Parts" nodes={NODES} selected={selected} onSelect={() => {}} />;
+  const { container, get, rerender } = await render(tree("tube"));
+  const rows = () => container.querySelectorAll("[role=treeitem]").length;
+  await click(get('[data-node="stage"] button'));
+  expect(rows()).toBe(1);
+  const seen = vi.spyOn(Element.prototype, "scrollIntoView");
+  await rerender(tree("chute"));
+  expect(rows()).toBe(4);
+  expect(seen).toHaveBeenCalled();
+  await click(get('[data-node="tube"] button')); // closing it again is respected
+  expect(rows()).toBe(3);
 });

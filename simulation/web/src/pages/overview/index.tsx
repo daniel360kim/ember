@@ -1,8 +1,7 @@
 import { navigate } from "../../app/router";
-import { createVehicle, STARTER_VEHICLE } from "../../domain/vehicle";
-import { useVehicles } from "../../state/catalog";
+import { NoVehicle } from "../../domain/NoVehicle";
 import { useVehicle } from "../../state/vehicle";
-import { Button, DesignIcon, EmptyState, FlyIcon, Page, PencilIcon, PlusIcon } from "../../ui";
+import { Button, FlyIcon, Page, PencilIcon } from "../../ui";
 import { hasPage } from "../registry";
 import styles from "./overview.module.css";
 import { NextSteps, RecentRuns, System } from "./SidePanels";
@@ -11,7 +10,6 @@ import { VehiclePanel } from "./VehiclePanel";
 /** The current vehicle at a glance, what happened last and what to do next. */
 export default function OverviewPage() {
   const draft = useVehicle((s) => s.draft);
-  const error = useVehicle((s) => s.loadError);
   return (
     <Page
       title={draft?.name ?? "Overview"}
@@ -34,7 +32,7 @@ export default function OverviewPage() {
       }
     >
       <div className={`panes ${styles.overview}`}>
-        {draft ? <VehiclePanel /> : <NoVehicle error={error} />}
+        {draft ? <VehiclePanel /> : <NoVehicle>Everything here is about one vehicle: its shape, its motor, and how it flies and steers.</NoVehicle>}
         <aside className={styles.aside}>
           <NextSteps />
           <RecentRuns />
@@ -42,31 +40,5 @@ export default function OverviewPage() {
         </aside>
       </div>
     </Page>
-  );
-}
-
-function NoVehicle({ error }: { error: string | null }) {
-  const { data: vehicles } = useVehicles();
-  const loading = useVehicle((s) => s.loading);
-  if (error) {
-    return (
-      <EmptyState icon={DesignIcon} title="The vehicle could not be opened">
-        {error}
-      </EmptyState>
-    );
-  }
-  if (!vehicles || loading || vehicles.length > 0) return <EmptyState title={vehicles && !loading ? "Choose a vehicle at the top" : "Opening the vehicle"} />;
-  return (
-    <EmptyState
-      icon={DesignIcon}
-      title="No vehicle in this workspace yet"
-      actions={
-        <Button icon={PlusIcon} onClick={() => void createVehicle(STARTER_VEHICLE)}>
-          Start with a small thrust-vectored rocket
-        </Button>
-      }
-    >
-      Everything here is about one vehicle: its shape, its motor, and how it flies and steers.
-    </EmptyState>
   );
 }

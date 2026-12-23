@@ -20,6 +20,7 @@ from ..core.constants import G0, P_SL
 from ..geometry import TriMesh, build_geometry, component_meshes, component_names
 from ..propulsion import MotorData, resolve_motor
 from ..spec.vehicle import MotorMount, VehicleSpec
+from .configs import reason
 
 if TYPE_CHECKING:
     from ..aero import AeroDatabase, AeroForces
@@ -43,7 +44,8 @@ class InstalledMotor:
     name: str                   # of the mount, unique in the vehicle
     mount: MotorMount
     data: MotorData
-    stage_offset: float         # m, station of the stage's aft end
+    stage: int                  # index, uppermost first
+    stage_offset: float         # m, station of its aft end
 
     @property
     def count(self) -> int:
@@ -71,13 +73,14 @@ class Design:
         self.built = build_geometry(spec.stages, base_dir=folder)
         self.geometry = self.built.geometry
         self.warnings = list(self.built.warnings)
+        self.database_problem: str | None = None  # why the aerodynamic database is left out; known once ``aero`` was called
         self.motors: list[InstalledMotor] = []
-        for stage, names, offset in zip(spec.stages, component_names(spec.stages), self.built.stage_offsets):
+        for k, (stage, names, offset) in enumerate(zip(spec.stages, component_names(spec.stages), self.built.stage_offsets)):
             for mount in stage.motors:
                 try:
-                    self.motors.append(InstalledMotor(names[mount.name], mount, resolve_motor(mount.motor, folder), offset))
+                    self.motors.append(InstalledMotor(names[mount.name], mount, resolve_motor(mount.motor, folder), k, offset))
                 except (LookupError, OSError, ValueError) as e:
-                    self.warnings.append(f"{names[mount.name]!r} has no motor: {e}")
+                    self.warnings.append(f"{names[mount.name]!r} has no motor: {reason(e)}")
 
     @property
     def liftoff_mass(self) -> float | None:
@@ -92,23 +95,25 @@ class Design:
 
         if self.spec.aero.database:
             try:
-                return build_aero(self.geometry, self.spec.aero, AeroDatabase.load(self.folder / self.spec.aero.database))
+                return build_aero(self.geometry, self.spec.aero, AeroDatabase.load((self.folder / self.spec.aero.database).resolve()))
             except (OSError, ValueError, LookupError, TypeError) as e:
-                self.warnings.append(f"the aerodynamic database {self.spec.aero.database} is left out: {e}")
+                self.database_problem = "there is no such file" if isinstance(e, FileNotFoundError) else str(e)
+                self.warnings.append(f"the aerodynamic database {self.spec.aero.database} is left out: {self.database_problem}")
         return build_aero(self.geometry, self.spec.aero)
 
     # -- answers ------------------------------------------------------------------------
 
     def analysis(self) -> dict[str, Any]:
-        from ..aero import static_coefficients
+        from ..aero import geometry_key, static_coefficients
 
-        g = self.geometry
-        cp = float(static_coefficients(self.aero(), QUOTED_MACH, 0.0)["z_cp"])
+        g, aero = self.geometry, self.aero()
+        cp = float(static_coefficients(aero, QUOTED_MACH, 0.0)["z_cp"])
         loaded, empty = self._mass_states()
+        computed = self._computed_masses()
         propellant = sum(m.count * m.data.propellant_mass for m in self.motors)
         thrust = sum(m.count * m.data.average_thrust * math.cos(math.radians(m.mount.cant_deg)) for m in self.motors if m.mount.ignition.event == "launch")
         return {
-            "length": g.length, "diameter": g.ref_diameter, "ref_area": g.ref_area,
+            "length": g.length, "diameter": g.ref_diameter, "ref_area": g.ref_area, "geometry": geometry_key(g),
             "mass": {"total": loaded.mass, "dry": loaded.mass - propellant, "propellant": propellant},
             "cg": {"loaded": loaded.cg, "empty": empty.cg},
             "cp": cp,
@@ -117,14 +122,39 @@ class Design:
             "thrust_to_weight": thrust / (loaded.mass * G0) if thrust else None,
             "motors": [
                 {"mount": m.name, "count": m.count, "name": m.data.name, "impulse": m.data.total_impulse, "average_thrust": m.data.average_thrust,
-                 "burn_time": m.data.burn_time, "class": m.data.impulse_class}
+                 "burn_time": m.data.burn_time, "class": m.data.impulse_class, "diameter": m.data.diameter, "length": m.data.length, "mass": m.data.total_mass}
                 for m in self.motors
             ],
-            "items": [{"name": i.name, "kind": i.kind, "mass": i.mass, "cg": i.cg[2]} for i in self.built.items]
-            + [{"name": m.name, "kind": "motor", "mass": m.count * m.data.total_mass, "cg": m.loaded_cg} for m in self.motors],
+            "items": [{"name": i.name, "kind": i.kind, "mass": i.mass, "cg": i.cg[2], "computed": computed.get(i.name)} for i in self.built.items]
+            + [{"name": m.name, "kind": "motor", "mass": m.count * m.data.total_mass, "cg": m.loaded_cg, "computed": None} for m in self.motors],
             "stations": {**self.built.stations, **{m.name: (m.aft, m.aft + m.data.length) for m in self.motors}},
+            "steering": self._steering(aero),
+            "aero_database": {"file": self.spec.aero.database, "problem": self.database_problem} if self.spec.aero.database else None,
             "warnings": self.warnings,
         }
+
+    def _computed_masses(self) -> dict[str, float]:
+        """What the components that were weighed would have from their size and material, to compare with. Not for CAD stages."""
+        def computed(components: Sequence[Any]) -> list[Any]:
+            return [c.model_copy(update={"mass_override": None}) for c in components]
+
+        weighed = {names[c.name] for stage, names in zip(self.spec.stages, component_names(self.spec.stages)) for c in [*stage.body, *stage.parts] if c.mass_override is not None}
+        if not weighed or any(stage.cad for stage in self.spec.stages):
+            return {}
+        stages = [stage.model_copy(update={"body": computed(stage.body), "parts": computed(stage.parts)}) for stage in self.spec.stages]
+        return {i.name: i.mass for i in build_geometry(stages).items if i.name in weighed}
+
+    def _steering(self, aero: "AeroForces") -> dict[str, Any] | None:
+        from .steering import steering
+
+        gimbaled = [m.name for m in self.motors if m.mount.gimbal]
+        if len(gimbaled) > 1:
+            self.warnings.append(f"only one motor mount can have a gimbal in flight, but {', '.join(map(repr, gimbaled))} have one")
+        try:
+            return steering(self, aero)
+        except ValueError as e:
+            self.warnings.append(f"{gimbaled[0]!r}: {e}")
+            return None
 
     def _mass_states(self) -> tuple["_MassState", "_MassState"]:
         """With full motors and with every motor burned out."""

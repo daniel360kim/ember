@@ -18,11 +18,16 @@ export interface LineSeries {
   color?: string;
   /** For references: a command next to a response, a model next to a measurement. */
   dashed?: boolean;
-  kind?: "line" | "bars";
+  /** "points": single samples, with nothing drawn or read off between them. */
+  kind?: "line" | "bars" | "points";
   /** Id of the series this one accompanies, like the raw data behind a smoothed curve. It is hidden with it and not in the legend. */
   behind?: string;
   /** Shaded range around the line, e.g. the 5th to 95th percentile. */
   band?: { low: Values; high: Values; label: string };
+  /** Only colour and value in the legend, for a series that the page names elsewhere. Its name is still in the tooltip, the table and exports. */
+  unnamed?: boolean;
+  /** Stacks the series on these values and fills the space between. The legend, the table and the CSV file give `y` alone. */
+  above?: Values;
 }
 
 export interface Pane {
@@ -63,12 +68,16 @@ export function toDrawn(values: Values, unit: UnitMeta | undefined, log = false)
   });
 }
 
-/** Column layout of a pane: x, then for each series its line and, if it has one, its band. */
+/** Column layout of a pane: x, then for each series its line and, if it has one, its band or the area of the stack. */
 export function columnsOf(series: LineSeries): number {
-  return series.band ? 3 : 1;
+  return series.band || series.above ? 3 : 1;
 }
 
-const drawnColumns = (s: LineSeries, log: boolean) => [s.y, ...(s.band ? [s.band.low, s.band.high] : [])].map((v) => toDrawn(v, s.unit, log));
+function drawnColumns({ y, above, band, unit }: LineSeries, log: boolean) {
+  const top = above ? Array.from(y, (v, i) => (typeof v === "number" ? v + (above[i] ?? NaN) : v)) : y;
+  const edges = above ? [above, top] : band ? [band.low, band.high] : [];
+  return [top, ...edges].map((v) => toDrawn(v, unit, log));
+}
 
 /** The data of one pane. Series with their own x are merged onto a common axis. */
 export function alignPane(x: ArrayLike<number>, series: readonly LineSeries[], log = false): uPlot.AlignedData {
@@ -86,7 +95,9 @@ export function valueAt(series: LineSeries, x: ArrayLike<number>, at: number): n
   const step = own.length > 1 ? (own[own.length - 1]! - own[0]!) / (own.length - 1) : Infinity;
   // Outside the recorded span there is no value, rather than the last one.
   if (at < own[0]! - step || at > own[own.length - 1]! + step) return null;
-  const v = series.y[Math.min(fraction > 0.5 ? index + 1 : index, series.y.length - 1)];
+  const nearest = Math.min(fraction > 0.5 ? index + 1 : index, series.y.length - 1);
+  if (series.kind === "points" && Math.abs(own[nearest]! - at) > 1e-6 * Math.max(1, Math.abs(at))) return null;
+  const v = series.y[nearest];
   return typeof v === "number" && Number.isFinite(v) ? v : null;
 }
 

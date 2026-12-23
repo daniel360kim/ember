@@ -1,4 +1,5 @@
 .figure {
+  container: figure / inline-size;
   display: flex;
   flex-direction: column;
   width: 100%;
@@ -8,6 +9,12 @@
 
 .fill {
   height: 100%;
+}
+
+/* The canvas in it must not keep it from getting smaller again. A page that can scroll sets a least height. */
+.fill > .plot {
+  contain: size;
+  min-height: var(--least-plot, 0);
 }
 
 .header {
@@ -47,6 +54,23 @@
   flex-wrap: wrap;
   gap: 0 2px;
   min-width: 0;
+}
+
+/* A long legend needs the whole width of a narrow chart. */
+@container figure (max-width: 480px) {
+  .header:has(> .legend > :nth-child(4)) {
+    flex-wrap: wrap;
+
+    > .title {
+      max-width: 80%;
+    }
+
+    > .legend {
+      order: 1;
+      flex-basis: 100%;
+      margin-left: -6px;
+    }
+  }
 }
 
 .paneLegend {

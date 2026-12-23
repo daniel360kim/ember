@@ -2,12 +2,12 @@ import { useMemo, type ReactNode } from "react";
 import { MetricsGrid, useChartSync, type MetricsSource } from "../../charts";
 import { figureOf, figuresIn, formatFigure } from "../../domain/figures";
 import { RunStatusLabel } from "../../domain/run";
+import { slotColors, type Slots } from "../../domain/slots";
 import type { RunInfo } from "../../api/types";
 import { differences } from "../../lib/diff";
 import { NO_VALUE } from "../../lib/format";
 import { useMetrics, useRun } from "../../state/runs";
 import { EmptyState, Section } from "../../ui";
-import { slotColors, type Slots } from "./compare";
 import { useMetricsOptions } from "./MetricsBar";
 import styles from "./runs.module.css";
 

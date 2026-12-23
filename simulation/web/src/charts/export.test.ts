@@ -9,3 +9,9 @@ test("the table names units, and gaps are empty cells", () => {
   expect(table.headers).toEqual(["Time (s)", "Tilt (°)", "Tilt, low (°)", "Tilt, high (°)", 'Thrust, "main" (N)']);
   expect(toCsv(table)).toBe('Time (s),Tilt (°),"Tilt, low (°)","Tilt, high (°)","Thrust, ""main"" (N)"\n0,100,0,200,5\n0.5,,100,300,6\n1,300,200,400,7\n');
 });
+
+test("the table gives the parts of a stack by themselves", () => {
+  const { headers, columns } = toTable("Mach", [0, 1], [{ id: "base", label: "Base", y: [1, 2], above: [10, 20] }]);
+  expect(headers).toEqual(["Mach", "Base"]);
+  expect(Array.from(columns[1]!)).toEqual([1, 2]);
+});

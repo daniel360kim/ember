@@ -1,5 +1,6 @@
 import base64
 import json
+import shutil
 
 import numpy as np
 import pytest
@@ -54,16 +55,56 @@ def test_imported_motors_can_be_flown_by_name(client, workspace, vehicle):
         assert client.post("/api/motors/import", files={"file": (name, data)}).status_code == 422
     assert [p.name for p in workspace.folder("motors").iterdir()] == ["acme.eng"]
 
+    shutil.rmtree(workspace.folder("motors"))  # by hand, while the server runs
+    analysis = client.post("/api/vehicles/analyze", json={"spec": vehicle}).json()
+    assert analysis["warnings"] and "no motor named 'Acme Z9'" in analysis["warnings"][0]
+    assert "Acme Z9" not in [m["id"] for m in client.get("/api/motors").json()]
+
+
+def test_whatever_a_mount_holds_has_a_curve(client, workspace):
+    curve = {"kind": "curve", "name": "Q1", "time": [0, 0.1, 1.0], "thrust": [0, 10, 0], "propellant_mass": 0.02, "total_mass": 0.05, "diameter": 0.024, "length": 0.07}
+    workspace.folder("vehicles").mkdir(parents=True)
+    (workspace.folder("vehicles") / "acme.eng").write_bytes(ENG)  # file names start from the folder of the vehicles
+    simulated = client.post("/api/motors/simulate", json=GRAIN).json()["impulse"]
+    for ref, impulse in (("Estes F15", 48.8), (curve, 5.0), ({"kind": "file", "path": "acme.eng"}, 20.0), (GRAIN, simulated)):
+        m = client.post("/api/motors/resolve", json={"motor": ref}).json()
+        assert m["impulse"] == pytest.approx(impulse, rel=0.05) and len(m["time"]) == len(m["thrust"]) == len(m["mass"])
+    r = client.post("/api/motors/resolve", json={"motor": {**curve, "propellant_mass": -1}})
+    assert r.status_code == 422 and r.json()["errors"][0]["path"] == "motor.propellant_mass"
+    r = client.post("/api/motors/resolve", json={"motor": "Estes F16"})
+    assert r.status_code == 422 and "Estes F15" in r.json()["detail"]
+
 
 def test_grain_motor(client):
     m = client.post("/api/motors/simulate", json=GRAIN).json()
     n = len(m["time"])
-    assert n > 50 and all(len(m[k]) == n for k in ("thrust", "mass", "pressure", "kn"))
+    assert n > 50 and all(len(m[k]) == n for k in ("thrust", "mass", "pressure", "kn", "burned_depth"))
     assert max(m["pressure"]) > 1e6 and m["propellant_mass"] == pytest.approx(3 * 1750 * np.pi / 4 * (0.046**2 - 0.02**2) * 0.1)
     r = client.post("/api/motors/simulate", json={**GRAIN, "nozzle": {"throat_diameter": 0.012}})
     assert r.json()["errors"] == [{"path": "nozzle.exit_diameter", "message": "Field required"}]
     r = client.post("/api/motors/simulate", json={**GRAIN, "case_length": 0.2})
     assert r.status_code == 422 and "the grains are 0.3 m long" in r.json()["detail"]
+
+
+def test_burn_sections(client):
+    """Drawn sections have the area that the ballistics compute with, for every port that repeats around the axis."""
+    grain = {"outer_diameter": 0.046, "length": 0.1, "core_diameter": 0.014, "inhibited_ends": 2}
+    shapes = {
+        "bates": {}, "star": {"points": 5, "point_diameter": 0.028}, "finocyl": {"fins": 4, "fin_width": 0.004, "fin_length": 0.006},
+        "moonburner": {"core_offset": 0.008}, "c_slot": {"slot_width": 0.006, "slot_depth": 0.02}, "rod_tube": {"rod_diameter": 0.008},
+    }
+    motor = {**GRAIN, "grains": [{**grain, "geometry": k, "params": p} for k, p in shapes.items()], "case_length": 0.7, "nozzle": {"throat_diameter": 0.014, "exit_diameter": 0.028}}
+    m = client.post("/api/motors/simulate", json=motor).json()
+    side = np.linspace(-0.023, 0.023, 81)
+    inside = np.hypot(*np.meshgrid(side, side)) < 0.023
+    area = [inside[np.array(s["depth"]) > 0].sum() * (side[1] - side[0]) ** 2 for s in m["sections"]]
+    assert sum(area) * 0.1 * 1750 == pytest.approx(m["propellant_mass"], rel=0.01)
+    star = np.array(m["sections"][1]["depth"])
+    assert star[40, 40 + 23] < 0 < star[40 + 23, 40]  # one point along +x; five of them leave propellant along +y
+
+    m = client.post("/api/motors/simulate", json={**GRAIN, "grains": [{"geometry": "endburner", "outer_diameter": 0.046, "length": 0.05}],
+                                                   "nozzle": {"throat_diameter": 0.003, "exit_diameter": 0.006}}).json()
+    assert m["sections"] == [{"diameter": 0.046, "depth": None}] and m["port_to_throat"] is None  # there is no port
 
 
 @pytest.fixture

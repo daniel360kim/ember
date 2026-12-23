@@ -53,10 +53,11 @@ export function Popover({ anchor, onClose, side = "bottom", align = "start", mat
     };
   }, [anchor, side, align, matchWidth]);
 
-  useEffect(() => {
-    // Not autoFocus: that acts before the panel has been placed and made visible.
-    ref.current?.querySelector<HTMLElement>("[data-autofocus]")?.focus({ preventScroll: true });
-  }, []);
+  // Not autoFocus: that acts before the panel has been placed, and what is hidden cannot take the focus.
+  const placed = position.visibility !== "hidden";
+  useLayoutEffect(() => {
+    if (placed) ref.current?.querySelector<HTMLElement>("[data-autofocus]")?.focus({ preventScroll: true });
+  }, [placed]);
 
   // React events bubble through portals, so this also sees clicks in popovers opened from this one.
   const inside = useRef(false);

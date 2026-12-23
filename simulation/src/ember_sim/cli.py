@@ -128,6 +128,9 @@ def _port(text: str) -> int:
 
 
 def _studio(args: argparse.Namespace) -> int:
+    from .studio.threads import use_one_core
+
+    use_one_core()  # before the next import, which loads numpy
     try:
         from .studio.server import serve
     except ModuleNotFoundError as e:
@@ -404,9 +407,10 @@ def _vehicle_export(args: argparse.Namespace) -> int:
     if args.output.exists():
         raise CliError(f"{args.output} exists already")
     with _explained():
-        data = export_vehicle(read_vehicle(args.file), args.file.resolve().parent, args.output.suffix[1:].lower())
-    write_atomic(args.output, data)
+        exported = export_vehicle(read_vehicle(args.file), args.file.resolve().parent, args.output.suffix[1:].lower())
+    write_atomic(args.output, exported.data)
     print(f"wrote {args.output}")
+    _print_warnings(exported.notes)
     return 0
 
 

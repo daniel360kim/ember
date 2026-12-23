@@ -171,6 +171,18 @@ def test_parts_on_the_outside():
     assert pair.inertia[0, 0] == pytest.approx(0.004 * 0.15**2, rel=1e-3)
 
 
+def test_lugs_and_buttons_stand_where_they_are_told_to():
+    side = dict(parent="tube", angle_deg=100.0)
+    b = build(FinSet(name="fins", parent="tube", count=4), RailButtons(name="buttons", spacing=0.3, **side),
+              LaunchLug(name="lug", diameter=0.006, length=0.03, count=3, spacing=0.2, placement=Placement(offset=0.05), **side))
+    assert b.stations["lug"] == pytest.approx((0.13, 0.56))
+    for item in b.geometry.drag_items:
+        assert np.degrees(np.arctan2(*item.lateral[::-1])) == pytest.approx(100.0)
+    lugs, joined = (next(i for i in c.items if i.name == "lug") for c in (b, build(LaunchLug(name="lug", parent="tube", diameter=0.006, length=0.03, count=3))))
+    assert lugs.mass == pytest.approx(joined.mass) and lugs.cg[2] == pytest.approx(0.345)
+    assert lugs.inertia[0, 0] - joined.inertia[0, 0] == pytest.approx(lugs.mass * 2 / 3 * (0.2**2 - 0.03**2))
+
+
 def test_recovery_devices():
     b = build(
         Parachute(name="main", parent="tube", diameter=0.8, cd=1.5, spill_hole=0.1, mass=0.05, placement=Placement(anchor="fore", offset=-0.05)),

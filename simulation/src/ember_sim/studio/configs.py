@@ -49,7 +49,12 @@ def buildable() -> Iterator[None]:
     except ConfigError:
         raise
     except (ValueError, LookupError, OSError) as e:
-        raise ConfigError(str(e)) from None
+        raise ConfigError(reason(e)) from None
+
+
+def reason(e: Exception) -> str:
+    """What is wrong, without the advice on files and folders: the Studio has buttons for that."""
+    return str(e).partition(". To add one, ")[0]
 
 
 # --- validation ----------------------------------------------------------------------
@@ -140,9 +145,9 @@ def absolute_paths(node: Any, folders: Sequence[Path]) -> None:
     if isinstance(node, BaseModel):
         field = FILE_FIELDS.get(type(node))
         if field and (value := getattr(node, field)):
-            candidates = (folder / Path(value).expanduser() for folder in folders)
+            candidates = ((folder / Path(value).expanduser()).resolve() for folder in folders)  # "../aero/x.json" even before the folder exists
             if path := next((c for c in candidates if c.is_file()), None):
-                setattr(node, field, str(path.resolve()))
+                setattr(node, field, str(path))
         node = [getattr(node, name) for name in type(node).model_fields]
     elif isinstance(node, dict):
         node = list(node.values())

@@ -58,9 +58,9 @@
   font-weight: 600;
 }
 
-.mark line {
+.pointer {
+  fill: none;
   stroke: var(--text-dim);
-  stroke-width: 1;
 }
 
 .symbol {
@@ -79,4 +79,8 @@
 
 .cp .symbolFill {
   fill: var(--accent);
+}
+
+.pivot .symbol {
+  stroke: var(--ember);
 }

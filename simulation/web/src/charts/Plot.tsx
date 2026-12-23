@@ -8,7 +8,7 @@ import { displayUnit } from "../lib/units";
 import type { Playback } from "../playback/playback";
 import styles from "./charts.module.css";
 import { alignPane, columnsOf, type LineSeries } from "./data";
-import { bandEdge, bandFill, drawLimits, drawMarkers, lineOptions, padded, RIGHT, scale, stepsOfData, xAxis, yAxis, type Limit, type Marker } from "./plot";
+import { bandEdge, bandFill, drawLimits, drawMarkers, lineOptions, padded, RIGHT, scale, stackFill, stepsOfData, xAxis, yAxis, type Limit, type Marker } from "./plot";
 import type { ChartSync } from "./sync";
 
 export interface PlotProps {
@@ -34,6 +34,9 @@ export interface PlotProps {
   onPlot: (plot: uPlot | null) => void;
 }
 
+/** Pixels the pointer has to move while pressed to select a part of the chart. */
+const DRAG = 6;
+
 /** One uPlot instance: a pane of a chart. */
 export function Plot(props: PlotProps) {
   const { x, series, colors, hidden, xLabel, xLog, yLog, xRange, yRange, markers, limits, markerLabels, showXAxis, sync, playback, onPlot } = props;
@@ -50,7 +53,7 @@ export function Plot(props: PlotProps) {
 
   // Everything uPlot can only be told once. Data, size and zoom are updated in place.
   const structure = JSON.stringify([
-    series.map((s) => [s.id, colors[s.id], s.dashed, s.kind, Boolean(s.band)]), xLog, yLog, showXAxis && xLabel, markerLabels, size !== null,
+    series.map((s) => [s.id, colors[s.id], s.dashed, s.kind, columnsOf(s), Boolean(s.above)]), xLog, yLog, showXAxis && xLabel, markerLabels, size !== null,
   ]);
   useLayoutEffect(() => {
     if (!size) return;
@@ -58,10 +61,10 @@ export function Plot(props: PlotProps) {
     const bands: uPlot.Band[] = [];
     for (const s of series) {
       const at = all.length;
-      all.push({ scale: "y", ...lineOptions(colors[s.id]!, s.dashed ?? false, s.kind === "bars") });
-      if (!s.band) continue;
+      all.push({ scale: "y", ...lineOptions(colors[s.id]!, s.dashed ?? false, s.kind) });
+      if (columnsOf(s) === 1) continue;
       all.push({ scale: "y", ...bandEdge }, { scale: "y", ...bandEdge });
-      bands.push({ series: [at + 2, at + 1], fill: bandFill(colors[s.id]!) });
+      bands.push({ series: [at + 2, at + 1], fill: (s.above ? stackFill : bandFill)(colors[s.id]!) });
     }
     const isEdge = all.map((s) => s.width === 0);
     const bars = first.kind === "bars";
@@ -79,9 +82,11 @@ export function Plot(props: PlotProps) {
           y: scale(yLog, (_, min, max) => {
             if (yZoom.current) return yZoom.current;
             const { limits: lines, yRange: fixed } = latest.current;
-            const marks = lines.map((l) => l.y * unitScale);
-            const [low, high] = padded(marks.reduce((a, b) => Math.min(a ?? b, b), min), marks.reduce((a, b) => Math.max(a ?? b, b), max), yLog);
-            return [fixed?.[0] != null ? fixed[0] * unitScale : low, fixed?.[1] != null ? fixed[1] * unitScale : high];
+            const [from, to] = [fixed?.[0], fixed?.[1]].map((v) => (v == null ? null : v * unitScale));
+            // Everything in sight counts, so that nothing ends up on the edge.
+            const shown = [min, max, from, to, ...lines.map((l) => l.y * unitScale)].filter((v) => v != null);
+            const [low, high] = shown.length > 0 ? padded(Math.min(...shown), Math.max(...shown), yLog) : padded(null, null, yLog);
+            return [from ?? low, to ?? high];
           }),
         },
         cursor: {
@@ -89,7 +94,8 @@ export function Plot(props: PlotProps) {
           // The line jumps from sample to sample, so that it stands where the shown values are.
           move: (self, left, top) => (left < 0 || !self.data[0].length ? [left, top] : [self.valToPos(self.data[0][self.posToIdx(left)]!, "x"), top]),
           hover: { prox: 16 },
-          drag: { x: true, y: true, uni: 24, dist: 6, setScale: false },
+          // uPlot compares the snapped start with the end as it is, takes every click for the end of a drag and keeps it to itself.
+          drag: { x: true, y: true, uni: 24, dist: DRAG, setScale: false, click: () => {} },
           points: { size: (_, i) => (isEdge[i] || bars ? 0 : 7), width: 1.5, stroke: theme.bg, fill: (_, i) => all[i]!.stroke as string },
           bind: { dblclick: () => () => (resetZoom(), null) },
         },
@@ -130,7 +136,12 @@ export function Plot(props: PlotProps) {
     u.over.tabIndex = 0;
     u.over.setAttribute("role", "img");
     u.over.setAttribute("aria-label", latest.current.label);
-    u.over.addEventListener("click", (event) => latest.current.playback?.seek(u.posToVal(event.offsetX, "x")));
+    let pressed = { x: 0, y: 0 };
+    u.over.addEventListener("mousedown", (event) => (pressed = event));
+    u.over.addEventListener("click", (event) => {
+      const dragged = Math.max(Math.abs(event.x - pressed.x), Math.abs(event.y - pressed.y)) >= DRAG;
+      if (!dragged) latest.current.playback?.seek(u.posToVal(event.offsetX, "x"));
+    });
 
     const stop = sync.store.subscribe((state, before) => {
       if (state.range !== before.range) {

@@ -12,13 +12,14 @@ export interface Table {
 
 export function toTable(xLabel: string, x: ArrayLike<number>, series: readonly LineSeries[]): Table {
   const headers = [xLabel];
-  for (const s of series) {
+  const plain = series.map(({ above: _, ...s }) => s);
+  for (const s of plain) {
     const unit = shownUnit(s.unit);
     const name = (what: string) => (unit ? `${what} (${unit})` : what);
     headers.push(name(s.label));
     if (columnsOf(s) > 1) headers.push(name(`${s.label}, low`), name(`${s.label}, high`));
   }
-  return { headers, columns: alignPane(x, series) as Table["columns"] };
+  return { headers, columns: alignPane(x, plain) as Table["columns"] };
 }
 
 const quote = (text: string): string => (/[",\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text);
@@ -29,8 +30,8 @@ export function toCsv({ headers, columns }: Table): string {
   return lines.join("\n") + "\n";
 }
 
-/** An entry of the legend: a line in one colour, or a whole colour map. */
-type LegendKey = { label: string } & ({ color: string; dashed?: boolean } | { map: ColormapName });
+/** An entry of the legend: a line or a dot in one colour, or a whole colour map. */
+type LegendKey = { label: string } & ({ color: string; dashed?: boolean; dot?: boolean } | { map: ColormapName });
 
 /** Draws the sample of colour in front of a legend entry and returns its width, px. */
 function drawKey(ctx: CanvasRenderingContext2D, key: LegendKey, left: number, middle: number, ratio: number): number {
@@ -43,6 +44,12 @@ function drawKey(ctx: CanvasRenderingContext2D, key: LegendKey, left: number, mi
     return width * ratio;
   }
   ctx.fillStyle = key.color;
+  if (key.dot) {
+    ctx.beginPath();
+    ctx.arc(left + 6 * ratio, middle, 4 * ratio, 0, 2 * Math.PI);
+    ctx.fill();
+    return 12 * ratio;
+  }
   const strokes = key.dashed ? [[0, 5], [7, 5]] as const : [[0, 12]] as const;
   for (const [from, width] of strokes) ctx.fillRect(left + from * ratio, middle - ratio, width * ratio, 2 * ratio);
   return 12 * ratio;

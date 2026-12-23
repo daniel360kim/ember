@@ -1,12 +1,14 @@
 """Stages whose body comes from a CAD file, combined with parts and stages of the spec."""
 
+import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 
 import numpy as np
 import pytest
 import trimesh
 
-from ember_sim.geometry import TriMesh, build_geometry, component_meshes, skin_mesh
+from ember_sim.geometry import TriMesh, build, build_geometry, component_meshes, skin_mesh
 from ember_sim.spec.vehicle import BodyTube, CadModel, FinSet, MassPart, MeasuredMass, NoseCone, Placement, Stage
 
 cad = pytest.importorskip("ember_sim.cad")
@@ -35,6 +37,7 @@ def imported(folder):
 @pytest.fixture(autouse=True)
 def read_once(monkeypatch, imported):
     """Importing takes most of a second; every test here uses the same file."""
+    build._read_cad.cache_clear()
     monkeypatch.setattr(cad, "cad_geometry", lambda model, base_dir: imported)
 
 
@@ -99,3 +102,34 @@ def test_unusable_cad_skin_falls_back_to_the_simplified_shape(folder, monkeypatc
     b = build_geometry([Stage(cad=MODEL, parts=[fins])], base_dir=folder)
     assert b.geometry.mesh is None and any("could not be joined" in w for w in b.warnings)
     assert as_solid(skin_mesh(b.geometry)).is_watertight
+
+
+def test_a_cad_file_is_read_again_only_when_it_or_its_settings_change(folder, monkeypatch, imported):
+    read = []
+    monkeypatch.setattr(cad, "cad_geometry", lambda model, base_dir: read.append(model.finish) or imported)
+    for finish in ("rough", "rough", "polished", "rough"):
+        build_geometry([Stage(cad=MODEL.model_copy(update={"finish": finish}), parts=[MassPart(mass=0.1)])], base_dir=folder)
+    assert read == ["rough", "polished"]
+    rough = MODEL.model_copy(update={"finish": "rough"})
+    copy = folder / "copy" / MODEL.file
+    copy.parent.mkdir()
+    copy.write_bytes((folder / MODEL.file).read_bytes())
+    build.read_cad(rough, copy.parent)
+    assert read == ["rough", "polished"], "the content counts, not the place"
+    copy.write_bytes(copy.read_bytes() + b" ")
+    build.read_cad(rough, copy.parent)
+    assert read == ["rough", "polished", "rough"]
+
+
+def test_threads_that_want_the_same_cad_file_share_one_reading(folder, monkeypatch, imported):
+    read = []
+
+    def slowly(model, base_dir):
+        read.append(model.file)
+        time.sleep(0.05)
+        return imported
+
+    monkeypatch.setattr(cad, "cad_geometry", slowly)
+    with ThreadPoolExecutor(3) as pool:
+        assert all(r is imported for r in pool.map(lambda _: build.read_cad(MODEL, folder), range(3)))
+    assert len(read) == 1

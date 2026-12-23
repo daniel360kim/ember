@@ -8,11 +8,13 @@ interface ColorBarProps {
   scale: ColorScale;
   label: string;
   unit?: UnitMeta;
+  /** What else the picture says about this quantity: "white line: Mach 1". */
+  note?: string;
   className?: string;
 }
 
 /** Legend of a colour scale. Position it with `className` or a wrapper. */
-export function ColorBar({ scale, label, unit = {}, className }: ColorBarProps) {
+export function ColorBar({ scale, label, unit = {}, note, className }: ColorBarProps) {
   const { unit: name, scale: factor } = displayUnit(unit);
   const ticks = [1, 0.75, 0.5, 0.25, 0].map((t) => scale.min + t * (scale.max - scale.min));
   return (
@@ -20,6 +22,7 @@ export function ColorBar({ scale, label, unit = {}, className }: ColorBarProps) 
       <h3>
         {label} {unitLabel(name)}
       </h3>
+      {note && <p>{note}</p>}
       <span className={styles.ramp} style={{ background: colormap(scale.map).gradient("to top") }} />
       <ol className="num">
         {ticks.map((value, i) => (

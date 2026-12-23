@@ -80,6 +80,31 @@ test("a burst of edits is analysed once, and failures go to their fields", async
   expect(state().analysisError).toBeNull();
 });
 
+test("edits made during a slow analysis are analysed together, after it", async () => {
+  const answers: (() => void)[] = [];
+  vi.stubGlobal("fetch", (url: string, init: RequestInit) => {
+    calls.push(url);
+    const { spec: sent } = JSON.parse(init.body as string) as { spec: VehicleSpec };
+    return new Promise<Response>((resolve) => answers.push(() => resolve(sent.name === "" ? Response.json({ detail: "no", errors: [{ path: "name", message: "no" }] }, { status: 422 }) : Response.json({ length: sent.name.length }))));
+  });
+  const answer = async () => {
+    answers.shift()!();
+    await vi.advanceTimersByTimeAsync(1);
+  };
+  rename("");
+  await vi.advanceTimersByTimeAsync(300);
+  for (const name of ["BB", "CCC"]) {
+    rename(name);
+    await vi.advanceTimersByTimeAsync(300);
+  }
+  expect(calls).toHaveLength(1);
+  await answer();
+  expect(state()).toMatchObject({ analysing: true, errors: [] }); // the empty name is history
+  expect(calls).toHaveLength(2);
+  await answer();
+  expect(state()).toMatchObject({ analysing: false, analysis: { length: 3 }, analysed: { name: "CCC" } });
+});
+
 test("saving keeps edits made while the request was under way", async () => {
   respond = (_, init) => Response.json({ id: "atlas", ...JSON.parse(init.body as string) });
   rename("B");

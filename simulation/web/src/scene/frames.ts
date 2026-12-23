@@ -1,4 +1,4 @@
-import { Quaternion, Vector3 } from "three";
+import { Matrix4, Quaternion, Vector3 } from "three";
 
 /**
  * Coordinate frames, in one place.
@@ -43,6 +43,19 @@ export function heading(azimuthDeg: number, elevationDeg = 0): Vector3 {
 export function launchAttitude(elevationDeg: number, azimuthDeg: number, rollDeg = 0): Quaternion {
   const lean = new Quaternion().setFromUnitVectors(NOSE, heading(azimuthDeg, elevationDeg));
   return lean.multiply(new Quaternion().setFromAxisAngle(NOSE, rollDeg * RAD));
+}
+
+/**
+ * Attitude in a wind tunnel where the air blows towards +x, at an angle of attack and a roll
+ * angle of the crossflow in the convention of ember_sim.aero.database, rad. At small angles the
+ * nose points against the wind and a positive normal force points up.
+ */
+export function tunnelAttitude(alpha: number, phi: number): Quaternion {
+  const [sine, cosine] = [Math.sin(alpha), Math.cos(alpha)];
+  const wind = new Vector3(-sine * Math.cos(phi), -sine * Math.sin(phi), -cosine);
+  const up = new Vector3(-cosine * Math.cos(phi), -cosine * Math.sin(phi), sine);
+  const toBody = new Matrix4().makeBasis(wind, new Vector3().crossVectors(up, wind), up);
+  return new Quaternion().setFromRotationMatrix(toBody.transpose());
 }
 
 /**

@@ -32,9 +32,11 @@ export function Readout({ label, value, unit, delta, status, size = "md", hint, 
         </span>
       </div>
       <div className={styles.readoutValue}>
-        {status && <span className={cx(styles.dot, styles[status])} />}
-        <span className={cx("num", styles.readoutNumber)}>{value}</span>
-        {unit && <span className={styles.readoutUnit}>{unit}</span>}
+        <span className={styles.readoutMain}>
+          {status && <span className={cx(styles.dot, styles[status])} />}
+          <span className={cx("num", styles.readoutNumber)}>{value}</span>
+          {unit && <span className={styles.readoutUnit}>{unit}</span>}
+        </span>
         {delta && <span className={cx("num", styles.readoutDelta)}>{delta}</span>}
       </div>
     </div>

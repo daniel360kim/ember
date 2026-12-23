@@ -3,8 +3,8 @@
 import { decodeEmb1, type Container } from "./emb1";
 import type { Atmosphere, EnvironmentSpec, GrainMotor, VehicleSpec } from "./specs";
 import type {
-  AeroRequest, AeroResult, Analysis, AtmosphereProfile, ChannelInfo, ControlRequest, DeployTarget, FieldError, FlightBatch, FlightHeader,
-  GrainMotorResult, LogRow, Materials, MeshComponent, Meta, MetricsRow, MotorCurve, MotorSummary, ParameterInfo, Rows, RunDetail,
+  AeroDatabaseFile, AeroRequest, AeroResult, AeroRun, Analysis, AtmosphereProfile, CadReport, ChannelInfo, ControlRequest, DeployTarget, FieldError, FlightBatch, FlightHeader, FlowHeader,
+  GrainMotorResult, LogRow, Materials, MeshComponent, Meta, MetricsRow, MotorCurve, MotorRef, MotorSummary, ParameterInfo, Rows, RunDetail,
   RunInfo, RunKind, Schemas, VehicleDocument, VehicleImport, VehicleSummary,
 } from "./types";
 
@@ -25,6 +25,8 @@ export class ApiError extends Error {
 export const isAbort = (error: unknown): boolean => error instanceof DOMException && error.name === "AbortError";
 
 export const errorMessage = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+export type ExportFormat = "yaml" | "step" | "stl" | "ork";
 
 interface RequestOptions {
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
@@ -74,9 +76,10 @@ function query(values: Record<string, string | number | undefined>): string {
   return entries.length ? `?${new URLSearchParams(entries.map(([k, v]) => [k, String(v)]))}` : "";
 }
 
-function upload(file: File): FormData {
+function upload(file: File, fields: Record<string, string | undefined> = {}): FormData {
   const form = new FormData();
   form.append("file", file);
+  for (const [name, value] of Object.entries(fields)) if (value !== undefined) form.append(name, value);
   return form;
 }
 
@@ -96,19 +99,36 @@ export const api = {
     save: (vehicle: string, spec: VehicleSpec) => json<VehicleDocument>(`vehicles/${id(vehicle)}`, { method: "PUT", body: { spec } }),
     create: (spec: VehicleSpec, wanted?: string) => json<VehicleDocument>("vehicles", { method: "POST", body: { spec, id: wanted } }),
     remove: async (vehicle: string) => void (await request(`vehicles/${id(vehicle)}`, { method: "DELETE" })),
-    import: (file: File) => json<VehicleImport>("vehicles/import", { method: "POST", body: upload(file) }),
-    export: async (spec: VehicleSpec, format: "yaml" | "step" | "stl") =>
-      (await request("vehicles/export", { method: "POST", body: { spec, format } })).blob(),
+    /** `configuration`: one of the flight configurations an OpenRocket design lists in its report. */
+    import: (file: File, configuration?: string) => json<VehicleImport>("vehicles/import", { method: "POST", body: upload(file, { configuration }) }),
+    /** `notes`: what the format cannot represent, in sentences. */
+    export: async (spec: VehicleSpec, format: ExportFormat): Promise<{ file: Blob; notes: string[] }> => {
+      const response = await request("vehicles/export", { method: "POST", body: { spec, format } });
+      const notes = JSON.parse(decodeURIComponent(response.headers.get("X-Ember-Notes") ?? "[]")) as string[];
+      return { file: await response.blob(), notes };
+    },
     analyze: (spec: VehicleSpec, signal?: AbortSignal) => json<Analysis>("vehicles/analyze", { method: "POST", body: { spec }, signal }),
     mesh: (spec: VehicleSpec, signal?: AbortSignal) =>
       binary<{ components: MeshComponent[] }>("vehicles/mesh", { method: "POST", body: { spec }, signal }),
+    /** How the CAD model of a stage was understood. */
+    cad: (spec: VehicleSpec, stage: number) => json<CadReport>("vehicles/cad", { method: "POST", body: { spec, stage } }),
     aero: (body: AeroRequest, signal?: AbortSignal) => json<AeroResult>("vehicles/aero", { method: "POST", body, signal }),
+  },
+
+  aero: {
+    /** Every aero run with the coefficients it has found so far. */
+    runs: () => json<AeroRun[]>("aero/runs"),
+    databases: () => json<AeroDatabaseFile[]>("aero/databases"),
+    /** Copies the database of a run to where vehicles can refer to it. */
+    keep: (run: string) => json<AeroDatabaseFile>("aero/databases", { method: "POST", body: { run } }),
   },
 
   motors: {
     list: (filter: { q?: string; diameter?: number } = {}) => json<MotorSummary[]>(`motors${query(filter)}`),
     get: (motor: string) => json<MotorCurve>(`motors/${id(motor)}`),
     import: (file: File) => json<MotorSummary[]>("motors/import", { method: "POST", body: upload(file) }),
+    /** The motor behind anything a mount can hold. */
+    resolve: (motor: MotorRef) => json<MotorCurve>("motors/resolve", { method: "POST", body: { motor } }),
     simulate: (motor: GrainMotor, signal?: AbortSignal) => json<GrainMotorResult>("motors/simulate", { method: "POST", body: motor, signal }),
     searchOnline: (q: string) => json<MotorSummary[]>(`motors/online${query({ q })}`),
     download: (motor: string) => json<MotorSummary>(`motors/online/${id(motor)}`, { method: "POST" }),
@@ -137,7 +157,7 @@ export const api = {
       binary<FlightHeader>(`runs/${id(run)}/flights/${n}${query({ channels: channels?.join(",") })}`),
     snapshot: (run: string, iteration: number) => binary<Record<string, unknown>>(`runs/${id(run)}/snapshots/${iteration}`),
     flows: (run: string) => json<unknown[]>(`runs/${id(run)}/flow`),
-    flow: (run: string, n: number) => binary<Record<string, unknown>>(`runs/${id(run)}/flow/${n}`),
+    flow: (run: string, n: number) => binary<FlowHeader>(`runs/${id(run)}/flow/${n}`),
     /** Address of a file of the run, for a link or an image. */
     artifactUrl: (run: string, path: string) => `/api/${artifact(run, path)}`,
     artifactText: async (run: string, path: string) => (await request(artifact(run, path))).text(),

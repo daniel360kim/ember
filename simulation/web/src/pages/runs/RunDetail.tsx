@@ -1,13 +1,14 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { navigate, useQueryParam } from "../../app/router";
 import { api } from "../../api/client";
 import type { RunInfo } from "../../api/types";
 import { figureOf, figuresIn, formatFigure } from "../../domain/figures";
-import { runDuration, runKind, RunStatusLabel, timeLeft } from "../../domain/run";
+import { runDuration, runKind, RunStatusLabel } from "../../domain/run";
+import { RunProgress } from "../../domain/RunProgress";
 import { formatDateTime, formatDuration } from "../../lib/format";
 import { isActive, useMetrics, useRun, useRunLog } from "../../state/runs";
 import {
-  ArrowRightIcon, Badge, Button, confirm, EmptyState, ErrorIcon, IconButton, Notice, PencilIcon, Progress, Readout, StopIcon, TabPanel, Tabs, TextField, toast, TrashIcon, type Tab,
+  ArrowRightIcon, Badge, Button, confirm, EmptyState, ErrorIcon, IconButton, Notice, PencilIcon, Readout, StopIcon, TabPanel, Tabs, TextField, toast, TrashIcon, type Tab,
 } from "../../ui";
 import { hasPage } from "../registry";
 import { ConfigView } from "./ConfigView";
@@ -55,7 +56,11 @@ export function RunDetail({ id }: { id: string }) {
     <div className={styles.detail}>
       <Head run={info} />
       <Facts run={info} />
-      {isActive(info) && <LiveProgress run={info} />}
+      {isActive(info) && (
+        <div className={styles.progress}>
+          <RunProgress run={info} />
+        </div>
+      )}
       {info.error && <Notice tone="danger">{info.error}</Notice>}
       <Figures summary={info.summary} />
       <Tabs className={styles.tabs} label="Parts of the run" tabs={tabs} active={current} onChange={(t) => setTab(t === fallback ? "" : t)} />
@@ -135,32 +140,6 @@ function Facts({ run }: { run: RunInfo }) {
       <span className="num">{run.id}</span>
     </div>
   );
-}
-
-function LiveProgress({ run }: { run: RunInfo }) {
-  const now = useNow();
-  const left = timeLeft(run, now);
-  return (
-    <div className={styles.progress}>
-      <Progress value={run.status === "queued" ? null : run.progress} label="Progress" />
-      <div>
-        <span>{run.progress_text || (run.status === "queued" ? "Waiting for another job to finish" : "Working")}</span>
-        <span className="num">
-          {formatDuration(runDuration(run, now))}
-          {left !== null && `, about ${formatDuration(left)} left`}
-        </span>
-      </div>
-    </div>
-  );
-}
-
-function useNow(): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
-  return now;
 }
 
 /** Two rows; summaries of batches can be long. */

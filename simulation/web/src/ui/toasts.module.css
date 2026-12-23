@@ -8,6 +8,12 @@
   width: min(380px, calc(100vw - 32px));
 }
 
+/* The buttons that close a dialog are at the right. */
+.toasts[data-modal] {
+  right: auto;
+  left: var(--s4);
+}
+
 .toast {
   display: flex;
   align-items: flex-start;

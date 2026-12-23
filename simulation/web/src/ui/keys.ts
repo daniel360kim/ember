@@ -4,7 +4,7 @@ import { isMac } from "../lib/dom";
 
 const NAMES: Record<string, string> = {
   mod: isMac ? "⌘" : "Ctrl", shift: isMac ? "⇧" : "Shift", alt: isMac ? "⌥" : "Alt", enter: "↵", escape: "Esc",
-  arrowup: "↑", arrowdown: "↓", arrowleft: "←", arrowright: "→", space: "Space", delete: "Del",
+  arrowup: "↑", arrowdown: "↓", arrowleft: "←", arrowright: "→", space: "Space", delete: "Del", backspace: "⌫",
 };
 
 export function keyLabels(keys: string): string[] {

@@ -1,5 +1,6 @@
 import copy
-from urllib.parse import quote
+import json
+from urllib.parse import quote, unquote
 
 import numpy as np
 import pytest
@@ -118,6 +119,14 @@ def test_analysis_goes_on_without_a_motor(analyze, client, vehicle):
     assert analyze(v)["warnings"] == []
 
 
+def test_weighed_components_can_be_compared_with_the_computed_mass(analyze, vehicle):
+    computed = {i["name"]: i["mass"] for i in analyze(vehicle)["items"]}
+    vehicle["stages"][0]["body"][1]["mass_override"] = 0.123
+    items = {i["name"]: i for i in analyze(vehicle)["items"]}
+    assert items["body_tube"]["mass"] == 0.123 and items["body_tube"]["computed"] == pytest.approx(computed["body_tube"])
+    assert items["nose_cone"]["computed"] is None and items["main"]["computed"] is None
+
+
 def test_a_vehicle_that_cannot_be_built_is_explained(client, vehicle):
     v = vehicle
     v["stages"][0]["measured"] = {"mass": 1.0, "cg": [0, 0, 0.4], "inertia": [0.01, 0.01, 0.001], "products": [0.1, 0, 0]}
@@ -189,9 +198,10 @@ def upload(client, name, data, url="/api/vehicles/import"):
 
 def test_import_yaml_of_either_version(client, root, workspace, vehicle):
     r = upload(client, "mine.yaml", yaml.safe_dump(vehicle).encode())
-    assert r.json()["spec"]["name"] == "Test Rocket" and r.json()["warnings"] == [] and r.json()["report"] == {}
+    assert r.json()["spec"]["name"] == "Test Rocket" and r.json()["warnings"] == [] and r.json()["report"] == {"source": {"format": "Ember 2"}}
     old = (root / "legacy" / "configs" / "vehicles" / "atlas.yaml").read_bytes()
-    assert upload(client, "atlas.yaml", old).json()["spec"]["name"] == "Atlas"
+    r = upload(client, "atlas.yaml", old).json()
+    assert r["spec"]["name"] == "Atlas" and r["report"] == {"source": {"format": "Ember 1"}}
     assert workspace.files("vehicles") == {}  # nothing is saved
     r = upload(client, "bad.yaml", b"name: x\nstages: []\n")
     assert r.status_code == 422 and r.json()["errors"][0]["path"] == "stages"
@@ -211,6 +221,10 @@ def test_import_openrocket(client):
     body = r.json()
     assert body["spec"]["name"] == "Hopper" and [c["type"] for c in body["spec"]["stages"][0]["body"]] == ["nose_cone", "body_tube"]
     assert body["report"]["source"]["format"] == "OpenRocket" and isinstance(body["warnings"], list)
+    r = client.post("/api/vehicles/import", files={"file": ("hopper.ork", design)}, data={"configuration": "[Z99-P]"})
+    assert r.status_code == 422 and "[Z99-P]" in r.json()["detail"]
+    r = upload(client, "torn.yaml", b"stages: [")
+    assert r.status_code == 422 and r.json()["detail"].startswith("torn.yaml is not valid YAML at line")
     r = upload(client, "x.ork", b"not a design")
     assert r.status_code == 422 and "x.ork" in r.json()["detail"]
 
@@ -229,6 +243,15 @@ def test_import_cad(client, workspace, vehicle, analyze):
     header, _ = container.decode(client.post("/api/vehicles/mesh", json={"spec": body["spec"]}).content)
     assert [set(c) for c in header["components"]] == [{"name", "type", "internal", "color", "opacity"}] and header["components"][0]["type"] == "cad_part"
 
+    spec = body["spec"]
+    part = body["report"]["parts"][0]["name"]
+    spec["stages"][0]["cad"] |= {"part_masses": {part: 0.4}, "nose_direction": "+z"}
+    r = client.post("/api/vehicles/cad", json={"spec": spec, "stage": 0}).json()
+    assert set(r) == {"findings", "parts", "transform", "warnings"} and r["parts"][0]["mass"] == pytest.approx(0.4) and r["parts"][0]["material"] == ""
+    assert "set by nose_direction" in next(f["text"] for f in r["findings"] if f["topic"] == "nose end")
+    for request in ({"spec": spec, "stage": 1}, {"spec": vehicle, "stage": 0}):
+        assert client.post("/api/vehicles/cad", json=request).json()["errors"][0]["path"] == "stage"
+
     upload(client, "my rocket.stl", skin)
     assert len(list((workspace.folder("vehicles") / "cad").iterdir())) == 1  # the same file is kept once
     assert upload(client, "broken.step", b"not a STEP file").status_code == 422
@@ -239,6 +262,7 @@ def test_export(client, vehicle):
     r = client.post("/api/vehicles/export", json={"spec": vehicle, "format": "yaml"})
     assert r.headers["content-disposition"] == "attachment; filename*=utf-8''test-rocket.yaml"
     assert VehicleSpec.model_validate(yaml.safe_load(r.content)) == VehicleSpec.model_validate(vehicle)
+    assert r.content.startswith(b"schema: ember.vehicle/2\n") and r.content.count(b"schema:") == 1
 
     r = client.post("/api/vehicles/export", json={"spec": vehicle, "format": "stl"})
     count = int(np.frombuffer(r.content, "<u4", 1, 80)[0])
@@ -251,5 +275,10 @@ def test_export(client, vehicle):
 
     r = client.post("/api/vehicles/export", json={"spec": vehicle, "format": "step"})
     assert r.content.startswith(b"ISO-10303-21") and b"nose_cone" in r.content
+    r = client.post("/api/vehicles/export", json={"spec": vehicle, "format": "ork"})
+    assert r.content.startswith(b"PK")
+    again = upload(client, "back.ork", r.content).json()["spec"]
+    assert [c["type"] for c in again["stages"][0]["body"]] == [c["type"] for c in vehicle["stages"][0]["body"]]
+    assert isinstance(json.loads(unquote(r.headers["x-ember-notes"])), list)
     r = client.post("/api/vehicles/export", json={"spec": vehicle, "format": "exe"})
-    assert r.status_code == 422 and "known are yaml, step, stl" in r.json()["detail"]
+    assert r.status_code == 422 and "known are yaml, step, stl, ork" in r.json()["detail"]

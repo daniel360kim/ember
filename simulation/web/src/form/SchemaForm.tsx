@@ -2,11 +2,12 @@ import { useCallback, useMemo } from "react";
 import type { FieldError, JsonSchema } from "../api/types";
 import { useLatest } from "../lib/dom";
 import { formatAgo, humanize } from "../lib/format";
+import { sentence } from "../lib/format";
 import { pathKey, setIn, type Path } from "../lib/path";
 import { useMaterials } from "../state/catalog";
 import { useRunsStore } from "../state/runs";
 import { Notice } from "../ui";
-import { FormContextProvider, type Choices, type FormContext, type Widgets } from "./context";
+import { FormContextProvider, type Choices, type FormContext, type Labels, type Widgets } from "./context";
 import { ColorControl } from "./controls";
 import { DispersionControl } from "./DispersionControl";
 import { ErrorMap } from "./errors";
@@ -38,14 +39,18 @@ interface SchemaFormProps<T> {
   at?: string;
   /** Top-level fields the page shows elsewhere or not at all. */
   omit?: readonly string[];
+  /** Top-level fields to put first, in this order, whatever group they belong to and even if they are advanced. */
+  lead?: readonly string[];
   /** Replaces the controls of single fields. */
   widgets?: Widgets;
   /** Options for text fields that name something, such as a parent component. */
   choices?: Choices;
+  /** Labels that say more in this place than the names of the fields. */
+  labels?: Labels;
 }
 
 /** Edits any document described by a JSON Schema of the server. The README lists its rules. */
-export function SchemaForm<T>({ schema, model, value, onChange, errors = NONE, at = "", omit = NONE, widgets = NOTHING, choices = NOTHING }: SchemaFormProps<T>) {
+export function SchemaForm<T>({ schema, model, value, onChange, errors = NONE, at = "", omit = NONE, lead = NONE, widgets = NOTHING, choices = NOTHING, labels = NOTHING }: SchemaFormProps<T>) {
   const shape = useMemo(() => (model ? modelShape(schema, model) : shapeOf(schema)), [schema, model]);
   const latest = useLatest({ value, onChange });
   const change = useCallback((path: Path, next: unknown) => latest.current.onChange(setIn(latest.current.value, path, next), pathKey(path)), [latest]);
@@ -53,21 +58,23 @@ export function SchemaForm<T>({ schema, model, value, onChange, errors = NONE, a
   const checkpoints = useCheckpointChoices();
   const errorMap = useMemo(() => new ErrorMap(errors, at, shape, value, omit), [errors, at, shape, value, omit]);
   const context = useMemo(
-    (): FormContext => ({ change, errors: errorMap, widgets: { ...STANDARD_WIDGETS, ...widgets }, choices: { ...materials, ...checkpoints, ...choices } }),
-    [change, errorMap, widgets, choices, materials, checkpoints],
+    (): FormContext => ({ change, errors: errorMap, widgets: { ...STANDARD_WIDGETS, ...widgets }, choices: { ...materials, ...checkpoints, ...choices }, labels }),
+    [change, errorMap, widgets, choices, labels, materials, checkpoints],
   );
   const general = errorMap.at("");
   return (
     <FormContextProvider value={context}>
       <div className={styles.form}>
         {general.length > 0 && (
-          <Notice tone="danger">
-            {general.map((message) => (
-              <p key={message}>{message}</p>
-            ))}
-          </Notice>
+          <div className={styles.general}>
+            <Notice tone="danger">
+              {general.map((message) => (
+                <p key={message}>{sentence(message)}</p>
+              ))}
+            </Notice>
+          </div>
         )}
-        <ShapeBody shape={shape} value={value} path={ROOT} omit={omit} />
+        <ShapeBody shape={shape} value={value} path={ROOT} omit={omit} lead={lead} />
       </div>
     </FormContextProvider>
   );

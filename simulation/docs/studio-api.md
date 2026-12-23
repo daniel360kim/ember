@@ -52,13 +52,39 @@ A vehicle id is the file stem in `<workspace>/configs/vehicles`.
 | `PUT /api/vehicles/{id}` | `{spec}` | saves, `{id, spec}` |
 | `POST /api/vehicles` | `{spec, id?}` | creates with a free id |
 | `DELETE /api/vehicles/{id}` | | moves the file to `<workspace>/.trash` |
-| `POST /api/vehicles/import` | multipart `file` (.yaml, .ork, .step, .stl, ...) | `{spec, warnings, report}` (not saved) |
-| `POST /api/vehicles/export` | `{spec, format: "yaml"\|"step"\|"stl"}` | file |
+| `POST /api/vehicles/import` | multipart `file` (.yaml, .ork, .step, .stl, ...), `configuration?` of an OpenRocket design | `{spec, warnings, report}` (not saved); `report` is what the reader noted, for a CAD file as `/cad` returns it |
+| `POST /api/vehicles/export` | `{spec, format: "yaml"\|"step"\|"stl"\|"ork"}` | file; the header `X-Ember-Notes` holds a percent-encoded JSON list of what the format cannot represent |
 | `POST /api/vehicles/analyze` | `{spec}` | `Analysis`, fast enough to call while typing |
 | `POST /api/vehicles/mesh` | `{spec}` | *binary*: header `{components: [{name, type, internal, color, opacity}]}`, arrays `v0,f0,v1,f1,...` |
-| `POST /api/vehicles/aero` | `{spec, machs, alphas_deg, altitude, power_on, database?}` | `{mach, alpha_deg, series: {ca, cn, cm, cp, cn_alpha, ca_friction, ca_pressure, ca_base}, warnings}`, each series `[mach][alpha]`; `database` is a file name in `configs/aero` or the id of an aero run |
+| `POST /api/vehicles/cad` | `{spec, stage}` | how the CAD model of a stage was understood: `{findings: [{topic, text, confidence}], parts: [{name, inside, mass, cg, material, volume, external, color}], transform, warnings}` |
+| `POST /api/vehicles/aero` | `{spec, machs, alphas_deg, altitude, power_on, database?}` | `{mach, alpha_deg, series: {ca, cn, cm, cp, cn_alpha, ca_friction, ca_pressure, ca_base}, air: {density, pressure, temperature, sound_speed, viscosity}, warnings}`, each series `[mach][alpha]`, `air` the standard atmosphere at the altitude; `database` is a file name in `configs/aero` or the id of an aero run, in place of the one the vehicle names |
 
-`Analysis = {length, diameter, ref_area, mass: {total, dry, propellant}, cg: {loaded, empty}, cp, stability: {loaded, empty}, inertia: {loaded, empty}, thrust_to_weight, motors: [{mount, name, count, impulse, average_thrust, burn_time, class}], items: [{name, kind, mass, cg}], stations: {name: [aft, fore]}, warnings: [..]}`
+`Analysis = {length, diameter, ref_area, mass: {total, dry, propellant}, cg: {loaded, empty}, cp, stability: {loaded, empty}, inertia: {loaded, empty}, thrust_to_weight, motors: [{mount, name, count, impulse, average_thrust, burn_time, class, diameter, length, mass}], items: [{name, kind, mass, cg, computed}], stations: {name: [aft, fore]}, steering, geometry, aero_database, warnings: [..]}`
+
+`computed` is the mass of a weighed component by its size and material, else null. `steering` is null without a
+gimbal, else what the gimbal has to overcome (`studio/steering.py` has the theory): `{mount, pivot, speed, aero, gimbal,
+top_speed, balance_speed, min_gain, max_incidence_deg, growth_rate}`. `aero` and `gimbal` are the moments about the
+CG in N m per degree, of angle of attack and of deflection, at each airspeed in `speed`; `aero` is positive when it
+turns the rocket over. `min_gain` is the smallest proportional gain that holds it up to `top_speed`, the end of the burn.
+
+`geometry` is a fingerprint of the external shape. Whatever was computed for the same shape carries the same one.
+`aero_database` is null when the vehicle names no database, else `{file, problem}`. With a `problem` (another shape, no
+such file) the flight model leaves the database out.
+
+## Aerodynamics
+
+| Method, path | Returns |
+| --- | --- |
+| `GET /api/aero/runs` | what every aero run was asked for and has found so far: `[{id, vehicle, geometry, ref_diameter, solver, machs, alphas_deg, phis_deg, altitude, power_on, solutions, samples, database}]`, with `error` for runs that cannot be read |
+| `GET /api/aero/databases` | the files in `<workspace>/configs/aero`: `[{id, file, modified, geometry, ref_diameter, description, samples}]`, with `error` for files that cannot be read |
+| `POST /api/aero/databases` | body `{run}`; copies the database of a run to `configs/aero/<run id>.json` and returns its entry. The vehicle outlives the run that way |
+
+A sample is `{mach, alpha, phi, ca, cn, cm, cy, cl, cn_alpha, cp, reynolds, altitude, power_on, source, viscous}` with
+angles in rad, the convention of `aero/database.py` and null for what the source does not know. `viscous` is false for
+sources without friction and separation: the flight model adds these to such samples, so it does not pass through them.
+`solutions` are the samples of `artifacts/flow/<n>.npz` with `n`, `converged` and `warnings`; they appear while the solver
+works. `samples` is what the flight model would use, and `database` whether there is a file it can use. To fly with a
+database, a vehicle names its `file` in `aero.database`.
 
 ## Motors and weather
 
@@ -67,11 +93,15 @@ A vehicle id is the file stem in `<workspace>/configs/vehicles`.
 | `GET /api/motors?q=&diameter=` | bundled and workspace motors `[{id, name, manufacturer, class, diameter, length, impulse, average_thrust, burn_time, total_mass, propellant_mass}]` |
 | `GET /api/motors/{id}` | one motor with `time`, `thrust`, `mass` arrays |
 | `POST /api/motors/import` | multipart .eng/.rse/.csv, saved to `<workspace>/configs/motors` |
-| `POST /api/motors/simulate` | body `GrainMotor`; motor plus `pressure`, `kn` histories |
+| `POST /api/motors/resolve` | body `{motor}`, anything a mount can hold (name, file, thrust curve, grain design); that motor with its arrays |
+| `POST /api/motors/simulate` | body `GrainMotor`; motor with its arrays, `pressure`, `kn`, `burned_depth` histories, `sections: [{diameter, depth}]` per grain, `specific_impulse`, `port_to_throat`, `expansion_ratio`, `volume_loading` |
 | `GET /api/motors/online?q=`, `POST /api/motors/online/{id}` | ThrustCurve search and download |
 | `POST /api/environment/profile` | body `{environment}`; `{altitude, temperature, pressure, density, sound_speed, wind_east, wind_north, sigma}` |
 | `POST /api/environment/weather` | body `{latitude, longitude, time}`; an `Atmosphere` spec from Open-Meteo |
 | `POST /api/environment/sounding` | multipart NetCDF, CSV or Wyoming text; an `Atmosphere` spec |
+
+`depth[i][j]` of a section is the distance (m) from the port to the point `x_j, y_i` of a square around the grain, so
+the propellant left at a burned depth `b` is where `depth > b` inside the diameter. It is null for an end burner.
 
 ## Runs
 

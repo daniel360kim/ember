@@ -3,6 +3,7 @@ import { cx } from "../lib/dom";
 import { IconButton } from "./Button";
 import styles from "./dialog.module.css";
 import { CloseIcon } from "./icons";
+import { useModals } from "./modals";
 import { LayerContext } from "./Popover";
 
 interface DialogProps {
@@ -17,14 +18,20 @@ interface DialogProps {
   children: ReactNode;
 }
 
-/** Keeps a dialog element open as a modal while the component is mounted. */
+/** Keeps a dialog element open as a modal while the component is mounted. The element marked `data-autofocus` receives the focus. */
 export function useModal(ref: RefObject<HTMLDialogElement | null>): void {
   // A layout effect, because closing has to come before React removes the element for the
   // focus to return to where it was.
   useLayoutEffect(() => {
     const dialog = ref.current!;
     dialog.showModal();
-    return () => dialog.close();
+    useModals.setState((s) => ({ open: [...s.open, dialog] }));
+    // Not autoFocus, which acts before the dialog is open.
+    dialog.querySelector<HTMLElement>("[data-autofocus]")?.focus();
+    return () => {
+      dialog.close();
+      useModals.setState((s) => ({ open: s.open.filter((d) => d !== dialog) }));
+    };
   }, [ref]);
 }
 

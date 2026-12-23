@@ -88,7 +88,17 @@ const WORDS: Record<string, string> = {
 export function humanize(name: string): string {
   if (!/^[a-z0-9_.]+$/.test(name)) return name;
   const text = name.split("_").filter(Boolean).map((w) => WORDS[w] ?? w).join(" ");
-  return text.charAt(0).toUpperCase() + text.slice(1);
+  return sentence(text);
+}
+
+/** Names of fields, unless they are quoted or part of a path. */
+const FIELD_NAME = /(?<!['"\w./-])[a-z]+(?:_[a-z0-9]+)+(?!['"\w./-])/g;
+
+/** Messages of the server start with a small letter and call fields by their names: "throat_diameter is too small". */
+export function sentence(text: string): string {
+  const plain = text.replace(FIELD_NAME, (name) => name.replaceAll("_", " "));
+  const startsWithFile = /^[\w-]+\.\w/.test(plain);
+  return startsWithFile ? plain : plain.charAt(0).toUpperCase() + plain.slice(1);
 }
 
 const UNIT_SUFFIX: Record<string, RegExp> = {

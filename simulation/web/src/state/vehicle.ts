@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { create } from "zustand";
-import { ApiError, api, errorMessage, isAbort } from "../api/client";
+import { ApiError, api, errorMessage } from "../api/client";
 import type { Container } from "../api/emb1";
 import type { VehicleSpec } from "../api/specs";
 import type { Analysis, FieldError, MeshComponent } from "../api/types";
@@ -26,6 +26,8 @@ export interface VehicleState {
   errors: FieldError[];
   /** Of the last valid draft. */
   analysis: Analysis | null;
+  /** The draft that `analysis` is about. */
+  analysed: VehicleSpec | null;
   analysing: boolean;
   /** Why there is no fresh analysis, when the reason is not a field. */
   analysisError: string | null;
@@ -35,7 +37,7 @@ export interface VehicleState {
 
 const CLOSED: VehicleState = {
   id: null, draft: null, saved: null, dirty: false, loading: false, loadError: null,
-  errors: [], analysis: null, analysing: false, analysisError: null, past: [], future: [],
+  errors: [], analysis: null, analysed: null, analysing: false, analysisError: null, past: [], future: [],
 };
 
 export const useVehicle = create<VehicleState>(() => CLOSED);
@@ -54,28 +56,52 @@ function changeDraft(draft: VehicleSpec, history: Pick<VehicleState, "past" | "f
   scheduleAnalysis();
 }
 
+/** Runs while the user may still be typing. */
 let analysisTimer: ReturnType<typeof setTimeout> | undefined;
+/** The analysis under way. */
 let analysisRequest: AbortController | undefined;
 
 function scheduleAnalysis(delay = ANALYSIS_DELAY): void {
   clearTimeout(analysisTimer);
-  analysisRequest?.abort();
   set({ analysing: true });
-  analysisTimer = setTimeout(() => void analyse(), delay);
+  analysisTimer = setTimeout(() => {
+    analysisTimer = undefined;
+    void analyse();
+  }, delay);
 }
 
+/** Before another document takes the place of the draft. */
+function dropAnalysis(): void {
+  clearTimeout(analysisTimer);
+  analysisTimer = undefined;
+  analysisRequest?.abort();
+  analysisRequest = undefined;
+}
+
+/**
+ * One at a time: the server finishes what it has begun even if nobody waits for it any more,
+ * and a CAD model keeps it busy for a while. Edits made meanwhile are analysed together.
+ */
 async function analyse(): Promise<void> {
   const { draft } = get();
-  if (!draft) return;
+  if (!draft || analysisRequest) return;
   const request = (analysisRequest = new AbortController());
+  let outcome: Partial<VehicleState>;
   try {
-    const analysis = await api.vehicles.analyze(draft, request.signal);
-    if (request === analysisRequest) set({ analysis, errors: [], analysisError: null, analysing: false });
+    outcome = { analysis: await api.vehicles.analyze(draft, request.signal), analysed: draft, errors: [], analysisError: null };
   } catch (error) {
-    if (isAbort(error) || request !== analysisRequest) return;
     const errors = error instanceof ApiError ? error.errors : [];
-    set({ errors, analysisError: errors.length ? null : errorMessage(error), analysing: false });
+    outcome = { errors, analysisError: errors.length ? null : errorMessage(error) };
   }
+  if (request !== analysisRequest) return;
+  analysisRequest = undefined;
+  if (get().draft === draft) {
+    set({ ...outcome, analysing: false });
+    return;
+  }
+  // What was wrong with an earlier draft no longer matters, while its numbers are nearer than older ones.
+  if (outcome.analysis) set(outcome);
+  if (analysisTimer === undefined) void analyse();
 }
 
 let opening = "";
@@ -90,6 +116,7 @@ export const vehicle = {
       const { spec } = await api.vehicles.get(id);
       if (opening !== id) return;
       lastEdit = { group: "", time: 0 };
+      dropAnalysis();
       set({ ...CLOSED, id, draft: spec, saved: spec });
       useSettings.getState().set({ vehicleId: id });
       scheduleAnalysis(0);
@@ -101,6 +128,7 @@ export const vehicle = {
   /** Starts from a document that is not in the workspace yet, for example an import. */
   start(spec: VehicleSpec): void {
     opening = "";
+    dropAnalysis();
     set({ ...CLOSED, draft: spec, dirty: true });
     scheduleAnalysis(0);
   },
@@ -159,12 +187,18 @@ export const vehicle = {
 
   close(): void {
     opening = "";
-    clearTimeout(analysisTimer);
-    analysisRequest?.abort();
+    dropAnalysis();
     set(CLOSED);
     useSettings.getState().set({ vehicleId: null });
   },
 };
+
+/** Analysis of the file on disk, to compare the draft with. Null while there is no difference. */
+export function useSavedAnalysis(): Analysis | null {
+  const saved = useVehicle((s) => (s.dirty ? s.saved : null));
+  const { data } = useQuery(saved && `analysis:${identity(saved)}`, () => api.vehicles.analyze(saved!));
+  return saved && data;
+}
 
 // --- mesh ---------------------------------------------------------------------------------
 
@@ -172,6 +206,9 @@ export const vehicle = {
 export interface VehicleMesh {
   components: (MeshComponent & { vertices: Float32Array; faces: Uint32Array })[];
 }
+
+/** Display mesh of any vehicle, for a preview. The current one has `useVehicleMesh`. */
+export const loadMesh = async (spec: VehicleSpec): Promise<VehicleMesh> => toVehicleMesh(await api.vehicles.mesh(spec));
 
 function toVehicleMesh({ header, arrays }: Container<{ components: MeshComponent[] }>): VehicleMesh {
   return {
@@ -187,7 +224,7 @@ const identities = new WeakMap<object, number>();
 let identityCount = 0;
 
 /** A number per object, so that immutable documents can serve as cache keys. */
-function identity(object: object): number {
+export function identity(object: object): number {
   let n = identities.get(object);
   if (n === undefined) identities.set(object, (n = ++identityCount));
   return n;
@@ -201,16 +238,17 @@ export function useVehicleMesh(): { mesh: VehicleMesh | null; loading: boolean; 
   const draft = useVehicle((s) => s.draft);
   const id = useVehicle((s) => s.id);
   const [settled, setSettled] = useState({ id, draft });
+  const key = settled.draft && `mesh:${identity(settled.draft.stages)}`;
+  const { data, error, loading } = useQuery(key, () => loadMesh(settled.draft!));
   useEffect(() => {
     // Nothing but the stages has a shape; other edits reuse the cached mesh.
     if (draft?.stages === settled.draft?.stages) return;
     const editing = settled.draft !== null && settled.id === id;
+    if (editing && loading) return; // one at a time, like the analysis
     const timer = setTimeout(() => setSettled({ id, draft }), editing ? ANALYSIS_DELAY : 0);
     return () => clearTimeout(timer);
-  }, [id, draft, settled]);
+  }, [id, draft, settled, loading]);
 
-  const key = settled.draft && `mesh:${identity(settled.draft.stages)}`;
-  const { data, error, loading } = useQuery(key, async () => toVehicleMesh(await api.vehicles.mesh(settled.draft!)));
   const upToDate = settled.draft?.stages === draft?.stages;
   // Right after another vehicle was opened, `data` is still the shape of the one before.
   const own = upToDate || settled.id === id ? data : null;

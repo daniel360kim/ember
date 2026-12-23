@@ -4,6 +4,7 @@ import { fitScale } from "../src/lib/color";
 import { PlaybackBar, usePlayback } from "../src/playback";
 import { Block } from "./Block";
 import { random } from "../mock/random";
+import { sweep } from "../mock/aero";
 import { simulateFlight } from "../mock/flight";
 import { analyze, VEHICLES } from "../mock/vehicles";
 
@@ -38,6 +39,19 @@ export function ChartsSection() {
     const landed = make(180, 20);
     return { landed, lost: make(14, -10), value: landed.x.map((v, i) => Math.hypot(v, landed.y[i]!)), apogee: Float32Array.from({ length: 500 }, () => 412 + 11 * r.normal()) };
   }, []);
+  const drag = useMemo(() => {
+    const { mach, series } = sweep(VEHICLES.atlas!, Array.from({ length: 60 }, (_, i) => 0.05 + 0.025 * i), [0], 0, false);
+    const [friction, total] = [series.ca_friction, series.ca].map((rows) => rows.map((row) => row[0]!));
+    const tunnel = [4, 14, 26, 34, 40, 50];
+    return {
+      mach,
+      series: [
+        { id: "friction", label: "Friction", y: friction!, above: mach.map(() => 0), color: "#1C6A8C" },
+        { id: "rest", label: "Pressure and base", y: total!.map((v, i) => v - friction![i]!), above: friction!, color: "#A9CBD8" },
+        { id: "tunnel", label: "Wind tunnel", kind: "points" as const, x: tunnel.map((i) => mach[i]!), y: tunnel.map((i) => 1.04 * total![i]!) },
+      ],
+    };
+  }, []);
   const circle = Array.from({ length: 73 }, (_, i) => (i * Math.PI) / 36);
   return (
     <>
@@ -48,6 +62,9 @@ export function ChartsSection() {
       </Block>
       <Block title="Series with their own x, logarithmic">
         <LineChart title="Loss" x={[]} xLabel="Iteration" yLog series={losses} />
+      </Block>
+      <Block title="Stacked parts, and samples as points">
+        <LineChart title="Drag coefficient" x={drag.mach} xLabel="Mach number" series={drag.series} yRange={[0, null]} />
       </Block>
       <Block title="Distribution and scatter">
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>

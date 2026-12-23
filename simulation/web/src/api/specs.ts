@@ -114,7 +114,7 @@ export interface Avionics {
   barometer: Barometer;
 }
 
-/** Defaults: Bosch BMP388 as fitted on the Ember flight computer. */
+/** Defaults: Bosch BMP388 as the Ember firmware configures it (50 Hz, x8, IIR coefficient 3). */
 export interface Barometer {
   /** Samples per second [Hz] */
   rate: number;
@@ -200,9 +200,9 @@ export interface CadModel {
   nose_direction: "auto" | "+x" | "-x" | "+y" | "-y" | "+z" | "-z";
   /** Material for parts without an assignment */
   default_material: string | MaterialSpec;
-  /** Material by part name */
+  /** Material by name of a part or of an assembly around it */
   part_materials: Record<string, string | MaterialSpec>;
-  /** Weighed mass by part name, kg */
+  /** Weighed mass by name, kg; for an assembly it covers everything inside */
   part_masses: Record<string, number>;
   /** Parts left out of mass and aerodynamics */
   ignore_parts: string[];
@@ -308,7 +308,7 @@ export interface DispersionSpec {
 export interface EnvironmentSpec {
   /** Launch site */
   site: Site;
-  /** Local launch time, ISO 8601 (used to fetch weather) */
+  /** Launch time, ISO 8601, ideally with its UTC offset: 2026-06-15T09:30-05:00 (used to fetch weather) */
   datetime: string | null;
   /** Air properties */
   atmosphere: Atmosphere;
@@ -418,7 +418,7 @@ export interface FinSet {
   span: number;
   /** Axial distance the tip leading edge sits behind the root leading edge [m] */
   sweep: number;
-  /** Freeform outline [aft from root leading edge, outward], m */
+  /** Freeform outline [aft from root leading edge, outward], m; the first and last point lie on the body */
   points: [number, number][] | null;
   /** Fin thickness [m] */
   thickness: number;
@@ -488,9 +488,9 @@ export interface Grain {
   core_diameter: number;
   /** Identical grains in the stack */
   count: number;
-  /** Number of inhibited end faces */
+  /** Inhibited end faces: 1 is the forward one; ignored by end burners */
   inhibited_ends: number;
-  /** Extra dimensions for star, finocyl, slot and rod grains, in SI */
+  /** Extra dimensions of star, finocyl, slot and rod grains in SI; names in propulsion.GRAIN_PARAMETERS */
   params: Record<string, number>;
 }
 
@@ -511,6 +511,14 @@ export interface GrainMotor {
   case_diameter: number;
   /** Case length [m] */
   case_length: number;
+  /** CG of the empty motor from its aft end; blank uses mid-length [m] */
+  case_cg: number | null;
+  /** Transverse and axial inertia of the empty motor about its CG; blank treats it as a tube [kg m^2] */
+  case_inertia: [number, number] | null;
+  /** Centre of the grain stack from the motor's aft end; blank centres it in the case [m] */
+  grain_position: number | null;
+  /** Gap between neighbouring grains [m] */
+  grain_spacing: number;
 }
 
 export interface GuidanceSpec {
@@ -566,7 +574,7 @@ export interface ImitationSpec {
   expert_fraction: number;
 }
 
-/** Defaults: ST LSM6DSR as fitted on the Ember flight computer. */
+/** Defaults: ST LSM6DSR as the Ember firmware configures it. */
 export interface Imu {
   /** Samples per second delivered to the estimator [Hz] */
   rate: number;
@@ -635,6 +643,8 @@ export interface LandingTask {
   lateral_offset: number;
   /** Largest initial tilt [deg] */
   initial_tilt_deg: number;
+  /** Share of the estimated ignition height by which a third action may shift it; 0 leaves the ignition to the estimate */
+  ignition_authority: number;
   /** Vertical speed that counts as a landing [m/s] */
   touchdown_speed: number;
   /** Tilt that counts as a landing [deg] */
@@ -671,6 +681,10 @@ export interface LaunchLug {
   length: number;
   /** Number of lugs */
   count: number;
+  /** Distance between the aft ends of neighbouring lugs; blank lays them end to end [m] */
+  spacing: number | null;
+  /** Roll position from body +x; blank puts them midway between two fins [deg] */
+  angle_deg: number | null;
 }
 
 export interface LaunchSpec {
@@ -783,7 +797,7 @@ export interface MissionSpec {
   seed: number;
 }
 
-/** A motor read from a RASP .eng, RockSim .rse or two-column .csv file. */
+/** A motor read from a RASP .eng, RockSim .rse or .csv file. */
 export interface MotorFile {
   kind: "file";
   /** Path relative to the vehicle file or the motor library */
@@ -803,7 +817,7 @@ export interface MotorMount {
   positions: [number, number][];
   /** Outward cant of off-axis motors [deg] */
   cant_deg: number;
-  /** For altitude compensation and power-on base drag; blank estimates 0.6 of the case [m] */
+  /** For altitude compensation and power-on base drag; blank uses the motor's own [m] */
   nozzle_exit_diameter: number | null;
   /** Ignition event */
   ignition: Ignition;
@@ -968,7 +982,7 @@ export interface PhysicsOptions {
   jet_damping: boolean;
   /** Small translational terms from the moving CG and internal mass flow */
   mass_flow_forces: boolean;
-  /** Reaction torque and CG shift from swinging the motor */
+  /** Reaction of the airframe to the swinging motor; the CG moves with the motor either way */
   gimbal_inertia: boolean;
   /** Reduce base drag while the motor burns */
   power_on_base_drag: boolean;
@@ -1140,6 +1154,8 @@ export interface RailButtons {
   spacing: number;
   /** Mass of the pair [kg] */
   mass: number;
+  /** Roll position from body +x; blank puts them midway between two fins [deg] */
+  angle_deg: number | null;
 }
 
 export interface ReactionWheel {
@@ -1154,6 +1170,8 @@ export interface ReactionWheel {
 export interface RecoveryTrigger {
   /** What opens it */
   event: "apogee" | "altitude" | "time" | "burnout" | "never";
+  /** Motor mount for 'burnout'; blank means the first of its stage to burn out */
+  after: string | null;
   /** Height above ground for 'altitude', on the way down [m] */
   altitude: number;
   /** Seconds after liftoff for 'time' [s] */
@@ -1207,7 +1225,7 @@ export interface ShacSpec {
 export interface SimulationSpec {
   /** Adaptive 5(4) with event location, or fixed-step RK4 */
   integrator: "dopri5" | "rk4";
-  /** Relative tolerance */
+  /** Relative tolerance; 1e-5 places the apogee of a model rocket within millimetres */
   rtol: number;
   /** Absolute tolerance scale */
   atol: number;
@@ -1279,7 +1297,7 @@ export interface Streamer {
   length: number;
   /** Width [m] */
   width: number;
-  /** Drag coefficient on strip area; blank estimates it from the aspect ratio */
+  /** Drag coefficient on strip area; blank estimates it from length and mass per area */
   cd: number | null;
   /** Mass [kg] */
   mass: number;
@@ -1324,6 +1342,12 @@ export interface ThrustCurve {
   core_diameter: number;
   /** Core burns outward, end burns forward from the nozzle (Estes black powder) */
   burn: "core" | "end";
+  /** Nozzle exit diameter; blank estimates it from the thrust [m] */
+  exit_diameter: number | null;
+  /** CG of the empty motor from its aft end; blank uses mid-length [m] */
+  case_cg: number | null;
+  /** Transverse and axial inertia of the empty motor about its CG; blank treats it as a tube [kg m^2] */
+  case_inertia: [number, number] | null;
 }
 
 export interface TrainingSpec {
@@ -1433,7 +1457,7 @@ export interface TuneSpec {
 export interface Turbulence {
   /** Spectrum */
   model: "none" | "dryden" | "von_karman";
-  /** Standard deviation of the along-wind gusts over the mean wind at the reference height */
+  /** Standard deviation of the along-wind gusts over the mean wind at the reference height. MIL-F-8785C corresponds to 0.19 at 6 m. Without mean wind this gives no turbulence; set sigma instead */
   intensity: number;
   /** Standard deviation, overrides intensity [m/s] */
   sigma: number | null;

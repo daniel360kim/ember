@@ -18,9 +18,12 @@ const UNITS: Record<string, UnitMeta> = {
 };
 const SUFFIXES: [RegExp, UnitMeta][] = [[/_deg$/, { unit: "deg" }], [/_deg_s$/, { unit: "deg/s" }], [/_(rate|fraction)$/, PERCENT], [/_seconds$/, { unit: "s" }]];
 
+/** Names that the key does not spell out. */
+const LABELS: Record<string, string> = { ca: "Axial force", cn: "Normal force", cm: "Pitching moment" };
+
 export function figureOf(key: string): Figure {
   const meta = UNITS[key] ?? SUFFIXES.find(([suffix]) => suffix.test(key))?.[1] ?? PLAIN;
-  return { label: fieldLabel(key, meta.unit), meta };
+  return { label: LABELS[key] ?? fieldLabel(key, meta.unit), meta };
 }
 
 /** Any summary value as short text. */

@@ -1,9 +1,13 @@
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { create } from "zustand";
 import { ApiError, errorMessage } from "../api/client";
 import { cx } from "../lib/dom";
+import { sentence } from "../lib/format";
+import { placeName } from "../lib/path";
 import { Button, IconButton } from "./Button";
 import { CloseIcon, ErrorIcon, InfoIcon, SuccessIcon, WarningIcon } from "./icons";
+import { useModals } from "./modals";
 import styles from "./toasts.module.css";
 
 type Tone = "success" | "info" | "warning" | "error";
@@ -34,10 +38,11 @@ export const toast = {
   success: (text: string, extra?: Extra) => show("success", text, extra),
   info: (text: string, extra?: Extra) => show("info", text, extra),
   warning: (text: string, extra?: Extra) => show("warning", text, extra),
-  /** `toast.error("Could not save", error)` */
-  error(text: string, error?: unknown): void {
+  /** `toast.error("Could not save", error)`. `document`: what was sent, to name the places of its mistakes. */
+  error(text: string, error?: unknown, document?: unknown): void {
     const fields = error instanceof ApiError ? error.errors : [];
-    const detail = fields.length ? fields.slice(0, 3).map((e) => `${e.path}: ${e.message}`).join("\n") : error === undefined ? undefined : errorMessage(error);
+    const places = fields.slice(0, 3).map((e) => [placeName(document, e.path), e.path ? e.message : sentence(e.message)].filter(Boolean).join(": "));
+    const detail = places.length ? places.join("\n") : error === undefined ? undefined : sentence(errorMessage(error));
     show("error", text, { detail });
   },
 };
@@ -47,12 +52,14 @@ const ICONS = { success: SuccessIcon, info: InfoIcon, warning: WarningIcon, erro
 /** Mounted once by the shell. */
 export function Toasts() {
   const toasts = useToasts((s) => s.toasts);
-  return (
-    <div className={styles.toasts} role="region" aria-label="Notices" aria-live="polite">
+  const layer = useModals((s) => s.open.at(-1));
+  return createPortal(
+    <div className={styles.toasts} data-modal={layer !== undefined || undefined} role="region" aria-label="Notices" aria-live="polite">
       {toasts.map((t) => (
         <ToastCard key={t.id} toast={t} />
       ))}
-    </div>
+    </div>,
+    layer ?? document.body,
   );
 }
 

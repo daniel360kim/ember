@@ -91,7 +91,6 @@ def test_calisto_mass_properties_match_rocketpy(vehicles, rocketpy_calisto):
 
 
 def test_calisto_motor_matches_rocketpy(vehicles, rocketpy_calisto):
-    """Everything but the case, whose CG our schema puts at mid-length."""
     from ember_sim.propulsion import resolve_motor
 
     rocket, theirs, *_ = rocketpy_calisto
@@ -101,11 +100,12 @@ def test_calisto_motor_matches_rocketpy(vehicles, rocketpy_calisto):
     assert ours.total_mass == pytest.approx(theirs.total_mass(0), rel=1e-6)
     assert ours.total_impulse == pytest.approx(theirs.total_impulse, rel=1e-4)
     assert ours.prop_cg[0] == pytest.approx(theirs.center_of_propellant_mass(0), abs=1e-9)
+    assert (ours.case_cg, *ours.case_inertia) == (theirs.center_of_dry_mass_position, theirs.dry_I_11, theirs.dry_I_33)
     airframe = build_geometry(spec.stages).airframe
     m = airframe.mass + ours.total_mass
     cg = (airframe.mass * airframe.cg[2] + ours.case_mass * ours.case_cg + ours.propellant_mass * ours.prop_cg[0]) / m
     assert m == pytest.approx(rocket.total_mass(0), rel=1e-6)
-    assert cg - 1.373 - rocket.center_of_mass(0) == pytest.approx(1.815 * (0.3785 - 0.317) / m, abs=1e-6)
+    assert cg - 1.373 == pytest.approx(rocket.center_of_mass(0), abs=1e-6)
 
 
 def test_calisto_shape_matches_rocketpy(vehicles, rocketpy_calisto):

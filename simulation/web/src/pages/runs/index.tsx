@@ -1,9 +1,9 @@
 import { useMemo, useState } from "react";
 import { navigate, useQueryParam, useRoute } from "../../app/router";
+import { assignSlots, formatSlots, MOST_COMPARED, parseSlots, slotColors } from "../../domain/slots";
 import { plural } from "../../lib/format";
 import { isActive, useRuns, useRunsStore } from "../../state/runs";
 import { Button, EmptyState, Page, RunsIcon, SplitPane, toast } from "../../ui";
-import { assignSlots, formatSlots, MOST_COMPARED, parseSlots, slotColors } from "./compare";
 import { CompareView } from "./CompareView";
 import { RunDetail } from "./RunDetail";
 import { RunList } from "./RunList";

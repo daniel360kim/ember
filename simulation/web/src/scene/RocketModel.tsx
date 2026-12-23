@@ -32,14 +32,25 @@ export function frameMesh(mesh: VehicleMesh): Framing {
 /** An empty pad, seen as if a rocket of usual size stood there. */
 const PAD: Framing = { min: [-0.3, -0.3, 0], max: [0.3, 0.3, 1.2] };
 
+/** Growing by more than this, a shape no longer fits into the picture. */
+const OUTGROWN = 1.12;
+
 /**
  * Framing for a Viewer that stays while vehicles come and go. The camera moves when a shape
- * with another `key` arrives, not while it is loading and not with every edit.
+ * with another `key` arrives or when an edit makes it much larger or smaller, not while it is
+ * loading and not with every edit.
  */
 export function useMeshFraming(mesh: VehicleMesh | null, key: string): Framing {
   const latest = useRef(PAD);
+  const framed = useRef({ key: "", size: 0, count: 0 });
   return useMemo(() => {
-    if (mesh && mesh.components.length > 0) latest.current = { ...frameMesh(mesh), key };
+    if (mesh && mesh.components.length > 0) {
+      const framing = frameMesh(mesh);
+      const size = Math.max(...framing.max.map((v, i) => v - framing.min[i]!));
+      const last = framed.current;
+      if (key !== last.key || size > OUTGROWN * last.size || size < last.size / 2) framed.current = { key, size, count: last.count + 1 };
+      latest.current = { ...framing, key: `${key} ${framed.current.count}` };
+    }
     return latest.current;
   }, [mesh, key]);
 }
@@ -63,6 +74,12 @@ export function RocketModel({ mesh, pose, motors = NONE, xray = false, selected 
   useSceneFrame(() => {
     if (pose) rocket?.setPose(typeof pose === "function" ? pose() : pose);
   });
+  const standing = pose === undefined;
+  useEffect(() => {
+    if (!standing) return;
+    rocket?.standOnGround();
+    view.invalidate();
+  }, [rocket, view, standing]);
 
   const select = useLatest(onSelect);
   const clickable = onSelect !== undefined;

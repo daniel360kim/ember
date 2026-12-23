@@ -19,18 +19,19 @@ interface BodyProps {
   /** Default of the whole value, when an enclosing model gives one. */
   fallback?: unknown;
   omit?: readonly string[];
+  lead?: readonly string[];
   /** The model whose field this is, to find choices for its entries. */
   model?: string;
 }
 
 /** What belongs below the heading of a value: the fields of an object, the entries of a list. */
-export function ShapeBody({ shape, value, path, fallback, omit, model = "" }: BodyProps) {
+export function ShapeBody({ shape, value, path, fallback, omit, lead, model = "" }: BodyProps) {
   const { change } = useForm();
   const id = useId();
   const set = (next: unknown) => change(path, next);
   switch (shape.kind) {
     case "object":
-      return <ObjectFields shape={shape} value={value} path={path} fallback={fallback} omit={omit} />;
+      return <ObjectFields shape={shape} value={value} path={path} fallback={fallback} omit={omit} lead={lead} />;
     case "union": {
       const variant = variantOf(shape, value);
       return variant ? <ShapeBody shape={variant.shape} value={value} path={path} fallback={fallback} /> : null;
@@ -48,14 +49,16 @@ export function ShapeBody({ shape, value, path, fallback, omit, model = "" }: Bo
   }
 }
 
-/** Fields of an object by group, with the advanced ones tucked away at the end. */
-function ObjectFields({ shape, value, path, fallback, omit = NONE }: BodyProps & { shape: Shape & { kind: "object" } }) {
+/** Fields of an object: those in `lead`, the others by group, and the advanced ones tucked away at the end. */
+function ObjectFields({ shape, value, path, fallback, omit = NONE, lead = NONE }: BodyProps & { shape: Shape & { kind: "object" } }) {
   const { errors } = useForm();
   const [open, setOpen] = useState(false);
   const values = (value ?? {}) as Record<string, unknown>;
   const defaults = fallback as Record<string, unknown> | undefined;
   const fields = shape.fields.filter((f) => f.shape.kind !== "constant" && f.name !== "schema" && !omit.includes(f.name));
-  const advanced = fields.filter((f) => f.advanced);
+  const first = lead.flatMap((name) => fields.find((f) => f.name === name) ?? []);
+  const rest = fields.filter((f) => !first.includes(f));
+  const advanced = rest.filter((f) => f.advanced);
   const defaultOf = (field: Field) => defaults?.[field.name] ?? fieldDefault(field);
   const changed = advanced.filter((f) => values[f.name] !== undefined && !equal(values[f.name], defaultOf(f))).length;
   const failing = advanced.reduce((n, f) => n + errors.under(pathKey([...path, f.name])), 0);
@@ -63,7 +66,8 @@ function ObjectFields({ shape, value, path, fallback, omit = NONE }: BodyProps &
   const row = (field: Field) => <FieldRow key={field.name} field={field} model={shape.model} value={values[field.name]} parent={path} fallback={defaultOf(field)} />;
   return (
     <div className={styles.fields}>
-      {byGroup(fields.filter((f) => !f.advanced)).map(([group, members]) => (
+      {first.map(row)}
+      {byGroup(rest.filter((f) => !f.advanced)).map(([group, members]) => (
         <div key={group}>
           {group && <h4 className={cx("section", styles.groupTitle)}>{group}</h4>}
           {members.map(row)}
@@ -103,9 +107,12 @@ interface FieldRowProps {
 /** One field: label, control, help, error and the way back to the default. */
 export const FieldRow = memo(
   function FieldRow({ field, model, value: given, parent, fallback, options: offered, trailing }: FieldRowProps) {
-    const { change, errors, widgets, choices } = useForm();
+    const { change, errors, widgets, choices, labels } = useForm();
     const id = useId();
     const { shape } = field;
+    const label = named(labels, model, field.name) ?? field.label;
+    // A description may say no more than the label.
+    const help = field.help.toLowerCase() === label.toLowerCase() ? "" : field.help;
     const path = [...parent, field.name];
     const key = pathKey(path);
     // A document written by hand may leave out what has a default.
@@ -119,15 +126,15 @@ export const FieldRow = memo(
 
     const row = (control: ReactNode) => (
       <div className={styles.row}>
-        <label htmlFor={id} className={cx(styles.label, changed && styles.changed)} {...tip(field.help)}>
-          {field.label}
+        <label htmlFor={id} className={cx(styles.label, changed && styles.changed)} {...tip(help)}>
+          {label}
         </label>
         <div className={styles.control}>
           {control}
           <Messages messages={messages} />
         </div>
-        {trailing ?? (changed ? <ResetButton label={field.label} onClick={() => set(fallback)} /> : <span />)}
-        <p className={styles.help}>{field.help}</p>
+        {trailing ?? (changed ? <ResetButton label={label} onClick={() => set(fallback)} /> : <span />)}
+        <p className={styles.help}>{help}</p>
       </div>
     );
     const nested = (body: Shape, defaults?: unknown) => (
@@ -141,7 +148,7 @@ export const FieldRow = memo(
       const Custom = widget.component;
       if (!widget.block) return row(<Custom {...props} />);
       return (
-        <Block title={field.label} help={field.help} errors={errors.under(key)} messages={messages}>
+        <Block title={label} help={help} errors={errors.under(key)} messages={messages}>
           <Custom {...props} />
         </Block>
       );
@@ -168,7 +175,7 @@ export const FieldRow = memo(
       const on = value !== null;
       return (
         <>
-          {row(<Toggle hideLabel label={field.label} checked={on} onChange={(yes) => set(yes ? newValue(shape) : null)} />)}
+          {row(<Toggle hideLabel label={label} checked={on} onChange={(yes) => set(yes ? newValue(shape) : null)} />)}
           {on && nested(shape)}
         </>
       );
@@ -178,8 +185,8 @@ export const FieldRow = memo(
     const count = shape.kind === "list" || shape.kind === "map" ? Object.keys(value ?? {}).length : null;
     return (
       <Block
-        title={field.label}
-        help={field.help}
+        title={label}
+        help={help}
         meta={count !== null ? String(count) : changed ? "changed" : undefined}
         errors={errors.under(key)}
         messages={messages}

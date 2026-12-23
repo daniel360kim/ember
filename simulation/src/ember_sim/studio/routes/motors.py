@@ -8,9 +8,12 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING, Any
 
+import numpy as np
 from fastapi import APIRouter, HTTPException, UploadFile
+from pydantic import BaseModel
 
-from ...spec.vehicle import GrainMotor
+from ...runs import json_safe
+from ...spec.vehicle import GrainMotor, MotorMount
 from ..configs import ConfigError, buildable, validate
 from ..deps import WorkspaceDep
 from ..uploads import stored
@@ -18,6 +21,7 @@ from ..workspace import NotFound, Workspace
 
 if TYPE_CHECKING:
     from ...propulsion import MotorData, MotorLibrary, MotorListing
+    from ...spec.vehicle import Grain
 
 router = APIRouter(prefix="/motors")
 
@@ -25,6 +29,13 @@ _COMMON_NAME = re.compile(r"(?i)[A-O]\d+")
 
 #: Search results by their id at ThrustCurve.org, which is all that a download request names.
 _listings: dict[str, "MotorListing"] = {}
+
+#: Points across a drawn grain section
+_SECTION = 81
+
+
+class MotorBody(BaseModel):
+    motor: Any
 
 
 def _summary(m: "MotorData | MotorListing", motor_id: str) -> dict[str, Any]:
@@ -63,6 +74,17 @@ def import_motors(file: UploadFile, workspace: WorkspaceDep) -> list[dict[str, A
     return [_summary(m, m.name) for m in motors]
 
 
+@router.post("/resolve")
+def resolve(body: MotorBody, workspace: WorkspaceDep) -> dict[str, Any]:
+    """The motor meant by whatever a mount can hold: a library name, a file, a thrust curve or a grain design."""
+    from ...propulsion import resolve_motor
+
+    workspace.use_motors()
+    ref = validate(MotorMount, {"motor": body.motor}).motor
+    with buildable():
+        return _curve(resolve_motor(ref, workspace.folder("vehicles")))
+
+
 @router.post("/simulate")
 def simulate_motor(motor: dict[str, Any]) -> dict[str, Any]:
     from ...propulsion import simulate_grain_motor
@@ -70,7 +92,27 @@ def simulate_motor(motor: dict[str, Any]) -> dict[str, Any]:
     spec = validate(GrainMotor, motor)
     with buildable():
         data, chamber = simulate_grain_motor(spec)
-    return {**_curve(data), "pressure": chamber.pressure.tolist(), "kn": chamber.kn.tolist()}
+        sections = [_section(grain) for grain in spec.grains]
+    return json_safe({
+        **_curve(data), "pressure": chamber.pressure, "kn": chamber.kn, "burned_depth": chamber.burned_depth, "sections": sections,
+        "specific_impulse": data.specific_impulse, "port_to_throat": chamber.port_to_throat, "expansion_ratio": chamber.expansion_ratio,
+        "volume_loading": chamber.volume_loading,
+    })
+
+
+def _section(grain: "Grain") -> dict[str, Any]:
+    """Distance from the port to every point of a square around the grain, m, for drawing how it burns."""
+    from ...propulsion.grains import port_shape
+
+    wall = 0.5 * grain.outer_diameter
+    if grain.geometry == "endburner":
+        return {"diameter": grain.outer_diameter, "depth": None}
+    symmetry, depth = port_shape(grain)
+    x, y = np.meshgrid(*2 * (np.linspace(-wall, wall, _SECTION),), indexing="xy")
+    half = np.pi / symmetry  # the shape is known in half a sector on either side of +x and repeats from there
+    angle = np.abs((np.arctan2(y, x) + half) % (2.0 * half) - half)
+    r = np.hypot(x, y)
+    return {"diameter": grain.outer_diameter, "depth": np.round(depth(r * np.cos(angle), r * np.sin(angle)), 6)}
 
 
 @router.get("/online")

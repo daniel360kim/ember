@@ -187,16 +187,34 @@
 
 .tuple {
   display: flex;
-  align-items: flex-start;
-  gap: 5px;
+  flex-wrap: wrap;
+  gap: 3px 5px;
 }
 
-.tuple > * {
+.tuple > div {
+  display: flex;
+  flex: 1 1 48px;
+  gap: 5px;
+  min-width: 0;
+}
+
+/* Three numbers with units do not fit next to each other in an inspector. */
+.tuple[data-many] > div {
+  flex-basis: 100%;
+}
+
+@container form (min-width: 480px) {
+  .tuple[data-many] > div {
+    flex-basis: 84px;
+  }
+}
+
+.tuple > div > * {
   flex: 1;
   min-width: 0;
 }
 
-.tuple > span {
+.tuple > div > span {
   flex: none;
   color: var(--text-dim);
   font-size: var(--fs-sm);
@@ -330,4 +348,8 @@
 .stack {
   display: grid;
   gap: 4px;
+}
+
+.general {
+  padding-bottom: var(--s2);
 }

@@ -7,7 +7,7 @@ give its mass properties and its picture in the viewer.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from ..spec.materials import resolve_material
 from ..spec.vehicle import Parachute, Part, Stage, Streamer
@@ -37,7 +37,7 @@ def axial_length(part: Part) -> float:
     """Extent along the axis that ``placement`` refers to."""
     match part.type:
         case "launch_lug":
-            return part.count * part.length  # laid end to end, the spec has no spacing
+            return (part.count - 1) * (part.spacing or part.length) + part.length
         case "rail_buttons":
             return part.spacing + part.diameter
         case "bulkhead":
@@ -53,8 +53,8 @@ def axial_length(part: Part) -> float:
 def cylinders(part: Part, z: float, skin: float, side: float) -> list[Cylinder]:
     """The part with its aft end at ``z``.
 
-    Parts on the outside stand on the body radius ``skin`` at roll angle ``side`` (rad), see
-    :func:`rail_side`.
+    Parts on the outside stand on the body radius ``skin``, at the roll angle ``side`` (rad, see
+    :func:`rail_side`) unless they have one of their own.
     """
 
     def on_skin(height: float, angle: float) -> tuple[float, float]:
@@ -63,17 +63,19 @@ def cylinders(part: Part, z: float, skin: float, side: float) -> list[Cylinder]:
 
     match part.type:
         case "launch_lug" | "inner_tube":
-            length, hole = axial_length(part), bore(part.diameter, part.wall_thickness)
-            mass = tube_mass(resolve_material(part.material).density, length, part.diameter, hole)
-            xy = on_skin(part.diameter, side) if part.type == "launch_lug" else (0.0, 0.0)
-            return [Cylinder(mass, z, length, part.diameter, hole, xy)]
+            hole = bore(part.diameter, part.wall_thickness)
+            tube = Cylinder(tube_mass(resolve_material(part.material).density, part.length, part.diameter, hole), z, part.length, part.diameter, hole)
+            if part.type == "inner_tube":
+                return [tube]
+            xy = on_skin(part.diameter, _roll(part.angle_deg, side))
+            return [replace(tube, z=z + k * (part.spacing or part.length), xy=xy) for k in range(part.count)]
         case "bulkhead":
             if part.inner_diameter >= part.diameter:
                 raise ValueError(f"{part.name!r}: the hole has to be smaller than the ring; check 'inner_diameter' and 'diameter'")
             mass = tube_mass(resolve_material(part.material).density, part.thickness, part.diameter, part.inner_diameter)
             return [Cylinder(mass, z + k * part.spacing, part.thickness, part.diameter, part.inner_diameter) for k in range(part.count)]
         case "rail_buttons":
-            xy = on_skin(part.height, side)
+            xy = on_skin(part.height, _roll(part.angle_deg, side))
             return [Cylinder(0.5 * part.mass, z + dz, part.diameter, part.height, xy=xy) for dz in (0.0, part.spacing)]
         case "protuberance":
             width = _disc_diameter(part.frontal_area)
@@ -85,6 +87,11 @@ def cylinders(part: Part, z: float, skin: float, side: float) -> list[Cylinder]:
         case "streamer":
             return [Cylinder(part.mass, z, part.width, 0.0)]
     raise ValueError(f"no model for part type {part.type!r}")
+
+
+def _roll(angle_deg: float | None, side: float) -> float:
+    """Roll angle, rad: the one given, or ``side``."""
+    return side if angle_deg is None else math.radians(angle_deg)
 
 
 def rail_side(stage: Stage) -> float:

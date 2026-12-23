@@ -1,6 +1,6 @@
 export { Arrow } from "./Arrow";
 export { ColorBar } from "./ColorBar";
-export { bodyToWorld, gimbalRotation, heading, launchAttitude, NOSE, UP, type Quat, type RocketPose, type Vec3 } from "./frames";
+export { bodyToWorld, gimbalRotation, heading, launchAttitude, NOSE, tunnelAttitude, UP, type Quat, type RocketPose, type Vec3 } from "./frames";
 export { LaunchSite } from "./LaunchSite";
 export { motorsOf, type MotorPlacement } from "./motors";
 export { Plume, plumeLength } from "./Plume";

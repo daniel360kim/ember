@@ -23,7 +23,6 @@ from pathlib import Path
 from typing import Literal, Sequence
 
 from ..spec import VehicleSpec
-from ..spec.vehicle import SCHEMA
 from .configs import SUFFIXES, ConfigError, read_vehicle
 
 MOTOR_PATH = "EMBER_MOTOR_PATH"  # propulsion.library.MOTOR_PATH_VARIABLE, whose module loads torch
@@ -71,9 +70,11 @@ def write_atomic(path: Path, data: bytes) -> None:
 
 def use_motors(folder: Path) -> None:
     """Let vehicles name the motors kept in ``folder``, in this process and in the jobs it starts."""
-    listed = os.environ.get(MOTOR_PATH, "")
-    if folder.is_dir() and str(folder) not in listed.split(os.pathsep):
-        os.environ[MOTOR_PATH] = os.pathsep.join(filter(None, [str(folder), listed]))
+    listed = [d for d in os.environ.get(MOTOR_PATH, "").split(os.pathsep) if d]
+    if folder.is_dir() and str(folder) not in listed:
+        os.environ[MOTOR_PATH] = os.pathsep.join([str(folder), *listed])
+    elif str(folder) in listed and not folder.is_dir():  # deleted while this process was running
+        os.environ[MOTOR_PATH] = os.pathsep.join(d for d in listed if d != str(folder))
 
 
 def _claim(path: Path) -> bool:
@@ -172,5 +173,4 @@ class Workspace:
 
 
 def vehicle_yaml(spec: VehicleSpec) -> bytes:
-    # to_yaml drops defaults, among them the schema tag a later version needs to recognise the file.
-    return f"schema: {SCHEMA}\n{spec.to_yaml()}".encode()
+    return spec.to_yaml().encode()

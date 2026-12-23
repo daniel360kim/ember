@@ -35,6 +35,8 @@ export interface LineChartProps {
   sync?: ChartSync;
   /** Shows the playback time, and moves it on a click. */
   playback?: Playback;
+  /** The x at which the legend reads the values while the pointer is elsewhere; by default the last one. */
+  readAt?: number | null;
   /** Shows only colours and values in the legend, where the page names the series elsewhere. */
   compactLegend?: boolean;
   /** Extra buttons in the header. */
@@ -49,7 +51,7 @@ const NONE: never[] = [];
  * click a legend entry to hide a series.
  */
 export function LineChart({
-  title, x, xLabel, series, height = 220, xLog = false, yLog = false, xRange, yRange, markers = NONE, limits = NONE, sync: shared, playback, compactLegend = false, actions,
+  title, x, xLabel, series, height = 220, xLog = false, yLog = false, xRange, yRange, markers = NONE, limits = NONE, sync: shared, playback, readAt = null, compactLegend = false, actions,
 }: LineChartProps) {
   const [ownSync] = useState(() => new ChartSync());
   const sync = shared ?? ownSync;
@@ -86,6 +88,7 @@ export function LineChart({
       hidden={hidden}
       sync={sync}
       playback={playback}
+      readAt={readAt}
       style={alone ? "value" : compactLegend ? "compact" : "full"}
       onToggle={toggle}
       onIsolate={isolate}
@@ -102,7 +105,7 @@ export function LineChart({
       empty={panes.length === 0}
       options={[{ label: "Logarithmic scale", checked: log, onSelect: () => setLog(!log) }]}
       table={() => toTable(xLabel, x, shown)}
-      image={() => toImage(title, xLabel, shown.map((s) => ({ label: axisLabel(s.label, s.unit), color: colors[s.id]!, dashed: s.dashed })), panes.map((p) => plots.current.get(p.unit)!))}
+      image={() => toImage(title, xLabel, shown.map((s) => ({ label: axisLabel(s.label, s.unit), color: colors[s.id]!, dashed: s.dashed, dot: s.kind === "points" })), panes.map((p) => plots.current.get(p.unit)!))}
     >
       {panes.map((pane, i) => (
         <Fragment key={pane.unit}>
@@ -149,13 +152,14 @@ interface LegendProps {
   hidden: ReadonlySet<string>;
   sync: ChartSync;
   playback?: Playback;
+  readAt: number | null;
   style: "full" | "compact" | "value";
   onToggle: (id: string) => void;
   onIsolate: (id: string) => void;
 }
 
-/** Names and values: at the pointer, else at the playback time, else the last ones. */
-function Legend({ x, series, colors, hidden, sync, playback, style, onToggle, onIsolate }: LegendProps) {
+/** Names and values: at the pointer, else at the playback time, else at `readAt`, else the last ones. */
+function Legend({ x, series, colors, hidden, sync, playback, readAt, style, onToggle, onIsolate }: LegendProps) {
   const subscribe = useCallback(
     (notify: () => void) => {
       const stops = [sync.store.subscribe(notify), playback?.onTime(notify)];
@@ -163,7 +167,7 @@ function Legend({ x, series, colors, hidden, sync, playback, style, onToggle, on
     },
     [sync, playback],
   );
-  const at = useSyncExternalStore(subscribe, () => sync.store.getState().hover ?? playback?.time ?? null);
+  const at = useSyncExternalStore(subscribe, () => sync.store.getState().hover ?? playback?.time ?? readAt);
   const reading = (s: LineSeries): string => {
     const own = s.x ?? x;
     const value = valueAt(s, x, at ?? own[own.length - 1] ?? 0);
@@ -173,10 +177,10 @@ function Legend({ x, series, colors, hidden, sync, playback, style, onToggle, on
   return series.map((s) => (
     <LegendEntry
       key={s.id}
-      compact={style === "compact"}
+      compact={style === "compact" || s.unnamed}
       label={s.band ? `${s.label}, ${s.band.label}` : s.label}
       color={colors[s.id]!}
-      shape={s.kind === "bars" ? "bar" : "line"}
+      shape={s.kind === "points" ? "dot" : s.kind === "bars" || s.above ? "bar" : "line"}
       dashed={s.dashed}
       reading={reading(s)}
       shown={!hidden.has(s.id)}

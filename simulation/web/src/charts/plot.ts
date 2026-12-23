@@ -1,7 +1,7 @@
 import uPlot from "uplot";
 import { MONO, SANS, theme, withAlpha } from "../lib/theme";
 import type { UnitMeta } from "../lib/units";
-import { logTickLabels, tickLabels } from "./data";
+import { logTickLabels, tickLabels, type LineSeries } from "./data";
 
 /** Shared look of every uPlot instance. */
 
@@ -103,6 +103,7 @@ export function scale(log: boolean, range: uPlot.Range.Function): uPlot.Scale {
 export function padded(min: number | null, max: number | null, log: boolean): uPlot.Range.MinMax {
   if (min === null || max === null) return log ? [1, 10] : [0, 1];
   if (log) return uPlot.rangeLog(min, max, 10, false);
+  if (min === 0 && max === 0) return [0, 1];
   // Snaps to zero when the data come close to it.
   return uPlot.rangeNum(min, max, { min: { pad: 0.08, soft: 0, mode: 3 }, max: { pad: 0.08, soft: 0, mode: 3 } });
 }
@@ -162,15 +163,16 @@ export function drawLimits(u: uPlot, limits: readonly { at: number; label: strin
   ctx.restore();
 }
 
-/** Series options of a line, or of bars. */
-export function lineOptions(color: string, dashed: boolean, bars: boolean): uPlot.Series {
-  if (bars) {
+/** Series options of a line, of bars, or of separate points, which get a ring that keeps them apart from lines and from each other. */
+export function lineOptions(color: string, dashed: boolean, kind: LineSeries["kind"]): uPlot.Series {
+  if (kind === "bars") {
     return {
       fill: withAlpha(color, 0.85),
       paths: uPlot.paths.bars!({ size: [1, Infinity], gap: 2 }),
       points: { show: false },
     };
   }
+  if (kind === "points") return { stroke: color, paths: () => null, points: { show: true, size: 9, width: 1.5, stroke: theme.bg, fill: color } };
   return {
     stroke: color,
     width: dashed ? 1.25 : 1.75,
@@ -184,3 +186,6 @@ export function lineOptions(color: string, dashed: boolean, bars: boolean): uPlo
 export const bandEdge: uPlot.Series = { width: 0, points: { show: false } };
 
 export const bandFill = (color: string): string => withAlpha(color, 0.16);
+
+/** Parts of a stack lie next to each other, not on top of the grid and other lines, and can be denser. */
+export const stackFill = (color: string): string => withAlpha(color, 0.34);

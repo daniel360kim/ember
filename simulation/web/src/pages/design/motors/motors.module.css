@@ -1,0 +1,195 @@
+.tabs {
+  padding: 0 6px;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+/* Tabs differ in content, so the dialog keeps its size. */
+.panel {
+  height: min(620px, calc(100vh - 210px));
+}
+
+.browser {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(280px, 360px);
+  height: 100%;
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-right: 1px solid var(--border-soft);
+}
+
+.filters {
+  display: grid;
+  grid-template-columns: minmax(96px, 1fr) minmax(96px, 158px) 98px 88px 88px;
+  gap: 6px;
+  flex: none;
+  padding: var(--s2);
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.search {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+  flex: none;
+  padding: var(--s2);
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.rows {
+  flex: 1;
+  min-height: 0;
+}
+
+.listFoot {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  flex: none;
+  padding: var(--s2) 10px;
+  border-top: 1px solid var(--border-soft);
+  font-size: var(--fs-sm);
+}
+
+.listFoot > :first-child {
+  margin-right: auto;
+}
+
+.preview {
+  min-width: 0;
+  padding: var(--s3) var(--s4);
+  overflow-y: auto;
+}
+
+.preview h3 {
+  font-size: var(--fs-lg);
+  font-weight: 600;
+}
+
+.lift {
+  min-height: 19px;
+  margin: 2px 0 var(--s2);
+  color: var(--text-dim);
+  line-height: 1.45;
+}
+
+.lift span {
+  color: var(--text);
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--s2) var(--s3);
+  padding-top: var(--s3);
+}
+
+.facts dt {
+  color: var(--text-dim);
+  font-size: var(--fs-xs);
+}
+
+.hint {
+  margin-top: var(--s3);
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+}
+
+/* --- grain designer ------------------------------------------------------------------- */
+
+.designer {
+  display: grid;
+  grid-template-columns: minmax(280px, 330px) minmax(0, 1fr);
+  height: 100%;
+}
+
+.form {
+  min-height: 0;
+  padding: var(--s3) var(--s4);
+  overflow-y: auto;
+  border-right: 1px solid var(--border-soft);
+}
+
+.grain + .grain {
+  margin-top: var(--s2);
+  padding-top: 4px;
+  border-top: 1px solid var(--border-soft);
+}
+
+.grainHead {
+  display: flex;
+  align-items: center;
+  font-size: var(--fs-sm);
+}
+
+.grainHead > :first-child {
+  flex: 1;
+}
+
+/* The same columns as the rows of the form around it. */
+.parameter {
+  display: grid;
+  grid-template-columns: minmax(84px, 40%) minmax(0, 1fr) 20px;
+  gap: 2px 8px;
+  align-items: center;
+  padding: 2px 0;
+}
+
+.results {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: var(--s3) var(--s4) 0;
+  overflow-y: auto;
+}
+
+.problem {
+  flex: none;
+  padding-bottom: var(--s3);
+}
+
+.results .figures {
+  grid-template-columns: repeat(auto-fit, minmax(92px, 1fr));
+  flex: none;
+}
+
+@media (max-width: 1140px) {
+  .results .figures > :last-child {
+    display: none;
+  }
+}
+
+.stand {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 208px;
+  gap: var(--s4);
+  flex: 1 0 330px;
+  min-height: 0;
+  margin-bottom: var(--s2);
+}
+
+.stand > * {
+  min-height: 0;
+}
+
+.burn {
+  display: grid;
+  align-content: start;
+  gap: var(--s3);
+  padding-top: 7px;
+}
+
+.burn canvas {
+  display: block;
+  width: 100%;
+}
+
+.across,
+.lengthwise {
+  width: 100%;
+}

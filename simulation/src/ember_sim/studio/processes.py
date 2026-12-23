@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from ..runs import FINAL, Run, RunStore
+from .threads import environment_for_jobs
 
 logger = logging.getLogger(__name__)
 
@@ -188,7 +189,7 @@ class JobRunner:
 
     def _spawn(self, run: Run) -> subprocess.Popen:
         import_path = [str(Path(__file__).parents[2]), os.environ.get("PYTHONPATH", "")]  # the child must run this very code
-        env = {**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, import_path)), "PYTHONUNBUFFERED": "1", "EMBER_RUNS": str(self.store.root)}
+        env = {**environment_for_jobs(), "PYTHONPATH": os.pathsep.join(filter(None, import_path)), "PYTHONUNBUFFERED": "1", "EMBER_RUNS": str(self.store.root)}
         self.cwd.mkdir(parents=True, exist_ok=True)
         run.update(progress_text="")
         with open(run.file("artifacts", OUTPUT), "wb") as output:

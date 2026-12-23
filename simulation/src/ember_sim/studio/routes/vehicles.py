@@ -2,24 +2,25 @@
 
 from __future__ import annotations
 
+import json
 from functools import lru_cache
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Annotated, Any
 from urllib.parse import quote
 
-from fastapi import APIRouter, UploadFile
+from fastapi import APIRouter, Form, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from ...runs import RunStore
 from ...runs import json_safe
 from ...spec import VehicleSpec
 from .. import container
-from ..configs import buildable, read_vehicle, validate
+from ..aerodata import database_file
+from ..configs import ConfigError, buildable, read_vehicle, validate
 from ..deps import StoreDep, WorkspaceDep
-from ..exchange import IMPORT_SUFFIXES, export_vehicle, import_vehicle
+from ..exchange import IMPORT_SUFFIXES, cad_report, export_vehicle, import_vehicle
 from ..uploads import stored
-from ..workspace import NotFound, Workspace, modified, slug
+from ..workspace import Workspace, modified, slug
 
 if TYPE_CHECKING:
     from ..analysis import Design
@@ -37,6 +38,10 @@ class NewVehicle(VehicleBody):
 
 class ExportRequest(VehicleBody):
     format: str
+
+
+class CadRequest(VehicleBody):
+    stage: int = Field(0, ge=0)
 
 
 class AeroRequest(VehicleBody):
@@ -121,32 +126,36 @@ def mesh_vehicle(body: VehicleBody, workspace: WorkspaceDep) -> Response:
         return Response(container.mesh_message(*_design(body, workspace).meshes()), media_type=container.MEDIA_TYPE)
 
 
+@router.post("/cad")
+def describe_cad(body: CadRequest, workspace: WorkspaceDep) -> dict[str, Any]:
+    """How the CAD model of a stage was understood, and its parts."""
+    stages = validate(VehicleSpec, body.spec).stages
+    model = stages[body.stage].cad if body.stage < len(stages) else None
+    if model is None:
+        raise ConfigError.at("stage", f"stage {body.stage} has no CAD model")
+    with buildable():
+        return json_safe(cad_report(model, workspace.folder("vehicles")))
+
+
 @router.post("/aero")
 def vehicle_coefficients(body: AeroRequest, workspace: WorkspaceDep, store: StoreDep) -> dict[str, Any]:
     from ...aero import AeroDatabase
+    from ...aero.flow import standard_air
 
-    path = _database_file(body.database, workspace, store) if body.database else None
+    path = database_file(body.database, workspace, store) if body.database else None
     with buildable():
         design = _design(body, workspace)
         database = AeroDatabase.load(path) if path else None
         series = design.coefficients(body.machs, body.alphas_deg, altitude=body.altitude, power_on=body.power_on, database=database)
-    return json_safe({"mach": body.machs, "alpha_deg": body.alphas_deg, "series": series, "warnings": design.warnings})
-
-
-def _database_file(name: str, workspace: Workspace, store: RunStore) -> Path:
-    """An aerodynamic database by its file in configs/aero, or by the run that computed it."""
-    try:
-        path = store.get(name).path / "artifacts" / "database.json"
-    except KeyError:
-        return workspace.find("aero", name, (".json",))
-    if not path.is_file():
-        raise NotFound(f"run {name} has no aerodynamic database")
-    return path
+    return json_safe({
+        "mach": body.machs, "alpha_deg": body.alphas_deg, "series": series, "air": standard_air(body.altitude), "warnings": design.warnings,
+    })
 
 
 def _design(body: VehicleBody, workspace: Workspace) -> "Design":
     from ..analysis import Design
 
+    workspace.use_motors()  # the folder may have come or gone since the server started
     return Design(validate(VehicleSpec, body.spec), workspace.folder("vehicles"))
 
 
@@ -154,16 +163,19 @@ def _design(body: VehicleBody, workspace: Workspace) -> "Design":
 
 
 @router.post("/import")
-def import_file(file: UploadFile, workspace: WorkspaceDep) -> dict[str, Any]:
+def import_file(file: UploadFile, workspace: WorkspaceDep, configuration: Annotated[str | None, Form()] = None) -> dict[str, Any]:
     """The vehicle is not saved, but a CAD model is kept in the workspace, because the vehicle refers to it."""
     with stored(file, IMPORT_SUFFIXES) as path:
-        result = import_vehicle(path, workspace.add_cad_file)
+        result = import_vehicle(path, workspace.add_cad_file, configuration)
     return json_safe({"spec": result.spec.model_dump(mode="json", by_alias=True), "warnings": result.warnings, "report": result.report})
 
 
 @router.post("/export")
 def export_file(body: ExportRequest, workspace: WorkspaceDep) -> Response:
     spec = validate(VehicleSpec, body.spec)
-    data = export_vehicle(spec, workspace.folder("vehicles"), body.format)
+    exported = export_vehicle(spec, workspace.folder("vehicles"), body.format)
     name = quote(f"{slug(spec.name, 'vehicle')}.{body.format}")
-    return Response(data, media_type="application/octet-stream", headers={"content-disposition": f"attachment; filename*=utf-8''{name}"})
+    return Response(exported.data, media_type="application/octet-stream", headers={
+        "content-disposition": f"attachment; filename*=utf-8''{name}",
+        "x-ember-notes": quote(json.dumps(exported.notes)),
+    })

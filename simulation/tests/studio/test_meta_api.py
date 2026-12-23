@@ -41,3 +41,13 @@ def test_tools_are_looked_for(monkeypatch):
     assert not tool.found and tools.Tool("x", "", "", modules=("json",)).found
     monkeypatch.setattr(tools.shutil, "which", lambda program: "/bin/b" if program == "b" else None)
     assert tools.Tool("x", "", "", programs=("a", "b")).found and not tools.Tool("x", "", "", programs=("a",)).found
+
+
+def test_su2_is_found_where_a_run_would_find_it(monkeypatch, tmp_path):
+    su2 = next(t for t in tools.TOOLS if t.name == "su2")
+    monkeypatch.setenv("EMBER_SU2", str(tmp_path))
+    assert not su2.found
+    program = tmp_path / "bin" / "SU2_CFD"
+    program.parent.mkdir()
+    program.touch(mode=0o755)
+    assert su2.found

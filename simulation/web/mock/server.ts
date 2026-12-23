@@ -1,13 +1,16 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocketServer, type WebSocket } from "ws";
-import type { LiveEvent, RunInfo } from "../src/api/types";
+import type { GrainMotor, MotorMount } from "../src/api/specs";
+import type { LiveEvent, MetricsRow, RunInfo } from "../src/api/types";
+import { databases, describe, flow, iterate, keep, sweep } from "./aero";
 import { encodeEmb1 } from "./emb1";
 import channels from "./fixtures/channels.json";
 import materials from "./fixtures/materials.json";
 import parameters from "./fixtures/parameters.json";
 import schemas from "./fixtures/schemas.json";
 import { simulateFlight, simulateSnapshot } from "./flight";
+import { findMotor, fire, MOTORS } from "./motors";
 import { random } from "./random";
 import { addRun, runs, say, trainingRow, type MockRun } from "./runs";
 import { analyze, completeVehicle, meshOf, VEHICLES } from "./vehicles";
@@ -27,7 +30,11 @@ class HttpError extends Error {
   }
 }
 
-type Body = { spec?: object; id?: string; name?: string; kind?: RunInfo["kind"]; config?: Record<string, unknown> };
+type Body = {
+  motor?: MotorMount["motor"];
+  spec?: object; id?: string; name?: string; kind?: RunInfo["kind"]; config?: Record<string, unknown>;
+  machs?: number[]; alphas_deg?: number[]; altitude?: number; power_on?: boolean; run?: string;
+};
 type Handler = (args: string[], query: URLSearchParams, body: Body) => unknown;
 
 const modified = new Map(Object.keys(VEHICLES).map((id) => [id, new Date(Date.now() - 86400_000).toISOString()]));
@@ -36,6 +43,10 @@ function vehicle(id: string) {
   const spec = VEHICLES[id];
   if (!spec) throw new HttpError(404, `There is no vehicle ${id}`);
   return spec;
+}
+
+function missing(detail: string): never {
+  throw new HttpError(422, detail);
 }
 
 function run(id: string): MockRun {
@@ -95,6 +106,13 @@ const routes: [string, string, Handler][] = [
     const arrays = meshes.flatMap(({ v, f }, i) => [[`v${i}`, [Float32Array.from(v), [v.length / 3, 3]]], [`f${i}`, [Int32Array.from(f), [f.length / 3, 3]]]] as const);
     return encodeEmb1({ components }, Object.fromEntries(arrays) as Parameters<typeof encodeEmb1>[1]);
   }],
+  ["POST", "vehicles/aero", (_, __, body) => sweep(check(body), body.machs!, body.alphas_deg!, body.altitude ?? 0, body.power_on ?? false)],
+  // Whatever the file, it is the same OpenRocket design.
+  ["POST", "vehicles/import", () => ({
+    spec: { ...vehicle("pathfinder"), name: "Imported" }, warnings: ["2 stored simulations with launch conditions and results not imported"],
+    report: { source: { format: "OpenRocket", creator: "OpenRocket 24.12" }, configuration: "[F15-6]", configurations: ["[F15-6]", "[E16-4]"] },
+  })],
+  ["POST", "vehicles/export", (_, __, body) => Buffer.from(JSON.stringify(check(body), null, 2))], // JSON is YAML
   ["GET", "vehicles/*", ([id]) => ({ id, spec: vehicle(id!) })],
   ["PUT", "vehicles/*", ([id], _, body) => {
     vehicle(id!);
@@ -106,6 +124,16 @@ const routes: [string, string, Handler][] = [
     delete VEHICLES[id!];
     return null;
   }],
+
+  ["GET", "motors", () => MOTORS.map(({ time: _, thrust: __, mass: ___, ...summary }) => summary)],
+  ["GET", "motors/online", (_, query) => MOTORS.filter((m) => m.id.toLowerCase().includes(query.get("q")!.toLowerCase()))],
+  ["POST", "motors/resolve", (_, __, body) => findMotor(body.motor!) ?? missing(`no motor named '${String(body.motor)}'; close matches are Estes F15`)],
+  ["POST", "motors/simulate", (_, __, body) => fire(body as unknown as GrainMotor)],
+
+  ["GET", "aero/runs", () => [...runs.values()].filter((r) => r.info.kind === "aero").map(describe)],
+  ["GET", "aero/databases", () => [...databases.values()]],
+  ["POST", "aero/databases", (_, __, body) => keep(run(body.run!))],
+  ["GET", "runs/*/flow/*", ([id, n]) => flow(run(id!), Number(n))],
 
   ["GET", "runs", (_, query) => [...runs.values()].map((r) => r.info).filter((i) => !query.get("kind") || i.kind === query.get("kind")).sort((a, b) => b.created.localeCompare(a.created))],
   ["POST", "runs", (_, __, body) => {
@@ -152,7 +180,7 @@ async function readBody(request: IncomingMessage): Promise<Body> {
   const chunks: Buffer[] = [];
   for await (const chunk of request) chunks.push(chunk as Buffer);
   const text = Buffer.concat(chunks).toString();
-  return text ? (JSON.parse(text) as Body) : {};
+  return text && request.headers["content-type"]?.includes("json") ? (JSON.parse(text) as Body) : {}; // uploads are not looked at
 }
 
 export async function handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
@@ -203,6 +231,14 @@ function change(r: MockRun, fields: Partial<RunInfo>): RunInfo {
   return r.info;
 }
 
+/** Records a step of a running job, the last one of which ends it. */
+function advance(r: MockRun, { row, total, text, summary }: { row: MetricsRow; total: number; text: string; summary: RunInfo["summary"] }): void {
+  r.metrics.push({ ...row, wall_time: (Date.now() - Date.parse(r.info.started!)) / 1000 });
+  broadcast({ type: "metrics", id: r.info.id, rows: r.metrics.slice(-1), next: r.metrics.length });
+  const done = r.metrics.length >= total;
+  change(r, { progress: r.metrics.length / total, progress_text: text, ...(done && { status: "done", ended: new Date().toISOString(), summary }) });
+}
+
 /** Moves every running job on by one step. */
 function tick(): void {
   for (const r of runs.values()) {
@@ -213,11 +249,13 @@ function tick(): void {
       continue;
     }
     if (r.info.status !== "running") continue;
+    if (r.info.kind === "aero") {
+      advance(r, iterate(r));
+      continue;
+    }
     const total = Number(r.config.iterations ?? 60);
     const i = r.metrics.length;
     const row = trainingRow(i, total / 5, random(i + 1));
-    r.metrics.push({ ...row, wall_time: (Date.now() - Date.parse(r.info.started!)) / 1000 });
-    broadcast({ type: "metrics", id: r.info.id, rows: r.metrics.slice(-1), next: r.metrics.length });
     if (i % 10 === 0) {
       say(r, `Iteration ${i}: success ${((row.eval_success as number) * 100).toFixed(0)} %, tilt ${(row.eval_tilt_rms_deg as number).toFixed(1)} deg`);
       broadcast({ type: "log", id: r.info.id, rows: r.log.slice(-1), next: r.log.length });
@@ -225,8 +263,7 @@ function tick(): void {
       r.checkpoints = ["last.pt"];
       broadcast({ type: "snapshot", id: r.info.id, iteration: i });
     }
-    const done = i + 1 >= total;
-    change(r, { progress: (i + 1) / total, progress_text: `iteration ${i + 1} of ${total}`, ...(done && { status: "done", ended: new Date().toISOString(), summary: { success_rate: 0.97 } }) });
+    advance(r, { row, total, text: `iteration ${i + 1} of ${total}`, summary: { success_rate: 0.97 } });
   }
 }
 

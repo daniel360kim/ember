@@ -29,4 +29,7 @@ def stored(upload: UploadFile, suffixes: Sequence[str]) -> Iterator[Path]:
         path = Path(folder) / f"{stem[:100]}{suffix}"
         with open(path, "wb") as f:
             shutil.copyfileobj(upload.file, f)
-        yield path
+        try:
+            yield path
+        except ConfigError as e:  # where it was stored means nothing to whoever sent it
+            raise ConfigError(e.detail.replace(f"{folder}/", ""), e.errors) from None

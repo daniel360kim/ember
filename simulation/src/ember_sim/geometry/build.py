@@ -8,13 +8,16 @@ from __future__ import annotations
 
 import itertools
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
+from hashlib import file_digest
 from pathlib import Path
+from threading import Lock
 from typing import TYPE_CHECKING, NamedTuple, Sequence
 
 import numpy as np
 
 from ..spec.materials import FINISHES, resolve_material
-from ..spec.vehicle import BodyComponent, FinSet, NoseCone, Part, Placement, Stage
+from ..spec.vehicle import BodyComponent, CadModel, FinSet, NoseCone, Part, Placement, Stage
 from .fins import fin_geometry, fin_set_mass, root_chord
 from .massprops import cylinder, shell, tube_mass, with_mass
 from .mesh import BASE, joined_skin
@@ -188,15 +191,11 @@ class _Builder:
 
     def _cad_models(self) -> dict[int, tuple[CadResult, dict[str, str]]]:
         """The CAD model of every stage that has one, by stage index, and unique names for its pieces."""
-        if not any(stage.cad for stage in self.stages):
-            return {}
-        from ..cad import cad_geometry  # loads a geometry kernel
-
         taken = {n for names in self.names for n in names.values()}
         models = {}
         for k, stage in enumerate(self.stages):
             if stage.cad:
-                cad = cad_geometry(stage.cad, base_dir=self.base_dir)
+                cad = read_cad(stage.cad, self.base_dir)
                 g = cad.geometry
                 pieces = dict.fromkeys(p.name for p in [*cad.parts, *cad.items, *g.segments, *g.fins, *g.drag_items])
                 models[k] = cad, {name: _claim(name, stage, taken) for name in pieces}
@@ -315,6 +314,41 @@ class _Builder:
 
 
 # --- helpers ------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _CadSource:
+    """A CAD file and how to read it. Copies of a file in different folders are the same source."""
+
+    model: str                      # settings as JSON, with the bare name of the file
+    content: bytes                  # digest
+    folder: Path = field(compare=False)
+
+
+_reading_cad = Lock()
+
+
+def read_cad(model: CadModel, base_dir: Path | None = None) -> CadResult:
+    """``cad.cad_geometry``, which takes seconds, remembered until the file or the settings change.
+
+    A vehicle is built anew after every edit, and few edits concern its CAD model. Threads that
+    ask for the same model at the same time share one reading. Do not modify the result.
+    """
+    path = Path(base_dir or ".") / model.file
+    content = b""
+    if path.is_file():
+        with path.open("rb") as f:
+            content = file_digest(f, "sha256").digest()
+    source = _CadSource(model.model_copy(update={"file": path.name}).model_dump_json(), content, path.parent)
+    with _reading_cad:
+        return _read_cad(source)
+
+
+@lru_cache(maxsize=4)
+def _read_cad(source: _CadSource) -> CadResult:
+    from ..cad import cad_geometry  # loads a geometry kernel
+
+    return cad_geometry(CadModel.model_validate_json(source.model), base_dir=source.folder)
 
 
 def _segment(c: BodyComponent, name: str, z: np.ndarray, r: np.ndarray) -> BodySegment:

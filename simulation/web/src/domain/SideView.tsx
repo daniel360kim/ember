@@ -6,6 +6,7 @@ import type { VehicleMesh } from "../state/vehicle";
 import { tip } from "../ui";
 import { outlinesOf, type Outline } from "./outline";
 import styles from "./sideview.module.css";
+import { spread } from "./spread";
 
 interface SideViewProps {
   mesh: VehicleMesh;
@@ -14,7 +15,7 @@ interface SideViewProps {
   onSelect?: (name: string) => void;
 }
 
-const MARGIN = { left: 14, right: 22, top: 26, bottom: 40 };
+const MARGIN = { left: 14, right: 22, top: 32, bottom: 40 };
 
 /** Rocket in side view, nose to the left, with its inside, centre of gravity and centre of pressure. */
 export function SideView({ mesh, analysis, selected, onSelect }: SideViewProps) {
@@ -65,49 +66,48 @@ function Drawing({ width, height, parts, analysis, selected, onSelect }: { width
           );
         })}
       <Ruler tail={tail} nose={nose} x={x} y={middle + reach * scale + 10} />
-      {analysis && <Marks analysis={analysis} x={x} y={middle} edge={middle - reach * scale - 6} />}
+      {analysis && <Marks analysis={analysis} x={x} y={middle} edge={middle - reach * scale - 12} width={width} />}
     </svg>
   );
 }
 
-/** Closer together than this, px, the two labels point away from each other. */
 const LABEL_WIDTH = 92;
 
-function Marks({ analysis: { cg, cp }, x, y, edge }: { analysis: Analysis; x: (station: number) => number; y: number; edge: number }) {
-  const gap = cp === null ? Infinity : x(cp) - x(cg.loaded);
-  const [left, right] = Math.abs(gap) < LABEL_WIDTH ? (["end", "start"] as const) : (["middle", "middle"] as const);
-  const common = { y, edge };
-  return (
-    <>
-      <Mark {...common} kind="cg" at={x(cg.loaded)} station={cg.loaded} anchor={gap >= 0 ? left : right} hint="Centre of gravity with full motors, from the tail" />
-      {cp !== null && <Mark {...common} kind="cp" at={x(cp)} station={cp} anchor={gap >= 0 ? right : left} hint="Centre of pressure at small angles of attack, from the tail" />}
-    </>
-  );
+/** Centre of gravity, centre of pressure and gimbal pivot; labels that are too close move apart. */
+function Marks({ analysis: { cg, cp, steering }, x, y, edge, width }: { analysis: Analysis; x: (station: number) => number; y: number; edge: number; width: number }) {
+  const marks = [
+    { kind: "cg" as const, station: cg.loaded, hint: "Centre of gravity with full motors, from the tail" },
+    ...(cp === null ? [] : [{ kind: "cp" as const, station: cp, hint: "Centre of pressure at small angles of attack, from the tail" }]),
+    ...(steering ? [{ kind: "pivot" as const, station: steering.pivot, hint: "Where the gimbal turns the thrust, from the tail" }] : []),
+  ].sort((a, b) => b.station - a.station);
+  const labels = spread(marks.map((m) => x(m.station)), LABEL_WIDTH, LABEL_WIDTH / 2, width - LABEL_WIDTH / 2);
+  return marks.map((mark, i) => <Mark key={mark.kind} {...mark} at={x(mark.station)} label={labels[i]!} y={y} edge={edge} />);
 }
 
 interface MarkProps {
-  kind: "cg" | "cp";
+  kind: "cg" | "cp" | "pivot";
   at: number;
+  /** Middle of the label. */
+  label: number;
   y: number;
   /** Upper end of the pointer line. */
   edge: number;
   station: number;
-  anchor: "start" | "middle" | "end";
   hint: string;
 }
 
-function Mark({ kind, at, y, edge, station, anchor, hint }: MarkProps) {
+const RADIUS = { cg: 6, cp: 6, pivot: 4 };
+
+function Mark({ kind, at, label, y, edge, station, hint }: MarkProps) {
+  const r = RADIUS[kind];
   return (
-    <g className={cx(styles.mark, kind === "cp" && styles.cp)} {...tip(hint)}>
-      <line x1={at} x2={at} y1={edge} y2={y - 6} />
-      <circle className={styles.symbol} cx={at} cy={y} r={6} />
-      {kind === "cg" ? (
-        <path className={styles.symbolFill} d={`M${at},${y}V${y - 6}A6,6 0 0 1 ${at + 6},${y}ZM${at},${y}V${y + 6}A6,6 0 0 1 ${at - 6},${y}Z`} />
-      ) : (
-        <circle className={styles.symbolFill} cx={at} cy={y} r={2} />
-      )}
-      <text x={at} y={edge - 4} textAnchor={anchor}>
-        <tspan>{kind.toUpperCase()}</tspan> {formatNumber(station * 1000, 4)} mm
+    <g className={cx(styles.mark, styles[kind])} {...tip(hint)}>
+      <path className={styles.pointer} d={`M${label},${edge}L${at},${edge + 6}V${y - r}`} />
+      <circle className={styles.symbol} cx={at} cy={y} r={r} />
+      {kind === "cg" && <path className={styles.symbolFill} d={`M${at},${y}V${y - 6}A6,6 0 0 1 ${at + 6},${y}ZM${at},${y}V${y + 6}A6,6 0 0 1 ${at - 6},${y}Z`} />}
+      {kind === "cp" && <circle className={styles.symbolFill} cx={at} cy={y} r={2} />}
+      <text x={label} y={edge - 4} textAnchor="middle">
+        <tspan>{kind === "pivot" ? "Pivot" : kind.toUpperCase()}</tspan> {formatNumber(station * 1000, 4)} mm
       </text>
     </g>
   );

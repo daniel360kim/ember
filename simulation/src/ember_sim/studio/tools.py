@@ -5,7 +5,7 @@ from __future__ import annotations
 import shutil
 from dataclasses import dataclass
 from importlib.util import find_spec
-from typing import Any
+from typing import Any, Callable
 
 
 @dataclass(frozen=True)
@@ -15,17 +15,31 @@ class Tool:
     hint: str                          # how to install it
     modules: tuple[str, ...] = ()      # all of these must be importable
     programs: tuple[str, ...] = ()     # any of these must be on the PATH
+    search: Callable[[], bool] = lambda: True   # looks for what is kept elsewhere
 
     @property
     def found(self) -> bool:
         modules = all(find_spec(m) is not None for m in self.modules)
-        return modules and (not self.programs or any(shutil.which(p) for p in self.programs))
+        return modules and (not self.programs or any(shutil.which(p) for p in self.programs)) and self.search()
+
+
+def _find_su2() -> bool:
+    """SU2 tends to have a conda environment of its own, so it is not on the PATH."""
+    try:
+        from ..aero.su2 import Su2NotFound, find_su2
+    except ImportError:  # there is no torch, and nothing would run anyway
+        return False
+    try:
+        find_su2()
+    except Su2NotFound:
+        return False
+    return True
 
 
 TOOLS = (
     Tool("cad", "STEP, STL and OBJ vehicles", "pip install 'ember-sim[cad]'", modules=("OCP", "trimesh", "manifold3d")),
     Tool("gmsh", "meshes for SU2", "pip install 'ember-sim[cfd]'", modules=("gmsh",)),
-    Tool("su2", "RANS flow solutions", "download from https://su2code.github.io and add its bin folder to the PATH", programs=("SU2_CFD",)),
+    Tool("su2", "RANS flow solutions", "conda create -n su2 -c conda-forge su2", search=_find_su2),
     Tool("compiler", "flying the firmware's own controller", "install g++ or clang++", programs=("c++", "g++", "clang++")),
     Tool("onnx", "policy export to ONNX", "pip install 'ember-sim[deploy]'", modules=("onnx", "onnxruntime")),
     Tool("gymnasium", "training with outside RL libraries", "pip install 'ember-sim[gym]'", modules=("gymnasium",)),

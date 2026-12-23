@@ -14,7 +14,7 @@ export async function saveVehicle(): Promise<boolean> {
     toast.success(`Saved ${useVehicle.getState().draft?.name ?? "vehicle"}`);
     return true;
   } catch (error) {
-    toast.error("The vehicle was not saved", error);
+    toast.error("The vehicle was not saved", error, useVehicle.getState().draft);
     return false;
   }
 }

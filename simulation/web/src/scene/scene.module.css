@@ -56,7 +56,6 @@
 .colorBar {
   display: grid;
   grid-template-columns: 9px auto;
-  grid-template-rows: auto 130px;
   gap: 6px 8px;
   width: max-content;
   padding: var(--s2) 10px;
@@ -72,6 +71,12 @@
   font-weight: 500;
 }
 
+.colorBar p {
+  grid-column: 1 / -1;
+  margin-top: -5px;
+  color: var(--text-dim);
+}
+
 .colorBar ol {
   display: flex;
   flex-direction: column;
@@ -80,5 +85,6 @@
 }
 
 .ramp {
+  height: 130px;
   border-radius: 2px;
 }

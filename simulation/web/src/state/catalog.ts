@@ -13,3 +13,7 @@ export const useVehicles = () => useQuery("vehicles", api.vehicles.list);
 export const fetchVehicles = () => fetchQuery("vehicles", api.vehicles.list);
 /** After saving, creating or deleting a vehicle. */
 export const refreshVehicles = () => invalidate("vehicles");
+
+/** Aerodynamic databases of the workspace, which a vehicle can fly with. */
+export const useDatabases = () => useQuery("aero:databases", api.aero.databases);
+export const refreshDatabases = () => invalidate("aero:databases");

@@ -1,0 +1,144 @@
+.reading {
+  display: grid;
+  gap: var(--s3);
+  padding: var(--s5) var(--s4);
+}
+
+.choose {
+  display: grid;
+  gap: var(--s4);
+}
+
+.hint {
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+}
+
+.formats {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 5px var(--s4);
+  font-size: var(--fs-sm);
+}
+
+.formats dt {
+  font-family: var(--mono);
+}
+
+.formats dd {
+  color: var(--text-dim);
+}
+
+/* --- review ------------------------------------------------------------------------- */
+
+.review {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(320px, 420px);
+  height: min(620px, calc(100vh - 170px));
+}
+
+.preview {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border-right: 1px solid var(--border);
+}
+
+.model {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.working {
+  position: absolute;
+  bottom: var(--s3);
+  left: var(--s4);
+  padding: 3px 8px;
+  border-radius: var(--radius-sm);
+  background: rgb(11 14 20 / 0.72);
+  color: var(--text-dim);
+}
+
+.side {
+  height: 130px;
+  border-top: 1px solid var(--border-soft);
+}
+
+.understood {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.facts {
+  flex: 1;
+  min-height: 0;
+  padding: var(--s3) var(--s4);
+  overflow-y: auto;
+}
+
+.rows {
+  display: grid;
+  gap: 4px;
+  padding-bottom: var(--s3);
+}
+
+.rows > div {
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr);
+}
+
+.rows dt {
+  color: var(--text-dim);
+}
+
+.rows[data-stale] dd {
+  opacity: 0.5;
+}
+
+.settings {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--s2) var(--s3);
+  padding-bottom: var(--s2);
+}
+
+.settings > :last-child {
+  grid-column: 1 / -1;
+}
+
+.warnings {
+  display: grid;
+  gap: 5px;
+  padding-left: 14px;
+  color: var(--warn);
+  line-height: 1.4;
+  list-style: disc;
+}
+
+.warnings li::marker {
+  color: var(--warn);
+}
+
+/* The decision stays in view, however long the list of findings is. */
+.use {
+  display: grid;
+  flex: none;
+  justify-items: start;
+  gap: var(--s2);
+  padding: var(--s3) var(--s4);
+  border-top: 1px solid var(--border);
+}
+
+.use > :last-child {
+  width: 100%;
+}
+
+.footer {
+  display: grid;
+  grid-template-columns: auto 1fr auto auto;
+  gap: var(--s2);
+  width: 100%;
+}

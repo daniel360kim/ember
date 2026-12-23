@@ -1,0 +1,527 @@
+/* --- frame --------------------------------------------------------------------------- */
+
+.page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.work {
+  flex: 1;
+  min-height: 0;
+}
+
+.tree {
+  height: 100%;
+}
+
+.middle {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.tabs {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  flex: none;
+  padding: 0 6px;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.checks svg {
+  color: var(--warn);
+}
+
+.checkList {
+  width: 380px;
+  padding: 4px;
+}
+
+.check {
+  display: grid;
+  gap: 1px;
+  width: 100%;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  text-align: left;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.check:hover {
+  background: var(--hover);
+}
+
+.problems {
+  flex: none;
+  border-top: 1px solid var(--border-soft);
+}
+
+.problem {
+  display: block;
+  width: 100%;
+  padding: 3px 0 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.problem:hover span:first-child {
+  color: var(--accent);
+}
+
+.stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.side {
+  flex: none;
+  height: 158px;
+  border-top: 1px solid var(--border-soft);
+}
+
+.figures {
+  container: figures / inline-size;
+  flex: none;
+  padding: 9px var(--s4);
+  border-top: 1px solid var(--border-soft);
+}
+
+.figures .figureRow {
+  grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
+}
+
+/* The diameter can be seen in the list and does not change much. */
+@container figures (max-width: 960px) {
+  .figureRow > :nth-child(2) {
+    display: none;
+  }
+
+  .figures .figureRow > * {
+    padding-right: 0;
+  }
+}
+
+/* --- component tree ---------------------------------------------------------------------- */
+
+.nodeLabel {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.nodeLabel svg {
+  flex: none;
+}
+
+.warn {
+  color: var(--warn);
+}
+
+.danger {
+  color: var(--danger);
+}
+
+/* --- palette ------------------------------------------------------------------------------- */
+
+.palette {
+  width: 440px;
+  max-height: min(600px, calc(100vh - 16px));
+}
+
+.palette > div {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.paletteSearch {
+  flex: none;
+  padding: var(--s2);
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.paletteColumns {
+  display: grid;
+  min-height: 0;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 4px;
+  padding: 4px;
+  overflow-y: auto;
+}
+
+.paletteGroup {
+  padding: 8px 8px 3px;
+}
+
+.paletteItem {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 27px;
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.paletteItem svg {
+  flex: none;
+  color: var(--text-dim);
+}
+
+.paletteItem[data-active] {
+  background: var(--accent-dim);
+}
+
+.paletteItem[aria-disabled] {
+  background: none;
+  color: var(--text-disabled);
+  cursor: default;
+}
+
+.paletteItem[aria-disabled] svg {
+  color: var(--text-disabled);
+}
+
+.paletteNothing {
+  grid-column: 1 / -1;
+  padding: var(--s4);
+  color: var(--text-dim);
+  text-align: center;
+}
+
+.paletteFoot {
+  flex: none;
+  padding: 8px 12px;
+  border-top: 1px solid var(--border-soft);
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+}
+
+/* --- inspector -------------------------------------------------------------------------------- */
+
+.inspector {
+  height: 100%;
+}
+
+.notes {
+  display: grid;
+  gap: var(--s2);
+  padding-bottom: var(--s3);
+}
+
+.inspectorTitle {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.inspectorTitle svg {
+  flex: none;
+}
+
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px var(--s4);
+  padding-bottom: var(--s3);
+}
+
+.facts dt {
+  color: var(--text-dim);
+  font-size: var(--fs-xs);
+}
+
+.facts[data-stale] dd,
+.totals[data-stale] td {
+  color: var(--text-dim);
+}
+
+.caption {
+  margin-top: 3px;
+  color: var(--text-dim);
+  font-size: var(--fs-xs);
+}
+
+.fieldProblem {
+  margin-top: 3px;
+  color: var(--danger);
+  font-size: var(--fs-xs);
+}
+
+.placement {
+  display: grid;
+  gap: 4px;
+}
+
+.hint {
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+}
+
+.formSection {
+  margin-top: var(--s2);
+  border-top: 1px solid var(--border-soft);
+  border-bottom: 0;
+}
+
+.formSection .hint {
+  margin: 6px 0;
+}
+
+.steer {
+  padding: var(--s2) 0;
+}
+
+.motorTitle {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+
+.motorTitle h3 {
+  font-weight: 600;
+}
+
+.motorCard .facts {
+  display: grid;
+  grid-template-columns: repeat(3, auto);
+  padding: 6px 0 var(--s3);
+}
+
+.motorActions {
+  display: flex;
+  gap: 6px;
+  padding-bottom: var(--s2);
+}
+
+.verdict {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: 4px;
+  padding-bottom: var(--s3);
+}
+
+.verdict p {
+  color: var(--text-dim);
+  line-height: 1.45;
+}
+
+/* The headline may take two lines. */
+.verdict > :first-child {
+  white-space: normal;
+}
+
+.deflection {
+  display: grid;
+  grid-template-columns: 124px minmax(0, 1fr);
+  gap: var(--s3);
+  margin-top: var(--s3);
+  padding: var(--s3) 0;
+  border-top: 1px solid var(--border-soft);
+}
+
+.deflection + .hint {
+  padding-bottom: var(--s3);
+}
+
+.deflection button {
+  margin-left: calc(-1 * var(--s2));
+}
+
+.deflection svg {
+  width: 124px;
+  height: 124px;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.padLimit {
+  fill: none;
+  stroke: var(--border-strong);
+}
+
+.padAxes {
+  stroke: var(--border);
+}
+
+.padThrust {
+  stroke: var(--ember);
+  stroke-width: 2;
+}
+
+.padDot {
+  fill: var(--text-dim);
+}
+
+.padDot[data-active] {
+  fill: var(--ember);
+}
+
+.cadFile {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  min-height: var(--control);
+}
+
+.cadPart {
+  display: grid;
+  gap: var(--s3);
+}
+
+/* --- mass and balance ------------------------------------------------------------------------------ */
+
+.mass {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.massRows {
+  flex: 1;
+  min-height: 0;
+}
+
+.massName {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.massName svg {
+  flex: none;
+  color: var(--text-dim);
+}
+
+.share {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 16px;
+}
+
+.share > span:first-child {
+  position: absolute;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--accent-dim);
+}
+
+.share > span:last-child {
+  position: relative;
+  padding-left: 5px;
+}
+
+.totals {
+  flex: none;
+  width: 100%;
+  white-space: nowrap;
+  border-spacing: 0;
+  border-top: 1px solid var(--border);
+  font-size: var(--fs-sm);
+}
+
+.totals th,
+.totals td {
+  height: 25px;
+  padding: 0 10px;
+  text-align: right;
+}
+
+.totals th:first-child {
+  text-align: left;
+}
+
+.totals thead th {
+  color: var(--text-dim);
+  font-size: var(--fs-xs);
+}
+
+/* --- thrust vectoring -------------------------------------------------------------------------------- */
+
+.steering {
+  container: steering / inline-size;
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  padding: var(--s3) var(--s4);
+}
+
+.steering .steeringFigures {
+  grid-template-columns: none;
+  grid-auto-flow: column;
+  margin-bottom: var(--s3);
+}
+
+@container steering (max-width: 530px) {
+  .steering .steeringFigures {
+    grid-template-columns: repeat(3, 1fr);
+    grid-auto-flow: row;
+  }
+}
+
+.authority {
+  display: grid;
+  flex: 1 0 370px;
+}
+
+.wind {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  align-items: end;
+  gap: var(--s4);
+  padding: 4px 10px 0;
+}
+
+/* --- CAD ------------------------------------------------------------------------------------------------ */
+
+.cad {
+  padding: 0 var(--s4) var(--s4);
+}
+
+.controls {
+  display: flex;
+  align-items: center;
+}
+
+.controls[data-fill] > * {
+  flex: 1;
+  min-width: 0;
+}
+
+.findings {
+  display: grid;
+  gap: 5px;
+  font-size: var(--fs-sm);
+}
+
+.findings li {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr) auto;
+  gap: var(--s2);
+  align-items: baseline;
+}
+
+@media (max-width: 1180px) {
+  .side {
+    height: 132px;
+  }
+}

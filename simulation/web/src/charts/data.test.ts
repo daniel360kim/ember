@@ -62,3 +62,16 @@ test("histogram bins have round edges and hold every value", () => {
   expect(histogram([5, 5, 5])).toEqual({ edges: [4.5, 5.5], counts: [3] });
   expect(histogram([NaN])).toEqual({ edges: [], counts: [] });
 });
+
+test("a stacked series is drawn above the ones below it but read off by itself", () => {
+  const top = line("base", [1, null, 3], { above: [10, 20, 30] });
+  expect(alignPane([0, 1, 2], [top]).slice(1).map((c) => Array.from(c as number[]))).toEqual([[11, null, 33], [10, 20, 30], [11, null, 33]]);
+  expect(valueAt(top, [0, 1, 2], 2)).toBe(3);
+});
+
+test("single points say nothing about the space between them", () => {
+  const samples = line("panel", [5, 7], { x: [0.1, 0.3], kind: "points" });
+  expect(valueAt(samples, [], 0.1)).toBe(5);
+  expect(valueAt(samples, [], 0.12)).toBeNull();
+  expect(valueAt(line("one", [5], { x: [0.1], kind: "points" }), [], 0.3)).toBeNull();
+});

@@ -27,14 +27,18 @@ export interface Widget {
 /** Replacements for the standard control of a field, by "Model.field" or just "field". */
 export type Widgets = Record<string, Widget>;
 
-/** Values offered for a text field, by "Model.field" or "field". */
+/** Values offered for a text field, or better words for those of a choice, by "Model.field" or "field". */
 export type Choices = Record<string, readonly SelectOption<string>[]>;
+
+/** Better names than those of the fields, by "Model.field" or "field". */
+export type Labels = Record<string, string>;
 
 export interface FormContext {
   change: (path: Path, value: unknown) => void;
   errors: ErrorMap;
   widgets: Widgets;
   choices: Choices;
+  labels: Labels;
 }
 
 export const FormContextProvider = createContext<FormContext | null>(null);

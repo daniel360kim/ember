@@ -92,6 +92,14 @@ test("advanced fields stay folded until asked for, or until one is wrong", async
   expect(failing.text()).toContain("too much");
 });
 
+test("fields can be put first and named better", async () => {
+  const { container, label } = await mount("vehicle", "BodyTube", { length: 0.5, diameter: 0.05 }, { omit: ["name"], lead: ["wall_thickness", "mass_override"], labels: { "BodyTube.mass_override": "Weighed mass" } });
+  const labels = [...container.querySelectorAll("label")].map((l) => l.textContent);
+  expect(labels.slice(0, 4)).toEqual(["Wall thickness", "Weighed mass", "Length", "Diameter"]);
+  expect(labels.filter((l) => l === "Wall thickness")).toHaveLength(1);
+  expect(label("CG override")).toBeUndefined(); // the other advanced fields stay folded
+});
+
 test("an absent object is switched on with its defaults and off again", async () => {
   const form = await mount("vehicle", "MotorMount", { motor: "Estes F15" });
   await click(form.button("Gimbal"));

@@ -80,11 +80,13 @@ export function TupleControl({ value, onChange, shape, path, id, invalid }: Widg
   const values = value ?? shape.items.map(() => null);
   const range = shape.items.length === 2 && !/xy$|positions/.test(path.join("."));
   return (
-    <div className={styles.tuple}>
-      {shape.items.map((item, i) => [
-        range ? i > 0 && <span key={`to${i}`}>to</span> : <span key={`axis${i}`}>{AXES[i] ?? i + 1}</span>,
-        <InlineControl key={i} shape={item} value={values[i]} onChange={(v) => onChange(setIn(values, [i], v))} path={[...path, i]} id={i === 0 ? id : `${id}-${i}`} invalid={invalid} />,
-      ])}
+    <div className={styles.tuple} data-many={shape.items.length > 2 || undefined}>
+      {shape.items.map((item, i) => (
+        <div key={i}>
+          {range ? i > 0 && <span>to</span> : <span>{AXES[i] ?? i + 1}</span>}
+          <InlineControl shape={item} value={values[i]} onChange={(v) => onChange(setIn(values, [i], v))} path={[...path, i]} id={i === 0 ? id : `${id}-${i}`} invalid={invalid} />
+        </div>
+      ))}
     </div>
   );
 }
@@ -227,7 +229,7 @@ export function InlineControl({ options, ...props }: WidgetProps<any> & { option
     case "text":
       return options ? <ChoiceControl {...props} options={options} /> : <TextControl {...props} />;
     case "choice":
-      return <ChoiceControl {...props} />;
+      return <ChoiceControl {...props} options={options} />;
     case "boolean":
       return <BooleanControl {...props} />;
     case "tuple":
