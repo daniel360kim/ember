@@ -21,6 +21,8 @@ using proto::FlightState;
 void setUp() {}
 void tearDown() {}
 
+static constexpr float kGravity = 9.80665f;
+
 // Tiny deterministic PRNG for repeatable sensor noise (xorshift32).
 static uint32_t g_rng = 0x12345678u;
 static float NoiseM(float amplitude) {
@@ -61,6 +63,73 @@ static void test_launch_detector_rejects_transient() {
   for (int i = 0; i < 50; ++i)
     d.Update(60.0f, dt);
   TEST_ASSERT_FALSE(d.detected());
+}
+
+// Estes F15 thrust, N (v1 simulator curve), first half second in detail.
+static float F15Thrust(float t) {
+  static constexpr float kCurve[][2] = {{0.063f, 0.0f},
+                                        {0.10f, 2.9f},
+                                        {0.15f, 7.6f},
+                                        {0.20f, 11.9f},
+                                        {0.25f, 14.8f},
+                                        {0.30f, 17.5f},
+                                        {0.35f, 21.9f},
+                                        {0.385f, 26.6f},
+                                        {0.42f, 25.0f},
+                                        {0.50f, 21.4f},
+                                        {0.60f, 18.3f},
+                                        {0.80f, 15.6f},
+                                        {1.20f, 15.3f},
+                                        {2.00f, 14.2f},
+                                        {3.30f, 12.8f}};
+  if (t <= kCurve[0][0])
+    return 0.0f;
+  for (size_t i = 1; i < sizeof(kCurve) / sizeof(kCurve[0]); ++i) {
+    if (t <= kCurve[i][0]) {
+      const float u = (t - kCurve[i - 1][0]) / (kCurve[i][0] - kCurve[i - 1][0]);
+      return kCurve[i - 1][1] + u * (kCurve[i][1] - kCurve[i - 1][1]);
+    }
+  }
+  return 0.0f;
+}
+
+static void test_launch_detector_sees_every_f15_liftoff() {
+  // ARMED has no other way into BOOST: a missed launch means no thrust vectoring and no
+  // parachute. So every rocket an F15 can lift must be detected, also with a motor that is
+  // 10 % weak, and with time to spare rather than by a few samples.
+  const float dt = 0.001f;
+  for (float mass_kg = 0.50f; mass_kg < 1.17f; mass_kg += 0.05f) {
+    LaunchDetector d;
+    float detected_at = -1.0f;
+    for (float t = 0.0f; t < 2.0f && detected_at < 0.0f; t += dt) {
+      // On the pad the accelerometer reads 1 g until thrust exceeds weight.
+      const float specific_force = std::fmax(0.9f * F15Thrust(t) / mass_kg, kGravity);
+      if (d.Update(specific_force + NoiseM(0.3f), dt))
+        detected_at = t;
+    }
+    TEST_ASSERT_TRUE_MESSAGE(detected_at > 0.0f, "launch never detected");
+    TEST_ASSERT_TRUE_MESSAGE(detected_at < 0.45f, "launch detected only after the thrust peak");
+  }
+}
+
+static void test_launch_detector_ignores_the_pad() {
+  LaunchDetector d;
+  const float dt = 0.001f;
+  // Ten minutes armed: sensor noise and wind rocking the rocket on its rod.
+  for (int i = 0; i < 600000; ++i) {
+    const float t = static_cast<float>(i) * dt;
+    TEST_ASSERT_FALSE(d.Update(kGravity + 2.0f * std::sin(9.0f * t) + NoiseM(0.5f), dt));
+  }
+  // Picked up briskly: 1.4 g for half a second.
+  for (int i = 0; i < 500; ++i)
+    TEST_ASSERT_FALSE(d.Update(1.4f * kGravity, dt));
+  // Hard knocks, 10 g for 40 ms, ten times in a second.
+  for (int k = 0; k < 10; ++k) {
+    for (int i = 0; i < 40; ++i)
+      TEST_ASSERT_FALSE(d.Update(10.0f * kGravity, dt));
+    for (int i = 0; i < 60; ++i)
+      TEST_ASSERT_FALSE(d.Update(kGravity, dt));
+  }
 }
 
 // --- BurnoutDetector ------------------------------------------------------
@@ -440,6 +509,8 @@ int main() {
   UNITY_BEGIN();
   RUN_TEST(test_launch_detector_sustained);
   RUN_TEST(test_launch_detector_rejects_transient);
+  RUN_TEST(test_launch_detector_sees_every_f15_liftoff);
+  RUN_TEST(test_launch_detector_ignores_the_pad);
   RUN_TEST(test_burnout_detector);
   RUN_TEST(test_apogee_detector_vz_path);
   RUN_TEST(test_apogee_detector_altitude_fallback);

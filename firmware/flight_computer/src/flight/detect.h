@@ -13,10 +13,17 @@ namespace flight {
 
 // Launch: |accel| above threshold sustained for the hold time. Feed the raw
 // accelerometer magnitude (specific force) — on the pad it reads ~9.81 m/s².
+//
+// The threshold must be within reach of the heaviest rocket the motor can lift:
+// specific force is thrust over mass, so an F15 (25 N peak) under 1.1 kg never
+// gets past 23 m/s². This is the only way out of ARMED, and a miss means no TVC
+// and no parachute, so it errs on the sensitive side: at 15 m/s² such a rocket
+// stays above the threshold for 0.29 s even with a motor 10 % weak. A false
+// trigger takes a jerk of 0.5 m/s within the hold time.
 class LaunchDetector {
 public:
   struct Config {
-    static constexpr float kDefaultAccelThresholdMps2 = 30.0f;
+    static constexpr float kDefaultAccelThresholdMps2 = 15.0f;
     static constexpr float kDefaultHoldS = 0.100f;
 
     float accel_threshold_mps2 = kDefaultAccelThresholdMps2;
