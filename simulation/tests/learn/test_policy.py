@@ -44,6 +44,7 @@ def upright(batch=1, rate=(0.0, 0.0, 0.0)):
 
 @pytest.mark.parametrize("kind", ["mlp", "gru", "linear"])
 def test_untrained_networks_hardly_move_the_nozzle(kind):
+    torch.manual_seed(0)
     actor = ActorNet(PolicyNetSpec(type=kind, hidden=[24, 16]), 7, 3)
     memory = actor.initial_memory(5)
     assert memory.shape == (5, 16 if kind == "gru" else 0)
@@ -145,7 +146,7 @@ def test_residual_policy_corrects_its_base_controller():
     nav, memory = navigation(turn=(0.04, 0.0, 0.0)), interface.initial_memory(1, dtype=F64)
     alone, _ = interface.command(torch.zeros(1, 2, dtype=F64), nav, upright(), memory)
     corrected, _ = interface.command(torch.tensor([[1.0, 0.0]], dtype=F64), nav, upright(), memory)
-    np.testing.assert_allclose(alone[0], [0.0, -0.5 * 2 * math.sin(0.02)], atol=1e-9)
+    np.testing.assert_allclose(alone[0], [0.0, -0.5 * math.sin(0.04)], atol=1e-9)
     np.testing.assert_allclose((corrected - alone)[0], [0.2 * math.radians(5.0), 0.0], atol=1e-12)
     with pytest.raises(ValueError, match="residual_base"):
         interface_for(action="residual")

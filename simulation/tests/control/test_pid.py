@@ -42,15 +42,15 @@ def turned(x: float, y: float, roll: float = 0.0):
 
 @pytest.mark.skipif(COMPILER is None or not FIRMWARE.is_dir(), reason="needs g++ and the firmware sources")
 def test_every_tick_agrees_with_the_compiled_firmware(tmp_path):
-    """A wild ride through every branch: both clamps, the first tick, both signs of the quaternion."""
+    """A wild ride through every branch: both clamps, the first tick, both signs of the quaternion, three turns of roll."""
     gains = 0.8, 0.9, 0.15
     ours, theirs = PidController(*gains, **LIMITS), FirmwarePid(compile_firmware(tmp_path), *gains, DT)
     rng, ticks = np.random.default_rng(3), 900
     walk = np.cumsum(rng.normal(0, 0.006, (ticks, 2)), axis=0)
     slow = 0.12 * np.sin(np.arange(ticks)[:, None] * [0.006, 0.0085])
     commands, a, b = [], ours.initial_memory(1, dtype=F64), theirs.initial_memory(1, dtype=F64)
-    for x, y in slow + 0.3 * walk:
-        nav = navigation(rng.choice([-1.0, 1.0]) * turned(x, y))
+    for (x, y), roll in zip(slow + 0.3 * walk, np.linspace(0.0, 6.0 * math.pi, ticks)):
+        nav = navigation(rng.choice([-1.0, 1.0]) * turned(x, y, roll))
         (u, a), (v, b) = ours(nav, upright(nav), a), theirs(nav, None, b)
         commands.append([u[0].detach().numpy(), v[0].numpy()])
     commands = np.degrees(commands)
@@ -70,8 +70,8 @@ def test_command_turns_the_nose_back(vehicle):
     x[:, S.QUAT], x[:, S.GIMBAL] = nav.quat, command[:, :2]
     out = vehicle.plant.evaluate(nav.time, x, command, ctx)
     assert out.omega_dot[0, 0] < -1.0 and out.omega_dot[1, 1] < -1.0
-    np.testing.assert_allclose(command[0].tolist(), [0.0, -0.8 * 0.05], atol=1e-5)
-    np.testing.assert_allclose(command[1].tolist(), [0.8 * 0.05, 0.0], atol=1e-5)
+    np.testing.assert_allclose(command[0].tolist(), [0.0, -0.8 * math.sin(0.05)], atol=1e-9)
+    np.testing.assert_allclose(command[1].tolist(), [0.8 * math.sin(0.05), 0.0], atol=1e-9)
 
 
 def test_the_push_points_the_same_way_however_the_rocket_has_rolled():

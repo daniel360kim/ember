@@ -115,6 +115,11 @@ loop_analysis(vehicle, controller, estimator=None, time=None, ...) -> dict[str, 
 RocketVecEnv(spec: TrainingSpec, ...)                                   # reset, step, detach, set_difficulty, snapshot
 save_policy(path, controller, ...) / load_policy(path or run id)        # checkpoint format ember.policy/1
 
+# deploy
+export_policy(source, target, *, vehicle, store, ...) -> Export         # C++ for the firmware, ONNX, TorchScript; checked against torch
+FirmwareController.from_spec(FirmwareSpec, vehicle, dt=...)             # controller type "firmware"
+rehearse(mission, number=0, ...) -> Rehearsal                           # the flight computer decides everything
+
 # validation
 load_dataset() -> list[FlightCase]                                      # 16 real flights, true heights
 rocketpy_oracle.fly_case(case) / openrocket.simulate(path, ...)         # the same flight in other simulators
@@ -124,6 +129,11 @@ In `RocketVecEnv.step`, `reward + cost = alive * dt`, and reaching burnout is a 
 `success`, not a termination: bootstrap from `final_obs`. The environment and `PolicyController`
 share one `PolicyInterface`, so a policy gives the same commands in training and in flight
 analysis.
+
+The firmware in the loop is compiled from the repository's own sources, including the sensor and
+control blocks cut out of `main.cpp`, so an edit there flies in the simulator without any copying.
+If `main.cpp` changes beyond what `deploy/flight_computer.cpp` can stand in for, building it fails
+with the reason.
 
 Sensors draw noise only from the `generator` they are given; `None` means noise-free. Filters
 align on `SensorSuite.at_rest(...)`, never on a measurement taken under thrust.

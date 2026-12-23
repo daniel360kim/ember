@@ -3,13 +3,8 @@
 Tick for tick the arithmetic of ``PidController`` and ``Pid`` in ``firmware/flight_computer/src/control``:
 derivative on the measurement by backward difference and none on the first tick, integral stored as
 a deflection and clamped, output clamped to the range of the gimbal. The setpoint is zero and the
-measurement is the tilt vector. Outputs are in the convention of the simulator: ``dy`` is the
-firmware's ``y_deg`` and ``dx`` its ``-x_deg``.
-
-There is one difference. The firmware reads the tilt off the attitude quaternion as ``2 (q_x, q_y)``.
-Once the rocket has rolled by an angle ``r``, that vector points ``r / 2`` away from the tilt in body
-axes, and the correction with it, which costs ``r / 2`` of phase margin. Here the tilt is right at any
-roll angle.
+measurement is the tilt in body axes, as the sine of the angle. Outputs are in the convention of
+the simulator: ``dy`` is the firmware's ``y_deg`` and ``dx`` its ``-x_deg``.
 """
 
 from __future__ import annotations
@@ -36,7 +31,7 @@ _LARGEST_SCALE = 4.0    # of a scheduled gain over its burn average, while the m
 
 def tilt_vector(nav: NavState, ref: Reference) -> Tensor:
     """(B, 2) rad, tilt of the nose away from where the reference wants it: the shortest rotation from
-    there to where it is, about body x and y, with length ``2 sin(angle / 2)`` as in the firmware.
+    there to where it is, about body x and y, with length ``2 sin(angle / 2)``, which grows up to a half turn.
 
     Only the direction of the nose counts, because a gimbal cannot do anything about roll."""
     wanted = quat_rotate_inv(nav.quat, body_axis_w(ref.quat))
@@ -86,7 +81,8 @@ class PidController(Controller):
 
     def forward(self, nav: NavState, ref: Reference, memory: Tensor) -> tuple[Tensor, Tensor]:
         integral, previous, running = memory.split([2, 2, 1], dim=-1)
-        tilt = tilt_vector(nav, ref)
+        x, y, _ = quat_rotate_inv(nav.quat, body_axis_w(ref.quat)).split(1, dim=-1)
+        tilt = torch.cat([y, -x], dim=-1)
         scale = 1.0 if self.schedule is None else self.schedule(nav.time)
         integral = (integral - scale * self.ki * self.dt * tilt).clamp(-self.integral_limit, self.integral_limit)
         tilt_rate = running * (tilt - previous) / self.dt

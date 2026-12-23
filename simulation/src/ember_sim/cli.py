@@ -107,6 +107,16 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("file", type=Path)
     p.add_argument("output", type=Path, help="its suffix selects the format: .yaml, .step (every component) or .stl (outer skin)")
 
+    p = command("export", "write a trained policy as C++ for the flight computer, as ONNX or as TorchScript", _export, parents=[store])
+    p.add_argument("id", metavar="policy", help="run id, any part of it that no other run has, or a checkpoint file")
+    p.add_argument("--target", choices=["cpp", "onnx", "torchscript"], default="cpp", help="default: cpp")
+    p.add_argument("--vehicle", type=Path, metavar="FILE", help="the rocket it will fly on (default: the one it was trained on)")
+    p.add_argument("--name", default="PolicyController", metavar="CLASS", help="name of the C++ class (default: PolicyController)")
+    p.add_argument("-o", "--output", type=Path, default=Path("."), metavar="DIR", help="folder for the files (default: this one)")
+    p.add_argument("--install", action="store_true", help="put the C++ files next to the controllers of the firmware instead")
+    p.add_argument("--firmware", type=Path, metavar="DIR", help="sources of the flight computer (default: firmware/flight_computer of this checkout)")
+    p.add_argument("--force", action="store_true", help="replace the files of an earlier export")
+
     command("doctor", "check the installation and say how to get what is missing", _doctor)
     return parser
 
@@ -420,6 +430,48 @@ def _print_warnings(warnings: Sequence[str]) -> None:
         print("\nPlease check:")
         for warning in warnings:
             print(f"  - {warning}")
+
+
+# --- export --------------------------------------------------------------------------------
+
+
+def _export(args: argparse.Namespace) -> int:
+    from .deploy.export import export_policy, install
+    from .deploy.firmware import find_firmware
+    from .studio.configs import read_vehicle
+    from .studio.workspace import write_atomic
+
+    source = args.id if Path(args.id).is_file() else _find_run(args).id
+    with _explained():
+        vehicle = read_vehicle(args.vehicle) if args.vehicle else None
+    try:
+        export = export_policy(source, args.target, vehicle=vehicle, store=_store(args), base_dir=args.vehicle.resolve().parent if args.vehicle else None,
+                               class_name=args.name, firmware=args.firmware)
+        if args.install:
+            paths = install(export, find_firmware(args.firmware), force=args.force)
+        else:
+            paths = [args.output / name for name in export.files]
+            if taken := [path for path in paths if path.exists() and not args.force]:
+                raise CliError(f"{taken[0]} exists already; choose another folder with -o, or replace it with --force")
+            for path, data in zip(paths, export.files.values()):
+                write_atomic(path, data)
+    except (ValueError, RuntimeError) as e:
+        raise CliError(str(e)) from None
+    for path in paths:
+        print(f"wrote {path}")
+    if args.install:
+        print(f"it does not steer yet: the top of {paths[0].name} says what to change in main.cpp")
+    report = export.report
+    if report["parity"]:
+        print("\ndifference from PyTorch, degrees of nozzle angle")
+        _print_table(["readings", "number", "largest", "RMS"],
+                     [[name, d["states"], f"{d['largest_deg']:.1g}", f"{d['rms_deg']:.1g}"] for name, d in report["parity"].items()])
+    if cost := report["cost"]:
+        print("\non the flight computer, estimated")
+        _print_table(None, [["flash", f"{cost['flash'] / 1000:.3g} kB"], ["RAM", f"{cost['ram'] / 1000:.3g} kB"],
+                            ["time per run", f"{1e6 * cost['time']:.3g} us, {cost['load']:.1%} of the processor"]])
+    _print_warnings(report["notes"])
+    return 0
 
 
 # --- doctor --------------------------------------------------------------------------------
