@@ -103,6 +103,8 @@ class Plant(nn.Module):
             controls.update(mod.controls)
         self.layout = StateLayout(**states)
         self.controls = ControlLayout(**controls)
+        for mod in modules:
+            mod.bind(self.layout, self.controls)
 
     # -- helpers ---------------------------------------------------------------------
 

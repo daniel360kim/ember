@@ -1,0 +1,96 @@
+"""compile_vehicle: every optional subsystem ends up in the dynamics."""
+
+import math
+
+import numpy as np
+import pytest
+import torch
+
+from ember_sim.core.params import EpisodeParams
+from ember_sim.core.state import S
+from ember_sim.io.v1_yaml import load_vehicle
+from ember_sim.sim.vehicle import compass_direction, compile_vehicle
+from ember_sim.spec import Airbrakes, EnvironmentSpec, FinControl, LaunchSpec, ReactionWheel, Stage, VehicleSpec
+from ember_sim.spec.vehicle import BodyTube, FinSet, MotorMount, NoseCone, Structure
+
+F64 = torch.float64
+
+
+@pytest.fixture
+def atlas(root):
+    return load_vehicle(root / "configs" / "vehicles" / "atlas.yaml")
+
+
+def evaluate(plant, x=None, u=None, *, t=1.0, **blocks):
+    """The plant at one instant, motors lit at t = 0, off the pad."""
+    ctx = plant.context(EpisodeParams.nominal(1, dtype=F64), ignite=True)
+    ctx = ctx.replace(on_rail=torch.zeros_like(ctx.on_rail))
+    x = plant.layout.zeros(1, dtype=F64) if x is None else x
+    for name, value in blocks.items():
+        x[:, getattr(S, name) if hasattr(S, name) else plant.layout[name]] = torch.as_tensor(value, dtype=F64)
+    return plant.evaluate(torch.full((1, 1), t, dtype=F64), x, torch.zeros(1, plant.controls.dim, dtype=F64) if u is None else u, ctx)
+
+
+def finned(**kw) -> VehicleSpec:
+    return VehicleSpec(name="test", stages=[Stage(
+        body=[NoseCone(length=0.2, diameter=0.06), BodyTube(length=0.8, diameter=0.06)],
+        parts=[FinSet(count=4, control=kw.pop("control", None))], motors=[MotorMount(motor="Estes F15")])], **kw)
+
+
+def test_atlas_is_unstable_and_its_gimbal_can_right_it(atlas):
+    plant = compile_vehicle(atlas).plant
+    tilt = [math.sin(0.05), 0.0, 0.0, math.cos(0.05)]              # nose toward -y, flying straight up
+    aero = evaluate(plant, QUAT=tilt, VEL=[0, 0, 25.0]).aero.moment_b[0, 0]
+    assert aero > 0, "a finless rocket must be pushed further from the wind"
+    push = evaluate(plant, QUAT=tilt, VEL=[0, 0, 25.0], GIMBAL=[0.0, -math.radians(5)]).thrust.moment_b[0, 0]
+    assert push < 0 and abs(push) > 1.5 * aero
+
+
+def test_airbrakes_reach_the_aerodynamics(atlas):
+    plant = compile_vehicle(finned(airbrakes=Airbrakes(area=4e-3, cd=1.2, station=0.5))).plant
+    drag = [-float(evaluate(plant, VEL=[0, 0, 40.0], airbrake=[d]).aero.force_b[0, 2]) for d in (0.0, 1.0)]
+    q = 0.5 * float(evaluate(plant).air.density) * 40.0**2
+    assert drag[1] - drag[0] == pytest.approx(q * 1.2 * 4e-3, rel=0.02)
+
+
+def test_wheel_fins_and_brakes_share_the_state_without_clashing():
+    spec = finned(control=FinControl(), airbrakes=Airbrakes(area=1e-3, station=0.5), reaction_wheel=ReactionWheel())
+    plant = compile_vehicle(spec).plant
+    assert plant.layout.dim == S.BASE + 4 + 1 + 2 and plant.controls.dim == 2 + 4 + 1 + 1
+    out = evaluate(plant, VEL=[0, 0, 40.0], fins=[0.1] * 4)
+    assert out.aero.moment_b[0, 2] > 0, "positive deflection of every fin rolls about +z"
+    assert torch.isfinite(out.xdot).all()
+
+
+def test_bending_mode_is_wired_to_thrust_and_sensors(atlas):
+    plant = compile_vehicle(atlas.model_copy(update={"structure": Structure(flexible=True)})).plant
+    still, bent = evaluate(plant, GIMBAL=[0.0, 0.0]), evaluate(plant, GIMBAL=[0.05, 0.0])
+    push = bent.xdot[0, plant.layout["flex"]] - still.xdot[0, plant.layout["flex"]]
+    assert push[2] > 0 and abs(push[3]) < 1e-9 * push[2]
+    assert "flex_rate_imu" in bent.aux
+
+
+def test_upper_stage_without_a_motor_coasts():
+    top = Stage(name="payload", body=[NoseCone(length=0.2, diameter=0.06), BodyTube(length=0.3, diameter=0.06)])
+    bottom = Stage(name="booster", body=[BodyTube(length=0.6, diameter=0.06)], parts=[FinSet()], motors=[MotorMount(motor="Estes F15")])
+    v = compile_vehicle(VehicleSpec(name="two", stages=[top, bottom]), EnvironmentSpec(earth_rotation=False))
+    assert [c.plant.propulsion.count for c in v.configurations] == [1, 0]
+    out = evaluate(v.configurations[1].plant)
+    np.testing.assert_allclose(out.accel_w[0], out.air.gravity_w[0], atol=1e-9)
+    assert v.configurations[0].built.geometry.length == pytest.approx(v.configurations[1].built.geometry.length + 0.6)
+
+
+def test_launch_direction_is_a_compass_bearing(atlas):
+    np.testing.assert_allclose(compass_direction(80, 90), [math.cos(math.radians(80)), 0, math.sin(math.radians(80))], atol=1e-12)
+    plant = compile_vehicle(atlas, launch=LaunchSpec(mode="rail", elevation_deg=85, azimuth_deg=0)).plant
+    x = plant.launch_state(plant.context(EpisodeParams.nominal(1, dtype=F64)))
+    assert x[0, 1] > 0 and abs(x[0, 0]) < 1e-9, "azimuth 0 leans north (+y)"
+
+
+def test_one_diverged_row_does_not_stop_the_batch(atlas):
+    plant = compile_vehicle(atlas).plant
+    ctx = plant.context(EpisodeParams.nominal(3, dtype=F64), ignite=True)
+    x = plant.layout.zeros(3, dtype=F64)
+    x[1] = float("nan")
+    out = plant(torch.ones(3, 1, dtype=F64), x, torch.zeros(3, 2, dtype=F64), ctx)
+    assert torch.isfinite(out[[0, 2]]).all() and not torch.isfinite(out[1]).all()
