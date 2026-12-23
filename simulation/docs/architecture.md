@@ -65,10 +65,12 @@ disperses it, system identification differentiates with respect to it.
 ```python
 # environment
 build_environment(spec: EnvironmentSpec) -> EnvironmentModel
+profile_table(environment, heights, ep=None) -> dict[str, ndarray]      # for plots
+weather.from_netcdf / from_csv / from_wyoming / from_open_meteo         # -> atmosphere plus provenance
 
 # propulsion
-resolve_motor(ref: MotorRef, base_dir: Path | None = None) -> MotorData
-MotorBank(mounts: Sequence[tuple[MotorMount, MotorData]], stage_offsets: Sequence[float]) -> PropulsionModel
+resolve_motor(ref: MotorRef, base_dir: Path | None = None) -> MotorData  # EMBER_MOTOR_PATH adds folders
+MotorBank(mounts: Sequence[tuple[MotorMount, MotorData]], stage_offsets: Sequence[float]) -> PropulsionModel  # one offset per mount
 
 # geometry
 build_geometry(stages: Sequence[Stage], *, base_dir: Path | None = None) -> BuiltGeometry
@@ -84,7 +86,14 @@ static_coefficients(aero, mach, alpha, *, phi=0.0, altitude=0.0, exhaust_area=0.
 panel_database(g, machs, alphas, ...) -> AeroDatabase                   # each solver also returns FlowSolutions
 cfd_database(g, cases, ...) -> AeroDatabase
 su2_database(g, cases, ...) -> AeroDatabase
+
+# sim
+compile_vehicle(spec, environment=None, launch=None, ...) -> Vehicle    # one Configuration per set of attached stages
+adaptive.integrate(f, t0, x0, ctx, *, t_end, events, stops, ...)        # every row has its own clock and events
 ```
+
+The moving mass of a gimbal (`Gimbal.moving_mass`) must also be a part, or be inside the
+measured airframe mass: the mass model takes it out of the airframe and lets it swing.
 
 ## Aerodynamic fidelity ladder
 

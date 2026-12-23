@@ -22,12 +22,21 @@ rest        raw little-endian arrays
 The header is free-form JSON plus `"arrays": {name: {"dtype": "f4|f8|i4|u4|u1", "shape": [..], "offset": bytes from payload start}}`.
 Offsets are 8-byte aligned.
 
+| Content | Header | Arrays |
+| --- | --- | --- |
+| Flight | `events, summary, parameters, warnings, channels` (everything recorded) | `time` (f8), one f4 array per requested channel; unknown names are left out |
+| Snapshot | the snapshot's `meta` | the field names of `runs.Snapshot`, `c_<channel>` |
+| Flow solution | coefficients, `ca_parts`, `info`, `slices: [{name, origin, du, dv, fields, stride}]` | `mesh_v`, `mesh_f`, `cp`, `s<i>_<field>`, `h_<history>` |
+| Meshes | `components` | `v<i>` (f4), `f<i>` (u4) |
+
+Unknown coefficients (the panel method has no drag) are `null`.
+
 ## Meta
 
 | Method, path | Returns |
 | --- | --- |
-| `GET /api/meta` | version, torch version, devices, workspace path, tool availability `{cad, su2, compiler, onnx, gymnasium}` |
-| `GET /api/schemas` | `{name: JSON Schema}` for vehicle, mission, training, aero, evaluate, tune, calibrate, optimize |
+| `GET /api/meta` | version, torch version, devices, workspace and runs folder, tool availability `{cad, gmsh, su2, compiler, onnx, gymnasium}` |
+| `GET /api/schemas` | `{name: JSON Schema}` for vehicle, mission, training, aero, evaluate, tune, calibrate, optimize; includes the defaults of nested objects |
 | `GET /api/channels` | `sim.result.CHANNELS` as JSON |
 | `GET /api/parameters` | `core.param_defs.PARAMS` as JSON |
 | `GET /api/materials` | materials and finishes |
@@ -38,7 +47,7 @@ A vehicle id is the file stem in `<workspace>/configs/vehicles`.
 
 | Method, path | Body | Returns |
 | --- | --- | --- |
-| `GET /api/vehicles` | | `[{id, name, description, modified, length, diameter, mass}]` |
+| `GET /api/vehicles` | | `[{id, name, description, modified, length, diameter, mass}]`, with `error` for files that cannot be read |
 | `GET /api/vehicles/{id}` | | `{id, spec}` |
 | `PUT /api/vehicles/{id}` | `{spec}` | saves, `{id, spec}` |
 | `POST /api/vehicles` | `{spec, id?}` | creates with a free id |
@@ -47,9 +56,9 @@ A vehicle id is the file stem in `<workspace>/configs/vehicles`.
 | `POST /api/vehicles/export` | `{spec, format: "yaml"\|"step"\|"stl"}` | file |
 | `POST /api/vehicles/analyze` | `{spec}` | `Analysis`, fast enough to call while typing |
 | `POST /api/vehicles/mesh` | `{spec}` | *binary*: header `{components: [{name, type, internal, color, opacity}]}`, arrays `v0,f0,v1,f1,...` |
-| `POST /api/vehicles/aero` | `{spec, machs, alphas_deg, altitude, power_on, database?}` | `{mach, alpha_deg, series: {ca, cn, cm, cp, cn_alpha, ca_friction, ca_pressure, ca_base}}`, each `[mach][alpha]` |
+| `POST /api/vehicles/aero` | `{spec, machs, alphas_deg, altitude, power_on, database?}` | `{mach, alpha_deg, series: {ca, cn, cm, cp, cn_alpha, ca_friction, ca_pressure, ca_base}, warnings}`, each series `[mach][alpha]`; `database` is a file name in `configs/aero` or the id of an aero run |
 
-`Analysis = {length, diameter, ref_area, mass: {total, dry, propellant}, cg: {loaded, empty}, cp, stability: {loaded, empty}, inertia: {loaded, empty}, thrust_to_weight, motors: [{mount, name, impulse, average_thrust, burn_time, class}], items: [{name, kind, mass, cg}], stations: {name: [aft, fore]}, warnings: [..]}`
+`Analysis = {length, diameter, ref_area, mass: {total, dry, propellant}, cg: {loaded, empty}, cp, stability: {loaded, empty}, inertia: {loaded, empty}, thrust_to_weight, motors: [{mount, name, count, impulse, average_thrust, burn_time, class}], items: [{name, kind, mass, cg}], stations: {name: [aft, fore]}, warnings: [..]}`
 
 ## Motors and weather
 
@@ -71,14 +80,14 @@ Every long computation is a run (see `runs.py`).
 | Method, path | Returns |
 | --- | --- |
 | `GET /api/runs?kind=` | run infos, newest first |
-| `POST /api/runs` | body `{kind, config}`; validates, creates, starts a subprocess |
+| `POST /api/runs` | body `{kind, config}`; validates, creates, starts a subprocess. The stored configuration holds the vehicle inline and absolute file paths |
 | `GET /api/runs/{id}` | `{info, config, checkpoints, snapshots, artifacts}` |
 | `PATCH /api/runs/{id}` | body `{name}` |
 | `DELETE /api/runs/{id}` | only finished runs |
-| `POST /api/runs/{id}/stop` | asks the job to finish cleanly; a second call kills it |
+| `POST /api/runs/{id}/stop` | asks the job to finish cleanly; a second call kills it, or answers 409 if the Studio did not start it |
 | `GET /api/runs/{id}/metrics?since=n` | `{rows, next}` |
 | `GET /api/runs/{id}/log?since=n` | `{rows, next}` |
-| `GET /api/runs/{id}/flights` | summaries of all flights in a batch, plus statistics |
+| `GET /api/runs/{id}/flights` | `{flights: [summary, ...], statistics}` |
 | `GET /api/runs/{id}/flights/{n}?channels=` | *binary*: header `{events, summary, parameters, warnings, channels}`, arrays `time` and one per channel |
 | `GET /api/runs/{id}/snapshots/{iteration}` | *binary*: `Snapshot`, meta in the header |
 | `GET /api/runs/{id}/flow`, `/flow/{n}` | flow solutions: list, then *binary* `FlowSolution` |
@@ -106,11 +115,16 @@ previous set); run list changes are always sent. The server pushes
 {"type": "snapshot", "id": "...", "iteration": n}     fetch it if you want it
 ```
 
-It follows the files, so runs started from a terminal appear too.
+On connecting, the server sends every unfinished run and every run changed in the last ten
+seconds. After a subscription it sends empty metrics and log batches whose `next` is the
+current position (fetch earlier rows by REST) and the newest snapshot. Rows always arrive
+before the news that their run ended. It follows the files, so runs started from a terminal
+appear too.
 
 ## Safety
 
-The server binds to 127.0.0.1 unless told otherwise. It rejects requests whose `Host` or
-`Origin` is not the address it serves, so a web page you happen to visit cannot drive it.
+The server binds to 127.0.0.1 unless told otherwise; listening elsewhere needs `--host` and
+then a random access token. It accepts only loopback names in `Host` and only its own address
+in `Origin`, so a web page you happen to visit cannot drive it.
 File names from clients are never used as paths without validation, uploads have a size
 limit, and archives are read without extracting them to disk.

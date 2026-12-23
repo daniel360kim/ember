@@ -23,7 +23,7 @@ stages:
       - {type: bulkhead, name: bay bulkheads, thickness: 0.003, diameter: 0.0728, count: 2, spacing: 0.16, placement: {anchor: fore, offset: -0.22}}
       - {type: mass, name: flight computer, kind: avionics, mass: 0.055, length: 0.10, diameter: 0.05, placement: {anchor: fore, offset: -0.24}}
       - {type: mass, name: battery, kind: battery, mass: 0.060, length: 0.06, diameter: 0.035, placement: {anchor: fore, offset: -0.32}}
-      - {type: mass, name: wiring and adhesive, kind: structure, mass: 0.080, length: 0.60, diameter: 0.07, placement: {anchor: middle, offset: 0.0}}
+      - {type: mass, name: wiring and adhesive, kind: structure, mass: 0.080, length: 0.60, diameter: 0.012, placement: {anchor: middle, offset: 0.0}}
       # Thrust-vector mount
       - {type: mass, name: gimbal frame, kind: structure, mass: 0.055, length: 0.06, diameter: 0.07, placement: {anchor: aft, offset: 0.06}}
       - {type: mass, name: gimbal servos, kind: avionics, mass: 0.036, length: 0.03, diameter: 0.06, placement: {anchor: aft, offset: 0.12}}
