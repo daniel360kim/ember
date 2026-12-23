@@ -30,6 +30,10 @@ class SensorSuite(nn.Module):
     def initial_memory(self, out: PlantOutput, x: Tensor, ep: EpisodeParams) -> Tensor:
         return x.new_zeros(x.shape[0], self.memory_size)
 
+    def at_rest(self, t: Tensor, out: PlantOutput, x: Tensor, ep: EpisodeParams, memory: Tensor) -> Measurement:
+        """Mean reading while the vehicle stood still in the attitude of ``x`` before launch; estimators align with it."""
+        return self(t, out, x, ep, memory)[0]
+
     def forward(self, t: Tensor, out: PlantOutput, x: Tensor, ep: EpisodeParams, memory: Tensor,
                 generator: torch.Generator | None = None) -> tuple[Measurement, Tensor]:
         raise NotImplementedError
