@@ -33,7 +33,7 @@ class PropulsionState:
     prop_cg_rate: Tensor  # (B, K) m/s
     prop_inertia: Tensor  # (B, K, 2) kg m^2 about own CG: (transverse, axial)
     prop_inertia_rate: Tensor  # (B, K, 2)
-    burning: Tensor       # (B, K) 1 while producing thrust
+    burning: Tensor       # (B, K) fraction of the nozzle exit filled by exhaust, 0 to 1; use burn_time to detect burnout
 
 
 @dataclass

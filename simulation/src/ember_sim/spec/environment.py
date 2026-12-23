@@ -64,14 +64,14 @@ class Gust(Spec):
 
 class Turbulence(Spec):
     model: Literal["none", "dryden", "von_karman"] = F("none", "Spectrum")
-    intensity: float = F(0.1, "Standard deviation of the along-wind gusts over the mean wind at the reference height", ge=0, le=1)
+    intensity: float = F(0.1, "Standard deviation of the along-wind gusts over the mean wind at the reference height. MIL-F-8785C corresponds to 0.19 at 6 m. Without mean wind this gives no turbulence; set sigma instead", ge=0, le=1)
     sigma: Optional[float] = F(None, "Standard deviation, overrides intensity", unit="m/s", ge=0)
     seed: int = F(0, "Realization seed")
 
 
 class EnvironmentSpec(Spec):
     site: Site = F(doc="Launch site", default_factory=Site)
-    datetime: Optional[str] = F(None, "Local launch time, ISO 8601 (used to fetch weather)")
+    datetime: Optional[str] = F(None, "Launch time, ISO 8601, ideally with its UTC offset: 2026-06-15T09:30-05:00 (used to fetch weather)")
     atmosphere: Atmosphere = F(doc="Air properties", default_factory=Atmosphere)
     wind: Wind = F(doc="Mean wind", default_factory=Wind)
     gusts: list[Gust] = F(doc="Discrete gusts", default_factory=list)

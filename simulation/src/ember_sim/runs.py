@@ -13,12 +13,19 @@ terminal shows up live in the browser and nothing is lost when the server restar
         log.jsonl       {"time", "level", "text"}
         checkpoints/    *.pt
         rollouts/       <iteration>.npz  (Snapshot)
-        artifacts/      anything else
+        artifacts/      anything else; readers rely on these names:
+            flights/<n>.npz   sim.result.Flight, 0 is the nominal one
+            flights.json      {"flights": [summary, ...], "statistics": {...}}
+            flow/<n>.npz      aero.solution.FlowSolution
+            flow.json         [one object per solution]
+            database.json     aero.database.AeroDatabase
+            output.txt        what a subprocess printed
         STOP            exists when someone asked the job to stop
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
 import math
 import os
@@ -45,26 +52,50 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def _plain(v: Any) -> Any:
-    """JSON-safe: numpy and torch scalars to Python, non-finite floats to None."""
+def json_safe(v: Any) -> Any:
+    """Plain JSON values: numpy and torch to Python, non-finite floats to None."""
     if hasattr(v, "item") and getattr(v, "ndim", 0) == 0:
         v = v.item()
     if isinstance(v, float) and not math.isfinite(v):
         return None
     if isinstance(v, np.ndarray) or hasattr(v, "tolist"):
-        return _plain(v.tolist())
+        return json_safe(v.tolist())
     if isinstance(v, Mapping):
-        return {str(k): _plain(x) for k, x in v.items()}
+        return {str(k): json_safe(x) for k, x in v.items()}
     if isinstance(v, (list, tuple)):
-        return [_plain(x) for x in v]
+        return [json_safe(x) for x in v]
     return str(v) if isinstance(v, Path) else v
 
 
 def _write_atomic(path: Path, text: str) -> None:
     """Readers (the Studio) never see a half-written file."""
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    tmp = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")
     tmp.write_text(text, encoding="utf-8")
     os.replace(tmp, path)
+
+
+@contextlib.contextmanager
+def _locked(path: Path, patience: float = 5.0) -> Iterator[None]:
+    """Exclusive access among processes and threads, by creating a lock file.
+
+    A job and the Studio may change ``run.json`` at the same moment; without this a rename in
+    the browser could undo the job's final status. A lock left behind by a killed process is
+    taken over after ``patience`` seconds, far longer than anyone holds it.
+    """
+    lock = path.with_name(f".{path.name}.lock")
+    deadline = time.monotonic() + patience
+    while True:
+        try:
+            os.close(os.open(lock, os.O_CREAT | os.O_EXCL))
+            break
+        except FileExistsError:
+            if time.monotonic() > deadline:
+                lock.unlink(missing_ok=True)
+            time.sleep(0.005)
+    try:
+        yield
+    finally:
+        lock.unlink(missing_ok=True)
 
 
 def _git_info() -> dict[str, Any]:
@@ -92,8 +123,9 @@ class Run:
         return json.loads((self.path / "run.json").read_text(encoding="utf-8"))
 
     def update(self, **fields: Any) -> dict[str, Any]:
-        info = {**self.info, **_plain(fields), "updated": _now()}
-        _write_atomic(self.path / "run.json", json.dumps(info, indent=1))
+        with _locked(self.path / "run.json"):
+            info = {**self.info, **json_safe(fields), "updated": _now()}
+            _write_atomic(self.path / "run.json", json.dumps(info, indent=1))
         return info
 
     @property
@@ -102,7 +134,7 @@ class Run:
 
     def start(self) -> None:
         self._started = time.monotonic()
-        self.update(status="running", started=_now(), pid=os.getpid())
+        self.update(status="running", started=_now(), pid=os.getpid(), host=platform.node())
 
     def progress(self, fraction: float, text: str = "") -> None:
         self.update(progress=round(min(max(fraction, 0.0), 1.0), 4), progress_text=text)
@@ -118,7 +150,7 @@ class Run:
 
     def log(self, **metrics: Any) -> None:
         """Append one metrics row. ``iteration`` is the usual x axis."""
-        row = {"wall_time": round(time.monotonic() - self._started, 3), **_plain(metrics)}
+        row = {"wall_time": round(time.monotonic() - self._started, 3), **json_safe(metrics)}
         with open(self.path / "metrics.jsonl", "a", encoding="utf-8") as f:
             f.write(json.dumps(row) + "\n")
 
@@ -180,13 +212,13 @@ class RunStore:
         run_id = f"{datetime.now().strftime('%Y%m%d-%H%M%S')}-{slug}-{secrets.token_hex(2)}"
         path = self.root / run_id
         path.mkdir(parents=True)
-        plain = config.model_dump(mode="json", by_alias=True) if hasattr(config, "model_dump") else _plain(config)
+        plain = config.model_dump(mode="json", by_alias=True) if hasattr(config, "model_dump") else json_safe(config)
         (path / "config.yaml").write_text(yaml.safe_dump(plain, sort_keys=False, allow_unicode=True), encoding="utf-8")
         import torch
 
         info = {
             "id": run_id, "kind": kind, "name": name, "status": "queued", "created": _now(), "progress": 0.0,
-            "summary": _plain(dict(summary or {})), "git": _git_info(),
+            "summary": json_safe(dict(summary or {})), "git": _git_info(),
             "versions": {"python": platform.python_version(), "torch": torch.__version__, "platform": platform.platform()},
         }
         _write_atomic(path / "run.json", json.dumps(info, indent=1))
@@ -231,7 +263,7 @@ class Snapshot:
     def save(self, path: str | Path) -> None:
         a = {k: np.asarray(getattr(self, k), np.float32 if k not in ("alive", "outcome") else np.uint8) for k in self._ARRAYS}
         a.update({f"c_{k}": np.asarray(v, np.float32) for k, v in self.channels.items()})
-        np.savez_compressed(path, meta=json.dumps(_plain(self.meta)), **a)
+        np.savez_compressed(path, meta=json.dumps(json_safe(self.meta)), **a)
 
     @classmethod
     def load(cls, path: str | Path) -> "Snapshot":

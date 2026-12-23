@@ -115,7 +115,7 @@ class FinSet(_Attached, _Skin):
     tip_chord: float = F(0.05, "Chord at the tip (trapezoidal)", unit="m", ge=0, group="Geometry")
     span: float = F(0.05, "Exposed semi-span, body surface to tip", unit="m", gt=0, group="Geometry")
     sweep: float = F(0.03, "Axial distance the tip leading edge sits behind the root leading edge", unit="m", group="Geometry")
-    points: Optional[list[tuple[float, float]]] = F(None, "Freeform outline [aft from root leading edge, outward], m", group="Geometry", advanced=True)
+    points: Optional[list[tuple[float, float]]] = F(None, "Freeform outline [aft from root leading edge, outward], m; the first and last point lie on the body", group="Geometry", advanced=True)
     thickness: float = F(0.003, "Fin thickness", unit="m", gt=0, group="Geometry")
     section: Literal["square", "rounded", "airfoil", "double_wedge"] = F("square", "Edge treatment, drives pressure drag", group="Geometry")
     cant_deg: float = F(0.0, "Incidence relative to the body axis; positive spins the rocket about +z", unit="deg", ge=-20, le=20, group="Geometry")
@@ -136,6 +136,8 @@ class LaunchLug(_Attached, _Solid):
     wall_thickness: float = F(0.0005, "Wall thickness", unit="m", gt=0)
     length: float = F(0.05, "Length of each lug", unit="m", gt=0)
     count: int = F(1, "Number of lugs", ge=1)
+    spacing: Optional[float] = F(None, "Distance between the aft ends of neighbouring lugs; blank lays them end to end", unit="m", gt=0, advanced=True)
+    angle_deg: Optional[float] = F(None, "Roll position from body +x; blank puts them midway between two fins", unit="deg", advanced=True)
 
 
 class RailButtons(_Attached, _Component):
@@ -144,6 +146,7 @@ class RailButtons(_Attached, _Component):
     height: float = F(0.0097, "Height above the body", unit="m", gt=0)
     spacing: float = F(0.3, "Axial distance between the two buttons", unit="m", gt=0)
     mass: float = F(0.003, "Mass of the pair", unit="kg", ge=0)
+    angle_deg: Optional[float] = F(None, "Roll position from body +x; blank puts them midway between two fins", unit="deg", advanced=True)
 
 
 class Protuberance(_Attached, _Component):
@@ -177,6 +180,12 @@ class Bulkhead(_Attached, _Solid):
     spacing: float = F(0.0, "Axial distance between rings", unit="m", ge=0)
     material: MaterialRef = F("plywood_birch", "Material name or an inline definition", group="Material")
 
+    @model_validator(mode="after")
+    def _hole_fits(self) -> "Bulkhead":
+        if self.inner_diameter >= self.diameter:
+            raise ValueError("the hole is as large as the ring; check inner_diameter")
+        return self
+
 
 class MassPart(_Attached, _Component):
     """Electronics, battery, payload, ballast: a known mass in a cylindrical envelope."""
@@ -191,6 +200,7 @@ class MassPart(_Attached, _Component):
 
 class RecoveryTrigger(Spec):
     event: Literal["apogee", "altitude", "time", "burnout", "never"] = F("apogee", "What opens it")
+    after: Optional[str] = F(None, "Motor mount for 'burnout'; blank means the first of its stage to burn out", advanced=True)
     altitude: float = F(150.0, "Height above ground for 'altitude', on the way down", unit="m", display=("m", 1.0), ge=0)
     time: float = F(0.0, "Seconds after liftoff for 'time'", unit="s", ge=0)
     delay: float = F(0.0, "Delay after the event (ejection charge)", unit="s", ge=0)
@@ -208,12 +218,18 @@ class Parachute(_Attached, _Component):
     packed_diameter: float = F(0.03, "Packed diameter", unit="m", gt=0, advanced=True)
     trigger: RecoveryTrigger = F(doc="Deployment event", default_factory=RecoveryTrigger)
 
+    @model_validator(mode="after")
+    def _hole_fits(self) -> "Parachute":
+        if self.spill_hole >= self.diameter:
+            raise ValueError("the spill hole is as large as the canopy")
+        return self
+
 
 class Streamer(_Attached, _Component):
     type: Literal["streamer"] = "streamer"
     length: float = F(1.0, "Length", unit="m", gt=0)
     width: float = F(0.05, "Width", unit="m", gt=0)
-    cd: Optional[float] = F(None, "Drag coefficient on strip area; blank estimates it from the aspect ratio", gt=0)
+    cd: Optional[float] = F(None, "Drag coefficient on strip area; blank estimates it from length and mass per area", gt=0)
     mass: float = F(0.005, "Mass", unit="kg", ge=0)
     trigger: RecoveryTrigger = F(doc="Deployment event", default_factory=RecoveryTrigger)
 
@@ -244,6 +260,9 @@ class ThrustCurve(Spec):
     propellant_offset: Optional[float] = F(None, "Grain centre from the motor's aft end; blank centres it", unit="m", ge=0)
     core_diameter: float = F(0.0, "Initial port diameter", unit="m", ge=0)
     burn: Literal["core", "end"] = F("core", "Core burns outward, end burns forward from the nozzle (Estes black powder)")
+    exit_diameter: Optional[float] = F(None, "Nozzle exit diameter; blank estimates it from the thrust", unit="m", gt=0, advanced=True)
+    case_cg: Optional[float] = F(None, "CG of the empty motor from its aft end; blank uses mid-length", unit="m", ge=0, advanced=True)
+    case_inertia: Optional[tuple[float, float]] = F(None, "Transverse and axial inertia of the empty motor about its CG; blank treats it as a tube", unit="kg m^2", advanced=True)
 
     @model_validator(mode="after")
     def _consistent(self) -> "ThrustCurve":
@@ -262,8 +281,8 @@ class Grain(Spec):
     length: float = F(..., "Grain length", unit="m", gt=0)
     core_diameter: float = F(0.0, "Core or port diameter", unit="m", ge=0)
     count: int = F(1, "Identical grains in the stack", ge=1)
-    inhibited_ends: int = F(0, "Number of inhibited end faces", ge=0, le=2)
-    params: dict[str, float] = F(doc="Extra dimensions for star, finocyl, slot and rod grains, in SI", default_factory=dict)
+    inhibited_ends: int = F(0, "Inhibited end faces: 1 is the forward one; ignored by end burners", ge=0, le=2)
+    params: dict[str, float] = F(doc="Extra dimensions of star, finocyl, slot and rod grains in SI; names in propulsion.GRAIN_PARAMETERS", default_factory=dict)
 
 
 class PropellantSpec(Spec):
@@ -295,10 +314,18 @@ class GrainMotor(Spec):
     case_mass: float = F(..., "Inert mass (case, closures, nozzle)", unit="kg", ge=0)
     case_diameter: float = F(..., "Case outer diameter", unit="m", gt=0)
     case_length: float = F(..., "Case length", unit="m", gt=0)
+    case_cg: Optional[float] = F(None, "CG of the empty motor from its aft end; blank uses mid-length", unit="m", ge=0, advanced=True)
+    case_inertia: Optional[tuple[float, float]] = F(None, "Transverse and axial inertia of the empty motor about its CG; blank treats it as a tube", unit="kg m^2", advanced=True)
+    grain_position: Optional[float] = F(None, "Centre of the grain stack from the motor's aft end; blank centres it in the case", unit="m", ge=0, advanced=True)
+    grain_spacing: float = F(0.0, "Gap between neighbouring grains", unit="m", ge=0, advanced=True)
 
 
 class MotorFile(Spec):
-    """A motor read from a RASP .eng, RockSim .rse or two-column .csv file."""
+    """A motor read from a RASP .eng, RockSim .rse or .csv file.
+
+    A thrust curve alone does not describe a motor, so a .csv also needs header lines such as
+    ``# propellant_mass: 0.060``; propulsion.files lists them.
+    """
 
     kind: Literal["file"] = "file"
     path: str = F(..., "Path relative to the vehicle file or the motor library")
@@ -340,7 +367,7 @@ class MotorMount(Spec):
     station: float = F(0.0, "Motor aft end from the stage's aft end (negative hangs out the back)", unit="m")
     positions: list[tuple[float, float]] = F([(0.0, 0.0)], "Lateral position of each motor in the cluster", unit="m", min_length=1)
     cant_deg: float = F(0.0, "Outward cant of off-axis motors", unit="deg", advanced=True)
-    nozzle_exit_diameter: Optional[float] = F(None, "For altitude compensation and power-on base drag; blank estimates 0.6 of the case", unit="m", gt=0, advanced=True)
+    nozzle_exit_diameter: Optional[float] = F(None, "For altitude compensation and power-on base drag; blank uses the motor's own", unit="m", gt=0, advanced=True)
     ignition: Ignition = F(doc="Ignition event", default_factory=Ignition)
     gimbal: Optional[Gimbal] = F(None, "Thrust vectoring for this mount")
 

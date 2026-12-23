@@ -55,7 +55,9 @@ class _Axis(nn.Module):
         q = q.clamp(self.x0, self.x1)
         if self.uniform:
             u = (q - self.x0) * self.inv_step
-            i = u.detach().floor().clamp(0, self.n - 2).long()
+            # Clamp after the cast: NaN becomes a valid index, so a diverged row stays NaN
+            # instead of failing the lookup for the whole batch.
+            i = u.detach().floor().long().clamp(0, self.n - 2)
             return i, u - i
         i = (torch.searchsorted(self.x, q.detach().contiguous(), right=True) - 1).clamp(0, self.n - 2)
         return i, (q - self.x[i]) * self.inv_dx[i]

@@ -31,7 +31,12 @@ class Spec(BaseModel):
         return out
 
     def to_yaml(self, path: str | Path | None = None) -> str:
-        text = yaml.safe_dump(self.model_dump(mode="json", exclude_defaults=True, by_alias=True), sort_keys=False, allow_unicode=True)
+        """Only what differs from the defaults, plus union tags and the schema version."""
+        data = self.model_dump(mode="json", exclude_defaults=True, by_alias=True)
+        version = getattr(self, "schema_", None)
+        if version is not None:
+            data = {"schema": version, **data}
+        text = yaml.safe_dump(data, sort_keys=False, allow_unicode=True)
         if path is not None:
             Path(path).write_text(text, encoding="utf-8")
         return text
