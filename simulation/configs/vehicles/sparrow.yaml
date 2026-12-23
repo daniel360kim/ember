@@ -1,0 +1,99 @@
+# Sparrow, a small finned model rocket: an example of a vehicle described part by part.
+#
+# Nothing here is measured. Masses follow from sizes and materials, except for bought parts, which
+# are given their weight. The design is made up; tube sizes are those of common 41.6 mm and 29 mm
+# model rocket tubes. It comes to 0.10 kg without the motor, and with it the CG at liftoff is about
+# 1.2 calibres ahead of the centre of pressure by Barrowman's method.
+schema: ember.vehicle/2
+name: Sparrow
+description: Three-finned 41.6 mm model rocket for a 29 mm motor
+
+stages:
+  - name: sustainer
+    body:
+      - type: nose_cone
+        name: nose
+        shape: ogive
+        length: 0.14
+        diameter: 0.0416
+        wall_thickness: 0.0012
+        shoulder_length: 0.04
+        shoulder_diameter: 0.0404
+        material: polystyrene
+        finish: smooth_paint
+      - type: body_tube
+        name: tube
+        length: 0.46
+        diameter: 0.0416
+        wall_thickness: 0.00053
+        material: cardboard
+
+    parts:
+      - type: fin_set
+        name: fins
+        parent: tube
+        count: 3
+        root_chord: 0.09
+        tip_chord: 0.045
+        span: 0.06
+        sweep: 0.045
+        thickness: 0.0032
+        section: rounded
+        material: basswood
+        placement: {anchor: aft, offset: 0.005}
+      - type: launch_lug
+        name: launch lug
+        parent: tube
+        diameter: 0.0057
+        wall_thickness: 0.0004
+        length: 0.05
+        placement: {anchor: aft, offset: 0.17}
+
+      # Motor mount
+      - type: inner_tube
+        name: motor tube
+        parent: tube
+        length: 0.12
+        diameter: 0.0308
+        wall_thickness: 0.0009
+      - type: bulkhead
+        name: centering rings
+        parent: tube
+        thickness: 0.003
+        diameter: 0.0404
+        inner_diameter: 0.0308
+        count: 2
+        spacing: 0.09
+        placement: {anchor: aft, offset: 0.01}
+
+      # Recovery and payload
+      - type: parachute
+        name: parachute
+        parent: tube
+        diameter: 0.46
+        mass: 0.015
+        packed_length: 0.06
+        packed_diameter: 0.036
+        placement: {anchor: fore, offset: -0.05}
+        trigger: {event: apogee}
+      - type: mass
+        name: shock cord
+        kind: recovery
+        parent: tube
+        mass: 0.006
+        length: 0.04
+        diameter: 0.03
+        placement: {anchor: fore, offset: -0.12}
+      - type: mass
+        name: altimeter
+        kind: avionics
+        parent: nose
+        mass: 0.012
+        length: 0.04
+        diameter: 0.018
+        placement: {anchor: aft, offset: 0.005}
+
+    motors:
+      - name: main
+        motor: Estes F15
+        station: -0.006          # sticks out a little, for the retainer

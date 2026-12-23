@@ -1,0 +1,47 @@
+# Atlas: finless, aerodynamically unstable, steered only by thrust vectoring.
+#
+# PLACEHOLDER NUMBERS. The real rocket has not been weighed or measured yet, so this is a
+# plausible 76 mm airframe for an F15 motor, sized to be flyable: about 1.8 thrust to weight,
+# slow enough that a 5 degree gimbal can overcome the aerodynamic instability. Once the real
+# rocket exists, add a `measured:` block to the stage (mass, CG and inertia with the motor
+# out); it overrides everything computed from the parts below.
+schema: ember.vehicle/2
+name: Atlas
+description: Finless thrust-vectored test rocket on an F15 (placeholder dimensions)
+stages:
+  - name: sustainer
+    body:
+      - {type: nose_cone, name: nose, shape: ogive, length: 0.15, diameter: 0.076, wall_thickness: 0.0016, material: pla,
+         shoulder_length: 0.04, shoulder_diameter: 0.0728}
+      - {type: body_tube, name: airframe, length: 0.80, diameter: 0.076, wall_thickness: 0.0015, material: cardboard}
+    parts:
+      # Recovery section, under the nose
+      - {type: parachute, name: main chute, diameter: 0.76, mass: 0.055, line_length: 0.8, packed_length: 0.10, packed_diameter: 0.06,
+         placement: {anchor: fore, offset: -0.06}, trigger: {event: apogee, delay: 0.5}}
+      - {type: mass, name: chute release servo, kind: recovery, mass: 0.025, length: 0.04, diameter: 0.04, placement: {anchor: fore, offset: -0.17}}
+      # Avionics bay
+      - {type: bulkhead, name: bay bulkheads, thickness: 0.003, diameter: 0.0728, count: 2, spacing: 0.16, placement: {anchor: fore, offset: -0.22}}
+      - {type: mass, name: flight computer, kind: avionics, mass: 0.055, length: 0.10, diameter: 0.05, placement: {anchor: fore, offset: -0.24}}
+      - {type: mass, name: battery, kind: battery, mass: 0.060, length: 0.06, diameter: 0.035, placement: {anchor: fore, offset: -0.32}}
+      - {type: mass, name: wiring and adhesive, kind: structure, mass: 0.080, length: 0.60, diameter: 0.07, placement: {anchor: middle, offset: 0.0}}
+      # Thrust-vector mount
+      - {type: mass, name: gimbal frame, kind: structure, mass: 0.055, length: 0.06, diameter: 0.07, placement: {anchor: aft, offset: 0.06}}
+      - {type: mass, name: gimbal servos, kind: avionics, mass: 0.036, length: 0.03, diameter: 0.06, placement: {anchor: aft, offset: 0.12}}
+      - {type: mass, name: gimbal inner ring, kind: structure, mass: 0.030, length: 0.03, diameter: 0.045, placement: {anchor: aft, offset: 0.055}}
+    motors:
+      - name: main
+        motor: Estes F15
+        station: 0.0
+        gimbal:
+          pivot: 0.07
+          limit_deg: 5
+          time_constant: 0.03        # 9 g class servo through a 6:1 linkage
+          damping_ratio: 0.9
+          rate_limit_deg_s: 100
+          backlash_deg: 0.25
+          command_delay: 0.01        # half a 50 Hz servo frame
+          moving_mass: 0.030         # the inner ring above; swings with the motor
+          moving_inertia: 1.0e-5
+avionics:
+  station: 0.51            # on the flight computer
+  control_rate: 100        # the firmware loops at 1 kHz, but the servos only take a command every 20 ms

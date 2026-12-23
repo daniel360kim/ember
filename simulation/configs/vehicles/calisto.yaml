@@ -1,0 +1,105 @@
+# Calisto, Projeto Jupiter's rocket for the 2019 Spaceport America Cup, as RocketPy flies it.
+#
+# For cross-validation. All numbers come from RocketPy's test fixtures (tests/fixtures/rockets,
+# motor, surfaces and parachutes; https://github.com/RocketPy-Team/rocketpy, commit d703905),
+# Copyright (c) 2018 Giovani Hidalgo Ceotto, MIT License, except where a comment says otherwise.
+# RocketPy's getting-started guide uses a variant with other fins and positions.
+#
+# RocketPy measures positions from the CG without motor, toward the nose. Here the aft end of the
+# tail is zero: z = position + 1.373 m.
+schema: ember.vehicle/2
+name: Calisto
+description: 127 mm research rocket on a Cesaroni M1670, from RocketPy's tests
+
+stages:
+  - name: sustainer
+    # Walls and materials are not part of the RocketPy model and only affect the list of component
+    # masses; 'measured' gives the totals.
+    body:
+      - type: nose_cone
+        name: nose
+        shape: haack             # von Karman
+        shape_param: 0.0
+        length: 0.55829
+        diameter: 0.127
+        material: fiberglass
+      - type: body_tube
+        name: tube
+        length: 1.91471          # from the nose base at 0.60171 to the tail at -1.313
+        diameter: 0.127
+        wall_thickness: 0.002
+        material: fiberglass
+      - type: transition
+        name: tail
+        shape: conical
+        length: 0.06
+        fore_diameter: 0.127
+        aft_diameter: 0.087
+        material: fiberglass
+
+    parts:
+      - type: fin_set
+        name: fins
+        parent: tube
+        count: 4
+        root_chord: 0.12
+        tip_chord: 0.04
+        span: 0.1
+        sweep: 0.08              # RocketPy's default, a straight trailing edge
+        thickness: 0.003         # assumed; RocketPy's fins have no thickness
+        material: fiberglass
+        placement: {anchor: aft, offset: 0.025}   # leading edge at -1.168
+      - type: rail_buttons
+        name: rail buttons
+        parent: tube
+        spacing: 0.7             # at 0.082 and -0.618; their size is assumed
+        mass: 0.0                # these and the parachutes are part of the measured mass
+        placement: {anchor: middle, offset: 0.087645}
+      # RocketPy gives the drag area of a parachute (10 and 1 m^2) and treats it as a force on the
+      # CG. Diameters and positions are ours; cd is what makes up the area.
+      - type: parachute
+        name: main
+        parent: tube
+        diameter: 3.0
+        cd: 1.4147106
+        mass: 0.0
+        placement: {anchor: fore, offset: -0.1}
+        trigger: {event: altitude, altitude: 800.0, delay: 1.5}
+      - type: parachute
+        name: drogue
+        parent: tube
+        diameter: 1.0
+        cd: 1.2732395
+        mass: 0.0
+        placement: {anchor: middle}
+        trigger: {event: apogee, delay: 1.5}
+
+    measured:
+      mass: 14.426
+      cg: [0.0, 0.0, 1.373]
+      inertia: [6.321, 6.321, 0.034]
+
+    motors:
+      - name: M1670
+        station: 0.0
+        nozzle_exit_diameter: 0.066
+        # RocketPy combines the published thrust curve with its own grains: 5 of 66 x 120 mm with a
+        # 30 mm core, 5 mm apart, 1815 kg/m^3, centred 0.397 m from the nozzle, 2.956 kg in all. The
+        # 1.815 kg case has its CG at 0.317 m and inertias 0.125 and 0.002 kg m^2 in RocketPy; this
+        # schema puts the CG of a case at mid-length, 0.3785 m, which moves the CG of the rocket at
+        # liftoff by 6 mm toward the nose.
+        motor:
+          kind: curve
+          name: M1670-BS
+          manufacturer: Cesaroni
+          time: [0.0, 0.055, 0.092, 0.1, 0.15, 0.2, 0.5, 1.0, 1.5, 2.0, 2.5, 2.9, 3.0, 3.3, 3.4, 3.9]
+          thrust: [0.0, 100.0, 1500.0, 2000.0, 2200.0, 1800.0, 1950.0, 2034.0, 2000.0, 1900.0, 1760.0, 1700.0, 1650.0, 530.0, 350.0, 0.0]
+          propellant_mass: 2.955912
+          total_mass: 4.770912
+          diameter: 0.075
+          length: 0.757
+          propellant_diameter: 0.066
+          propellant_length: 0.62
+          propellant_offset: 0.397
+          core_diameter: 0.03
+          burn: core
