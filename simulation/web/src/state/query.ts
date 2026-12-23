@@ -1,0 +1,107 @@
+import { useCallback, useSyncExternalStore } from "react";
+
+/**
+ * Data fetched from the server once and shared by every component that asks for the same
+ * key. Results stay cached; `invalidate` fetches again what is on screen and forgets the
+ * rest. Previous data stays visible while a refresh is under way.
+ */
+export interface Query<T> {
+  data: T | null;
+  error: Error | null;
+  loading: boolean;
+}
+
+interface Entry {
+  state: Query<unknown>;
+  load: () => Promise<unknown>;
+  promise: Promise<unknown> | null;
+  listeners: Set<() => void>;
+}
+
+/** Entries nobody looks at are dropped, oldest first, once there are more than this. */
+const KEEP = 30;
+const cache = new Map<string, Entry>();
+const IDLE: Query<never> = { data: null, error: null, loading: false };
+
+function set(entry: Entry, state: Query<unknown>): void {
+  entry.state = state;
+  entry.listeners.forEach((notify) => notify());
+}
+
+function start(entry: Entry): Promise<unknown> {
+  const promise = entry.load().then(
+    (data) => {
+      if (entry.promise === promise) set(entry, { data, error: null, loading: false });
+      return data;
+    },
+    (error: Error) => {
+      if (entry.promise === promise) {
+        entry.promise = null;
+        set(entry, { data: entry.state.data, error, loading: false });
+      }
+      throw error;
+    },
+  );
+  entry.promise = promise;
+  set(entry, { ...entry.state, loading: true });
+  promise.catch(() => {}); // reported through the state
+  return promise;
+}
+
+function entryFor(key: string, load: () => Promise<unknown>): Entry {
+  let entry = cache.get(key);
+  if (entry) {
+    entry.load = load;
+    cache.delete(key); // re-inserted below as the most recently used
+  } else {
+    entry = { state: IDLE, load, promise: null, listeners: new Set() };
+  }
+  cache.set(key, entry);
+  if (cache.size > KEEP) {
+    for (const [k, e] of cache) {
+      if (cache.size <= KEEP) break;
+      if (e.listeners.size === 0 && e !== entry) cache.delete(k);
+    }
+  }
+  return entry;
+}
+
+/** The same data outside a component. Joins a request that is already under way. */
+export function fetchQuery<T>(key: string, load: () => Promise<T>): Promise<T> {
+  const entry = entryFor(key, load);
+  return (entry.promise ?? start(entry)) as Promise<T>;
+}
+
+/** Pass a null key while there is nothing to load yet. */
+export function useQuery<T>(key: string | null, load: () => Promise<T>): Query<T> & { reload: () => void } {
+  const subscribe = useCallback(
+    (notify: () => void) => {
+      if (key === null) return () => {};
+      const entry = entryFor(key, load);
+      entry.listeners.add(notify);
+      if (!entry.promise) void start(entry);
+      return () => entry.listeners.delete(notify);
+    },
+    // `load` is a new closure on every render; the key says when it is a different request.
+    [key],
+  );
+  const state = useSyncExternalStore(subscribe, () => (key === null ? IDLE : (cache.get(key)?.state ?? IDLE))) as Query<T>;
+  const reload = useCallback(() => {
+    if (key !== null) invalidate(key);
+  }, [key]);
+  return { ...state, reload };
+}
+
+/** Marks everything whose key starts with `prefix` as out of date. */
+export function invalidate(prefix: string): void {
+  for (const [key, entry] of cache) {
+    if (!key.startsWith(prefix)) continue;
+    if (entry.listeners.size > 0) void start(entry);
+    else cache.delete(key);
+  }
+}
+
+/** After the server comes back: try again whatever failed while it was away. */
+export function retryFailed(): void {
+  for (const entry of cache.values()) if (entry.state.error && entry.listeners.size > 0) void start(entry);
+}

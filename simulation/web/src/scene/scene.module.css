@@ -1,0 +1,84 @@
+.viewer {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  outline: none;
+  touch-action: none;
+}
+
+.viewer:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.viewer canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.overlay > * {
+  pointer-events: auto;
+}
+
+.tools {
+  position: absolute;
+  top: var(--s2);
+  right: var(--s2);
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius);
+  background: rgb(11 14 20 / 0.6);
+}
+
+.label {
+  position: absolute;
+  top: 0;
+  left: 0;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: rgb(11 14 20 / 0.72);
+  color: var(--text-dim);
+  font-size: var(--fs-xs);
+  pointer-events: none;
+  white-space: nowrap;
+  will-change: transform;
+}
+
+.colorBar {
+  display: grid;
+  grid-template-columns: 9px auto;
+  grid-template-rows: auto 130px;
+  gap: 6px 8px;
+  width: max-content;
+  padding: var(--s2) 10px;
+  border-radius: var(--radius);
+  background: rgb(11 14 20 / 0.72);
+  font-size: var(--fs-xs);
+}
+
+.colorBar h3 {
+  grid-column: 1 / -1;
+  color: var(--text-dim);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+}
+
+.colorBar ol {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  margin: -6px 0;
+}
+
+.ramp {
+  border-radius: 2px;
+}

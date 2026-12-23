@@ -1,0 +1,354 @@
+.list {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.filters {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 128px 112px;
+  gap: 6px;
+  flex: none;
+  padding: var(--s2);
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.rows {
+  flex: 1;
+  min-height: 0;
+}
+
+.name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.name svg {
+  flex: none;
+  color: var(--text-dim);
+}
+
+.running {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* --- detail ------------------------------------------------------------------- */
+
+.detail {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  flex: none;
+  padding: var(--s3) var(--s4) var(--s2);
+}
+
+.title {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.title h2 {
+  font-size: var(--fs-lg);
+  font-weight: 600;
+}
+
+.title form {
+  width: 260px;
+}
+
+.headActions {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px var(--s4);
+  flex: none;
+  padding: 0 var(--s4) var(--s3);
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+}
+
+.progress {
+  display: grid;
+  gap: 6px;
+  flex: none;
+  padding: 0 var(--s4) var(--s3);
+}
+
+.progress > div {
+  display: flex;
+  justify-content: space-between;
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+}
+
+.figures {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
+  gap: var(--s3) var(--s4);
+  flex: none;
+  padding: var(--s3) var(--s4);
+  border-top: 1px solid var(--border-soft);
+}
+
+.tabs {
+  flex: none;
+  padding: 0 6px;
+  border-top: 1px solid var(--border-soft);
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.metricsBar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s4);
+  padding: var(--s2) var(--s4);
+  border-bottom: 1px solid var(--border-soft);
+  background: var(--bg);
+}
+
+.metricsBar label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+}
+
+.smoothing {
+  width: 110px;
+}
+
+.charts {
+  padding: var(--s3) var(--s2) var(--s5);
+}
+
+.stack {
+  display: grid;
+  gap: var(--s3);
+}
+
+/* --- log ------------------------------------------------------------------------- */
+
+.log {
+  padding: var(--s2) 0;
+  font: 12px / 1.55 var(--mono);
+}
+
+.logRow {
+  display: grid;
+  grid-template-columns: 72px 62px minmax(0, 1fr);
+  gap: var(--s2);
+  padding: 1px var(--s4);
+  overflow-wrap: anywhere;
+}
+
+.logRow time,
+.logRow span {
+  color: var(--text-dim);
+}
+
+.logRow[data-level="error"] span {
+  color: var(--danger);
+}
+
+.logRow[data-level="warning"] span {
+  color: var(--warn);
+}
+
+.logRow p {
+  white-space: pre-wrap;
+}
+
+.more {
+  padding: 4px var(--s4) var(--s2);
+}
+
+/* --- configuration ------------------------------------------------------------------ */
+
+.tree {
+  padding: var(--s3) var(--s4) var(--s5);
+  font: 12px / 1.7 var(--mono);
+}
+
+.tree details > div,
+.tree details > details {
+  margin-left: 17px;
+}
+
+.tree summary {
+  width: fit-content;
+  cursor: pointer;
+  list-style: none;
+}
+
+.tree summary::before {
+  content: "";
+  display: inline-block;
+  width: 0;
+  height: 0;
+  margin: 0 8px 1px 1px;
+  border: 3.5px solid transparent;
+  border-left-color: var(--text-dim);
+  border-right-width: 0;
+}
+
+.tree details[open] > summary::before {
+  transform: rotate(90deg);
+}
+
+.tree .key {
+  color: var(--text-dim);
+}
+
+.leaf {
+  padding-left: 12px;
+}
+
+/* --- files --------------------------------------------------------------------------- */
+
+.fileLink {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 28px;
+  padding: 0 var(--s3);
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.fileLink:hover {
+  background: var(--surface);
+}
+
+.fileLink[aria-current] {
+  background: var(--accent-dim);
+}
+
+.fileLink svg {
+  flex: none;
+  color: var(--text-dim);
+}
+
+.fileLink:disabled {
+  background: none;
+  cursor: default;
+}
+
+.preview {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.previewHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: none;
+  gap: var(--s2);
+  padding: 6px var(--s2) 6px var(--s4);
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.previewBody {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.previewBody pre {
+  margin: 0;
+  padding: var(--s3) var(--s4);
+  font: 12px / 1.55 var(--mono);
+  white-space: pre-wrap;
+}
+
+.previewBody img {
+  max-width: 100%;
+}
+
+/* --- comparison ----------------------------------------------------------------------- */
+
+.swatch {
+  display: inline-block;
+  flex: none;
+  width: 12px;
+  height: 3px;
+  border-radius: 1px;
+}
+
+.compareSection {
+  padding: 0 var(--s4);
+}
+
+.matrixScroll {
+  overflow-x: auto;
+}
+
+.matrix {
+  border-spacing: 0;
+  font-size: var(--fs-sm);
+}
+
+.matrix th {
+  height: 25px;
+  padding: 0 var(--s5) 0 0;
+  font-weight: 500;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.matrix tbody th {
+  max-width: 320px;
+  overflow: hidden;
+  color: var(--text-dim);
+  font-weight: 400;
+  text-overflow: ellipsis;
+}
+
+.matrix td {
+  max-width: 260px;
+  padding: 0 var(--s5) 0 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.matrix .swatch {
+  margin: 0 5px 3px 0;
+}
+
+.metricsFilter {
+  width: 170px;
+}

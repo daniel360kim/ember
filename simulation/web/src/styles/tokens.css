@@ -1,0 +1,89 @@
+/*
+ * Design tokens, shared with the ground station (ground_station/src/ember_gs/ui/theme.py).
+ * Canvas and WebGL code reads the same values from lib/theme.ts; theme.test.ts keeps the
+ * two in step.
+ */
+:root {
+  color-scheme: dark;
+
+  /* Surfaces, back to front */
+  --bg: #0B0E14;
+  --surface: #11151E;
+  --card: #161B26;
+  --hover: #1B2230;
+  --border-soft: #1B2130;
+  --border: #232A38;
+  --border-strong: #2C3547;
+
+  /* Ink */
+  --text: #E6EAF2;
+  --text-dim: #8B94A7;
+  --text-disabled: #4A5264;
+
+  /* Interactive: focus, selection, links, active tabs */
+  --accent: #33D6FF;
+  --accent-hover: #66E0FF;
+  --accent-pressed: #1FB8E0;
+  --accent-dim: #153A47;
+
+  /* Combustion: thrust, plume, and the one primary action of a page. The hue is a black
+     body near 1650 K, between --danger and --warn and distinct from both. */
+  --ember: #FF7A2E;
+  --ember-hover: #FF9250;
+  --ember-pressed: #E0641C;
+  --ember-dim: #3A2116;
+  --on-ember: #2A1005;
+
+  /* Status: meaning only, always next to an icon or a word */
+  --ok: #3DDC97;
+  --ok-dim: #143328;
+  --warn: #FFB454;
+  --warn-dim: #3A2C17;
+  --danger: #FF5C5C;
+  --danger-hover: #FF7A7A;
+  --danger-dim: #3A1D24;
+
+  /* Categorical series, fixed order, validated for colour-blind separation on --bg */
+  --series-1: #009FD6;
+  --series-2: #E0489F;
+  --series-3: #CF7D14;
+  --series-4: #00A878;
+  --series-5: #8A7BF0;
+  --series-6: #74A800;
+
+  /* Type */
+  --sans: "Inter", "SF Pro Text", "Helvetica Neue", system-ui, sans-serif;
+  --mono: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+  --fs-xs: 11px;
+  --fs-sm: 12px;
+  --fs-md: 13px;
+  --fs-lg: 15px;
+  --fs-xl: 20px;
+  --fs-2xl: 28px;
+
+  /* Space, 4 px grid */
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s5: 24px;
+  --s6: 32px;
+
+  --radius: 6px;
+  --radius-sm: 4px;
+  --control: 28px;
+  --control-sm: 24px;
+  --shadow: 0 10px 28px rgb(0 0 0 / 0.5);
+
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+  --fast: 120ms;
+
+  --z-popover: 50;
+  --z-toast: 60;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --fast: 0ms;
+  }
+}

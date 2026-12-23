@@ -1,0 +1,203 @@
+.scroll {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: auto;
+  outline: none;
+}
+
+.table {
+  width: 100%;
+  border-spacing: 0;
+  font-size: var(--fs-sm);
+}
+
+.table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  height: 28px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-dim);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.table td {
+  height: var(--row, 28px);
+  max-width: 0;
+  padding: 0 10px;
+  overflow: hidden;
+  border-bottom: 1px solid var(--border-soft);
+  text-overflow: ellipsis;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.table th.right,
+.table td.right {
+  text-align: right;
+}
+
+.table td.numeric {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.table .tight {
+  width: 30px;
+  padding: 0 0 0 10px;
+  line-height: 0;
+}
+
+.sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.sort:hover,
+.sort[data-sorted] {
+  color: var(--text);
+}
+
+.sort svg {
+  visibility: hidden;
+}
+
+.sort:hover svg,
+.sort[data-sorted] svg {
+  visibility: visible;
+}
+
+.clickable {
+  cursor: pointer;
+}
+
+.table tbody tr.clickable:hover td {
+  background: var(--surface);
+}
+
+.table tbody tr[aria-selected="true"] td,
+.table tbody tr.clickable[aria-selected="true"]:hover td {
+  background: var(--accent-dim);
+}
+
+.scroll:focus-visible tr[data-cursor] td {
+  box-shadow: inset 0 1px var(--accent), inset 0 -1px var(--accent);
+}
+
+.spacer td {
+  height: auto;
+  padding: 0;
+  border: 0;
+}
+
+/* --- tree -------------------------------------------------------------------- */
+
+.tree {
+  padding: 4px 0;
+  outline: none;
+}
+
+.node {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 27px;
+  padding: 0 8px 0 calc(6px + var(--depth) * 15px);
+  cursor: pointer;
+  user-select: none;
+}
+
+.node:hover {
+  background: var(--surface);
+}
+
+.node[aria-selected="true"] {
+  background: var(--accent-dim);
+}
+
+.tree:focus-visible .node[data-cursor] {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.node[data-drop="before"]::before,
+.node[data-drop="after"]::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  left: calc(20px + var(--depth) * 15px);
+  height: 2px;
+  background: var(--accent);
+}
+
+.node[data-drop="before"]::before {
+  top: -1px;
+}
+
+.node[data-drop="after"]::after {
+  bottom: -1px;
+}
+
+.expander {
+  display: grid;
+  flex: none;
+  place-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+
+.expander[data-open] svg {
+  transform: rotate(90deg);
+}
+
+.nodeIcon {
+  flex: none;
+  color: var(--text-dim);
+}
+
+.node[aria-selected="true"] .nodeIcon {
+  color: var(--accent);
+}
+
+.nodeLabel {
+  flex: 1;
+  min-width: 0;
+}
+
+.nodeMeta {
+  flex: none;
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+}
+
+.nodeActions {
+  display: none;
+  flex: none;
+  margin-right: -4px;
+}
+
+.node:hover .nodeActions,
+.node[aria-selected="true"] .nodeActions,
+.nodeActions:focus-within,
+.nodeActions:has([aria-expanded="true"]) {
+  display: flex;
+}

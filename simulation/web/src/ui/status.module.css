@@ -1,0 +1,258 @@
+/* Readout, status dot, badge, progress, empty state, file drop, spinner. */
+
+.readout {
+  min-width: 0;
+}
+
+.readoutLabel {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.readoutValue {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  margin-top: 1px;
+  white-space: nowrap;
+}
+
+.readoutNumber {
+  flex: none;
+  font-size: 17px;
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.lg .readoutNumber {
+  font-size: 26px;
+  line-height: 1.2;
+}
+
+.sm .readoutNumber {
+  font-size: var(--fs-md);
+}
+
+.readoutUnit {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+  text-overflow: ellipsis;
+}
+
+.readoutDelta {
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+}
+
+.stale .readoutNumber {
+  color: var(--text-dim);
+}
+
+/* Wraps when it gets narrow. The rule left of the first column of every row lies outside the clip. */
+.row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 10px 0;
+  margin-left: calc(-1px - var(--s3));
+  clip-path: inset(0 0 0 calc(1px + var(--s3)));
+}
+
+.row > * {
+  padding: 0 var(--s3);
+  border-left: 1px solid var(--border-soft);
+}
+
+.dot {
+  display: inline-block;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--tone);
+}
+
+.pulse {
+  animation: pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+}
+
+.neutral {
+  --tone: var(--text-dim);
+  --tone-dim: var(--hover);
+}
+
+.accent {
+  --tone: var(--accent);
+  --tone-dim: var(--accent-dim);
+}
+
+.ember {
+  --tone: var(--ember);
+  --tone-dim: var(--ember-dim);
+}
+
+.ok {
+  --tone: var(--ok);
+  --tone-dim: var(--ok-dim);
+}
+
+.warn {
+  --tone: var(--warn);
+  --tone-dim: var(--warn-dim);
+}
+
+.danger {
+  --tone: var(--danger);
+  --tone-dim: var(--danger-dim);
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 3px;
+  background: var(--tone-dim);
+  color: var(--tone);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.progress {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--border);
+}
+
+.bar {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--tone);
+  transition: width 200ms linear;
+}
+
+.indeterminate .bar {
+  position: absolute;
+  width: 30%;
+  animation: travel 1.4s ease-in-out infinite;
+}
+
+@keyframes travel {
+  from {
+    left: -30%;
+  }
+  to {
+    left: 100%;
+  }
+}
+
+.empty {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 6px;
+  height: 100%;
+  min-height: 120px;
+  padding: var(--s5);
+  text-align: center;
+}
+
+.emptyIcon {
+  margin-bottom: 4px;
+  color: var(--text-disabled);
+}
+
+.emptyTitle {
+  font-weight: 600;
+}
+
+.emptyMessage {
+  max-width: 46ch;
+  color: var(--text-dim);
+  line-height: 1.5;
+}
+
+.emptyActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--s2);
+  margin-top: 10px;
+}
+
+.drop {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  width: 100%;
+  padding: var(--s5) var(--s4);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius);
+  background: none;
+  text-align: center;
+  cursor: pointer;
+  transition: border-color var(--fast), background var(--fast);
+}
+
+.drop:hover,
+.drop[data-over] {
+  border-color: var(--accent);
+}
+
+.drop[data-over] {
+  background: var(--accent-dim);
+}
+
+.drop:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.dropHint {
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+}
+
+.notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 7px 10px;
+  border-left: 2px solid var(--tone);
+  background: var(--surface);
+  line-height: 1.45;
+}
+
+.notice svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--tone);
+}
+
+.noticeText {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

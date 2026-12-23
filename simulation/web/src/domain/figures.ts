@@ -1,0 +1,38 @@
+import { fieldLabel, formatNumber, formatQuantity, humanize, NO_VALUE } from "../lib/format";
+import type { UnitMeta } from "../lib/units";
+
+/** Names and units of the numbers a run reports, in its summary and in its metrics. */
+interface Figure {
+  label: string;
+  meta: UnitMeta;
+}
+
+const PLAIN: UnitMeta = {};
+const DEGREES: UnitMeta = { unit: "rad", display_unit: "deg", display_scale: 180 / Math.PI };
+const PERCENT: UnitMeta = { unit: "", display_unit: "%", display_scale: 100 };
+const UNITS: Record<string, UnitMeta> = {
+  apogee: { unit: "m" }, apogee_time: { unit: "s" }, flight_time: { unit: "s" }, burnout_time: { unit: "s" }, burnout_altitude: { unit: "m" },
+  max_speed: { unit: "m/s" }, max_acceleration: { unit: "m/s^2" }, rail_exit_speed: { unit: "m/s" }, landing_speed: { unit: "m/s" }, drift: { unit: "m" },
+  learning_rate: PLAIN, // not a percentage, unlike other rates
+  max_dynamic_pressure: { unit: "Pa" }, max_tilt: DEGREES, max_alpha: DEGREES, cp: { unit: "m" }, mass: { unit: "kg" }, seconds: { unit: "s" }, wall_time: { unit: "s" },
+};
+const SUFFIXES: [RegExp, UnitMeta][] = [[/_deg$/, { unit: "deg" }], [/_deg_s$/, { unit: "deg/s" }], [/_(rate|fraction)$/, PERCENT], [/_seconds$/, { unit: "s" }]];
+
+export function figureOf(key: string): Figure {
+  const meta = UNITS[key] ?? SUFFIXES.find(([suffix]) => suffix.test(key))?.[1] ?? PLAIN;
+  return { label: fieldLabel(key, meta.unit), meta };
+}
+
+/** Any summary value as short text. */
+export function formatFigure(key: string, value: unknown): string {
+  if (typeof value === "number") return formatQuantity(value, figureOf(key).meta);
+  if (typeof value === "boolean") return value ? "Yes" : "No";
+  if (typeof value === "string") return humanize(value);
+  if (Array.isArray(value) && value.every((v) => typeof v === "number")) return value.map((v) => formatNumber(v)).join(", ");
+  return NO_VALUE;
+}
+
+/** The entries of a summary that can be shown as a single figure. */
+export function figuresIn(summary: Record<string, unknown>): string[] {
+  return Object.keys(summary).filter((key) => ["number", "string", "boolean"].includes(typeof summary[key]));
+}
