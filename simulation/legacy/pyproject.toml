@@ -1,0 +1,5 @@
+# The v1 prototype simulator, kept as a runnable reference and regression baseline.
+# Nothing in ember_sim imports it; tests/test_v1_parity.py loads it by path.
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
