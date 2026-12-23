@@ -5,11 +5,13 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Callable
+from urllib.parse import quote
 
 import numpy as np
-from fastapi import APIRouter, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Form, HTTPException, Response, UploadFile
 from pydantic import BaseModel, Field
 
 from ...spec.environment import EnvironmentSpec
@@ -48,15 +50,16 @@ def profile(body: ProfileRequest) -> dict[str, list[float]]:
 
 
 @router.post("/weather")
-def weather(body: PlaceAndTime) -> dict[str, Any]:
+def weather(body: PlaceAndTime, response: Response) -> dict[str, Any]:
     from ...environment.weather import from_open_meteo
 
-    return _atmosphere(lambda: from_open_meteo(body.latitude, body.longitude, body.time))
+    return _atmosphere(response, lambda: from_open_meteo(body.latitude, body.longitude, body.time))
 
 
 @router.post("/sounding")
 def sounding(
-    file: UploadFile, latitude: float | None = Form(None), longitude: float | None = Form(None), time: datetime | None = Form(None),
+    file: UploadFile, response: Response,
+    latitude: float | None = Form(None), longitude: float | None = Form(None), time: datetime | None = Form(None),
 ) -> dict[str, Any]:
     """NetCDF files cover a region, so they need the place, and the time if they hold several."""
     from ...environment.weather import from_csv, from_netcdf, from_wyoming
@@ -65,16 +68,19 @@ def sounding(
         if path.suffix.startswith(".nc"):
             if latitude is None or longitude is None:
                 raise ConfigError("a NetCDF file covers a region; send 'latitude' and 'longitude' with it")
-            return _atmosphere(lambda: from_netcdf(path, latitude, longitude, time))
+            return _atmosphere(response, lambda: from_netcdf(path, latitude, longitude, time))
         if path.suffix == ".csv":
-            return _atmosphere(lambda: from_csv(path))
-        return _atmosphere(lambda: from_wyoming(path))
+            return _atmosphere(response, lambda: from_csv(path))
+        return _atmosphere(response, lambda: from_wyoming(path))
 
 
-def _atmosphere(read: Callable[[], "Weather"]) -> dict[str, Any]:
+def _atmosphere(response: Response, read: Callable[[], "Weather"]) -> dict[str, Any]:
+    """Answers with the profile, and with the assumptions made on the way in a header."""
     try:
-        return read().atmosphere.model_dump(mode="json")
+        found = read()
     except ConnectionError as e:
         raise HTTPException(502, str(e)) from None
     except (ValueError, OSError) as e:
         raise ConfigError(str(e)) from None
+    response.headers["x-ember-notes"] = quote(json.dumps(found.notes))
+    return found.atmosphere.model_dump(mode="json")

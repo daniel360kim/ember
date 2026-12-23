@@ -87,6 +87,19 @@ export function alignPane(x: ArrayLike<number>, series: readonly LineSeries[], l
   return uPlot.join(series.map((s) => [plain(s.x ?? x), ...drawnColumns(s, log)] as uPlot.AlignedData));
 }
 
+/**
+ * The step in which the values of these series are worth printing, in drawn units: a few thousandths of the
+ * largest one. Anything finer cannot be told apart in the picture and would only make digits flicker.
+ */
+export function readableStep(series: readonly LineSeries[]): number {
+  let largest = 0;
+  for (const { y, unit } of series) {
+    const { scale } = displayUnit(unit ?? {});
+    for (let i = 0; i < y.length; i++) if (Number.isFinite(y[i])) largest = Math.max(largest, Math.abs(y[i]! * scale));
+  }
+  return largest > 0 ? 10 ** (Math.floor(Math.log10(largest)) - 3) : 0;
+}
+
 /** Value of a series, in stored units, at the sample nearest to an x value. */
 export function valueAt(series: LineSeries, x: ArrayLike<number>, at: number): number | null {
   const own = series.x ?? x;
@@ -135,12 +148,17 @@ export function histogram(values: ArrayLike<number>): Bins {
   const n = sorted.length;
   if (n === 0) return { edges: [], counts: [] };
   const [min, max] = [sorted[0]!, sorted[n - 1]!];
-  if (min === max) return { edges: [min - 0.5, min + 0.5], counts: [n] };
+  // Values that differ by less than a thousandth are one value, and no distribution.
+  if (max - min <= 1e-3 * Math.max(Math.abs(min), Math.abs(max))) {
+    const half = Math.abs(max) / 10 || 0.5;
+    return { edges: [min - half, max + half], counts: [n] };
+  }
   const quartile = (q: number) => sorted[Math.round(q * (n - 1))]!;
   const width = (2 * (quartile(0.75) - quartile(0.25))) / Math.cbrt(n) || (max - min) / 10;
   const rough = Math.max(width, (max - min) / 60);
   const power = 10 ** Math.floor(Math.log10(rough));
-  const step = [1, 2, 2.5, 5, 10].map((m) => m * power).find((s) => s >= rough * 0.999)!;
+  const away = (s: number) => Math.abs(Math.log(s / rough));
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * power).reduce((best, s) => (away(s) < away(best) ? s : best));
   const first = Math.floor(min / step);
   const count = Math.max(1, Math.floor(max / step) - first + 1);
   const counts = new Array<number>(count).fill(0);

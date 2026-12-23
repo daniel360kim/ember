@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocketServer, type WebSocket } from "ws";
-import type { GrainMotor, MotorMount } from "../src/api/specs";
+import type { EnvironmentSpec, GrainMotor, MotorMount, VehicleSpec } from "../src/api/specs";
 import type { LiveEvent, MetricsRow, RunInfo } from "../src/api/types";
 import { databases, describe, flow, iterate, keep, sweep } from "./aero";
 import { encodeEmb1 } from "./emb1";
@@ -10,6 +10,7 @@ import materials from "./fixtures/materials.json";
 import parameters from "./fixtures/parameters.json";
 import schemas from "./fixtures/schemas.json";
 import { simulateFlight, simulateSnapshot } from "./flight";
+import { batchOf, dropMission, ensembleOf, findMission, flightsOf, flownMission, keepMission, listMissions, profile } from "./fly";
 import { findMotor, fire, MOTORS } from "./motors";
 import { random } from "./random";
 import { addRun, runs, say, trainingRow, type MockRun } from "./runs";
@@ -33,7 +34,7 @@ class HttpError extends Error {
 type Body = {
   motor?: MotorMount["motor"];
   spec?: object; id?: string; name?: string; kind?: RunInfo["kind"]; config?: Record<string, unknown>;
-  machs?: number[]; alphas_deg?: number[]; altitude?: number; power_on?: boolean; run?: string;
+  machs?: number[]; alphas_deg?: number[]; altitude?: number; power_on?: boolean; run?: string; environment?: EnvironmentSpec;
 };
 type Handler = (args: string[], query: URLSearchParams, body: Body) => unknown;
 
@@ -77,7 +78,16 @@ function check(body: Body) {
 
 const since = (query: URLSearchParams) => Number(query.get("since") ?? 0);
 const slice = <T>(rows: T[], from: number) => ({ rows: rows.slice(from), next: rows.length });
-const flightVehicle = (r: MockRun) => analyze(vehicle(typeof r.config.vehicle === "string" && VEHICLES[r.config.vehicle] ? r.config.vehicle : "atlas"));
+const slug = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+
+function mission(id: string) {
+  const found = findMission(id);
+  if (!found) throw new HttpError(404, `There is no mission ${id}`);
+  return found;
+}
+
+/** Flights of a run that are over. */
+const flown = (r: MockRun) => flightsOf(r.info.id, r.config.vehicle as VehicleSpec, Math.max(1, Math.floor(r.info.progress * Number(r.config.flights ?? 1))));
 
 const routes: [string, string, Handler][] = [
   ["GET", "meta", () => ({ version: "2.0.0", torch: "2.6.0", devices: ["cpu"], workspace: "/home/me/rockets", runs: "/home/me/rockets/runs", tools: { cad: true, gmsh: false, su2: false, compiler: true, onnx: true, gymnasium: true } })],
@@ -93,7 +103,7 @@ const routes: [string, string, Handler][] = [
     })],
   ["POST", "vehicles", (_, __, body) => {
     const spec = check(body);
-    const base = body.id ?? spec.name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+    const base = body.id ?? slug(spec.name);
     let id = base;
     for (let k = 2; VEHICLES[id]; k++) id = `${base}-${k}`;
     VEHICLES[id] = spec;
@@ -130,6 +140,13 @@ const routes: [string, string, Handler][] = [
   ["POST", "motors/resolve", (_, __, body) => findMotor(body.motor!) ?? missing(`no motor named '${String(body.motor)}'; close matches are Estes F15`)],
   ["POST", "motors/simulate", (_, __, body) => fire(body as unknown as GrainMotor)],
 
+  ["GET", "missions", () => listMissions()],
+  ["POST", "missions", (_, __, body) => keepMission(slug((body.spec as { name: string }).name), body.spec!)],
+  ["GET", "missions/*", ([id]) => mission(id!)],
+  ["PUT", "missions/*", ([id], _, body) => keepMission(mission(id!).id, body.spec!)],
+  ["DELETE", "missions/*", ([id]) => (dropMission(mission(id!).id), null)],
+  ["POST", "environment/profile", (_, __, body) => profile(body.environment!)],
+
   ["GET", "aero/runs", () => [...runs.values()].filter((r) => r.info.kind === "aero").map(describe)],
   ["GET", "aero/databases", () => [...databases.values()]],
   ["POST", "aero/databases", (_, __, body) => keep(run(body.run!))],
@@ -137,7 +154,8 @@ const routes: [string, string, Handler][] = [
 
   ["GET", "runs", (_, query) => [...runs.values()].map((r) => r.info).filter((i) => !query.get("kind") || i.kind === query.get("kind")).sort((a, b) => b.created.localeCompare(a.created))],
   ["POST", "runs", (_, __, body) => {
-    const r = addRun(body.kind!, String(body.config!.name ?? body.kind), body.config!, { status: "running", progress: 0 });
+    const config = body.kind === "flight" ? { ...flownMission(body.config!) } : body.config!;
+    const r = addRun(body.kind!, String(config.name ?? body.kind), config, { status: "running", progress: 0 });
     broadcast({ type: "run", info: r.info });
     return r.info;
   }],
@@ -155,8 +173,14 @@ const routes: [string, string, Handler][] = [
   ["POST", "runs/*/stop", ([id]) => change(run(id!), run(id!).info.status === "stopping" ? { status: "stopped", ended: new Date().toISOString() } : { status: "stopping" })],
   ["GET", "runs/*/metrics", ([id], query) => slice(run(id!).metrics, since(query))],
   ["GET", "runs/*/log", ([id], query) => slice(run(id!).log, since(query))],
+  ["GET", "runs/*/flights", ([id]) => batchOf(flown(run(id!)))],
+  ["GET", "runs/*/ensemble", ([id], query) => {
+    const end = query.get("end");
+    const { header, arrays } = ensembleOf(flown(run(id!)), query.get("channels")!.split(","), Number(query.get("points") ?? 200), end ? Number(end) : undefined);
+    return encodeEmb1(header, arrays);
+  }],
   ["GET", "runs/*/flights/*", ([id, n]) => {
-    const { time, data, ...header } = simulateFlight(flightVehicle(run(id!)), Number(n));
+    const { time, data, ...header } = simulateFlight(analyze(run(id!).config.vehicle as VehicleSpec), Number(n));
     return encodeEmb1({ ...header, warnings: [], channels: Object.keys(data) }, { time, ...data });
   }],
   ["GET", "runs/*/snapshots/*", ([id, iteration]) => {
@@ -239,6 +263,17 @@ function advance(r: MockRun, { row, total, text, summary }: { row: MetricsRow; t
   change(r, { progress: r.metrics.length / total, progress_text: text, ...(done && { status: "done", ended: new Date().toISOString(), summary }) });
 }
 
+/** A flight takes two steps, a batch ten. */
+function fly(r: MockRun): void {
+  const flights = Number(r.config.flights);
+  const progress = Math.min(1, r.info.progress + (flights > 1 ? 0.1 : 0.5));
+  change(r, { progress, progress_text: flights > 1 ? `flight ${Math.floor(progress * flights)} of ${flights}` : "falling" });
+  if (progress < 1) return;
+  const batch = batchOf(flown(r));
+  const { parameters: _, ...nominal } = batch.flights[0]!;
+  change(r, { status: "done", ended: new Date().toISOString(), summary: { flights, ...nominal, ...(flights > 1 && { success_rate: batch.statistics.success_rate }) } });
+}
+
 /** Moves every running job on by one step. */
 function tick(): void {
   for (const r of runs.values()) {
@@ -251,6 +286,10 @@ function tick(): void {
     if (r.info.status !== "running") continue;
     if (r.info.kind === "aero") {
       advance(r, iterate(r));
+      continue;
+    }
+    if (r.info.kind === "flight") {
+      fly(r);
       continue;
     }
     const total = Number(r.config.iterations ?? 60);

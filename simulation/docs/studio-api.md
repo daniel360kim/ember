@@ -170,8 +170,9 @@ report = {
 }
 ```
 
-`parity` is null without a compiler, and has no `flights` for a policy of unknown origin. A policy that needs what the flight
-computer cannot measure is refused with 422, and an export that computes something else than PyTorch with 500. A rehearsal needs a
+`parity` is null without a compiler, and has no `flights` for a policy of unknown origin. `launch` is null in both cases, and
+while the firmware does not compile. A policy that needs what the flight computer cannot measure is refused with 422, and an
+export that computes something else than PyTorch with 500. A rehearsal needs a
 run of the kind `flight` whose controller is of the type `firmware` or `policy`. `moments` are the states that the flight
 computer enters (ARMED, BOOST, COAST, APOGEE, DESCENT, LANDED), `events` what really happened. The first one for a vehicle can
 take half a minute.

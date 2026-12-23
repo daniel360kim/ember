@@ -13,6 +13,7 @@ const TICK_FONT = `10.5px ${MONO}`;
 /** A vertical line at a moment, such as burnout. */
 export interface Marker {
   x: number;
+  /** Empty where another chart on the page says what the line is. */
   label: string;
 }
 

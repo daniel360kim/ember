@@ -1,3 +1,4 @@
+import type { Dispersion } from "../api/specs";
 import type { ParameterInfo } from "../api/types";
 import { humanize } from "../lib/format";
 import type { UnitMeta } from "../lib/units";
@@ -15,9 +16,32 @@ const GROUPS: Record<string, string> = { motor: "Motor", gimbal: "Gimbal", mass:
 
 export const parameterGroup = (group: string): string => GROUPS[group] ?? humanize(group);
 
+/** What a parameter is about. The names in the registry also say how it is applied: "scale" multiplies, "offset" adds. */
+const LABELS: Record<string, string> = {
+  thrust_scale: "Thrust", burn_time_scale: "Burn time", propellant_mass_scale: "Propellant mass", thrust_misalign: "Thrust misalignment", gimbal_bias: "Gimbal zero", gimbal_tau_scale: "Servo lag", gimbal_rate_scale: "Servo speed",
+  gimbal_backlash: "Gimbal free play", dry_mass_scale: "Airframe mass", inertia_scale: "Inertia", ca_scale: "Drag", cn_scale: "Normal force", damping_scale: "Aerodynamic damping", roll_moment_bias: "Roll moment",
+  density_scale: "Air density", temperature_offset: "Air temperature", wind_scale: "Wind strength", wind_offset: "Extra wind", turbulence_scale: "Turbulence", gust_seed: "Pattern of gusts", chute_cd_scale: "Canopy drag",
+  deploy_delay: "Opening delay", gyro_scale_error: "Gyro scale", accel_bias: "Accelerometer bias", imu_misalign: "IMU misalignment", baro_bias: "Barometer bias", sensor_noise_scale: "Sensor noise",
+};
+
+/** Name of an episode parameter for people. */
+export const parameterLabel = (name: string): string => LABELS[name] ?? humanize(name);
+
 /** Parameters by group, in the order of the registry. */
 export function parametersByGroup(parameters: readonly ParameterInfo[]): [string, ParameterInfo[]][] {
   const groups = new Map<string, ParameterInfo[]>();
   for (const p of parameters) groups.set(p.group, [...(groups.get(p.group) ?? []), p]);
   return [...groups];
 }
+
+/** Uniform over the usual spread, as round numbers in the unit people see. The air as a whole moves sideways but does not rise or sink. */
+export function typicalDispersion(parameter: ParameterInfo): Dispersion {
+  const { name, spread } = parameter;
+  const { display_scale: scale = 1 } = parameterUnit(parameter);
+  const [low, high] = (spread ?? [0, 0]).map((limit) => (scale === 1 ? limit : Number((limit * scale).toPrecision(2)) / scale)) as [number, number];
+  return name === "wind_offset" ? { distribution: "uniform", low: [low, low, 0], high: [high, high, 0] } : { distribution: "uniform", low, high };
+}
+
+/** Every parameter that has a usual spread, varied over it. */
+export const typicalDispersions = (parameters: readonly ParameterInfo[]): Record<string, Dispersion> =>
+  Object.fromEntries(parameters.filter((p) => p.spread).map((p) => [p.name, typicalDispersion(p)]));

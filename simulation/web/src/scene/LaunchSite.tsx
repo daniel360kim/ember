@@ -22,15 +22,20 @@ interface LaunchSiteProps {
   rail?: { length: number; elevationDeg: number; azimuthDeg: number; offset?: number };
   /** A person, 1.75 m tall, to judge sizes by. */
   figure?: boolean;
+  /** The ring around the pad that shows north. From far away its letter is all that is left of it. */
+  compass?: boolean;
+  /** Distance over which the ground fades into the haze, m. A view from high above needs more than usual. */
+  haze?: number;
 }
 
 /**
  * Ground with a metric grid (1, 10, 100 m and so on, as far as each can be resolved),
  * horizon, compass ring of 2 m radius, pad and rail. The origin is the pad.
  */
-export function LaunchSite({ rail, figure = true }: LaunchSiteProps) {
+export function LaunchSite({ rail, figure = true, compass = true, haze = 3500 }: LaunchSiteProps) {
   const view = useSceneView();
-  useSceneObject(() => surroundings(), []);
+  useSceneObject(() => surroundings(haze), [haze]);
+  useSceneObject(() => (compass ? compassRing() : new Group()), [compass]);
   useSceneObject(() => padAndRail(rail), [rail?.length, rail?.elevationDeg, rail?.azimuthDeg, rail?.offset]);
   useSceneObject(() => (figure ? person() : new Group()), [figure]);
 
@@ -40,11 +45,12 @@ export function LaunchSite({ rail, figure = true }: LaunchSiteProps) {
         if (camera.position.z >= EYE_LEVEL) return;
         camera.position.z = EYE_LEVEL; // nobody watches from underground
         camera.lookAt(controls.target);
+        camera.updateMatrixWorld();
       }),
     [view],
   );
 
-  return <SceneLabel at={() => [0, 2.25, 0]}>N</SceneLabel>;
+  return compass && <SceneLabel at={() => [0, 2.25, 0]}>N</SceneLabel>;
 }
 
 const passWorld = /* glsl */ `
@@ -55,9 +61,11 @@ const passWorld = /* glsl */ `
     gl_Position = projectionMatrix * viewMatrix * p;
   }`;
 
-function surroundings(): Group {
+function surroundings(haze: number): Group {
   const group = new Group();
-  const uniforms = { horizon: { value: new Color(HORIZON) }, zenith: { value: new Color(theme.bg) }, ground: { value: new Color(GROUND) }, line: { value: new Color(LINE) } };
+  const uniforms = {
+    horizon: { value: new Color(HORIZON) }, zenith: { value: new Color(theme.bg) }, ground: { value: new Color(GROUND) }, line: { value: new Color(LINE) }, haze: { value: haze },
+  };
 
   const sky = new Mesh(
     new SphereGeometry(1, 32, 16),
@@ -89,6 +97,7 @@ function surroundings(): Group {
       vertexShader: passWorld,
       fragmentShader: /* glsl */ `
         uniform vec3 horizon, ground, line;
+        uniform float haze;
         varying vec3 world;
 
         // Lines one pixel wide, fading out before they get closer than a few pixels.
@@ -101,8 +110,8 @@ function surroundings(): Group {
 
         void main() {
           float lines = max(max(0.10 * grid(0.1), 0.30 * grid(1.0)), max(0.55 * grid(10.0), max(0.75 * grid(100.0), 0.95 * grid(1000.0))));
-          float haze = 1.0 - exp(-distance(world, cameraPosition) / 3500.0);
-          gl_FragColor = vec4(mix(mix(ground, line, lines), horizon, haze), 1.0);
+          float hidden = 1.0 - exp(-distance(world, cameraPosition) / haze);
+          gl_FragColor = vec4(mix(mix(ground, line, lines), horizon, hidden), 1.0);
           #include <colorspace_fragment>
         }`,
     }),
@@ -119,7 +128,7 @@ function surroundings(): Group {
   shadow.position.z = 0.002;
   shadow.receiveShadow = true;
 
-  group.add(sky, ground, shadow, compassRing());
+  group.add(sky, ground, shadow);
   return group;
 }
 

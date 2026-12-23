@@ -1,5 +1,6 @@
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import type uPlot from "uplot";
+import { cx } from "../lib/dom";
 import { formatNumber, plural } from "../lib/format";
 import { SERIES } from "../lib/theme";
 import { displayUnit, type UnitMeta } from "../lib/units";
@@ -23,6 +24,8 @@ interface HistogramProps {
   /** Vertical lines at stored values: nominal, mean, limits. */
   markers?: Marker[];
   height?: ChartHeight;
+  /** Extra buttons in the header. */
+  actions?: ReactNode;
 }
 
 const NONE: never[] = [];
@@ -30,7 +33,7 @@ const NOTHING: ReadonlySet<string> = new Set();
 const FROM_ZERO: [number, null] = [0, null];
 
 /** Distribution of one quantity over many flights. */
-export function Histogram({ title, values, label, unit = {}, color = SERIES[0], markers = NONE, height = 200 }: HistogramProps) {
+export function Histogram({ title, values, label, unit = {}, color = SERIES[0], markers = NONE, height = 200, actions }: HistogramProps) {
   const [sync] = useState(() => new ChartSync());
   const plot = useRef<uPlot | null>(null);
   const { scale } = displayUnit(unit);
@@ -45,6 +48,7 @@ export function Histogram({ title, values, label, unit = {}, color = SERIES[0], 
       title={title}
       unit={shownUnit(unit)}
       height={height}
+      actions={actions}
       empty={total === 0}
       legend={<BinReading sync={sync} edges={edges} counts={counts} total={total} />}
       table={() => ({ headers: [`${label}, from`, "to", "count"], columns: [edges.slice(0, -1), edges.slice(1), counts] })}
@@ -75,7 +79,7 @@ export function Histogram({ title, values, label, unit = {}, color = SERIES[0], 
 function BinReading({ sync, edges, counts, total }: { sync: ChartSync; edges: number[]; counts: number[]; total: number }) {
   const hover = useHover(sync);
   const bin = hover === null ? -1 : edges.findIndex((e, i) => hover >= e && hover < (edges[i + 1] ?? -Infinity));
-  if (bin < 0) return <span className={styles.entry}>{plural(total, "value")}</span>;
+  if (bin < 0) return <span className={cx(styles.entry, styles.total)}>{plural(total, "value")}</span>;
   return (
     <span className={styles.entry}>
       {formatNumber(edges[bin])} to {formatNumber(edges[bin + 1])}

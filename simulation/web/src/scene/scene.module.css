@@ -88,3 +88,18 @@
   height: 130px;
   border-radius: 2px;
 }
+
+.flat {
+  grid-template-columns: 1fr;
+  gap: 3px;
+  width: auto;
+}
+
+.flat ol {
+  flex-direction: row;
+  margin: 0;
+}
+
+.flat .ramp {
+  height: 6px;
+}

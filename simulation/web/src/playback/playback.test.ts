@@ -66,3 +66,23 @@ test("an empty range does not play", () => {
   playback.play();
   expect(playback.playing).toBe(false);
 });
+
+test("keeps the pace it is offered until somebody chooses a speed", () => {
+  const playback = new Playback(0, 10);
+  playback.setPace((t) => (t < 1 ? 0.5 : 10));
+  playback.play();
+  advance(0.1);
+  expect(playback.time).toBeCloseTo(0.05);
+  playback.seek(2);
+  advance(0.1);
+  expect(playback.time).toBeCloseTo(3);
+  playback.setSpeed(1);
+  playback.setPace(() => 5); // of another flight
+  advance(0.1);
+  expect(playback.time).toBeCloseTo(3.1);
+  playback.setSpeed("auto");
+  playback.setPace(null);
+  advance(0.1);
+  expect(playback.time).toBeCloseTo(3.2);
+  playback.pause();
+});

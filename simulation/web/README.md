@@ -98,7 +98,7 @@ a job at work, and `slots`, which lets things keep their colour while others com
 
 | Component | Use |
 | --- | --- |
-| `Page`, `Panel`, `Section`, `SplitPane` | Page frame with header; titled area; collapsible group; two panes with a remembered divider |
+| `Page`, `Panel`, `Section`, `SplitPane` | Page frame with header; titled area; collapsible group; two panes with a remembered divider, the first of which can be put away with `collapsed` |
 | `Button`, `IconButton`, `Menu` | `variant`: default, primary, quiet, danger. An `IconButton` needs a `label`, which is also its tooltip |
 | `Segmented`, `Select`, `Tabs` | One of two to four; one of many, with a filter in long lists; parts of a page |
 | `Toggle`, `Checkbox`, `Slider` | A switch that acts at once; one item of a set; a value whose exact number does not matter |
@@ -138,7 +138,9 @@ not write another conversion.
   with `api.runs.create(kind, config)` and go on with the returned id.
 - `useFlight(run, n, channels)` and `useSnapshot(run, iteration)` load binary results.
 - `useSchemas`, `useChannels`, `useParameters`, `useMaterials`, `useMeta`, `useVehicles` are lists that rarely change.
-- For anything else, `useQuery(key, load)` caches by key and shares requests; `invalidate(prefix)` refetches.
+- For anything else, `useQuery(key, load)` caches by key and shares requests; `invalidate(prefix)` refetches. When the
+  key follows what somebody types, `useSettled(value, ms)` waits for a pause and `useLasting(query, owner)` keeps the
+  last answer on screen until the next one is there.
 
 Failed calls throw an `ApiError`; validation failures are in `error.errors` by path, ready for `SchemaForm`.
 Elsewhere, `placeName(document, path)` turns such a path into "Airframe: wall thickness", and `sentence(message)`
@@ -160,7 +162,9 @@ reset. Start a new document with `emptyValue(shapeOf(schema))`.
 `omit` leaves out fields the page shows itself, `lead` puts the ones used most first, `labels` gives better names,
 `choices` offers known names for a text field or words for the values of a choice (`{ parent: options }`, or
 `{ "columns.keys": options }` for the keys of a dictionary), and `widgets` replaces a control. Materials, training
-checkpoints, colours and dispersions have better controls built in.
+checkpoints, colours and dispersions have better controls built in. A widget takes the control column, the whole width
+with `block: true`, or stands without a label with `block: "bare"`. What counts as changed, and what a reset goes back
+to, is the default of the schema, or `defaults` where a form starts from something else, such as a preset.
 
 ## Charts (`src/charts`)
 
@@ -176,10 +180,13 @@ keep it; `SERIES` has six, and scatter plots stay readable with the first three 
 logarithmic axes, series with their own x values, table view, CSV and image export are built in. `kind: "points"`
 draws samples that no line should join, `above` stacks an area on another one, and `unnamed` leaves a name out of the
 legend that the page shows next to the same colour elsewhere. The legend reads the values at the pointer, else at the
-`playback`, else at `readAt`. A click moves the `playback`, which can as well be a cursor on another axis than time:
+`playback`, else at `readAt`, and prints them as finely as the picture shows them. A click moves the `playback`, which can as well be a cursor on another axis than time:
 the Aero page reads its curves at a Mach number that way. Memoize `series`, `markers` and `limits`: a new array means
 new data. `MetricsGrid` draws the metrics of one or
 several runs, `Histogram` and `ScatterChart` the results of many flights.
+
+`PlaybackBar` offers fixed speeds. After `playback.setPace((time) => speed)` it also has "Auto", which goes slowly
+where the page says that much happens.
 
 ## 3D (`src/scene`)
 
@@ -197,13 +204,17 @@ moves when another vehicle arrives or this one outgrows the picture, and stays p
 A view draws a frame only when something calls `invalidate`: controls, a component that rendered, or the
 playback clock. New scene components use two hooks. `useSceneObject(create, dependencies)` adds an object and
 frees it again; `useSceneFrame(callback)` runs before every frame and is the place to move things, without
-rendering React. Ordinary elements inside a `Viewer` are laid over the picture. Colour maps in
-`src/lib/color.ts` are perceptually even and shared with charts; show a `ColorBar` with the same scale.
+rendering React. What moves the camera passes `"camera"` as the second argument, so that labels and arrows find it
+in its new place; `CameraMount` puts it at a pose of its own, for example on the airframe. Ordinary elements inside a
+`Viewer` are laid over the picture. Colour maps in `src/lib/color.ts` are perceptually even and shared with charts;
+show a `ColorBar` with the same scale, `flat` where there is little room. A `LaunchSite` seen from high above needs a
+larger `haze`, and can do without its `figure` and `compass`.
 
 ## Tests
 
 Test what would break unnoticed: conversions, state, keyboard handling, not markup. Files with components start
 with `// @vitest-environment jsdom` and use `render`, `click`, `press` and `type` from `src/test/render.tsx`.
+`flightOf` in `src/test/flight.ts` makes a flight from a few samples.
 Layout has to be looked at, at 1440, 1280 and 1024 px, with an empty workspace and with an invalid design.
 
 ## Dependencies

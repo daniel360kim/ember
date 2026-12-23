@@ -30,7 +30,7 @@ export interface MockFlight {
   data: Record<string, [EmberArray, number[]]>;
   events: FlightEvent[];
   summary: Record<string, number>;
-  parameters: Record<string, number>;
+  parameters: Record<string, number | number[]>;
 }
 
 export function simulateFlight(vehicle: Analysis, seed: number, stopAtBurnout = false): MockFlight {
@@ -140,8 +140,9 @@ export function simulateFlight(vehicle: Analysis, seed: number, stopAtBurnout = 
     summary: {
       apogee: apogee?.altitude ?? Math.max(...rows.altitude!), apogee_time: apogee?.time ?? NaN, max_speed: maxSpeed, max_mach: maxSpeed / 340, max_acceleration: maxAcceleration,
       rail_exit_speed: railSpeed, max_tilt: Math.max(...rows.tilt!), flight_time: time.at(-1)!, landing_speed: Math.abs(velocity[2]), drift: Math.hypot(position[0], position[1]),
+      landing_east: position[0], landing_north: position[1], burnout_time: MOTOR.burn_time, min_stability: Math.min(...rows.stability!.slice(0, 50)),
     },
-    parameters: seed === 0 ? {} : { thrust_scale: scale, "wind_offset.0": wind[0] - 2.4, "wind_offset.1": wind[1] - 0.8 },
+    parameters: seed === 0 ? {} : { thrust_scale: scale, wind_offset: [wind[0] - 2.4, wind[1] - 0.8, 0] },
   };
 }
 

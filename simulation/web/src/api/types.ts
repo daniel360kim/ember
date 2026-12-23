@@ -4,7 +4,7 @@
  * generated from the Python models.
  */
 
-import type { AeroRunSpec, Documents, EnvironmentSpec, EstimatorSpec, MissionSpec, MotorMount, Stage, TrainingSpec, VehicleSpec } from "./specs";
+import type { AeroRunSpec, Atmosphere, Documents, EnvironmentSpec, EstimatorSpec, MissionSpec, MotorMount, Stage, TrainingSpec, VehicleSpec } from "./specs";
 
 // Unions that have no name of their own in the schemas.
 export type BodyComponent = Stage["body"][number];
@@ -348,6 +348,27 @@ export interface AeroDatabaseFile {
   error?: string;
 }
 
+// --- missions ------------------------------------------------------------------------
+
+/** A mission file of the workspace. */
+export interface MissionSummary {
+  id: string;
+  name: string;
+  /** The comment the file starts with. */
+  description: string;
+  modified: string;
+  /** Id of the vehicle it was made for; null when the file defines its own. */
+  vehicle: string | null;
+  flights: number | null;
+  /** Why the file cannot be used. */
+  error?: string;
+}
+
+export interface MissionDocument {
+  id: string;
+  spec: MissionSpec;
+}
+
 // --- motors and weather ------------------------------------------------------------
 
 export interface MotorSummary {
@@ -391,6 +412,12 @@ export interface GrainMotorResult extends MotorCurve {
 export interface GrainSection {
   diameter: number;
   depth: number[][] | null;
+}
+
+/** An imported atmosphere, and what was assumed to fill gaps in its data. */
+export interface ImportedWeather {
+  atmosphere: Atmosphere;
+  notes: string[];
 }
 
 /** Air against height above mean sea level. */
@@ -458,10 +485,69 @@ export interface FlightEvent {
   detail: string;
 }
 
-/** Contents of flights.json: one summary per flight, and statistics over them. */
+/** How a flight ended (ember_sim.sim.statistics.outcome). */
+export type Outcome = "landed" | "ballistic" | "lost_control" | "no_liftoff" | "timeout" | "ended" | "failed";
+
+/** One flight of a batch: headline numbers by name, null for what did not happen, and the episode parameters that differ from nominal. */
+export type FlightRow = Record<string, unknown> & { outcome: Outcome; parameters: Record<string, number | number[]> };
+
+/** Distribution of one headline number over a batch. */
+export interface Spread {
+  /** Of the first flight; null when it has no such number. */
+  nominal: number | null;
+  mean: number;
+  std: number;
+  min: number;
+  p5: number;
+  p25: number;
+  p50: number;
+  p75: number;
+  p95: number;
+  max: number;
+  /** Flights that have the number. */
+  count: number;
+}
+
+/** Where a batch came down, m east and north of the pad. */
+export interface LandingPattern {
+  mean: [number, number];
+  covariance: number[][];
+  /** For 1, 2 and 3 sigma. The azimuth is the compass direction of the long axis. */
+  ellipses: { sigma: number; semi_major: number; semi_minor: number; azimuth_deg: number; probability: number }[];
+  /** Distance from the mean within which 50, 90, 95 and 99 percent came down. */
+  radii: Record<"p50" | "p90" | "p95" | "p99", number>;
+}
+
+/** An episode parameter that goes together with a headline number, or with "success". */
+export interface Influence {
+  parameter: string;
+  /** Index of a component, "magnitude" for the length of its deviation, null for a scalar. */
+  component: number | "magnitude" | null;
+  /** Spearman's rank correlation, -1 to 1. */
+  correlation: number;
+}
+
+/** ember_sim.sim.statistics.batch_statistics */
+export interface BatchStatistics {
+  count: number;
+  outcomes: Partial<Record<Outcome, number>>;
+  success_rate: number;
+  /** 95 % confidence interval of the success rate. */
+  success_interval: [number, number];
+  numbers: Record<string, Spread>;
+  altitude: Record<"time" | "nominal" | "p5" | "p25" | "p50" | "p75" | "p95", (number | null)[]>;
+  /** Strongest first. A number without an entry depends on nothing that could be told from chance. */
+  influences: Record<string, Influence[]>;
+  /** Missing with fewer than three landings. */
+  landing?: LandingPattern;
+}
+
+/** Contents of flights.json. `statistics` is empty until the first flights have come down. */
 export interface FlightBatch {
-  flights: Record<string, unknown>[];
-  statistics: Record<string, unknown>;
+  flights: FlightRow[];
+  statistics: BatchStatistics | Record<string, never>;
+  /** Numbers of the flights that have a time history. */
+  saved: number[];
 }
 
 export interface FlightHeader {

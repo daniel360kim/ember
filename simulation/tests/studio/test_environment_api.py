@@ -1,4 +1,5 @@
 import json
+from urllib.parse import unquote
 
 import numpy as np
 import pytest
@@ -29,6 +30,7 @@ def test_soundings(client):
     spec = EnvironmentSpec(atmosphere=r.json(), wind={"model": "profile"})
     assert spec.atmosphere.profile[1].pressure == pytest.approx(90000) and spec.atmosphere.profile[2].wind_east == pytest.approx(10)
     assert "morning.csv" in spec.atmosphere.source
+    assert json.loads(unquote(r.headers["x-ember-notes"])) == ["no humidity in the data, assumed zero"]
     r = client.post("/api/environment/sounding", files={"file": ("x.csv", b"a,b\n1,2\n3,4\n")})
     assert r.status_code == 422 and "no column for" in r.json()["detail"]
     r = client.post("/api/environment/sounding", files={"file": ("era5.nc", b"CDF")})

@@ -35,7 +35,8 @@ export function navigate(page: PageId, args?: string[], query?: Query): void {
 let current: { hash: string; route: Route } | null = null;
 const listeners = new Set<() => void>();
 
-function read(): Route {
+/** Where the application is right now. Components use `useRoute`, which follows it. */
+export function currentRoute(): Route {
   if (current?.hash !== location.hash) current = { hash: location.hash, route: parseRoute(location.hash) };
   return current.route;
 }
@@ -49,7 +50,7 @@ function subscribe(listener: () => void): () => void {
   };
 }
 
-export const useRoute = (): Route => useSyncExternalStore(subscribe, read);
+export const useRoute = (): Route => useSyncExternalStore(subscribe, currentRoute);
 
 /**
  * A choice kept in the address, such as the open tab, so that it survives a reload and can
@@ -59,7 +60,7 @@ export function useQueryParam<T extends string>(name: string, fallback: T): [T, 
   const { query } = useRoute();
   const set = useCallback(
     (value: T) => {
-      const route = read();
+      const route = currentRoute();
       history.replaceState(null, "", href(route.page as PageId, route.args, { ...route.query, [name]: value === fallback ? null : value }));
       listeners.forEach((listener) => listener());
     },

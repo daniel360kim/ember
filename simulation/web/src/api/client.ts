@@ -1,10 +1,10 @@
 /** Typed calls for every endpoint in docs/studio-api.md. Failures throw an ApiError. */
 
 import { decodeEmb1, type Container } from "./emb1";
-import type { Atmosphere, EnvironmentSpec, GrainMotor, VehicleSpec } from "./specs";
+import type { Atmosphere, EnvironmentSpec, GrainMotor, MissionSpec, VehicleSpec } from "./specs";
 import type {
   AeroDatabaseFile, AeroRequest, AeroResult, AeroRun, Analysis, AtmosphereProfile, CadReport, ChannelInfo, ControlRequest, DeployTarget, FieldError, FlightBatch, FlightHeader, FlowHeader,
-  GrainMotorResult, LogRow, Materials, MeshComponent, Meta, MetricsRow, MotorCurve, MotorRef, MotorSummary, ParameterInfo, Rows, RunDetail,
+  GrainMotorResult, ImportedWeather, LogRow, Materials, MeshComponent, Meta, MetricsRow, MissionDocument, MissionSummary, MotorCurve, MotorRef, MotorSummary, ParameterInfo, Rows, RunDetail,
   RunInfo, RunKind, Schemas, VehicleDocument, VehicleImport, VehicleSummary,
 } from "./types";
 
@@ -83,6 +83,14 @@ function upload(file: File, fields: Record<string, string | undefined> = {}): Fo
   return form;
 }
 
+/** The remarks some answers carry in a header. */
+const notesOf = (response: Response): string[] => JSON.parse(decodeURIComponent(response.headers.get("X-Ember-Notes") ?? "[]")) as string[];
+
+async function importedWeather(path: string, options: RequestOptions): Promise<ImportedWeather> {
+  const response = await request(path, options);
+  return { atmosphere: (await response.json()) as Atmosphere, notes: notesOf(response) };
+}
+
 const id = encodeURIComponent;
 const artifact = (run: string, path: string): string => `runs/${id(run)}/artifacts/${path.split("/").map(id).join("/")}`;
 
@@ -104,8 +112,7 @@ export const api = {
     /** `notes`: what the format cannot represent, in sentences. */
     export: async (spec: VehicleSpec, format: ExportFormat): Promise<{ file: Blob; notes: string[] }> => {
       const response = await request("vehicles/export", { method: "POST", body: { spec, format } });
-      const notes = JSON.parse(decodeURIComponent(response.headers.get("X-Ember-Notes") ?? "[]")) as string[];
-      return { file: await response.blob(), notes };
+      return { file: await response.blob(), notes: notesOf(response) };
     },
     analyze: (spec: VehicleSpec, signal?: AbortSignal) => json<Analysis>("vehicles/analyze", { method: "POST", body: { spec }, signal }),
     mesh: (spec: VehicleSpec, signal?: AbortSignal) =>
@@ -113,6 +120,14 @@ export const api = {
     /** How the CAD model of a stage was understood. */
     cad: (spec: VehicleSpec, stage: number) => json<CadReport>("vehicles/cad", { method: "POST", body: { spec, stage } }),
     aero: (body: AeroRequest, signal?: AbortSignal) => json<AeroResult>("vehicles/aero", { method: "POST", body, signal }),
+  },
+
+  missions: {
+    list: () => json<MissionSummary[]>("missions"),
+    get: (mission: string) => json<MissionDocument>(`missions/${id(mission)}`),
+    save: (mission: string, spec: MissionSpec) => json<MissionDocument>(`missions/${id(mission)}`, { method: "PUT", body: { spec } }),
+    create: (spec: MissionSpec) => json<MissionDocument>("missions", { method: "POST", body: { spec } }),
+    remove: async (mission: string) => void (await request(`missions/${id(mission)}`, { method: "DELETE" })),
   },
 
   aero: {
@@ -137,9 +152,11 @@ export const api = {
   environment: {
     profile: (environment: EnvironmentSpec, signal?: AbortSignal) =>
       json<AtmosphereProfile>("environment/profile", { method: "POST", body: { environment }, signal }),
-    weather: (place: { latitude: number; longitude: number; time: string }) =>
-      json<Atmosphere>("environment/weather", { method: "POST", body: place }),
-    sounding: (file: File) => json<Atmosphere>("environment/sounding", { method: "POST", body: upload(file) }),
+    /** Forecast. `time` is local time at the place unless it says otherwise. */
+    weather: (place: { latitude: number; longitude: number; time: string }) => importedWeather("environment/weather", { method: "POST", body: place }),
+    /** `place`: where and when, for files that cover a region. */
+    sounding: (file: File, place: { latitude?: string; longitude?: string; time?: string } = {}) =>
+      importedWeather("environment/sounding", { method: "POST", body: upload(file, place) }),
   },
 
   runs: {
@@ -155,6 +172,9 @@ export const api = {
     flights: (run: string) => json<FlightBatch>(`runs/${id(run)}/flights`),
     flight: (run: string, n: number, channels?: string[]) =>
       binary<FlightHeader>(`runs/${id(run)}/flights/${n}${query({ channels: channels?.join(",") })}`),
+    /** Channels of all saved flights at common instants, from launch to `end` or over the longest flight. */
+    ensemble: (run: string, channels: string[], end?: number) =>
+      binary<{ flights: number[] }>(`runs/${id(run)}/ensemble${query({ channels: channels.join(","), end })}`),
     snapshot: (run: string, iteration: number) => binary<Record<string, unknown>>(`runs/${id(run)}/snapshots/${iteration}`),
     flows: (run: string) => json<unknown[]>(`runs/${id(run)}/flow`),
     flow: (run: string, n: number) => binary<FlowHeader>(`runs/${id(run)}/flow/${n}`),

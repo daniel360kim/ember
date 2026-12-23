@@ -1,0 +1,117 @@
+import { expect, test } from "vitest";
+import type { MissionSpec, VehicleSpec } from "../../../api/specs";
+import { flightOf } from "../../../test/flight";
+import { factsOf, outcomeOf, type Flown } from "./facts";
+import { headlineOf } from "./headline";
+import { logOf } from "./log";
+import { paceOf } from "./pace";
+
+const DEG = Math.PI / 180;
+
+const vehicle = {
+  name: "Atlas",
+  stages: [{ name: "sustainer", body: [], parts: [{ type: "parachute", name: "main chute", diameter: 0.76 }], motors: [{ name: "main", gimbal: { limit_deg: 5 } }] }],
+} as unknown as VehicleSpec;
+const mission = (controller: string) => ({ controller: { type: controller }, guidance: { type: "vertical" }, launch: { mode: "rail" } }) as unknown as MissionSpec;
+
+/** Ten samples a second: a burn of 3 s, the top at 5 s, a landing at 10 s. */
+function flown({ controller = "pid", command = () => 0, alpha = () => 0, wind = 0, sink = 5, chute = true, margins = -2, lost = false }: {
+  controller?: string; command?: (t: number) => number; alpha?: (t: number) => number; wind?: number; sink?: number; chute?: boolean; margins?: number; lost?: boolean;
+} = {}): Flown {
+  const time = Array.from({ length: 101 }, (_, i) => i / 10);
+  const speed = time.map((t) => (t <= 3 ? 10 * t : t <= 5 ? 30 - 13 * (t - 3) : sink));
+  const steering = { gimbal: time.map((t) => [0.9 * command(t), 0]), gimbal_command: time.map((t) => [command(t), 0]), attitude_error: time.map((t) => (t <= 3 ? 0.02 : 1)), nav_attitude_error: time.map(() => 0.001) };
+  const flight = flightOf({
+    time,
+    channels: {
+      altitude: time.map((t) => Math.max(0, t <= 5 ? 12 * t : 60 - 12 * (t - 5))), speed, vertical_speed: speed.map((v, i) => (time[i]! > 5 ? -v : v)), tilt: time.map(() => 0.1),
+      alpha: time.map(alpha), dynamic_pressure: speed.map((v) => 0.6 * v * v), load_factor: time.map(() => 10), wind: time.map(() => [wind, 0, 0]), ...(controller !== "none" && steering),
+    },
+    events: [
+      ["ignition", 0, "main"], ["liftoff", 0.1], ["rail_exit", 0.8], ["max_q", 3], ["max_speed", 3], ...(lost ? ([["lost_control", 2]] as [string, number][]) : []), ["burnout", 3.01, "main"], ["apogee", 5],
+      ...(chute ? ([["deploy", 5.5, "main chute"]] as [string, number, string][]) : []), ["landing", 10],
+    ],
+    summary: { apogee: 60, apogee_time: 5, max_speed: 30, max_mach: 0.09, min_stability: margins, rail_exit_speed: 8, landing_speed: sink, landing_east: 40, landing_north: 0, drift: 40 },
+  });
+  return { flight, vehicle, mission: mission(controller) };
+}
+
+const read = (f: Flown) => logOf(f, factsOf(f));
+const entry = (f: Flown, title: string) => read(f).find((e) => e.title.startsWith(title));
+
+test("tells a flight as it happened, with neighbouring events in one line", () => {
+  const log = read(flown());
+  expect(log.map((e) => e.title)).toEqual(["Ignition", "Liftoff", "Leaves the rail or rod", "Burnout at top speed", "Apogee", "Main chute opens", "Lands"]);
+  expect(log.map((e) => e.remark).filter(Boolean)).toEqual(["Never more than 1.1° off vertical until here.", "40 m E of the pad."]);
+});
+
+test("a slow start in the wind", () => {
+  expect(entry(flown({ wind: 1 }), "Leaves")?.remark).toBeUndefined();
+  expect(entry(flown({ wind: 4 }), "Leaves")).toMatchObject({ remark: "Slow in this wind: the air meets it 27° off its axis, and only the gimbal holds it straight.", tone: "warn" });
+  expect(entry(flown({ controller: "none", margins: 2 }), "Leaves")?.remark).toBe("Slow. Fins need about 13 m/s to hold it straight.");
+});
+
+test("a nozzle at its limit, for how long and since when", () => {
+  const facts = factsOf(flown({ command: (t) => (t >= 1 && t < 1.4 ? 5 * DEG : 0.01) }));
+  expect(facts.nozzle!.atLimit).toBeCloseTo(0.4);
+  expect(facts.nozzle!.since).toBe(1);
+  expect(facts.nozzle!.largest).toBeCloseTo(4.5 * DEG);
+  const f = flown({ command: (t) => (t >= 1 && t < 1.4 ? 5 * DEG : 0.01) });
+  expect(entry(f, "Nozzle at its limit")).toMatchObject({ time: 1, tone: "warn" });
+  // What it does after burnout moves nothing.
+  expect(factsOf(flown({ command: (t) => (t > 3.2 ? 5 * DEG : 0) })).nozzle!.since).toBeNull();
+});
+
+test("a nozzle that swings from limit to limit is a loop out of hand", () => {
+  const swinging = flown({ lost: true, command: (t) => (t > 1 ? 5 * DEG * (Math.floor(t * 5) % 2 ? 1 : -1) : 0) });
+  expect(factsOf(swinging).nozzle!.swings).toBeGreaterThan(5);
+  expect(entry(swinging, "Nozzle at its limit")!.remark).toContain("the control loop is unstable");
+  expect(entry(swinging, "Loses control")!.remark).toContain("from limit to limit");
+  // Once there and back is what a gust can do.
+  expect(factsOf(flown({ command: (t) => (t >= 1 && t < 1.2 ? 5 * DEG : t >= 1.5 && t < 1.7 ? -5 * DEG : 0) })).nozzle!.swings).toBe(1);
+});
+
+test("tumbling after burnout is normal without fins and a fault with them", () => {
+  const sideways = (t: number) => (t > 3.5 ? 60 * DEG : 0);
+  expect(entry(flown({ alpha: sideways }), "Tumbles")).toMatchObject({ tone: "neutral" });
+  expect(entry(flown({ alpha: sideways }), "Tumbles")!.time).toBeCloseTo(3.6);
+  expect(entry(flown({ alpha: sideways, controller: "none", margins: 1.5 }), "Turns sideways")).toMatchObject({ tone: "warn" });
+  expect(entry(flown({ alpha: (t) => (t > 5 ? 2 : 0) }), "Tumbles")).toBeUndefined(); // under the canopy
+});
+
+test("a hard landing comes with the canopy it takes", () => {
+  expect(entry(flown({ sink: 6.5 }), "Lands")).toMatchObject({ tone: "warn", remark: "40 m E of the pad. Sinks at 6.5 m/s, where 4 to 5.5 are usual. 0.99 m of canopy instead of 0.76 m would bring it to 5." });
+  expect(entry(flown({ sink: 9 }), "Lands")).toMatchObject({ tone: "danger" });
+  expect(entry(flown({ chute: false }), "Lands")).toMatchObject({ tone: "danger", remark: "No parachute is open. 40 m E of the pad." });
+});
+
+test("why control was lost", () => {
+  expect(entry(flown({ lost: true, command: () => 5 * DEG }), "Loses control")!.remark).toContain("at its limit");
+  expect(entry(flown({ lost: true }), "Loses control")!.remark).toContain("still had room");
+  expect(entry(flown({ lost: true, controller: "none" }), "Loses control")!.remark).toContain("Nothing steers it");
+});
+
+test("outcomes are those of the server", () => {
+  const of = (...names: string[]) => outcomeOf(names.map((name) => ({ name, time: 0, altitude: 0, speed: 0, detail: "" })));
+  expect([of("landing", "deploy"), of("landing"), of("lost_control", "landing", "deploy"), of("apogee"), of("timeout")]).toEqual(["landed", "ballistic", "lost_control", "ended", "timeout"]);
+});
+
+test("the headline of a steered flight is about steering, that of another about stability", () => {
+  const ids = (f: Flown) => headlineOf(f, factsOf(f)).map((x) => x.id);
+  expect(ids(flown())).toEqual(["apogee", "max_speed", "rail_exit_speed", "error", "nozzle", "landing_speed", "drift"]);
+  expect(ids(flown({ controller: "none", margins: 2 }))).toContain("min_stability");
+  const apogee = headlineOf(flown(), factsOf(flown()))[0];
+  expect(apogee).toMatchObject({ value: "60", unit: "m", beside: "at 5 s" });
+});
+
+test("plays the burn slowly and a long descent quickly", () => {
+  const f = flown();
+  const pace = paceOf(f.flight, factsOf(f));
+  expect(pace(1)).toBe(0.4);
+  expect(pace(3.5)).toBe(1);
+  const long = flightOf({ time: [0, 100, 400], events: [["burnout", 4], ["apogee", 26], ["deploy", 27, "drogue"]] });
+  const quick = paceOf(long, { burnout: 4, apogee: 26 } as ReturnType<typeof factsOf>);
+  expect(quick(28)).toBe(1);
+  expect(quick(200)).toBeGreaterThan(30);
+  expect(quick(399)).toBe(1);
+});

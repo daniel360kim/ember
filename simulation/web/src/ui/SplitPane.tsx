@@ -13,6 +13,8 @@ interface SplitPaneProps {
   fixed?: "first" | "second";
   /** "row": side by side; "column": one above the other. */
   direction?: "row" | "column";
+  /** Hides the fixed side for the time being. What is in it stays as it is. */
+  collapsed?: boolean;
   children: [ReactNode, ReactNode];
 }
 
@@ -24,7 +26,7 @@ function remembered(id: string): number | null {
 }
 
 /** Two panes with a divider that can be dragged or moved with the arrow keys. */
-export function SplitPane({ id, size: initial, min = 160, max = 900, fixed = "first", direction = "row", children }: SplitPaneProps) {
+export function SplitPane({ id, size: initial, min = 160, max = 900, fixed = "first", direction = "row", collapsed = false, children }: SplitPaneProps) {
   const [size, setSize] = useState(() => remembered(id) ?? initial);
   const [dragging, setDragging] = useState(false);
   const container = useRef<HTMLDivElement>(null);
@@ -60,7 +62,7 @@ export function SplitPane({ id, size: initial, min = 160, max = 900, fixed = "fi
   const pane = (index: 0 | 1) => {
     const isFixed = (fixed === "first") === (index === 0);
     return (
-      <div className={isFixed ? styles.fixed : styles.fluid} style={isFixed ? { [row ? "width" : "height"]: size, [row ? "maxWidth" : "maxHeight"]: "80%" } : undefined}>
+      <div className={isFixed ? styles.fixed : styles.fluid} hidden={isFixed && collapsed} style={isFixed ? { [row ? "width" : "height"]: size, [row ? "maxWidth" : "maxHeight"]: "80%" } : undefined}>
         {children[index]}
       </div>
     );
@@ -71,6 +73,7 @@ export function SplitPane({ id, size: initial, min = 160, max = 900, fixed = "fi
       {pane(0)}
       <div
         role="separator"
+        hidden={collapsed}
         tabIndex={0}
         aria-label="Resize"
         aria-orientation={row ? "vertical" : "horizontal"}

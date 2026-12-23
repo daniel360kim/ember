@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { alignPane, histogram, logTickLabels, panesOf, tickLabels, toDrawn, valueAt, type LineSeries } from "./data";
+import { alignPane, histogram, logTickLabels, panesOf, readableStep, tickLabels, toDrawn, valueAt, type LineSeries } from "./data";
 
 const deg = { unit: "rad", display_unit: "deg", display_scale: 180 / Math.PI };
 const line = (id: string, y: LineSeries["y"], rest: Partial<LineSeries> = {}): LineSeries => ({ id, label: id, y, ...rest });
@@ -60,6 +60,7 @@ test("histogram bins have round edges and hold every value", () => {
   expect(edges.at(-1)!).toBeGreaterThan(Math.max(...values));
   expect(Number.isInteger(edges[1]! - edges[0]!) || (edges[1]! - edges[0]!) % 0.5 === 0).toBe(true);
   expect(histogram([5, 5, 5])).toEqual({ edges: [4.5, 5.5], counts: [3] });
+  expect(histogram([20, 20.01]).counts).toEqual([2]);
   expect(histogram([NaN])).toEqual({ edges: [], counts: [] });
 });
 
@@ -74,4 +75,10 @@ test("single points say nothing about the space between them", () => {
   expect(valueAt(samples, [], 0.1)).toBe(5);
   expect(valueAt(samples, [], 0.12)).toBeNull();
   expect(valueAt(line("one", [5], { x: [0.1], kind: "points" }), [], 0.3)).toBeNull();
+});
+
+test("values are printed as finely as the chart can show them", () => {
+  expect(readableStep([line("a", [0.0001, 1.7])])).toBeCloseTo(0.001);
+  expect(readableStep([line("a", [-95, NaN]), line("b", [2])])).toBeCloseTo(0.01);
+  expect(readableStep([line("a", [0, 0])])).toBe(0);
 });

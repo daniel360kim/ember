@@ -554,7 +554,7 @@ def _request_json(url: str, fetch: Callable[[str], bytes]) -> dict:
         body = error.read()  # refusals carry {"error": true, "reason": "..."}
     except OSError as error:
         raise ConnectionError(
-            f"could not reach {host} ({error}). Check the network connection, or import a sounding or reanalysis file instead"
+            f"could not reach {host} ({getattr(error, 'reason', error)}). Check the network connection, or import a sounding or reanalysis file instead"
         ) from error
     try:
         reply = json.loads(body)

@@ -147,6 +147,14 @@ export const FieldRow = memo(
     if (widget) {
       const Custom = widget.component;
       if (!widget.block) return row(<Custom {...props} />);
+      if (widget.block === "bare") {
+        return (
+          <>
+            <Messages messages={messages} />
+            <Custom {...props} />
+          </>
+        );
+      }
       return (
         <Block title={label} help={help} errors={errors.under(key)} messages={messages}>
           <Custom {...props} />

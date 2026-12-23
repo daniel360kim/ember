@@ -20,8 +20,8 @@ export interface WidgetProps<V = unknown> {
 export interface Widget {
   // The value type is known only to the widget; the form hands over whatever is in the document.
   component: ComponentType<WidgetProps<any>>;
-  /** Takes the whole width below the label instead of the control column. */
-  block?: boolean;
+  /** Takes the whole width below the label instead of the control column. "bare": without a label, where the page has said what it is. */
+  block?: boolean | "bare";
 }
 
 /** Replacements for the standard control of a field, by "Model.field" or just "field". */

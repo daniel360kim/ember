@@ -1,4 +1,5 @@
 export { Arrow } from "./Arrow";
+export { CameraMount, type CameraPose } from "./CameraMount";
 export { ColorBar } from "./ColorBar";
 export { bodyToWorld, gimbalRotation, heading, launchAttitude, NOSE, tunnelAttitude, UP, type Quat, type RocketPose, type Vec3 } from "./frames";
 export { LaunchSite } from "./LaunchSite";

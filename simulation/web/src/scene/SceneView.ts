@@ -14,6 +14,9 @@ export interface Viewpoint {
 
 type FrameListener = (view: SceneView) => void;
 
+/** What a listener does before a frame: move the camera, or things that may depend on where the camera is. */
+export type FramePart = "camera" | "scene";
+
 /** Direction towards the sun: an afternoon in the south-west. */
 const SUN = heading(215, 42);
 
@@ -30,7 +33,7 @@ export class SceneView {
   readonly renderer: WebGLRenderer;
   readonly controls: OrbitControls;
   readonly sun = new DirectionalLight("#FFF4E3", 2.3);
-  private readonly listeners = new Set<FrameListener>();
+  private readonly listeners: Record<FramePart, Set<FrameListener>> = { camera: new Set(), scene: new Set() };
   private frame = 0;
   private disposed = false;
 
@@ -64,12 +67,12 @@ export class SceneView {
     if (!this.frame && !this.disposed) this.frame = requestAnimationFrame(this.render);
   };
 
-  /** Calls back before every frame, for objects that follow a clock or the camera. */
-  onFrame(listener: FrameListener): () => void {
-    this.listeners.add(listener);
+  /** Calls back before every frame, for objects that follow a clock or the camera. Those that move the camera come first. */
+  onFrame(listener: FrameListener, part: FramePart = "scene"): () => void {
+    this.listeners[part].add(listener);
     this.invalidate();
     return () => {
-      this.listeners.delete(listener);
+      this.listeners[part].delete(listener);
       this.invalidate();
     };
   }
@@ -138,11 +141,13 @@ export class SceneView {
 
   private draw(): void {
     if (this.disposed) return;
-    this.listeners.forEach((listener) => listener(this));
+    this.listeners.camera.forEach((listener) => listener(this));
     const distance = this.camera.position.distanceTo(this.controls.target);
     this.camera.near = Math.min(Math.max(distance * 0.02, 0.004), 20);
     this.camera.far = this.camera.near * DEPTH_RANGE;
     this.camera.updateProjectionMatrix();
+    this.camera.updateMatrixWorld(); // labels are placed with it, before the renderer would do this
+    this.listeners.scene.forEach((listener) => listener(this));
     this.aimSun(distance);
     this.renderer.render(this.scene, this.camera);
   }

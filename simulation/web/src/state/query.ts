@@ -1,4 +1,4 @@
-import { useCallback, useSyncExternalStore } from "react";
+import { useCallback, useState, useSyncExternalStore } from "react";
 
 /**
  * Data fetched from the server once and shared by every component that asks for the same
@@ -90,6 +90,13 @@ export function useQuery<T>(key: string | null, load: () => Promise<T>): Query<T
     if (key !== null) invalidate(key);
   }, [key]);
   return { ...state, reload };
+}
+
+/** Keeps showing the last data of the same `owner` while other data are loading. */
+export function useLasting<T, Q extends Query<T>>(query: Q & Query<T>, owner: string): Q {
+  const [last, setLast] = useState<{ owner: string; data: T } | null>(null);
+  if (query.data && (query.data !== last?.data || owner !== last.owner)) setLast({ owner, data: query.data });
+  return { ...query, data: query.data ?? (last?.owner === owner ? last.data : null) };
 }
 
 /** Marks everything whose key starts with `prefix` as out of date. */

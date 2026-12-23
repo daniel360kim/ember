@@ -73,6 +73,31 @@
   }
 }
 
+/* In a very narrow one, so does any legend with more than one name. What is said elsewhere leaves its place to the title. */
+@container figure (max-width: 330px) {
+  .header > .legend > .total {
+    display: none;
+  }
+
+  .header:has(> .legend > .total) > .title {
+    max-width: 75%;
+  }
+
+  .header:has(> .legend > :nth-child(2)) {
+    flex-wrap: wrap;
+
+    > .title {
+      max-width: 80%;
+    }
+
+    > .legend {
+      order: 1;
+      flex-basis: 100%;
+      margin-left: -6px;
+    }
+  }
+}
+
 .paneLegend {
   display: flex;
   align-items: center;

@@ -7,8 +7,10 @@ interface PlaybackState {
   start: number;
   end: number;
   playing: boolean;
-  /** Seconds of flight per second of wall time. */
-  speed: number;
+  /** Seconds of flight per second of wall time; "auto" follows `pace`. */
+  speed: number | "auto";
+  /** The speed that suits each moment, if the page offers one: slow while much happens. */
+  pace: ((time: number) => number) | null;
   loop: boolean;
 }
 
@@ -19,7 +21,7 @@ export class Playback {
   private last = 0;
 
   constructor(start = 0, end = 0) {
-    this.store = createStore(() => ({ time: start, start, end, playing: false, speed: 1, loop: false }));
+    this.store = createStore(() => ({ time: start, start, end, playing: false, speed: 1, pace: null, loop: false }));
   }
 
   get time(): number {
@@ -45,8 +47,13 @@ export class Playback {
     this.store.setState((s) => ({ time: Math.min(Math.max(time, s.start), s.end) }));
   }
 
-  setSpeed(speed: number): void {
+  setSpeed(speed: number | "auto"): void {
     this.store.setState({ speed });
+  }
+
+  /** Offers a speed that changes on the way. It is used until somebody chooses another one. */
+  setPace(pace: ((time: number) => number) | null): void {
+    this.store.setState((s) => ({ pace, speed: pace && !s.pace ? "auto" : !pace && s.speed === "auto" ? 1 : s.speed }));
   }
 
   setLoop(loop: boolean): void {
@@ -75,8 +82,8 @@ export class Playback {
     // A long pause between frames means the tab was hidden; do not jump over it.
     const elapsed = Math.min((now - this.last) / 1000, 0.1);
     this.last = now;
-    const { time, start, end, speed, loop } = this.store.getState();
-    const next = time + elapsed * speed;
+    const { time, start, end, loop } = this.store.getState();
+    const next = time + elapsed * speedOf(this.store.getState());
     if (next < end) this.store.setState({ time: next });
     else if (loop) this.store.setState({ time: start });
     else {
@@ -86,6 +93,9 @@ export class Playback {
     this.frame = requestAnimationFrame(this.advance);
   };
 }
+
+/** The speed at this moment. */
+export const speedOf = ({ speed, pace, time }: PlaybackState): number => (speed === "auto" ? (pace?.(time) ?? 1) : speed);
 
 /** A playback clock that lives as long as the component and covers [start, end]. */
 export function usePlayback(start: number, end: number): Playback {

@@ -1,12 +1,12 @@
 import { Fragment, useCallback, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type uPlot from "uplot";
-import { formatNumber } from "../lib/format";
+import { formatNumber, NO_VALUE } from "../lib/format";
 import { SERIES } from "../lib/theme";
 import { displayUnit, type UnitMeta } from "../lib/units";
 import type { Playback } from "../playback/playback";
 import { ChartFrame, LegendEntry, type ChartHeight } from "./ChartFrame";
 import styles from "./charts.module.css";
-import { panesOf, shownUnit, valueAt, type LineSeries } from "./data";
+import { panesOf, readableStep, shownUnit, valueAt, type LineSeries } from "./data";
 import { toImage, toTable } from "./export";
 import type { Limit, Marker } from "./plot";
 import { Plot } from "./Plot";
@@ -90,6 +90,7 @@ export function LineChart({
       playback={playback}
       readAt={readAt}
       style={alone ? "value" : compactLegend ? "compact" : "full"}
+      exact={log}
       onToggle={toggle}
       onIsolate={isolate}
     />
@@ -127,7 +128,7 @@ export function LineChart({
             yRange={yRange}
             markers={markers}
             limits={pane.limits}
-            markerLabels={i === 0 && markers.length > 0}
+            markerLabels={i === 0 && markers.some((m) => m.label)}
             showXAxis={i === panes.length - 1}
             sync={sync}
             playback={playback}
@@ -154,12 +155,14 @@ interface LegendProps {
   playback?: Playback;
   readAt: number | null;
   style: "full" | "compact" | "value";
+  /** Prints small values in full: on a logarithmic axis they count as much as large ones. */
+  exact: boolean;
   onToggle: (id: string) => void;
   onIsolate: (id: string) => void;
 }
 
 /** Names and values: at the pointer, else at the playback time, else at `readAt`, else the last ones. */
-function Legend({ x, series, colors, hidden, sync, playback, readAt, style, onToggle, onIsolate }: LegendProps) {
+function Legend({ x, series, colors, hidden, sync, playback, readAt, style, exact, onToggle, onIsolate }: LegendProps) {
   const subscribe = useCallback(
     (notify: () => void) => {
       const stops = [sync.store.subscribe(notify), playback?.onTime(notify)];
@@ -168,10 +171,13 @@ function Legend({ x, series, colors, hidden, sync, playback, readAt, style, onTo
     [sync, playback],
   );
   const at = useSyncExternalStore(subscribe, () => sync.store.getState().hover ?? playback?.time ?? readAt);
+  const step = useMemo(() => (exact ? 0 : readableStep(series)), [series, exact]);
   const reading = (s: LineSeries): string => {
     const own = s.x ?? x;
     const value = valueAt(s, x, at ?? own[own.length - 1] ?? 0);
-    return formatNumber(value === null ? null : value * displayUnit(s.unit ?? {}).scale, 4);
+    if (value === null) return NO_VALUE;
+    const drawn = value * displayUnit(s.unit ?? {}).scale;
+    return formatNumber(step > 0 ? Math.round(drawn / step) * step : drawn, 4);
   };
   if (style === "value") return <span className={`num ${styles.entry} ${styles.reading}`}>{reading(series[0]!)}</span>;
   return series.map((s) => (

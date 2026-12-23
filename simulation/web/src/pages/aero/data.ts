@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { api } from "../../api/client";
 import type { VehicleSpec } from "../../api/specs";
 import type { AeroResult, AeroRun, RunInfo } from "../../api/types";
 import { setIn } from "../../lib/path";
-import { invalidate, useQuery, type Query } from "../../state/query";
+import { invalidate, useLasting, useQuery, type Query } from "../../state/query";
 import { useRuns } from "../../state/runs";
 import { identity } from "../../state/vehicle";
 import { toFlow, type Flow } from "./flow";
@@ -53,28 +53,13 @@ export function useFlowRuns(): FlowRuns {
   return { runs, loading: !data && !error, error: data ? null : (error?.message ?? null), reload };
 }
 
+export { useSettled } from "../../lib/dom";
 export { refreshDatabases, useDatabases } from "../../state/catalog";
+export { useLasting };
 
 /** Solution `n` of a run. The one before stays while the next is on its way, so the answer says which it is. */
 export function useFlow(run: string, n: number | null): Query<{ n: number; flow: Flow }> {
   return useLasting(useQuery(n === null ? null : `flow:${run}/${n}`, async () => ({ n: n!, flow: toFlow(await api.runs.flow(run, n!)) })), run);
-}
-
-/** Keeps showing the last data of the same `owner` while other data are loading. */
-export function useLasting<T, Q extends Query<T>>(query: Q & Query<T>, owner: string): Q {
-  const [last, setLast] = useState<{ owner: string; data: T } | null>(null);
-  if (query.data && (query.data !== last?.data || owner !== last.owner)) setLast({ owner, data: query.data });
-  return { ...query, data: query.data ?? (last?.owner === owner ? last.data : null) };
-}
-
-/** A value once it has stopped changing for a moment. */
-export function useSettled<T>(value: T, delay = 160): T {
-  const [settled, setSettled] = useState(value);
-  useEffect(() => {
-    const timer = setTimeout(() => setSettled(value), delay);
-    return () => clearTimeout(timer);
-  }, [value, delay]);
-  return settled;
 }
 
 const plain = new WeakMap<VehicleSpec, VehicleSpec>();

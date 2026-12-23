@@ -302,6 +302,12 @@
   vertical-align: top;
 }
 
+@container form (max-width: 330px) {
+  .table td {
+    min-width: 58px;
+  }
+}
+
 .table .tight {
   width: 1px;
   min-width: 0;
@@ -316,7 +322,7 @@
 /* --- dispersions --------------------------------------------------------------------- */
 
 .dispersions {
-  max-width: 500px;
+  max-width: 568px;
 }
 
 .dispersion {
@@ -337,12 +343,25 @@
   font-size: var(--fs-xs);
 }
 
+/* Its last columns are those of the rows below. */
 .dispersionBar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 72px 72px 26px 24px;
+  align-items: end;
+  gap: 0 6px;
   padding: 4px 0;
+}
+
+.dispersionBar > div {
+  display: flex;
+  gap: 6px;
+}
+
+.dispersionBar > span {
+  padding-right: 8px;
+  color: var(--text-dim);
+  font-size: var(--fs-xs);
+  text-align: right;
 }
 
 .stack {

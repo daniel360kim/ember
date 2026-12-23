@@ -257,7 +257,7 @@ export interface CostWeights {
   roll_rate: number;
   /** Squared command over its limit */
   gimbal: number;
-  /** Squared change of command per second, over its limit */
+  /** Squared slew rate of the command over the servo's rate limit */
   gimbal_rate: number;
   /** Squared horizontal distance from the reference, m^2 */
   drift: number;

@@ -30,7 +30,8 @@ export function Arrow({ arrow, color = theme.text, weight = 1 }: ArrowProps) {
     const [shaft, head] = group.children as [Mesh, Mesh];
     group.position.set(...value.from);
     group.quaternion.copy(new Quaternion().setFromUnitVectors(NOSE, vector.divideScalar(length)));
-    const radius = Math.min(0.0022 * weight * camera.position.distanceTo(group.position), 0.12 * length);
+    const across = camera.position.distanceTo(group.position) * Math.tan((camera.fov * Math.PI) / 360); // half the height of the picture there, m
+    const radius = Math.min(0.007 * weight * across, 0.12 * length);
     const tip = Math.min(9 * radius, 0.5 * length);
     shaft.scale.set(radius, radius, length - tip);
     head.scale.set(3 * radius, 3 * radius, tip);

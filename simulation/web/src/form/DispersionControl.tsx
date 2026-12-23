@@ -1,9 +1,9 @@
 import { useState } from "react";
 import type { Dispersion } from "../api/specs";
 import type { ParameterInfo } from "../api/types";
-import { parameterGroup, parametersByGroup, parameterUnit } from "../domain/parameters";
+import { parameterGroup, parameterLabel, parametersByGroup, parameterUnit, typicalDispersion, typicalDispersions } from "../domain/parameters";
 import { cx } from "../lib/dom";
-import { humanize, NO_VALUE } from "../lib/format";
+import { NO_VALUE } from "../lib/format";
 import { pathKey } from "../lib/path";
 import { unitLabel } from "../lib/units";
 import { useParameters } from "../state/catalog";
@@ -15,15 +15,22 @@ import styles from "./form.module.css";
 
 type Dispersions = Record<string, Dispersion>;
 
-const typical = ({ spread }: ParameterInfo): Dispersion => ({ distribution: "uniform", low: spread?.[0] ?? 0, high: spread?.[1] ?? 0 });
-
 const DISTRIBUTIONS: Record<Dispersion["distribution"], string> = { uniform: "Uniform", normal: "Normal, limits at 2 sigma", fixed: "Fixed value" };
 
+interface DispersionControlProps extends WidgetProps<Dispersions | null> {
+  /** Groups of parameters that make a difference here, for a vehicle without a gimbal or a flight without sensors. All by default. */
+  groups?: readonly string[];
+  /** Shows all rows from the start, where there is room for them. */
+  expanded?: boolean;
+}
+
 /** What varies between flights: every episode parameter with a check box and its limits. */
-export function DispersionControl({ value, onChange, path }: WidgetProps<Dispersions | null>) {
-  const { data: parameters, error } = useParameters();
+export function DispersionControl({ value, onChange, path, groups, expanded = false }: DispersionControlProps) {
+  const { data, error } = useParameters();
+  const parameters = groups ? data?.filter((p) => groups.includes(p.group) || (value && p.name in value)) : data;
   const { errors } = useForm();
-  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  /** Groups that somebody has opened, or closed if they were open from the start. */
+  const [turned, setTurned] = useState<ReadonlySet<string>>(new Set());
   const chosen = value ?? {};
   if (!parameters) return <p className="dim">{error ? error.message : "Loading"}</p>;
 
@@ -31,26 +38,29 @@ export function DispersionControl({ value, onChange, path }: WidgetProps<Dispers
     const { [name]: _, ...others } = chosen;
     onChange(dispersion ? { ...chosen, [name]: dispersion } : others);
   };
-  const typicalOf = (list: readonly ParameterInfo[]): Dispersions => Object.fromEntries(list.filter((p) => p.spread).map((p) => [p.name, typical(p)]));
   const toggle = (group: string) => {
-    const next = new Set(open);
+    const next = new Set(turned);
     if (!next.delete(group)) next.add(group);
-    setOpen(next);
+    setTurned(next);
   };
   return (
     <div className={styles.dispersions}>
       <div className={styles.dispersionBar}>
-        <Button size="sm" onClick={() => onChange(typicalOf(parameters))} {...tip("Vary everything over its usual spread")}>
-          Typical
-        </Button>
-        <Button size="sm" variant="quiet" onClick={() => onChange({})}>
-          Nothing
-        </Button>
+        <div>
+          <Button size="sm" onClick={() => onChange(typicalDispersions(parameters))} {...tip("Vary everything over its usual spread")}>
+            Typical
+          </Button>
+          <Button size="sm" variant="quiet" onClick={() => onChange({})}>
+            Nothing
+          </Button>
+        </div>
+        <span>From</span>
+        <span>To</span>
       </div>
       {parametersByGroup(parameters).map(([group, members]) => {
         const active = members.filter((p) => p.name in chosen);
         const failing = members.reduce((n, p) => n + errors.under(pathKey([...path, p.name])), 0);
-        const shown = open.has(group) || failing > 0;
+        const shown = turned.has(group) !== expanded || failing > 0;
         return (
           <div key={group} className={styles.item}>
             <BlockHeader
@@ -65,7 +75,7 @@ export function DispersionControl({ value, onChange, path }: WidgetProps<Dispers
                   label={`Vary ${parameterGroup(group)}`}
                   checked={active.length === members.length}
                   indeterminate={active.length > 0 && active.length < members.length}
-                  onChange={(on) => onChange({ ...Object.fromEntries(Object.entries(chosen).filter(([name]) => !members.some((p) => p.name === name))), ...(on ? typicalOf(members) : {}) })}
+                  onChange={(on) => onChange({ ...Object.fromEntries(Object.entries(chosen).filter(([name]) => !members.some((p) => p.name === name))), ...(on ? typicalDispersions(members) : {}) })}
                 />
               }
             />
@@ -97,7 +107,7 @@ function Row({ parameter, value, onChange, path }: RowProps) {
   const limit = (key: "low" | "high") => {
     if (!value) return <span className={cx("num", styles.dispersionHead)}>{NO_VALUE}</span>;
     const current = value[key];
-    const label = `${humanize(parameter.name)}, ${key}`;
+    const label = `${parameterLabel(parameter.name)}, ${key}`;
     if (key === "high" && value.distribution === "fixed") return <span />;
     // One limit per axis: written as a list.
     if (Array.isArray(current)) {
@@ -119,15 +129,15 @@ function Row({ parameter, value, onChange, path }: RowProps) {
   return (
     <>
       <div className={styles.dispersion}>
-        <Checkbox hideLabel label={humanize(parameter.name)} checked={value !== null} onChange={(on) => onChange(on ? typical(parameter) : null)} />
+        <Checkbox hideLabel label={parameterLabel(parameter.name)} checked={value !== null} onChange={(on) => onChange(on ? typicalDispersion(parameter) : null)} />
         <span className={cx("truncate", !value && "dim")} {...tip(parameter.doc)}>
-          {humanize(parameter.name)}
+          {parameterLabel(parameter.name)}
           {value && value.distribution !== "uniform" && <span className="dim"> {value.distribution}</span>}
         </span>
         {limit("low")}
         {limit("high")}
         <span>{unitLabel(meta.display_unit ?? meta.unit ?? "")}</span>
-        {value && <Menu align="end" trigger={<IconButton icon={MoreIcon} label={`Distribution of ${humanize(parameter.name)}`} size="sm" />} items={menu(value)} />}
+        {value && <Menu align="end" trigger={<IconButton icon={MoreIcon} label={`Distribution of ${parameterLabel(parameter.name)}`} size="sm" />} items={menu(value)} />}
       </div>
       <Messages messages={messages} />
     </>

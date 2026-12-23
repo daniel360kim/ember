@@ -3,7 +3,7 @@
 Result files a job leaves in its run directory for the endpoints below::
 
     artifacts/flights/<n>.npz   sim.result.Flight, n counts from 0 (the nominal flight)
-    artifacts/flights.json      {"flights": [summary of flight 0, ...], "statistics": {...}}
+    artifacts/flights.json      {"flights": [summary of flight 0, ...], "statistics": {...}, "saved": [n, ...]}
     artifacts/flow/<n>.npz      aero.solution.FlowSolution
     artifacts/flow.json         [what to show in a list of solutions, one object per file]
     artifacts/database.json     aero.database.AeroDatabase of an aero run
@@ -29,6 +29,7 @@ from ...spec.base import Spec
 from .. import container
 from ..configs import SUFFIXES, ConfigError, absolute_paths, validate
 from ..deps import IndexDep, JobsDep, RunDep, StoreDep, WorkspaceDep
+from ..ensemble import ensemble
 from ..workspace import NotFound, Workspace
 
 router = APIRouter(prefix="/runs")
@@ -132,13 +133,23 @@ def get_log(run: RunDep, since: int = Query(0, ge=0)) -> dict[str, Any]:
 
 @router.get("/{run_id}/flights")
 def list_flights(run: RunDep) -> dict[str, Any]:
-    return _read_json(run, "flights.json", {"flights": [], "statistics": {}})
+    return _read_json(run, "flights.json", {"flights": [], "statistics": {}, "saved": []})
 
 
 @router.get("/{run_id}/flights/{n}")
 def get_flight(run: RunDep, n: int, channels: str | None = None) -> Response:
     flight = _load(Flight.load, run.path / "artifacts" / "flights" / f"{n}.npz", f"flight {n}")
     return _binary(container.flight_message(flight, channels.split(",") if channels is not None else None))
+
+
+@router.get("/{run_id}/ensemble")
+def get_ensemble(
+    run: RunDep, channels: str, points: int = Query(200, ge=2, le=2000), end: float | None = Query(None, gt=0),
+) -> Response:
+    """The saved flights of a batch on a common clock."""
+    files = {n: run.path / "artifacts" / "flights" / f"{n}.npz" for n in list_flights(run).get("saved", [])}
+    arrays = ensemble(list(files.values()), channels.split(","), points, end)
+    return _binary(container.encode({"flights": list(files)}, arrays))
 
 
 @router.get("/{run_id}/snapshots/{iteration}")

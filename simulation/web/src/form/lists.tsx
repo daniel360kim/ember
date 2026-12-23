@@ -3,7 +3,7 @@ import { insertAt, moveItem, pathKey, removeAt, type Path } from "../lib/path";
 import { displayUnit, unitLabel } from "../lib/units";
 import { ArrowDownIcon, ArrowUpIcon, Button, CopyIcon, IconButton, Menu, MoreIcon, PlusIcon, Select, tip, TextField, TrashIcon, type MenuEntry } from "../ui";
 import { BlockHeader, Messages } from "./Block";
-import { named, useForm } from "./context";
+import { named, useForm, type Labels } from "./context";
 import { InlineControl } from "./controls";
 import { FieldRow, ShapeBody } from "./fields";
 import styles from "./form.module.css";
@@ -112,14 +112,14 @@ interface TableColumn {
   shape: Shape;
 }
 
-/** Columns for entries that are a handful of plain values; null when they are more than that. */
-export function tableColumns(item: Shape): TableColumn[] | null {
+/** Columns for entries that are a handful of plain values; null when they are more than that. `labels` are those of the form. */
+export function tableColumns(item: Shape, labels: Labels = {}): TableColumn[] | null {
   if (item.kind === "tuple" && item.items.every((s) => s.kind === "number")) {
     return item.items.map((shape, i) => ({ key: i, label: withUnit("xyzw"[i] ?? String(i + 1), shape), help: "", shape }));
   }
   if (item.kind !== "object" || item.fields.length > 8) return null;
   if (!item.fields.every((f) => ["number", "text", "choice", "boolean"].includes(f.shape.kind))) return null;
-  return item.fields.map((f) => ({ key: f.name, label: withUnit(f.label, f.shape), help: f.help, shape: f.shape }));
+  return item.fields.map((f) => ({ key: f.name, label: withUnit(named(labels, item.model, f.name) ?? f.label, f.shape), help: f.help, shape: f.shape }));
 }
 
 function withUnit(label: string, shape: Shape): string {
@@ -130,9 +130,9 @@ function withUnit(label: string, shape: Shape): string {
 /** Entries that are a handful of plain values: one row each. */
 export function TableBlock(props: ListProps) {
   const { shape, path } = props;
-  const { change, errors } = useForm();
+  const { change, errors, labels } = useForm();
   const { list, ids, rearrange, add } = useRows(props);
-  const columns = tableColumns(shape.item)!;
+  const columns = tableColumns(shape.item, labels)!;
   const id = useId();
   return (
     <>

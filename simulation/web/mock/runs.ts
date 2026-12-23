@@ -2,6 +2,7 @@ import type { LogRow, MetricsRow, RunInfo, RunKind } from "../src/api/types";
 import { random } from "./random";
 import { analyze, VEHICLES } from "./vehicles";
 import { simulateFlight } from "./flight";
+import { flownMission } from "./fly";
 
 /** Runs in memory: a finished one of every interesting sort, and a training run in progress. */
 
@@ -81,7 +82,7 @@ function populate(): void {
 
   const flight = (name: string, vehicle: string, age: number, flights = 1) => {
     const { summary } = simulateFlight(analyze(VEHICLES[vehicle]!), 0);
-    const run = addRun("flight", name, { name, vehicle, flights, launch: { mode: "rail", rail_length: 1.5 }, controller: { type: "pid", kp: 0.8, ki: 0.1, kd: 0.15 } }, { summary, ended: iso(Date.now() - age + (flights > 1 ? 41_000 : 1900)) }, age);
+    const run = addRun("flight", name, { ...flownMission({ name, vehicle, flights, launch: { mode: "rail", rail_length: 1.5 }, controller: { type: "pid", kp: 0.8, ki: 0.1, kd: 0.15 } }) }, { summary: { flights, ...summary }, ended: iso(Date.now() - age + (flights > 1 ? 41_000 : 1900)) }, age);
     say(run, `Flying ${vehicle}`, "info", Date.now() - age);
     say(run, `Apogee ${summary.apogee!.toFixed(1)} m at ${summary.apogee_time!.toFixed(2)} s`, "info", Date.now() - age + 1500);
     return run;

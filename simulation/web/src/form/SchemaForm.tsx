@@ -47,10 +47,12 @@ interface SchemaFormProps<T> {
   choices?: Choices;
   /** Labels that say more in this place than the names of the fields. */
   labels?: Labels;
+  /** What counts as unchanged, and what a field is reset to, when that is not the default of the schema: a preset, for example. */
+  defaults?: T;
 }
 
 /** Edits any document described by a JSON Schema of the server. The README lists its rules. */
-export function SchemaForm<T>({ schema, model, value, onChange, errors = NONE, at = "", omit = NONE, lead = NONE, widgets = NOTHING, choices = NOTHING, labels = NOTHING }: SchemaFormProps<T>) {
+export function SchemaForm<T>({ schema, model, value, onChange, errors = NONE, at = "", omit = NONE, lead = NONE, widgets = NOTHING, choices = NOTHING, labels = NOTHING, defaults }: SchemaFormProps<T>) {
   const shape = useMemo(() => (model ? modelShape(schema, model) : shapeOf(schema)), [schema, model]);
   const latest = useLatest({ value, onChange });
   const change = useCallback((path: Path, next: unknown) => latest.current.onChange(setIn(latest.current.value, path, next), pathKey(path)), [latest]);
@@ -74,7 +76,7 @@ export function SchemaForm<T>({ schema, model, value, onChange, errors = NONE, a
             </Notice>
           </div>
         )}
-        <ShapeBody shape={shape} value={value} path={ROOT} omit={omit} lead={lead} />
+        <ShapeBody shape={shape} value={value} path={ROOT} fallback={defaults} omit={omit} lead={lead} />
       </div>
     </FormContextProvider>
   );

@@ -5,7 +5,7 @@ import type { Playback } from "../playback/playback";
 import { useSettings } from "../state/settings";
 import { CameraIcon, EmptyState, FitIcon, IconButton, toast, WarningIcon } from "../ui";
 import type { Vec3 } from "./frames";
-import { disposeObject, SceneView, type Viewpoint } from "./SceneView";
+import { disposeObject, SceneView, type FramePart, type Viewpoint } from "./SceneView";
 import styles from "./scene.module.css";
 
 const ViewContext = createContext<SceneView | null>(null);
@@ -39,11 +39,11 @@ export function useSceneObject<T extends Object3D>(create: (view: SceneView) => 
   return object;
 }
 
-/** Runs before every frame. Reading a clock or the camera here moves things without rendering React. */
-export function useSceneFrame(callback: (view: SceneView) => void): void {
+/** Runs before every frame. Reading a clock or the camera here moves things without rendering React. `part`: "camera" for what moves the camera itself. */
+export function useSceneFrame(callback: (view: SceneView) => void, part?: FramePart): void {
   const view = useSceneView();
   const latest = useLatest(callback);
-  useEffect(() => view.onFrame((v) => latest.current(v)), [view, latest]);
+  useEffect(() => view.onFrame((v) => latest.current(v), part), [view, latest, part]);
   // The component rendered, so what the callback reads may have changed.
   useEffect(() => view.invalidate());
 }
@@ -138,7 +138,7 @@ export function Viewer({ label, framing, playback, subject, camera = "orbit", to
       controls.target.add(step);
       if (camera === "follow") eye.position.add(step);
       eye.lookAt(controls.target);
-    });
+    }, "camera");
     return () => {
       stop();
       view.controls.enablePan = true;

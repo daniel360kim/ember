@@ -10,7 +10,7 @@ import { ConfirmDialog, EmptyState, KeyHint, Notice, SaveIcon, SearchIcon, Slide
 import { CommandPalette, openPalette } from "./CommandPalette";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { Nav } from "./Nav";
-import { href, navigate, useRoute } from "./router";
+import { currentRoute, href, navigate, useRoute } from "./router";
 import { RunTray } from "./RunTray";
 import styles from "./shell.module.css";
 import { VehiclePicker } from "./VehiclePicker";
@@ -125,8 +125,9 @@ function useAppCommands() {
 
 function announceFinishedRuns() {
   return onRunFinished((run) => {
-    const action = { label: "Show run", run: () => navigate("runs", [run.id]) };
+    if (currentRoute().args.includes(run.id)) return; // it is on screen, and says so itself
     const kind = runKind(run).label;
+    const action = run.kind === "flight" ? { label: "Show flight", run: () => navigate("fly", [run.id]) } : { label: "Show run", run: () => navigate("runs", [run.id]) };
     if (run.status === "failed") toast.warning(`${kind} "${run.name}" failed`, { detail: run.error, action });
     else toast.success(`${kind} "${run.name}" ${run.status === "stopped" ? "stopped" : "finished"}`, { action });
   });

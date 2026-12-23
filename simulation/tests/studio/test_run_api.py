@@ -146,9 +146,29 @@ def test_results(client, finished):
     assert client.get(url + "/snapshots/20").status_code == 409  # still being written
 
 
+def test_the_flights_of_a_batch_on_one_clock(client, store):
+    """Flights end at different times, and not every one is saved."""
+    run = store.create("flight", "batch", {})
+    for n, end in ((0, 2.0), (3, 1.0)):
+        t = np.linspace(0.0, end, 11)
+        Flight(t, {"altitude": 10.0 * t, "position": np.column_stack([t, 2 * t, 10.0 * t])}, [], {}).save(run.file("artifacts", "flights", f"{n}.npz"))
+    run.file("artifacts", "flights.json").write_text('{"flights": [{}, {}, {}, {}], "statistics": {}, "saved": [0, 3]}')
+    url = f"/api/runs/{run.id}/ensemble"
+    header, arrays = container.decode(client.get(url + "?channels=altitude,position,mach&points=5").content)
+    assert header == {"flights": [0, 3]} and set(arrays) == {"time", "altitude", "position"}
+    np.testing.assert_allclose(arrays["time"], [0, 0.5, 1, 1.5, 2])
+    np.testing.assert_allclose(arrays["altitude"], [[0, 5, 10, 15, 20], [0, 5, 10, np.nan, np.nan]])
+    np.testing.assert_allclose(arrays["position"][0, 1], [0.5, 1.0, 5.0])
+    header, arrays = container.decode(client.get(url + "?channels=altitude&points=3&end=0.4").content)
+    np.testing.assert_allclose(arrays["altitude"], [[0, 2, 4], [0, 2, 4]], rtol=1e-6)
+    assert client.get(url + "?channels=altitude&end=-1").status_code == 422
+
+
 def test_runs_without_results_answer_with_empty_lists(client, store):
     run = store.create("train", "empty", {})
-    assert client.get(f"/api/runs/{run.id}/flights").json() == {"flights": [], "statistics": {}}
+    assert client.get(f"/api/runs/{run.id}/flights").json() == {"flights": [], "statistics": {}, "saved": []}
+    header, arrays = container.decode(client.get(f"/api/runs/{run.id}/ensemble?channels=altitude").content)
+    assert header == {"flights": []} and list(arrays) == ["time"]
     assert client.get(f"/api/runs/{run.id}/flow").json() == []
     assert client.get(f"/api/runs/{run.id}/metrics").json() == {"rows": [], "next": 0}
 
