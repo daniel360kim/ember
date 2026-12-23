@@ -27,6 +27,7 @@ from __future__ import annotations
 import torch
 from torch import Tensor, nn
 
+from ..core.constants import P_SL
 from ..core.math3d import cross, inv3, matvec, quat_deriv, quat_exp, quat_from_two_vectors, quat_mul, quat_rotate, quat_to_matrix
 from ..core.state import S, StateLayout
 from ..core.types import Loads, PlantOutput
@@ -147,7 +148,7 @@ class Plant(nn.Module):
         rot = quat_to_matrix(quat)
         rot_t = rot.transpose(-1, -2)
         air = self.environment.sample(t, pos, ep)
-        prop = p.sample(t, ctx.t_ignite, air.pressure, ep)
+        prop = p.sample(t, ctx.t_ignite, air.pressure if opt.altitude_thrust else torch.full_like(air.pressure, P_SL), ep)
 
         # Mount deflection actually reached by the nozzle.
         if self.servo is not None:
