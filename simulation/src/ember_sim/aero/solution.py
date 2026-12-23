@@ -9,14 +9,17 @@ from pathlib import Path
 import numpy as np
 
 from ..geometry.model import TriMesh
+from ..runs import json_safe
 from .database import AeroPoint
+
+_COEFFICIENTS = ("ca", "cn", "cm", "cy", "cl", "cs")
 
 
 @dataclass
 class FieldSlice:
     """Flow quantities on a planar grid: point (i, j) is ``origin + i du + j dv``."""
 
-    name: str
+    name: str                    # fields use common names: "speed" and "velocity" over free stream, "mach", "cp", "vorticity"
     origin: np.ndarray           # (3,) m, body frame
     du: np.ndarray               # (3,) m per column
     dv: np.ndarray               # (3,) m per row
@@ -34,6 +37,7 @@ class FlowSolution:
     phi: float = 0.0
     cy: float = 0.0
     cl: float = 0.0
+    cs: float = 0.0
     reynolds: float | None = None
     ca_parts: dict[str, float] = field(default_factory=dict)   # "pressure", "friction", "base"
     mesh: TriMesh | None = None
@@ -43,7 +47,7 @@ class FlowSolution:
     info: dict = field(default_factory=dict)                      # grid size, seconds, converged, warnings
 
     def point(self) -> AeroPoint:
-        return AeroPoint(self.mach, self.alpha, self.ca, self.cn, self.cm, self.phi, self.cy, self.cl, self.reynolds,
+        return AeroPoint(self.mach, self.alpha, self.ca, self.cn, self.cm, self.phi, self.cy, self.cl, self.cs, self.reynolds,
                          source=self.source, meta={k: v for k, v in self.info.items() if isinstance(v, (int, float, str, bool))})
 
     def save(self, path: str | Path) -> None:
@@ -52,7 +56,7 @@ class FlowSolution:
             arrays["mesh_v"], arrays["mesh_f"] = self.mesh.vertices.astype(np.float32), self.mesh.faces.astype(np.int32)
         if self.cp is not None:
             arrays["cp"] = np.asarray(self.cp, np.float32)
-        head = {k: getattr(self, k) for k in ("source", "mach", "alpha", "ca", "cn", "cm", "phi", "cy", "cl", "reynolds", "ca_parts", "info")}
+        head = {k: getattr(self, k) for k in ("source", "mach", "alpha", "phi", *_COEFFICIENTS, "reynolds", "ca_parts", "info")}
         head["groups"] = self.mesh.groups if self.mesh is not None else {}
         head["slices"] = []
         for i, s in enumerate(self.slices):
@@ -62,12 +66,13 @@ class FlowSolution:
                 arrays[f"s{i}_{k}"] = np.asarray(v, np.float32)
         for k, v in self.history.items():
             arrays[f"h_{k}"] = np.asarray(v, np.float64)
-        np.savez_compressed(path, head=json.dumps(head), **arrays)
+        np.savez_compressed(path, head=json.dumps(json_safe(head)), **arrays)
 
     @classmethod
     def load(cls, path: str | Path) -> "FlowSolution":
         with np.load(path, allow_pickle=False) as z:
             head = json.loads(str(z["head"]))
+            head.update({k: np.nan for k in _COEFFICIENTS if head[k] is None})
             groups = {k: tuple(v) for k, v in head.pop("groups").items()}
             slices = []
             for i, s in enumerate(head.pop("slices")):

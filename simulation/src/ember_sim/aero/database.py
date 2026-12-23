@@ -10,8 +10,11 @@ axes and ``q = rho |v|^2 / 2``::
     cm  = pitching moment about the aft end z = 0 over q S d, positive when the normal
           force acts ahead of it, so the centre of pressure is  z_cp = d cm / cn
     cl  = roll moment about +z over q S d
+    cs  = moment of the side force about z = 0 over q S d, so it acts at z = d cs / cy
 
 ``alpha`` in [0, pi], ``S`` and ``d`` are ``VehicleGeometry.ref_area`` and ``ref_diameter``.
+NaN means "this source does not know": the panel method leaves ``ca`` NaN, because potential
+flow has no drag. In files NaN is written as null.
 """
 
 from __future__ import annotations
@@ -24,6 +27,7 @@ from pathlib import Path
 import numpy as np
 
 from ..geometry.model import VehicleGeometry
+from ..runs import json_safe
 
 
 def geometry_key(g: VehicleGeometry) -> str:
@@ -46,9 +50,11 @@ class AeroPoint:
     phi: float = 0.0             # rad
     cy: float = 0.0
     cl: float = 0.0
+    cs: float = 0.0
     reynolds: float | None = None  # on ref_diameter
     altitude: float = 0.0        # m, sets Reynolds number when it is not given
     power_on: bool = False
+    exhaust_area: float = 0.0    # m^2 of base filled by exhaust when power_on
     source: str = ""             # "panel", "lbm", "euler", "su2-rans", "tunnel", ...
     meta: dict = field(default_factory=dict)
 
@@ -75,14 +81,15 @@ class AeroDatabase:
         """Points of both, rescaled to this database's reference quantities."""
         ka = other.ref_area / self.ref_area
         kd = ka * other.ref_diameter / self.ref_diameter
-        moved = [AeroPoint(**{**asdict(p), "ca": p.ca * ka, "cn": p.cn * ka, "cy": p.cy * ka, "cm": p.cm * kd, "cl": p.cl * kd}) for p in other.points]
+        moved = [AeroPoint(**{**asdict(p), "ca": p.ca * ka, "cn": p.cn * ka, "cy": p.cy * ka, "cm": p.cm * kd, "cl": p.cl * kd, "cs": p.cs * kd}) for p in other.points]
         return AeroDatabase(self.ref_area, self.ref_diameter, self.points + moved, self.geometry, self.description)
 
     def save(self, path: str | Path) -> None:
-        Path(path).write_text(json.dumps(asdict(self), indent=1), encoding="utf-8")
+        Path(path).write_text(json.dumps(json_safe(asdict(self)), indent=1), encoding="utf-8")
 
     @classmethod
     def load(cls, path: str | Path) -> "AeroDatabase":
         d = json.loads(Path(path).read_text(encoding="utf-8"))
-        d["points"] = [AeroPoint(**p) for p in d["points"]]
+        coefficients = ("ca", "cn", "cm", "cy", "cl", "cs")
+        d["points"] = [AeroPoint(**{k: np.nan if v is None and k in coefficients else v for k, v in p.items()}) for p in d["points"]]
         return cls(**d)
