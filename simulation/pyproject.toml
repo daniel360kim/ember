@@ -3,21 +3,36 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "ember-rocket"
-version = "0.1.0"
-description = "Differentiable simulator for thrust-vectored model rockets"
+name = "ember-sim"
+version = "2.0.0"
+description = "Differentiable 6-DOF rocket simulation, control and policy training for the Ember TVC rocket"
+readme = "README.md"
 requires-python = ">=3.10"
-
 dependencies = [
-    "torch>=2.0.0",
-    "numpy>=1.24.0",
-    "matplotlib>=3.7.0",
+    "torch>=2.4",
+    "numpy>=1.26",
+    "scipy>=1.11",
+    "pydantic>=2.6",
     "pyyaml>=6.0",
+    "matplotlib>=3.8",
 ]
 
+[project.optional-dependencies]
+studio = ["fastapi>=0.110", "uvicorn[standard]>=0.29"]
+cad = ["cadquery-ocp>=7.7", "trimesh>=4.0", "manifold3d>=2.4"]
+gym = ["gymnasium>=1.0"]
+cfd = ["gmsh>=4.11"]
+deploy = ["onnx>=1.15", "onnxruntime>=1.17"]
+all = ["ember-sim[studio,cad,gym,cfd,deploy]"]
+dev = ["ember-sim[all]", "pytest>=7.4", "httpx>=0.27", "rocketpy>=1.2"]
+
+[project.scripts]
+ember = "ember_sim.cli:main"
+
 [tool.hatch.build.targets.wheel]
-packages = ["src/utils", "src/vehicle", "src/scripts"]
+packages = ["src/ember_sim"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["src"]
+pythonpath = ["src", "tests"]
+markers = ["slow: takes more than about ten seconds (deselect with -m 'not slow')"]

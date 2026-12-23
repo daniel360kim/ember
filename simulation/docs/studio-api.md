@@ -1,0 +1,116 @@
+# Studio API
+
+The contract between `ember_sim.studio` (FastAPI) and `web/` (React). Everything is under
+`/api`. JSON unless marked *binary*. SI units everywhere; the browser converts for display
+using the units in the schemas.
+
+Errors use normal HTTP codes with `{"detail": "...", "errors": [{"path": "stages.0.body.1.length", "message": "..."}]}`.
+`errors` is present for validation failures (422) and `path` matches the submitted document.
+
+## Binary container (EMB1)
+
+Meshes, flights, gym snapshots and flow fields travel as one self-describing blob
+(`application/x-ember`):
+
+```
+bytes 0-3   ASCII "EMB1"
+bytes 4-7   uint32 little-endian, length H of the header
+next H      UTF-8 JSON header, padded with spaces so the payload starts 8-byte aligned
+rest        raw little-endian arrays
+```
+
+The header is free-form JSON plus `"arrays": {name: {"dtype": "f4|f8|i4|u4|u1", "shape": [..], "offset": bytes from payload start}}`.
+Offsets are 8-byte aligned.
+
+## Meta
+
+| Method, path | Returns |
+| --- | --- |
+| `GET /api/meta` | version, torch version, devices, workspace path, tool availability `{cad, su2, compiler, onnx, gymnasium}` |
+| `GET /api/schemas` | `{name: JSON Schema}` for vehicle, mission, training, aero, evaluate, tune, calibrate, optimize |
+| `GET /api/channels` | `sim.result.CHANNELS` as JSON |
+| `GET /api/parameters` | `core.param_defs.PARAMS` as JSON |
+| `GET /api/materials` | materials and finishes |
+
+## Vehicles
+
+A vehicle id is the file stem in `<workspace>/configs/vehicles`.
+
+| Method, path | Body | Returns |
+| --- | --- | --- |
+| `GET /api/vehicles` | | `[{id, name, description, modified, length, diameter, mass}]` |
+| `GET /api/vehicles/{id}` | | `{id, spec}` |
+| `PUT /api/vehicles/{id}` | `{spec}` | saves, `{id, spec}` |
+| `POST /api/vehicles` | `{spec, id?}` | creates with a free id |
+| `DELETE /api/vehicles/{id}` | | moves the file to `<workspace>/.trash` |
+| `POST /api/vehicles/import` | multipart `file` (.yaml, .ork, .step, .stl, ...) | `{spec, warnings, report}` (not saved) |
+| `POST /api/vehicles/export` | `{spec, format: "yaml"\|"step"\|"stl"}` | file |
+| `POST /api/vehicles/analyze` | `{spec}` | `Analysis`, fast enough to call while typing |
+| `POST /api/vehicles/mesh` | `{spec}` | *binary*: header `{components: [{name, type, internal, color, opacity}]}`, arrays `v0,f0,v1,f1,...` |
+| `POST /api/vehicles/aero` | `{spec, machs, alphas_deg, altitude, power_on, database?}` | `{mach, alpha_deg, series: {ca, cn, cm, cp, cn_alpha, ca_friction, ca_pressure, ca_base}}`, each `[mach][alpha]` |
+
+`Analysis = {length, diameter, ref_area, mass: {total, dry, propellant}, cg: {loaded, empty}, cp, stability: {loaded, empty}, inertia: {loaded, empty}, thrust_to_weight, motors: [{mount, name, impulse, average_thrust, burn_time, class}], items: [{name, kind, mass, cg}], stations: {name: [aft, fore]}, warnings: [..]}`
+
+## Motors and weather
+
+| Method, path | Returns |
+| --- | --- |
+| `GET /api/motors?q=&diameter=` | bundled and workspace motors `[{id, name, manufacturer, class, diameter, length, impulse, average_thrust, burn_time, total_mass, propellant_mass}]` |
+| `GET /api/motors/{id}` | one motor with `time`, `thrust`, `mass` arrays |
+| `POST /api/motors/import` | multipart .eng/.rse/.csv, saved to `<workspace>/configs/motors` |
+| `POST /api/motors/simulate` | body `GrainMotor`; motor plus `pressure`, `kn` histories |
+| `GET /api/motors/online?q=`, `POST /api/motors/online/{id}` | ThrustCurve search and download |
+| `POST /api/environment/profile` | body `{environment}`; `{altitude, temperature, pressure, density, sound_speed, wind_east, wind_north, sigma}` |
+| `POST /api/environment/weather` | body `{latitude, longitude, time}`; an `Atmosphere` spec from Open-Meteo |
+| `POST /api/environment/sounding` | multipart NetCDF, CSV or Wyoming text; an `Atmosphere` spec |
+
+## Runs
+
+Every long computation is a run (see `runs.py`).
+
+| Method, path | Returns |
+| --- | --- |
+| `GET /api/runs?kind=` | run infos, newest first |
+| `POST /api/runs` | body `{kind, config}`; validates, creates, starts a subprocess |
+| `GET /api/runs/{id}` | `{info, config, checkpoints, snapshots, artifacts}` |
+| `PATCH /api/runs/{id}` | body `{name}` |
+| `DELETE /api/runs/{id}` | only finished runs |
+| `POST /api/runs/{id}/stop` | asks the job to finish cleanly; a second call kills it |
+| `GET /api/runs/{id}/metrics?since=n` | `{rows, next}` |
+| `GET /api/runs/{id}/log?since=n` | `{rows, next}` |
+| `GET /api/runs/{id}/flights` | summaries of all flights in a batch, plus statistics |
+| `GET /api/runs/{id}/flights/{n}?channels=` | *binary*: header `{events, summary, parameters, warnings, channels}`, arrays `time` and one per channel |
+| `GET /api/runs/{id}/snapshots/{iteration}` | *binary*: `Snapshot`, meta in the header |
+| `GET /api/runs/{id}/flow`, `/flow/{n}` | flow solutions: list, then *binary* `FlowSolution` |
+| `GET /api/runs/{id}/artifacts/{path}` | file |
+
+## Control and deployment
+
+| Method, path | Returns |
+| --- | --- |
+| `POST /api/control/analyze` | body `{vehicle, environment, controller, estimator, time}`; open- and closed-loop poles, gain and phase margins, Bode arrays, step response, disc margin |
+| `POST /api/control/gains` | gain schedule over the burn for LQR and scheduled PID |
+| `POST /api/deploy/export` | body `{run or checkpoint, target: "cpp"\|"onnx"\|"torchscript", quantize?}`; files plus a parity report |
+| `POST /api/logs` | multipart flight log; `{path, columns, preview, guesses}` |
+
+## Live updates
+
+`GET /api/ws` (WebSocket). The client sends `{"subscribe": ["<run id>", ...]}` (replaces the
+previous set); run list changes are always sent. The server pushes
+
+```
+{"type": "run", "info": {...}}                        any run whose run.json changed
+{"type": "removed", "id": "..."}
+{"type": "metrics", "id": "...", "rows": [...], "next": n}
+{"type": "log", "id": "...", "rows": [...], "next": n}
+{"type": "snapshot", "id": "...", "iteration": n}     fetch it if you want it
+```
+
+It follows the files, so runs started from a terminal appear too.
+
+## Safety
+
+The server binds to 127.0.0.1 unless told otherwise. It rejects requests whose `Host` or
+`Origin` is not the address it serves, so a web page you happen to visit cannot drive it.
+File names from clients are never used as paths without validation, uploads have a size
+limit, and archives are read without extracting them to disk.

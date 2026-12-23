@@ -1,0 +1,137 @@
+"""The flight computer's control tick, shared by flight analysis and training.
+
+One tick is: sample sensors, update the estimator, evaluate guidance and controller, push
+the command through the actuator chain. A policy is therefore trained, evaluated and
+compared with classical control through exactly the same code.
+
+The loop holds no state of its own. Everything that persists between ticks is in
+:class:`LoopMemory`, batched like the plant state, so vectorised environments can reset
+single rows and gradients can run through many ticks.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+
+import torch
+from torch import Tensor, nn
+
+from ..control.base import Controller, NavState, Reference
+from ..control.guidance_base import Guidance
+from ..core.params import EpisodeParams
+from ..core.state import S
+from ..core.types import PlantOutput
+from ..dynamics.interfaces import EpisodeContext
+from ..estimation.base import Estimator
+from ..sensors.base import SensorSuite
+from ..spec.vehicle import Gimbal
+
+MAX_EXTRA_DELAY = 0.05  # s, largest ep.control_delay the command history has room for
+
+
+@dataclass
+class LoopMemory:
+    sensors: Tensor
+    estimator: Tensor
+    controller: Tensor
+    chain: Tensor
+    command: Tensor         # (B, nu) last command issued by the controller, before the chain
+    launch_quat: Tensor     # (B, 4) attitude at launch, for guidance
+
+    def where(self, mask: Tensor, other: "LoopMemory") -> "LoopMemory":
+        m = mask.reshape(-1, 1)
+        return LoopMemory(*(torch.where(m, getattr(other, k), getattr(self, k)) for k in self.__dataclass_fields__))
+
+    def detach(self) -> "LoopMemory":
+        return LoopMemory(*(getattr(self, k).detach() for k in self.__dataclass_fields__))
+
+
+def straight_through(exact: Tensor, smooth: Tensor) -> Tensor:
+    """Value of ``exact`` with the gradient of ``smooth``."""
+    return smooth + (exact - smooth).detach()
+
+
+class ActuatorChain(nn.Module):
+    """Limits, quantisation, deadband, free play and transport delay between controller and servo.
+
+    The delay may be any fraction of a tick: during the interval after tick k the servo sees
+    ``c[k-n-1]`` for the first ``f dt`` and ``c[k-n]`` for the rest (delay = (n + f) dt), and
+    the chain returns that average. Servos respond far slower than one tick, so holding the
+    average is indistinguishable from switching mid-interval, and it stays differentiable.
+    """
+
+    def __init__(self, gimbal: Gimbal | None, *, channels: int = 2, dt: float = 0.01, compute_delay: float = 0.0):
+        super().__init__()
+        self.dt, self.channels = dt, channels
+        g = gimbal
+        self.limit = math.radians(g.limit_deg) if g else float("inf")
+        self.step = math.radians(g.resolution_deg) if g else 0.0
+        self.deadband = math.radians(g.deadband_deg) if g else 0.0
+        self.backlash = math.radians(g.backlash_deg) if g else 0.0
+        self.delay = compute_delay + (g.command_delay if g else 0.0)
+        self.depth = math.ceil((self.delay + MAX_EXTRA_DELAY) / dt) + 2
+        self.memory_size = 4 + self.depth * channels
+
+    def initial_memory(self, batch: int, *, device=None, dtype=None) -> Tensor:
+        return torch.zeros(batch, self.memory_size, device=device, dtype=dtype)
+
+    def forward(self, command: Tensor, ep: EpisodeParams, memory: Tensor) -> tuple[Tensor, Tensor]:
+        sent, play, hist = memory[:, 0:2], memory[:, 2:4], memory[:, 4:].unflatten(1, (self.depth, self.channels))
+        g = command[:, :2].clamp(-self.limit, self.limit)
+        if self.step > 0:
+            g = straight_through((g / self.step).round() * self.step, g)
+        if self.deadband > 0:
+            g = straight_through(torch.where((g - sent).abs() > self.deadband, g, sent), g)
+        half = 0.5 * (self.backlash + ep.gimbal_backlash)
+        moved = torch.minimum(torch.maximum(play, g - half), g + half)
+        hist = torch.cat([torch.cat([moved, command[:, 2:]], dim=-1).unsqueeze(1), hist[:, :-1]], dim=1)
+        lag = ((self.delay + ep.control_delay.clamp(0.0, MAX_EXTRA_DELAY)) / self.dt)
+        n = lag.detach().floor().clamp(max=self.depth - 2)
+        frac = (lag - n).unsqueeze(-1)
+        idx = n.long().unsqueeze(-1).expand(-1, 1, self.channels)
+        out = ((1 - frac) * hist.gather(1, idx) + frac * hist.gather(1, idx + 1)).squeeze(1)
+        return out, torch.cat([g, moved, hist.flatten(1)], dim=-1)
+
+
+class ClosedLoop(nn.Module):
+    """Sensors, estimator, guidance, controller and actuator chain at a fixed tick."""
+
+    def __init__(self, *, sensors: SensorSuite, estimator: Estimator, guidance: Guidance, chain: ActuatorChain, controller: Controller | None = None):
+        super().__init__()
+        self.sensors, self.estimator, self.guidance, self.chain, self.controller = sensors, estimator, guidance, chain, controller
+        self.dt = chain.dt
+
+    def initial_memory(self, t: Tensor, out: PlantOutput, x: Tensor, ctx: EpisodeContext) -> LoopMemory:
+        """Alignment before launch. ``out`` is the plant evaluated at ``x``."""
+        b, like = x.shape[0], dict(device=x.device, dtype=x.dtype)
+        sens = self.sensors.initial_memory(out, x, ctx.ep)
+        meas, sens = self.sensors(t, out, x, ctx.ep, sens)
+        return LoopMemory(
+            sensors=sens,
+            estimator=self.estimator.initial_memory(meas, x),
+            controller=self.controller.initial_memory(b, **like) if self.controller is not None else x.new_zeros(b, 0),
+            chain=self.chain.initial_memory(b, **like),
+            command=x.new_zeros(b, self.chain.channels),
+            launch_quat=x[:, S.QUAT],
+        )
+
+    def observe(self, t: Tensor, out: PlantOutput, x: Tensor, ctx: EpisodeContext, mem: LoopMemory,
+                generator: torch.Generator | None = None) -> tuple[NavState, Reference, LoopMemory]:
+        meas, sens = self.sensors(t, out, x, ctx.ep, mem.sensors, generator)
+        nav, est = self.estimator(t, meas, x, mem.estimator)
+        ref = self.guidance(nav, mem.launch_quat)
+        return nav, ref, LoopMemory(sens, est, mem.controller, mem.chain, mem.command, mem.launch_quat)
+
+    def actuate(self, command: Tensor, ep: EpisodeParams, mem: LoopMemory) -> tuple[Tensor, LoopMemory]:
+        u, chain = self.chain(command, ep, mem.chain)
+        return u, LoopMemory(mem.sensors, mem.estimator, mem.controller, chain, command, mem.launch_quat)
+
+    def tick(self, t: Tensor, out: PlantOutput, x: Tensor, ctx: EpisodeContext, mem: LoopMemory,
+             generator: torch.Generator | None = None) -> tuple[Tensor, NavState, Reference, LoopMemory]:
+        """Full control step with the built-in controller; returns the plant input ``u``."""
+        nav, ref, mem = self.observe(t, out, x, ctx, mem, generator)
+        command, c = self.controller(nav, ref, mem.controller)
+        mem.controller = c
+        u, mem = self.actuate(command, ctx.ep, mem)
+        return u, nav, ref, mem

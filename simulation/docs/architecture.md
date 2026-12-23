@@ -1,0 +1,100 @@
+# Architecture
+
+Ember is a differentiable rocket simulator with a flight-control training stack and an
+application (Ember Studio) on top. This page is the map: conventions, layers, and the
+contracts between modules. Read it before changing anything that crosses a module boundary.
+
+## Conventions
+
+These hold everywhere. A sign error here is invisible until a rocket flies the wrong way, so
+each has a test.
+
+| Topic | Convention |
+| --- | --- |
+| Units | SI. Spec fields a person types in degrees end in `_deg`. |
+| World frame `_w` | ENU at the launch site: x east, y north, z up. |
+| Body frame `_b` | Origin on the centreline at the **aft end** of the assembled vehicle, **+z toward the nose**. "Station" means body z. |
+| Quaternion | Scalar-last `[x, y, z, w]`, rotates body to world. The firmware is scalar-first; convert only in `deploy`. |
+| Angular rate | Body frame, rad/s. |
+| Position, velocity | Of the *instantaneous* centre of mass. |
+| Gimbal deflection `(dx, dy)` | Tilts the thrust toward body +x, +y. So `+dx` torques about **-y** and `+dy` about **+x**. The firmware's `x_deg` has the opposite sign of `dx`; convert only in `deploy`. |
+| Compass angles | Degrees clockwise from north. Wind is given by the direction it blows *from*. |
+| Batch | First dimension always, scalars per row are `(B, 1)`. |
+| Aerodynamic coefficients | See the docstring of `aero/database.py`. |
+
+Torch code is out-of-place (safe to backpropagate through), makes no assumption about dtype or
+device (constants are `register_buffer`s in float64, cast by `.to()`), and avoids Python loops
+over components: at batch size 1 the cost is the number of torch calls, not the arithmetic.
+Builders that run once per vehicle are plain numpy in float64.
+
+## Layers
+
+```
+ studio/  cli.py                         application: server, jobs, web GUI, command line
+ learn/  control/  estimation/  sysid/   policies, algorithms, classical control, calibration
+ sim/  sensors/                          closed loop, events, Monte Carlo, vectorized envs
+ dynamics/                               equations of motion and actuators (torch)
+ environment/ propulsion/ aero/          models the plant samples (torch), built from specs
+ geometry/  cad/                         shape and mass from a parametric design or a CAD file (numpy)
+ spec/  core/                            declarative schema; math, tables, shared types
+```
+
+Imports point downward only. `spec` imports neither torch nor a geometry kernel. Heavy or
+optional packages (OpenCASCADE, gmsh, FastAPI, gymnasium, onnx) are imported inside the
+functions that need them, with an error message naming the extra to install.
+
+## From a file to a flight
+
+1. `spec.VehicleSpec` validates YAML. Its JSON Schema also generates the Studio's forms, so
+   units and descriptions live on the fields.
+2. `geometry.build_geometry` (parametric) or `cad.cad_geometry` (STEP, STL, ...) produces a
+   `VehicleGeometry` for aerodynamics and `MassItem`s for mass. Downstream code cannot tell
+   which one it came from.
+3. `propulsion.MotorBank`, `aero.build_aero` and `environment.build_environment` compile
+   torch models that satisfy the protocols in `dynamics/interfaces.py`.
+4. `dynamics.Plant` evaluates `x_dot = f(t, x, u, ctx)`. The derivation of the
+   variable-mass equations is in its module docstring.
+5. `sim` closes the loop: sensors, estimator, controller, actuator delay, events, integration.
+
+`EpisodeParams` (`core/params.py`) holds every quantity that may differ between two flights of
+the same design as columns of one tensor. Domain randomization samples it, Monte Carlo
+disperses it, system identification differentiates with respect to it.
+
+## Module contracts
+
+```python
+# environment
+build_environment(spec: EnvironmentSpec) -> EnvironmentModel
+
+# propulsion
+resolve_motor(ref: MotorRef, base_dir: Path | None = None) -> MotorData
+MotorBank(mounts: Sequence[tuple[MotorMount, MotorData]], stage_offsets: Sequence[float]) -> PropulsionModel
+
+# geometry
+build_geometry(stages: Sequence[Stage], *, base_dir: Path | None = None) -> BuiltGeometry
+skin_mesh(g: VehicleGeometry, *, n_theta: int = 48) -> TriMesh          # watertight exterior
+component_meshes(stages, built: BuiltGeometry) -> dict[str, TriMesh]    # for display, internals too
+
+# cad
+cad_geometry(model: CadModel, *, base_dir: Path | None = None) -> CadResult
+
+# aero
+build_aero(g: VehicleGeometry, options: AeroOptions = ..., database: AeroDatabase | None = None) -> AeroModel
+static_coefficients(aero, mach, alpha, *, phi=0.0, altitude=0.0, exhaust_area=0.0) -> dict[str, ndarray]
+panel_database(g, machs, alphas, ...) -> AeroDatabase                   # each solver also returns FlowSolutions
+cfd_database(g, cases, ...) -> AeroDatabase
+su2_database(g, cases, ...) -> AeroDatabase
+```
+
+## Aerodynamic fidelity ladder
+
+| Level | Module | Cost | What it is good for |
+| --- | --- | --- | --- |
+| 0 | `aero/` engineering model | instant | Drag build-up, distributed normal force, any angle of attack, rate damping |
+| 1 | `aero/panel` | seconds | Subsonic normal force and centre of pressure of the actual shape |
+| 2 | `aero/cfd` | minutes to hours | Separated and transonic flow around any closed CAD shape, no meshing |
+| 3 | `aero/su2` | hours | RANS drag with an external, validated solver |
+
+The flight model always evaluates level 0, because it supplies rate damping and covers every
+flow angle. Higher levels are stored as an `AeroDatabase` and enter as a correction (database
+minus level 0 at the same condition) that fades out away from the sampled conditions.
