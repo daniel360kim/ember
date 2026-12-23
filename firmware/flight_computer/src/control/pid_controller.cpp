@@ -21,14 +21,13 @@ Pid::Config DefaultAxisConfig() {
 PidController::PidController() : pid_x_(DefaultAxisConfig()), pid_y_(DefaultAxisConfig()) {}
 
 GimbalCmd PidController::Update(const CtrlInput& in, float dt) {
-  // Normalize the quaternion sign so w >= 0 (q and -q are the same rotation).
-  const float sign = (in.quat[0] < 0.0f) ? -1.0f : 1.0f;
-  const float qx = sign * in.quat[1];
-  const float qy = sign * in.quat[2];
-
-  // Small-angle tilt of body Z away from world Z, degrees.
-  const float tilt_x_deg = 2.0f * qx * kRadToDeg;  // rotation about body X
-  const float tilt_y_deg = 2.0f * qy * kRadToDeg;  // rotation about body Y
+  // Tilt of body Z away from world Z as a rotation vector in BODY axes: world up seen from the
+  // body, crossed with body Z. Do not shorten this to (2x, 2y). That is only right at zero
+  // roll; after rolling by r it points r/2 the wrong way, and nothing on board stops the roll.
+  // Products of two components, so q and -q give the same result.
+  const float w = in.quat[0], x = in.quat[1], y = in.quat[2], z = in.quat[3];
+  const float tilt_x_deg = 2.0f * (w * x + y * z) * kRadToDeg;  // rotation about body X
+  const float tilt_y_deg = 2.0f * (w * y - x * z) * kRadToDeg;  // rotation about body Y
 
   // Setpoint 0 (vertical). Gimbal X corrects tilt about body Y and vice
   // versa — see the sign convention in the header.

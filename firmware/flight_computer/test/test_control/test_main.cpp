@@ -231,6 +231,36 @@ static void test_pid_controller_tilt_sign_convention() {
   TEST_ASSERT_FLOAT_WITHIN(1e-5f, cmd_pos.y_deg, cmd_neg.y_deg);
 }
 
+static void test_pid_controller_opposes_tilt_at_any_roll() {
+  // One gimbaled motor cannot stop the rocket rolling, so the correction must stay right after
+  // it has rolled. Attitude: rolled by `roll` about its long axis, then tilted 3 deg about the
+  // horizontal world direction `about`.
+  const float half_tilt = 1.5f * kPi / 180.0f;
+  for (int roll_deg = -180; roll_deg <= 180; roll_deg += 15) {
+    for (int about_deg = 0; about_deg < 360; about_deg += 45) {
+      const float half_roll = 0.5f * static_cast<float>(roll_deg) * kPi / 180.0f;
+      const float about = static_cast<float>(about_deg) * kPi / 180.0f;
+      const float ct = std::cos(half_tilt), st = std::sin(half_tilt);
+      const float cr = std::cos(half_roll), sr = std::sin(half_roll);
+      const float q[4] = {ct * cr,
+                          st * (std::cos(about) * cr + std::sin(about) * sr),
+                          st * (std::sin(about) * cr - std::cos(about) * sr),
+                          ct * sr};
+      PidController c;
+      c.SetGains(0, 1.0f, 0.0f, 0.0f);
+      c.SetGains(1, 1.0f, 0.0f, 0.0f);
+      const GimbalCmd cmd = c.Update(MakeInput(q), 0.001f);
+      // Torque in body axes (+y_deg gives +X, +x_deg gives +Y), turned back by the roll.
+      const float roll = 2.0f * half_roll;
+      const float torque_x = std::cos(roll) * cmd.y_deg - std::sin(roll) * cmd.x_deg;
+      const float torque_y = std::sin(roll) * cmd.y_deg + std::cos(roll) * cmd.x_deg;
+      // 3 deg of tilt at unit gain: 3 deg of gimbal, exactly against the tilt.
+      TEST_ASSERT_FLOAT_WITHIN(0.02f, -3.0f * std::cos(about), torque_x);
+      TEST_ASSERT_FLOAT_WITHIN(0.02f, -3.0f * std::sin(about), torque_y);
+    }
+  }
+}
+
 static void test_pid_controller_output_clamped_to_gimbal_range() {
   PidController c;
   float q[4];
@@ -275,6 +305,7 @@ int main() {
   RUN_TEST(test_pid_reset);
   RUN_TEST(test_pid_controller_zero_error_zero_command);
   RUN_TEST(test_pid_controller_tilt_sign_convention);
+  RUN_TEST(test_pid_controller_opposes_tilt_at_any_roll);
   RUN_TEST(test_pid_controller_output_clamped_to_gimbal_range);
   RUN_TEST(test_pid_controller_gain_roundtrip);
   return UNITY_END();

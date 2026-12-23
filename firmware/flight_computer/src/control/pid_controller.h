@@ -1,18 +1,18 @@
 // PID attitude controller for the TVC gimbal.
 //
 // The target attitude is vertical: body +Z aligned with world +Z. From the
-// (body->world, w >= 0) attitude quaternion the controller extracts the
-// small-angle tilt vector — tilt_x ≈ 2*qx, tilt_y ≈ 2*qy radians, the
-// rotations about body X/Y separating body Z from world Z — and runs one PID
-// per axis.
+// (body->world) attitude quaternion the controller extracts the tilt vector —
+// tilt_x = 2*(w*x + y*z), tilt_y = 2*(w*y - x*z) radians, the rotations about
+// body X/Y separating body Z from world Z, right at any roll angle — and runs
+// one PID per axis.
 //
 // Sign convention (asserted in test_control):
 //   - A positive gimbal x_deg deflection produces a positive torque about
 //     body +Y; a positive y_deg deflection produces a positive torque about
 //     body +X.
-//   - Therefore a positive tilt about body X (qx > 0) commands NEGATIVE
-//     y_deg, and a positive tilt about body Y commands NEGATIVE x_deg —
-//     torque opposing the tilt.
+//   - Therefore a positive tilt about body X commands NEGATIVE y_deg, and a
+//     positive tilt about body Y commands NEGATIVE x_deg — torque opposing
+//     the tilt.
 //   - Gain axis 0 = gimbal X, axis 1 = gimbal Y (matches proto::CmdPidSet).
 //
 // Commands are clamped to the ±5 deg mechanical gimbal range.
