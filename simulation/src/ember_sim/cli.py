@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import shutil
 import signal
@@ -444,21 +445,45 @@ def _doctor(args: argparse.Namespace) -> int:
 def _print_result(run: "Run", info: Mapping[str, Any]) -> None:
     summary = info.get("summary") or {}
     tables = {k: v for k, v in summary.items() if isinstance(v, dict) and v}
-    if plain := [[k, _number(v)] for k, v in summary.items() if k not in tables]:
-        _print_table(None, plain)
+    if plain := {k: v for k, v in summary.items() if k not in tables}:
+        _print_numbers(plain)
     for name, table in tables.items():
         print(f"\n{name}")
         if all(isinstance(row, dict) for row in table.values()):
             columns = list(dict.fromkeys(c for row in table.values() for c in row))
-            _print_table(["", *columns], [[k, *(_number(row.get(c)) for c in columns)] for k, row in table.items()])
+            rows = [[k, *(_shown(k if k in _UNITS else c, row.get(c)) for c in columns), _unit(k)] for k, row in table.items()]
+            _print_table(["", *(f"{c} {_unit(c)}".rstrip() for c in columns), ""], rows)
         else:
-            _print_table(None, [[k, _number(v)] for k, v in table.items()])
+            _print_numbers(table)
     if info["status"] == "failed":
         print(f"\nfailed: {info.get('error')}")
         if (trace := run.path / "artifacts" / "traceback.txt").exists():
             print(f"details in {trace}")
     elif info["status"] == "stopped":
         print("\nstopped before the end")
+
+
+#: The numbers of a flight whose names do not give their unit: the unit they are shown in, and its size in SI units.
+_UNITS = {
+    **dict.fromkeys(["apogee", "burnout_altitude", "drift", "landing_east", "landing_north"], ("m", 1.0)),
+    **dict.fromkeys(["apogee_time", "burnout_time", "flight_time"], ("s", 1.0)),
+    **dict.fromkeys(["max_speed", "rail_exit_speed", "deployment_speed", "landing_speed"], ("m/s", 1.0)),
+    **dict.fromkeys(["max_tilt", "max_alpha"], ("deg", math.pi / 180)),
+    **dict.fromkeys(["min_stability", "max_stability"], ("calibers", 1.0)),
+    "max_acceleration": ("m/s^2", 1.0), "max_dynamic_pressure": ("Pa", 1.0), "success_rate": ("%", 0.01),
+}
+
+
+def _unit(name: str) -> str:
+    return _UNITS.get(name, ("", 1.0))[0]
+
+
+def _shown(name: str, value: Any) -> str:
+    return _number(value / _UNITS[name][1] if name in _UNITS and isinstance(value, float) else value)
+
+
+def _print_numbers(numbers: Mapping[str, Any]) -> None:
+    _print_table(None, [[name, _shown(name, value), _unit(name)] for name, value in numbers.items()])
 
 
 def _print_table(header: Sequence[str] | None, rows: Iterable[Sequence[str]]) -> None:
