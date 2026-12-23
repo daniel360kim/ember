@@ -1,0 +1,89 @@
+# Valetudo, Projeto Jupiter (Sao Paulo), Tatui 2019.
+#
+# Walls, materials, fin thickness and section, button size and parachute diameters are assumed, see
+# ../README.md. The rest is from RocketPy's valetudo_flight_sim.ipynb, except where a comment
+# says otherwise. Station = RocketPy's position + 1.024 m.
+#
+# The notebook takes 1.134 m, its 'nose_distance_to_cm', as the position of the nose tip. RocketPy's notebook and tests for Bella Lui
+# and NDRT 2020 use a parameter of that name for the base of the nose, so the tube is 0.274 m longer here.
+schema: ember.vehicle/2
+name: Valetudo
+description: 80.9 mm rocket on its own motor, Projeto Jupiter, 2019
+
+stages:
+  - name: sustainer
+    body:
+      - type: nose_cone
+        name: nose
+        shape: ogive
+        length: 0.274
+        diameter: 0.0809
+        material: fiberglass
+      - type: body_tube
+        name: tube
+        length: 2.158
+        diameter: 0.0809
+        wall_thickness: 0.002
+        material: fiberglass
+
+    parts:
+      - type: fin_set
+        name: fins
+        parent: tube
+        count: 3
+        root_chord: 0.058
+        tip_chord: 0.018
+        span: 0.077
+        sweep: 0.04
+        thickness: 0.004
+        section: rounded
+        material: fiberglass
+        placement: {anchor: aft, offset: 0.06}
+      - type: rail_buttons
+        name: rail buttons
+        parent: tube
+        spacing: 1.154
+        mass: 0.0
+        placement: {anchor: aft, offset: 0.08915}
+      - type: parachute
+        name: drogue
+        parent: tube
+        diameter: 0.620574    # drag area 0.4537 m^2
+        cd: 1.5
+        mass: 0.0
+        placement: {anchor: fore}
+        trigger: {event: apogee, delay: 1.0}
+
+    measured:
+      # Includes the empty motor case.
+      mass: 8.257
+      cg: [0.0, 0.0, 1.024]
+      inertia: [3.675, 3.675, 0.007]
+
+    motors:
+      - name: Keron
+        station: 0.0
+        # Case diameter and length are assumed; the six grains take up 0.75 m.
+        motor:
+          kind: curve
+          name: Keron
+          manufacturer: Projeto Jupiter
+          time: [
+            0.0, 0.266, 0.355, 0.421, 0.488, 0.509, 0.576, 0.599, 0.621, 0.665, 0.688, 0.732, 0.798, 0.842, 0.865, 0.953, 0.975, 0.998, 1.019,
+            1.064, 1.086, 1.197, 1.308, 1.33, 1.375, 1.396, 1.419, 1.441, 1.463, 1.508, 1.552, 1.596, 1.64, 1.751, 1.796, 1.817, 1.84, 1.884, 1.906,
+            1.929, 1.95, 1.973, 1.994, 2.017, 2.039, 2.061, 2.083, 2.106, 2.127, 2.172, 2.216, 2.238, 2.283, 2.305, 2.327, 2.371, 2.416, 2.46,
+            2.527, 2.637, 2.704, 2.881, 3.279, 4.144, 4.188, 4.233, 5.274]
+          thrust: [
+            3.7905, 4.6683, 11.96, 29.496, 85.475, 115.04, 173.75, 176.81, 208.59, 308.02, 348.88, 396.14, 511.6, 573.17, 597.23, 662.7, 701.04,
+            666.15, 681.31, 746.25, 755.21, 853.48, 910.48, 931.64, 1005.6, 998.33, 1005.3, 1040.9, 1022.1, 1065.7, 1055.7, 1062.7, 1045.1, 938.56,
+            907.06, 866.82, 865.34, 827.82, 771.44, 749.8, 707.49, 985.83, 829.91, 724.54, 613.54, 582.51, 537.62, 505.92, 482.96, 458.75, 408.79,
+            405.55, 377.51, 355.11, 317.3, 273.95, 251.55, 209.33, 173.97, 101.25, 74.712, 56.169, 36.019, 15.142, 5.2468, 10.903, 5.8752]
+          propellant_mass: 1.40869
+          total_mass: 1.40969
+          diameter: 0.05
+          length: 0.82
+          propellant_diameter: 0.0428
+          propellant_length: 0.75
+          propellant_offset: 0.42
+          core_diameter: 0.0193
+          exit_diameter: 0.043284

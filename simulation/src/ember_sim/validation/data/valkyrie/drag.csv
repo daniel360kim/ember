@@ -1,0 +1,5 @@
+# Zero-lift drag coefficient on the body cross-section, as the team used it
+# data/rockets/valkyrie/VLK.json
+mach,cd,power_on
+0.000,0.3500,0
+1.000,0.3500,0

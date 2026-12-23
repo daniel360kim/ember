@@ -1,0 +1,8 @@
+# Zero-lift drag coefficient on the body cross-section, as the team used it
+# data/rockets/astg/DragCoeffOR_off.csv
+mach,cd,power_on
+0.150,0.4020,0
+0.300,0.4060,0
+0.500,0.4160,0
+0.700,0.4360,0
+0.800,0.4500,0

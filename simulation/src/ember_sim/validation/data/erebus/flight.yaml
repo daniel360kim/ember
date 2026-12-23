@@ -1,0 +1,16 @@
+name: EREBUS-11
+team: BME Suborbitals
+event: European Rocketry Challenge 2022
+source: docs/examples/erebus_flight_sim.ipynb
+environment:
+  site: {name: "Santa Margarida, Portugal", latitude_deg: 39.3897, longitude_deg: -8.2889639, elevation: 160.0}
+  datetime: "2022-10-15T16:00+01:00"
+launch: {rail_length: 10.819668, elevation_deg: 84.0, azimuth_deg: 133.0}
+measured:
+  altimeter: barometric
+  apogee_reading: 3020.0
+  official_apogee: 3020.0
+notebook: {apogee: 2750.904, apogee_time: 22.171, rerun: 2748.9}
+notes:
+  - RocketPy publishes an altitude record, but its clock is wrong. It climbs 174 m in the first second and falls 3000 m in 13 s, half the time of a fall without air. It is left out here. Its highest value is 3002 m.
+  - The notebook names only the motor class; mass and impulse are those of a K of 2418 N s.

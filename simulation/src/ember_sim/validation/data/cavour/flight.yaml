@@ -1,0 +1,18 @@
+name: Cavour
+team: PoliTo Rocket Team
+event: European Rocketry Challenge 2023
+source: docs/examples/cavour_flight_sim.ipynb
+environment:
+  site: {name: "Santa Margarida, Portugal", latitude_deg: 39.388692, longitude_deg: -8.287814, elevation: 160.0}
+  datetime: "2023-10-13T14:30+01:00"      # flight card; the notebook uses the weather of 13:00
+launch: {rail_length: 10.9046, elevation_deg: 84.0, azimuth_deg: 133.0}
+measured:
+  altimeter: barometric
+  apogee_reading: 2784.6
+  apogee_time: 23.3
+  official_apogee: 2789.0
+notebook: {apogee: 2817.405, apogee_time: 22.519, rerun: 2821.2}
+published:
+  environment.site.elevation: 150.0
+notes:
+  - A 'ballistic' descent without parachute, says the notebook. At 75 m/s it was too slow for a nose-first fall, so only the climb can be compared.

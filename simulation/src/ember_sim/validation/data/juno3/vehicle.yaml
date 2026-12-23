@@ -1,0 +1,96 @@
+# Juno III, Projeto Jupiter (Sao Paulo), Spaceport America Cup 2023.
+#
+# Walls, materials, fin thickness and section, button size and parachute diameters are assumed, see
+# ../README.md. The rest is from RocketPy's juno3_flight_sim.ipynb, except where a comment
+# says otherwise. Station = RocketPy's position + 1.294 m.
+#
+# The notebook gives the fins the lift curve of an airfoil, 0.166 per degree, which has no place in this schema.
+schema: ember.vehicle/2
+name: Juno III
+description: 131 mm rocket on its own motor, Projeto Jupiter, 2023
+
+stages:
+  - name: sustainer
+    body:
+      - type: nose_cone
+        name: nose
+        shape: haack
+        shape_param: 0.0
+        length: 0.565
+        diameter: 0.131
+        material: fiberglass
+      - type: body_tube
+        name: tube
+        length: 2.138
+        diameter: 0.131
+        wall_thickness: 0.002
+        material: fiberglass
+      - type: transition
+        name: tail
+        length: 0.068
+        fore_diameter: 0.131
+        aft_diameter: 0.107
+        material: fiberglass
+
+    parts:
+      - type: fin_set
+        name: fins
+        parent: tube
+        count: 4
+        root_chord: 0.2
+        tip_chord: 0.12
+        span: 0.13
+        sweep: 0.08
+        thickness: 0.004
+        section: rounded
+        material: fiberglass
+        placement: {anchor: aft, offset: 0.098}
+      - type: rail_buttons
+        name: rail buttons
+        parent: tube
+        spacing: 1.41
+        mass: 0.0
+        placement: {anchor: aft, offset: 0.05115}
+      - type: parachute
+        name: drogue
+        parent: tube
+        diameter: 0.866724    # drag area 0.885 m^2
+        cd: 1.5
+        mass: 0.0
+        placement: {anchor: fore}
+        trigger: {event: apogee, delay: 0.5}
+
+    measured:
+      # Includes the empty motor case.
+      mass: 24.05
+      cg: [0.0, 0.0, 1.294]
+      inertia: [15.07, 15.07, 0.067]
+
+    motors:
+      - name: Mandioca
+        station: 0.0
+        # Case diameter and length are assumed. The notebook scales the thrust of a static test, 9249 N s in 5.784 s, to 8800 N s
+        # in 5.8 s, and so does this file.
+        motor:
+          kind: curve
+          name: Mandioca
+          manufacturer: Projeto Jupiter
+          time: [
+            0.0, 0.088243, 0.13337, 0.17749, 0.24367, 0.3991, 0.48835, 0.53247, 0.55553, 0.64478, 0.75508, 0.84433, 1.0439, 1.3106, 1.3778, 1.444,
+            1.6666, 1.7558, 1.822, 1.8451, 2.0226, 2.0436, 2.1108, 2.4006, 2.4889, 2.534, 2.555, 2.6222, 2.7335, 2.889, 2.9562, 3.0223, 3.0895,
+            3.1336, 3.1557, 3.2229, 3.267, 3.3111, 3.3342, 3.4004, 3.4445, 3.622, 3.7112, 3.7995, 3.8897, 3.979, 4.0672, 4.1334, 4.1565, 4.2898,
+            4.4894, 4.6007, 4.6679, 4.7331, 5.09, 5.2886, 5.3117, 5.5784, 5.7108, 5.8]
+          thrust: [
+            8.3765, 25.436, 82.228, 216.75, 347.8, 779.61, 967.32, 971.8, 1115.1, 1284.5, 1459.0, 1572.5, 1745.8, 1923.4, 1932.7, 1985.0, 2087.5,
+            2080.2, 2118.2, 2102.6, 2143.3, 2122.9, 2111.0, 2086.9, 2136.1, 2145.9, 2130.3, 2163.8, 2288.1, 2257.8, 2273.4, 2321.7, 2329.4, 2457.1,
+            2468.1, 2427.4, 2471.2, 2437.8, 2453.4, 2446.9, 2409.4, 2349.2, 2297.1, 2209.8, 2082.1, 1982.8, 1825.9, 1723.2, 1705.5, 1485.9, 1248.7,
+            1081.5, 1019.7, 910.27, 492.0, 311.29, 275.17, 74.756, 0.0, 0.0]
+          propellant_mass: 8.16938
+          total_mass: 8.16938
+          diameter: 0.101
+          length: 1.03
+          propellant_diameter: 0.093
+          propellant_length: 0.804
+          propellant_offset: 0.611
+          core_diameter: 0.032
+          exit_diameter: 0.067

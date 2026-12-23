@@ -1,0 +1,25 @@
+name: Prometheus
+team: Western Engineering Rocketry Team
+event: Spaceport America Cup 2022
+source: docs/examples/prometheus_2022_flight_sim.ipynb
+environment:
+  site: {name: "Spaceport America, New Mexico", latitude_deg: 32.939508, longitude_deg: -106.911442, elevation: 1392.0}
+  datetime: "2022-06-24T09:17-06:00"
+launch: {rail_length: 4.49, elevation_deg: 86.0, azimuth_deg: 305.0}
+measured:
+  altimeter: barometric
+  apogee_reading: 3892.6
+  apogee_time: 29.2
+  official_apogee: 3898.37
+  gnss_apogee: 4131.5
+  drift: [-476.0, 307.0]
+notebook: {apogee: 4188.810, apogee_time: 29.107, rerun: 4181.1}
+tuned:
+  - Launch direction, air temperature and wind were measured by the rocket itself. The satellite track starts 4 degrees off the vertical toward 305 degrees; the notebook has a rail leaning 10 degrees toward 75 degrees, which leads to three times the observed drift.
+published:
+  environment.site.elevation: 1401.0
+  launch.elevation_deg: 80.0
+  launch.azimuth_deg: 75.0
+notes:
+  - The notebook flies in the weather of 24 June 2023, a year after the flight. RocketPy has none for the right day.
+  - Two flight computers on board, each with a barometer and a satellite receiver, agree within 5 m on both apogees. This is the best documented flight of the set.

@@ -1,0 +1,90 @@
+# Hedy, TU Wien Space Team, EuRoC 2025.
+#
+# Walls, materials, fin thickness and section, button size and parachute diameters are assumed, see
+# ../README.md. The rest is from RocketPy's hedy_flight_sim.ipynb, except where a comment
+# says otherwise. Stations are RocketPy's positions.
+schema: ember.vehicle/2
+name: Hedy
+description: 132.8 mm liquid-propellant rocket, TU Wien Space Team, 2025
+
+stages:
+  - name: sustainer
+    body:
+      - type: nose_cone
+        name: nose
+        shape: haack
+        shape_param: 0.333333    # LV-Haack
+        length: 0.461
+        diameter: 0.1328
+        material: fiberglass
+      - type: body_tube
+        name: tube
+        length: 3.001
+        diameter: 0.1328
+        wall_thickness: 0.002
+        material: fiberglass
+      - type: transition
+        name: tail
+        length: 0.245
+        fore_diameter: 0.1328
+        aft_diameter: 0.108
+        material: fiberglass
+
+    parts:
+      - type: fin_set
+        name: fins
+        parent: tail
+        count: 4
+        shape: freeform
+        points: [[0.0, 0.0], [0.195, 0.108], [0.25, 0.108], [0.25, 0.0]]
+        span: 0.108
+        thickness: 0.004
+        section: rounded
+        material: fiberglass
+        placement: {anchor: aft, offset: 0.0}
+      - type: rail_buttons
+        name: rail buttons
+        parent: tube
+        spacing: 1.341
+        mass: 0.0
+        placement: {anchor: aft, offset: 0.05515}
+      - type: parachute
+        name: drogue
+        parent: tube
+        diameter: 0.673059    # drag area 0.53369 m^2
+        cd: 1.5
+        mass: 0.0
+        placement: {anchor: fore}
+        trigger: {event: apogee, delay: 1.0}
+      # The main parachute, with a drag area of 6.91 m^2 and due at 450 m, did not open: the rocket came down at 20 to 23 m/s all
+      # the way. The notebook gives it the area of the drogue, which RocketPy puts in place of the drogue's. Here areas add up.
+
+    measured:
+      # Includes the empty engine and tanks.
+      mass: 17.2
+      cg: [0.0, 0.0, 1.813]
+      inertia: [16.8, 16.8, 0.0255]
+
+    motors:
+      - name: Skuld
+        station: -0.04
+        # Liquid oxygen and ethanol left when the rocket is released after 1.4 s of holding down, here one cylinder. The 0.47 kg of
+        # nitrogen that presses them out stays aboard and counts as case. It moves down with the liquid; it is put where it ends up,
+        # and the cylinder where CG and transverse inertia of the whole rocket are right at both ends of the burn. Cut off after
+        # 7.825 s, when the notebook's tanks run dry.
+        motor:
+          kind: curve
+          name: Skuld
+          manufacturer: TU Wien Space Team
+          time: [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 7.8253]
+          thrust: [1060.0, 1559.2, 1561.3, 1488.5, 1411.3, 1362.0, 1257.0, 1201.3, 1091.7]
+          propellant_mass: 7.903734
+          total_mass: 8.373451
+          diameter: 0.115
+          length: 2.8
+          propellant_diameter: 0.115
+          propellant_length: 2.141
+          propellant_offset: 1.4473
+          exit_diameter: 0.075
+          case_cg: 1.1779
+          case_inertia: [0.151, 0.001]

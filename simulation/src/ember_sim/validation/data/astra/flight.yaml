@@ -1,0 +1,17 @@
+name: Astra
+team: Faraday Rocketry UPV
+event: European Rocketry Challenge 2022
+source: docs/examples/astra_flight_sim.ipynb
+environment:
+  site: {name: "Santa Margarida, Portugal", latitude_deg: 39.3897, longitude_deg: -8.2889639, elevation: 160.0}
+  datetime: "2022-10-13T16:00+01:00"
+launch: {rail_length: 11.1189, elevation_deg: 84.0, azimuth_deg: 133.0}
+measured:
+  altimeter: barometric
+  apogee_reading: 3249.4
+  apogee_time: 24.8
+  official_apogee: 3250.0
+notebook: {apogee: 3043.066, apogee_time: 24.007, rerun: 3041.6}
+notes:
+  - One sample per second with whole seconds as time, so times are good to half a second.
+  - A 'ballistic' descent without parachute, says the notebook. At 85 m/s it was too slow for a nose-first fall, so only the climb can be compared.

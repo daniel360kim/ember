@@ -1,0 +1,19 @@
+name: Valetudo
+team: Projeto Jupiter
+event: Latin American Space Challenge 2019
+source: docs/examples/valetudo_flight_sim.ipynb
+environment:
+  site: {name: "Tatui, Brazil", latitude_deg: -23.363611, longitude_deg: -48.011389, elevation: 668.0}
+  datetime: "2019-08-10T21:00+00:00"
+launch: {rail_length: 4.452, elevation_deg: 84.7, azimuth_deg: 53.0}
+measured:
+  altimeter: unknown
+  apogee_reading: 860.0
+  official_apogee: 860.0
+notebook: {apogee: 815.260, apogee_time: 13.978, rerun: 812.6}
+published:
+  vehicle.stages.0.body.1.length: 1.884
+notes:
+  - The records were lost after the flight; only the apogee and the landing point, 350 m east or west and 25 m north or south, are known.
+  - The team is from Sao Paulo, 750 m above sea level, and does not say where the thrust was measured. Taken as valid at sea level, as Ember takes every thrust curve, it gains enough pressure thrust at the site to fly 8 percent higher. If the test stand was in Sao Paulo, that gain is not real.
+  - Standard air without wind; the reanalysis file that the notebook mentions is not in RocketPy's repository.

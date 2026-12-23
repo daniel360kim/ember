@@ -1,0 +1,21 @@
+name: Defiance Mk. IV
+team: University of Toronto Aerospace Team
+event: Launch Canada 2024
+source: docs/examples/defiance_flight_sim.ipynb
+environment:
+  site: {name: "Timmins, Canada", latitude_deg: 47.966527, longitude_deg: -81.87413, elevation: 421.7}
+  datetime: "2024-08-24"
+  wind: {model: constant, speed: 3.0676, from_deg: 109.026}
+launch: {rail_length: 10.0, elevation_deg: 85.0, azimuth_deg: 90.0}
+measured:
+  altimeter: unknown
+  apogee_reading: 9308.318
+  official_apogee: 9308.318
+notebook: {apogee: 9238.009, apogee_time: 44.155, rerun: 9248.0}
+published:
+  environment.site.elevation: 1383.4
+  vehicle.stages.0.parts.0.placement.offset: -0.3250
+notes:
+  - The notebook puts the site at 1383.4 m, twice as high as any ground in Ontario. That is its height in feet, and is taken as such here. The good agreement of the notebook's apogee rests on the thinner air up there.
+  - Standard air and a wind that is the same at every height; there is no weather data. Only the apogee is known, without the instrument.
+  - The team's drag curve ends at Mach 0.5, while the rocket reaches 1.4. RocketPy holds the last value; do not use that curve for a conclusion.

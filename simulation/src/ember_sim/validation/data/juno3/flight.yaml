@@ -1,0 +1,25 @@
+name: Juno III
+team: Projeto Jupiter
+event: Spaceport America Cup 2023
+source: docs/examples/juno3_flight_sim.ipynb
+environment:
+  site: {name: "Spaceport America, New Mexico", latitude_deg: 32.939377, longitude_deg: -106.911986, elevation: 1397.0}
+  datetime: "2023-06-23T17:00-06:00"
+launch: {rail_length: 3.666, elevation_deg: 85.0, azimuth_deg: 105.0}
+measured:
+  altimeter: barometric
+  apogee_reading: 3152.1
+  apogee_time: 26.2          # satellite receiver
+  official_apogee: 3213.0
+  gnss_apogee: 3369.3
+  drift: [-81.0, -1023.0]
+notebook: {apogee: 2976.849, apogee_time: 26.339, rerun: 3111.1}
+tuned:
+  - The notebook reduces the thrust of a static test by 5 percent and sets the drag coefficient to 0.38 at Mach 0.6 after the team's CFD. It does not say whether that was before or after the flight.
+published:
+  environment.site.elevation: 1480.0
+notes:
+  - The official apogee is the tip of a pressure disturbance 1.7 s after the parachute charge. Until the charge fired the altimeter had reached 3152 m, still rising a little.
+  - The notebook's site elevation, 1480 m, contradicts the receiver, 1397 m, and the pad pressure of 861.7 hPa.
+  - Taken as valid at sea level, the thrust curve gains enough pressure thrust at the site to fly 7 percent higher. If the test stand was in Sao Paulo, 750 m above sea level, about half of that is not real.
+  - RocketPy 1.14.0 puts the apogee of this notebook 134 m above the output stored in it. The rocket leaves the rail at 16 m/s in a wind of 11 m/s, so the result hangs on how it turns into the wind.

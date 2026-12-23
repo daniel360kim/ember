@@ -1,0 +1,98 @@
+# Defiance Mk. IV, University of Toronto Aerospace Team, Launch Canada 2024.
+#
+# Walls, materials, fin thickness and section, button size and parachute diameters are assumed, see
+# ../README.md. The rest is from RocketPy's defiance_flight_sim.ipynb, except where a comment
+# says otherwise. Station = RocketPy's position - 0.0403 m.
+schema: ember.vehicle/2
+name: Defiance Mk. IV
+description: 140 mm hybrid rocket, University of Toronto Aerospace Team, 2024
+
+stages:
+  - name: sustainer
+    body:
+      - type: nose_cone
+        name: nose
+        shape: haack
+        shape_param: 0.0
+        length: 0.563
+        diameter: 0.14
+        material: fiberglass
+      - type: body_tube
+        name: tube
+        length: 4.284
+        diameter: 0.14
+        wall_thickness: 0.002
+        material: fiberglass
+      - type: transition
+        name: tail
+        length: 0.0597
+        fore_diameter: 0.14
+        aft_diameter: 0.128
+        material: fiberglass
+
+    parts:
+      # The notebook puts the leading edge where the trailing edge is here. The fins would then hang 0.27 m out behind the rocket.
+      - type: fin_set
+        name: fins
+        parent: tube
+        count: 3
+        root_chord: 0.4
+        tip_chord: 0.2
+        span: 0.115
+        sweep: 0.2
+        thickness: 0.004
+        section: rounded
+        material: fiberglass
+        placement: {anchor: aft, offset: 0.075}
+      - type: parachute
+        name: drogue
+        parent: tube
+        diameter: 1.14703    # drag area 1.55 m^2
+        cd: 1.5
+        mass: 0.0
+        placement: {anchor: fore}
+        trigger: {event: apogee}
+      - type: parachute
+        name: main
+        parent: tube
+        diameter: 1.36654    # drag area 2.2 m^2
+        cd: 1.5
+        mass: 0.0
+        placement: {anchor: fore}
+        trigger: {event: altitude, altitude: 305.0}
+
+    measured:
+      mass: 37.211
+      cg: [0.0, 0.0, 3.2497]
+      inertia: [94.14, 94.14, 0.09]
+
+    motors:
+      - name: hybrid
+        station: 0.1597
+        # 17 kg of nitrous oxide in a tank and 2.53 kg of fuel around the combustion chamber, here one cylinder with their mass, CG
+        # and transverse inertia at ignition. The thrust curve starts at 0.1 s in the notebook and at 0 here.
+        motor:
+          kind: curve
+          name: Defiance hybrid
+          manufacturer: University of Toronto Aerospace Team
+          time: [
+            0.0, 0.01, 0.011, 0.015, 0.02, 0.03, 0.04, 0.045, 0.05, 0.06, 0.151, 0.165, 0.171, 0.189, 0.194, 0.2, 0.204, 0.209, 0.22, 0.226, 0.231,
+            0.236, 0.399, 0.404, 0.41, 0.414, 0.431, 0.44, 0.445, 0.636, 0.641, 0.646, 0.651, 0.656, 0.766, 0.771, 0.776, 0.781, 0.786, 0.89, 0.891,
+            0.895, 0.9, 0.906, 0.921, 0.936, 1.154, 1.333, 1.459, 1.8, 2.154, 2.411, 2.709, 3.065, 3.37, 4.075, 4.574, 5.429, 5.648, 6.37, 6.722,
+            7.033, 7.907, 8.089, 8.368, 8.994, 9.3, 9.71, 10.812, 11.638]
+          thrust: [
+            503.55, 580.39, 655.24, 655.24, 727.84, 727.84, 868.8, 868.8, 937.66, 937.66, 1597.2, 1661.6, 1725.8, 1789.9, 1854.2, 1854.2, 1918.4,
+            1918.4, 2046.9, 2046.9, 2111.4, 2111.4, 3173.2, 3241.0, 3241.0, 3308.8, 3445.7, 3445.7, 3514.3, 4841.2, 4911.7, 4911.7, 4982.3, 4982.3,
+            5737.7, 5804.0, 5804.0, 5870.6, 5870.6, 6535.5, 6602.6, 6602.6, 6667.7, 6667.7, 6756.0, 6770.1, 6654.8, 6639.6, 6577.1, 6212.0, 5783.3,
+            5583.5, 5459.3, 5420.1, 5307.5, 4868.4, 4517.2, 4035.3, 3877.7, 3132.8, 2824.9, 2635.7, 2189.4, 2066.0, 1776.9, 988.56, 744.55, 604.72,
+            377.43, 502.3]
+          propellant_mass: 19.5335
+          total_mass: 33.3655
+          diameter: 0.136
+          length: 3.1
+          propellant_diameter: 0.133
+          propellant_length: 2.222
+          propellant_offset: 1.7393
+          exit_diameter: 0.0894
+          case_cg: 0.78
+          case_inertia: [1.801, 0.0305]

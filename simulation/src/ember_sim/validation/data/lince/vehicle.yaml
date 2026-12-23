@@ -1,0 +1,84 @@
+# Lince, Student Team for Aerospace and Rocketry UC3M (Madrid), EuRoC 2023.
+#
+# Walls, materials, fin thickness and section, button size and parachute diameters are assumed, see
+# ../README.md. The rest is from RocketPy's lince_flight_sim.ipynb, except where a comment
+# says otherwise. Station = RocketPy's position + 0.022 m.
+schema: ember.vehicle/2
+name: Lince
+description: 104 mm rocket on a Cesaroni M1101, Student Team for Aerospace and Rocketry UC3M, 2023
+
+stages:
+  - name: sustainer
+    body:
+      - type: nose_cone
+        name: nose
+        shape: haack
+        shape_param: 0.0
+        length: 0.28
+        diameter: 0.104
+        material: fiberglass
+      - type: body_tube
+        name: tube
+        length: 1.82942
+        diameter: 0.104
+        wall_thickness: 0.002
+        material: fiberglass
+      - type: transition
+        name: tail
+        length: 0.022
+        fore_diameter: 0.104
+        aft_diameter: 0.09704
+        material: fiberglass
+
+    parts:
+      - type: fin_set
+        name: fins
+        parent: tube
+        count: 4
+        root_chord: 0.17
+        tip_chord: 0.0425
+        span: 0.0825
+        sweep: 0.1275
+        thickness: 0.004
+        section: rounded
+        material: fiberglass
+        placement: {anchor: aft, offset: 0.0}
+      - type: rail_buttons
+        name: rail buttons
+        parent: tube
+        spacing: 1.405
+        mass: 0.0
+        placement: {anchor: aft, offset: 0.13064}
+      - type: parachute
+        name: main
+        parent: tube
+        diameter: 1.81946    # drag area 3.9 m^2
+        cd: 1.5
+        mass: 0.0
+        placement: {anchor: fore}
+        trigger: {event: apogee}
+
+    measured:
+      # Includes the empty motor case.
+      mass: 10.6851352
+      cg: [0.0, 0.0, 1.083]
+      inertia: [4.9939475, 4.9939475, 0.0213204]
+
+    motors:
+      - name: M1101
+        station: 0.022
+        # Case length is assumed; the notebook's grains take up 0.64 m. The notebook's nozzle is that of Juno III and was not copied.
+        motor:
+          kind: curve
+          name: M1101
+          manufacturer: Cesaroni
+          time: [0.0, 0.003, 0.05, 0.121, 0.366, 0.59, 1.745, 2.835, 4.0, 4.158, 4.668, 4.736]
+          thrust: [0.0, 281.69, 1436.6, 1363.4, 1263.8, 1230.0, 1322.1, 1166.2, 974.65, 839.44, 82.629, 0.0]
+          propellant_mass: 3.08303
+          total_mass: 3.08303
+          diameter: 0.075
+          length: 0.65
+          propellant_diameter: 0.07
+          propellant_length: 0.631
+          propellant_offset: 0.315533
+          core_diameter: 0.02

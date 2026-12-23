@@ -1,0 +1,93 @@
+# Valkyrie, Bisky Team, 2025.
+#
+# Walls, materials, fin thickness and section, button size and parachute diameters are assumed, see
+# ../README.md. The rest is from RocketPy's valkyrie_flight_sim.ipynb and data/rockets/valkyrie, except where a comment
+# says otherwise. Station = RocketPy's position + 0.15 m.
+schema: ember.vehicle/2
+name: Valkyrie
+description: 110 mm rocket on a Cesaroni K650, Bisky Team, 2025
+
+stages:
+  - name: sustainer
+    body:
+      - type: nose_cone
+        name: nose
+        shape: elliptical
+        length: 0.2
+        diameter: 0.11
+        material: fiberglass
+      - type: body_tube
+        name: tube
+        length: 1.64
+        diameter: 0.11
+        wall_thickness: 0.002
+        material: fiberglass
+      - type: transition
+        name: tail
+        length: 0.15
+        fore_diameter: 0.11
+        aft_diameter: 0.06
+        material: fiberglass
+
+    parts:
+      - type: fin_set
+        name: fins
+        parent: tube
+        count: 4
+        root_chord: 0.17
+        tip_chord: 0.14
+        span: 0.0768
+        sweep: 0.1
+        thickness: 0.004
+        section: rounded
+        material: fiberglass
+        placement: {anchor: aft, offset: -0.022}
+      - type: rail_buttons
+        name: rail buttons
+        parent: tube
+        spacing: 0.747
+        mass: 0.0
+        placement: {anchor: aft, offset: 0.37815}
+      - type: parachute
+        name: drogue
+        parent: tube
+        diameter: 0.468824    # drag area 0.25894 m^2
+        cd: 1.5
+        mass: 0.0
+        placement: {anchor: fore}
+        trigger: {event: apogee, delay: 1.73}
+      - type: parachute
+        name: main
+        parent: tube
+        diameter: 2.21624    # drag area 5.7865 m^2
+        cd: 1.5
+        mass: 0.0
+        placement: {anchor: fore}
+        trigger: {event: altitude, altitude: 500.0, delay: 1.73}
+
+    measured:
+      mass: 5.65
+      cg: [0.0, 0.0, 0.994]
+      inertia: [1.806, 1.806, 0.0183]
+
+    motors:
+      - name: K650
+        station: 0.15
+        # The motor file has 1.065 kg of propellant, 14 percent more than the notebook's grains. The notebook's nozzle is wider than the
+        # motor and was not copied.
+        motor:
+          kind: curve
+          name: K650-PK
+          manufacturer: Cesaroni
+          time: [0.0, 0.011, 0.028, 0.186, 2.578, 2.689, 2.855, 3.086, 3.451]
+          thrust: [0.0, 1353.5, 793.83, 815.42, 601.19, 479.95, 189.32, 43.179, 0.0]
+          propellant_mass: 0.932056
+          total_mass: 1.57696
+          diameter: 0.054
+          length: 0.488
+          propellant_diameter: 0.05
+          propellant_length: 0.484
+          propellant_offset: 0.246
+          core_diameter: 0.02
+          case_cg: 0.246
+          case_inertia: [0.0343, 0.0008]

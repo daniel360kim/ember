@@ -1,0 +1,71 @@
+# Cavour, PoliTo Rocket Team, EuRoC 2023.
+#
+# Walls, materials, fin thickness and section, button size and parachute diameters are assumed, see
+# ../README.md. The rest is from RocketPy's cavour_flight_sim.ipynb, except where a comment
+# says otherwise. Stations are RocketPy's positions.
+schema: ember.vehicle/2
+name: Cavour
+description: 104 mm rocket on a Cesaroni L995, PoliTo Rocket Team, 2023
+
+stages:
+  - name: sustainer
+    body:
+      - type: nose_cone
+        name: nose
+        shape: haack
+        shape_param: 0.0
+        length: 0.52
+        diameter: 0.104
+        material: fiberglass
+      - type: body_tube
+        name: tube
+        length: 2.2024
+        diameter: 0.104
+        wall_thickness: 0.002
+        material: fiberglass
+
+    parts:
+      - type: fin_set
+        name: fins
+        parent: tube
+        count: 4
+        root_chord: 0.2
+        tip_chord: 0.07
+        span: 0.1
+        sweep: 0.13
+        thickness: 0.004
+        section: rounded
+        material: fiberglass
+        placement: {anchor: aft, offset: 0.0104}
+      - type: rail_buttons
+        name: rail buttons
+        parent: tube
+        spacing: 1.09
+        mass: 0.0
+        placement: {anchor: aft, offset: 0.00055}
+
+    measured:
+      # Includes the empty motor case.
+      mass: 8.219
+      cg: [0.0, 0.0, 1.1994]
+      inertia: [4.449, 4.449, 0.014634]
+
+    motors:
+      - name: L995
+        station: 0.0
+        # The motor file has 1.996 kg of propellant, 4 percent more than the notebook's grains. The notebook's nozzle is that of
+        # Juno III and was not copied.
+        motor:
+          kind: curve
+          name: L995-RL
+          manufacturer: Cesaroni
+          time: [0.0, 0.02, 0.05, 0.09, 0.14, 0.25, 0.9, 1.2, 1.4, 2.4, 3.1, 3.32, 3.6, 3.8]
+          thrust: [0.0, 50.0, 200.0, 1110.0, 1250.0, 1211.0, 1220.0, 1280.0, 1245.0, 940.0, 745.0, 740.0, 110.0, 0.0]
+          propellant_mass: 1.91301
+          total_mass: 1.91301
+          diameter: 0.075
+          length: 0.486
+          propellant_diameter: 0.065
+          propellant_length: 0.39932
+          propellant_offset: 0.19966
+          core_diameter: 0.02275

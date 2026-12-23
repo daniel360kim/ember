@@ -1,0 +1,20 @@
+name: Hedy
+team: TU Wien Space Team
+event: European Rocketry Challenge 2025
+source: docs/examples/hedy_flight_sim.ipynb
+environment:
+  site: {name: "Santa Margarida, Portugal", latitude_deg: 39.390461, longitude_deg: -8.288534, elevation: 160.0}
+  datetime: "2025-10-12T17:00+01:00"
+launch: {rail_length: 9.314, elevation_deg: 84.0, azimuth_deg: 184.0}
+measured:
+  altimeter: barometric
+  apogee_reading: 5231.2
+  apogee_time: 33.7
+  drift: [-187.0, -942.0]
+notebook: {apogee: 5246.918, apogee_time: 33.412, rerun: 5239.6}
+tuned:
+  - The thrust curve is that of this flight, one value per second, not of an earlier test.
+  - The main parachute did not open and is left out.
+notes:
+  - The notebook compares its apogee above sea level, 5407 m, with the measured one above ground. Above ground it is 5247 m.
+  - The satellite receiver lost its position from 37 s on, and the drift at apogee is good to some 50 m.

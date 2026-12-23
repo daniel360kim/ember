@@ -1,0 +1,17 @@
+name: Genesis
+team: Faraday Rocketry UPV
+event: European Rocketry Challenge 2023
+source: docs/examples/genesis_flight_sim.ipynb
+environment:
+  site: {name: "Santa Margarida, Portugal", latitude_deg: 39.38895, longitude_deg: -8.28837, elevation: 160.0}
+  datetime: "2023-10-12T14:00+01:00"
+launch: {rail_length: 11.02, elevation_deg: 84.0, azimuth_deg: 133.0}
+measured:
+  altimeter: barometric
+  apogee_reading: 2914.5
+  apogee_time: 24.2
+  official_apogee: 2916.0
+notebook: {apogee: 3044.091, apogee_time: 24.165, rerun: 3046.2}
+notes:
+  - The team's drag coefficient is 0.55 at every speed.
+  - The accelerometer implies 3700 N s, 3 percent more than the thrust curve.

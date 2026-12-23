@@ -1,0 +1,92 @@
+# Camoes, Rocket Experiment Division (Lisbon), EuRoC 2023.
+#
+# Walls, materials, fin thickness and section, button size and parachute diameters are assumed, see
+# ../README.md. The rest is from RocketPy's camoes_flight_sim.ipynb, except where a comment
+# says otherwise. Station = RocketPy's position + 1.3346 m.
+schema: ember.vehicle/2
+name: Camoes
+description: 143 mm rocket with airbrakes on its own motor, Rocket Experiment Division, 2023
+
+stages:
+  - name: sustainer
+    body:
+      - type: nose_cone
+        name: nose
+        shape: haack
+        shape_param: 0.0
+        length: 0.455
+        diameter: 0.143
+        material: fiberglass
+      - type: body_tube
+        name: tube
+        length: 2.02
+        diameter: 0.143
+        wall_thickness: 0.002
+        material: fiberglass
+      - type: transition
+        name: tail
+        length: 0.048
+        fore_diameter: 0.143
+        aft_diameter: 0.074
+        material: fiberglass
+
+    parts:
+      - type: fin_set
+        name: fins
+        parent: tube
+        count: 4
+        root_chord: 0.185
+        tip_chord: 0.15
+        span: 0.155
+        sweep: 0.035
+        thickness: 0.004
+        section: rounded
+        material: fiberglass
+        placement: {anchor: aft, offset: 0.015}
+      - type: rail_buttons
+        name: rail buttons
+        parent: tube
+        spacing: 0.3
+        mass: 0.0
+        placement: {anchor: aft, offset: 1.48175}
+      - type: parachute
+        name: drogue
+        parent: tube
+        diameter: 0.529257    # drag area 0.33 m^2
+        cd: 1.5
+        mass: 0.0
+        placement: {anchor: fore}
+        trigger: {event: apogee, delay: 1.0}
+
+    measured:
+      # Includes the empty motor case.
+      mass: 22.8
+      cg: [0.0, 0.0, 1.3346]
+      inertia: [16.2, 16.2, 0.066]
+
+    motors:
+      - name: Mariachi
+        station: 0.0
+        # Case diameter and length are assumed; the six grains take up 0.925 m.
+        motor:
+          kind: curve
+          name: Mariachi
+          manufacturer: Rocket Experiment Division
+          time: [0.0, 0.03, 0.3, 0.6, 0.9, 1.2, 1.23, 1.44, 1.65, 1.86, 2.07, 2.1, 2.4, 2.7, 2.73, 3.21, 3.69, 3.72]
+          thrust: [0.0, 2865.6, 2974.7, 3073.9, 3150.0, 3203.1, 4060.3, 4128.0, 4149.4, 4123.7, 4051.9, 3198.6, 3143.2, 3064.7, 1906.3, 1804.6, 1662.6, 0.0]
+          propellant_mass: 8.33132
+          total_mass: 8.33132
+          diameter: 0.098
+          length: 1.05
+          propellant_diameter: 0.09
+          propellant_length: 0.925
+          propellant_offset: 0.578
+          core_diameter: 0.03
+          exit_diameter: 0.068
+
+# The team's CFD gives the drag coefficient against Mach number and deployment. Fully open it rises by 0.20 to 0.23 on the body
+# cross-section between Mach 0.2 and 0.9; this is 0.215. Halfway open the table has less than half of that, 0.06 to 0.09.
+airbrakes:
+  area: 0.0028775
+  cd: 1.2
+  station: 1.3    # assumed; it does not matter for brakes that open in pairs

@@ -1,0 +1,69 @@
+# Astra, Faraday Rocketry UPV, EuRoC 2022.
+#
+# Walls, materials, fin thickness and section, button size and parachute diameters are assumed, see
+# ../README.md. The rest is from RocketPy's astra_flight_sim.ipynb, except where a comment
+# says otherwise. Station = RocketPy's position - 0.7134 m.
+#
+# The notebook's origin lies 0.71 m behind the nozzle and the fins. Nothing in it says what filled that length, so the
+# body ends here at the trailing edge of the fins. The transverse inertia would fit the longer body better.
+schema: ember.vehicle/2
+name: Astra
+description: 94 mm rocket on a Cesaroni L1350, Faraday Rocketry UPV, 2022
+
+stages:
+  - name: sustainer
+    body:
+      - type: nose_cone
+        name: nose
+        shape: haack
+        shape_param: 0.0
+        length: 0.27
+        diameter: 0.094
+        material: fiberglass
+      - type: body_tube
+        name: tube
+        length: 1.538
+        diameter: 0.094
+        wall_thickness: 0.002
+        material: fiberglass
+
+    parts:
+      - type: fin_set
+        name: fins
+        parent: tube
+        count: 4
+        root_chord: 0.2
+        tip_chord: 0.118
+        span: 0.117
+        sweep: 0.082
+        thickness: 0.004
+        section: rounded
+        material: fiberglass
+        placement: {anchor: aft, offset: 0.0}
+      - type: rail_buttons
+        name: rail buttons
+        parent: tube
+        spacing: 0.4
+        mass: 0.0
+        placement: {anchor: aft, offset: 0.47745}
+
+    measured:
+      # Includes the empty motor case.
+      mass: 10.6462
+      cg: [0.0, 0.0, 0.6823]
+      inertia: [6.6986, 6.6986, 0.040824]
+
+    motors:
+      - name: L1350
+        station: 0.0012164
+        motor:
+          kind: curve
+          name: L1350-CS
+          manufacturer: Cesaroni
+          time: [0.0, 0.016, 0.034, 0.049, 0.081, 0.21, 0.453, 0.809, 1.07, 1.28, 2.661, 2.843, 2.932, 3.037, 3.163, 3.284]
+          thrust: [0.0, 1421.7, 1345.2, 1502.5, 1415.3, 1432.3, 1432.3, 1462.1, 1534.4, 1540.7, 1283.6, 1277.2, 1115.7, 488.78, 82.881, 0.0]
+          propellant_mass: 2.0238
+          total_mass: 2.0238
+          diameter: 0.075
+          length: 0.486
+          core_diameter: 0.0375

@@ -1,0 +1,100 @@
+# Launch vehicle of the Notre Dame Rocketry Team, 2020.
+#
+# Walls, materials, fin thickness and section, button size and parachute diameters are assumed, see
+# ../README.md. The rest is from RocketPy's ndrt_2020_flight_sim.ipynb, except where a comment
+# says otherwise. Station = 3.391 m - RocketPy's position.
+schema: ember.vehicle/2
+name: NDRT 2020
+description: 203 mm payload rocket on a Cesaroni L1395, Notre Dame Rocketry Team, 2020
+
+stages:
+  - name: sustainer
+    body:
+      - type: nose_cone
+        name: nose
+        shape: ogive
+        length: 0.61
+        diameter: 0.203
+        material: fiberglass
+      - type: body_tube
+        name: payload tube
+        length: 0.59
+        diameter: 0.203
+        wall_thickness: 0.002
+        material: fiberglass
+      - type: transition
+        name: transition
+        length: 0.127
+        fore_diameter: 0.203
+        aft_diameter: 0.155
+        material: fiberglass
+      - type: body_tube
+        name: tube
+        length: 2.064
+        diameter: 0.155
+        wall_thickness: 0.002
+        material: fiberglass
+
+    parts:
+      - type: fin_set
+        name: fins
+        parent: tube
+        count: 4
+        root_chord: 0.152
+        tip_chord: 0.0762
+        span: 0.165
+        sweep: 0.0380935
+        thickness: 0.004
+        section: rounded
+        material: fiberglass
+        placement: {anchor: aft, offset: 0.189}
+      - type: rail_buttons
+        name: rail buttons
+        parent: tube
+        spacing: 0.5
+        mass: 0.0
+        placement: {anchor: aft, offset: 1.38615}
+      - type: parachute
+        name: drogue
+        parent: tube
+        diameter: 0.6096
+        cd: 1.5
+        mass: 0.0
+        placement: {anchor: fore}
+        trigger: {event: apogee, delay: 1.0}
+      - type: parachute
+        name: main
+        parent: tube
+        diameter: 3.048
+        cd: 2.2
+        mass: 0.0
+        placement: {anchor: fore}
+        trigger: {event: altitude, altitude: 167.64, delay: 1.0}
+
+    measured:
+      # The notebook's transverse inertia, 73.3 kg m^2, exceeds that of all mass gathered at the two ends of the rocket, 51.6; this is that
+      # of a uniform rod.
+      mass: 18.998
+      cg: [0.0, 0.0, 2.091]
+      inertia: [18.2, 18.2, 0.15982]
+
+    motors:
+      - name: L1395
+        station: 0.0
+        # The notebook's grains would stick 35 mm out of the case, so they are shortened here about the same centre.
+        motor:
+          kind: curve
+          name: L1395-BS
+          manufacturer: Cesaroni
+          time: [0.0, 0.02, 0.04, 0.1, 0.2, 0.4, 0.8, 1.1, 2.4, 2.8, 3.0, 3.18, 3.35, 3.45]
+          thrust: [0.0, 100.0, 1400.0, 1800.0, 1500.0, 1540.0, 1591.0, 1641.0, 1481.0, 1446.0, 1500.0, 830.0, 100.0, 0.0]
+          propellant_mass: 2.475
+          total_mass: 4.323
+          diameter: 0.075
+          length: 0.621
+          propellant_diameter: 0.066
+          propellant_length: 0.542
+          propellant_offset: 0.35
+          core_diameter: 0.03
+          exit_diameter: 0.0495
+          case_cg: 0.35

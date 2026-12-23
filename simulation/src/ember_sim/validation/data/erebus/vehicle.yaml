@@ -1,0 +1,76 @@
+# EREBUS-11, BME Suborbitals (Budapest), EuRoC 2022.
+#
+# Walls, materials, fin thickness and section, button size and parachute diameters are assumed, see
+# ../README.md. The rest is from RocketPy's erebus_flight_sim.ipynb, except where a comment
+# says otherwise. Station = RocketPy's position - 0.211668 m.
+schema: ember.vehicle/2
+name: EREBUS-11
+description: 91.5 mm rocket on a Cesaroni Pro54 K motor, BME Suborbitals, 2022
+
+stages:
+  - name: sustainer
+    body:
+      - type: nose_cone
+        name: nose
+        shape: haack
+        shape_param: 0.0
+        length: 0.391113
+        diameter: 0.0915
+        material: fiberglass
+      - type: body_tube
+        name: tube
+        length: 1.7022
+        diameter: 0.0915
+        wall_thickness: 0.002
+        material: fiberglass
+      - type: transition
+        name: tail
+        length: 0.079119
+        fore_diameter: 0.0915
+        aft_diameter: 0.0715
+        material: fiberglass
+
+    parts:
+      - type: fin_set
+        name: fins
+        parent: tube
+        count: 4
+        root_chord: 0.12
+        tip_chord: 0.05
+        span: 0.08
+        sweep: 0.07
+        thickness: 0.004
+        section: rounded
+        material: fiberglass
+        placement: {anchor: aft, offset: -0.015}
+      - type: rail_buttons
+        name: rail buttons
+        parent: tube
+        spacing: 0.7
+        mass: 0.0
+        placement: {anchor: aft, offset: 0.396363}
+
+    measured:
+      # Includes the empty motor case.
+      mass: 5.82
+      cg: [0.0, 0.0, 0.980332]
+      inertia: [2.571, 2.571, 0.0056233]
+
+    motors:
+      - name: Pro54 K
+        station: 0.014
+        motor:
+          kind: curve
+          name: Pro54 K
+          manufacturer: Cesaroni
+          time: [
+            0.0, 0.06, 0.07, 0.23, 0.4, 0.731, 1.181, 2.022, 2.41, 2.507, 2.557, 2.607, 2.657, 2.707, 2.757, 2.807, 2.957, 3.007, 3.157, 3.207,
+            3.407, 3.657]
+          thrust: [
+            77.051, 1001.6, 1076.4, 1005.1, 965.73, 904.94, 841.88, 739.78, 687.18, 668.3, 602.11, 519.16, 445.75, 422.47, 406.59, 398.53, 388.69,
+            369.35, 249.11, 218.09, 116.03, 5.4301]
+          propellant_mass: 1.1757
+          total_mass: 1.1757
+          diameter: 0.054
+          length: 0.572
+          core_diameter: 0.027

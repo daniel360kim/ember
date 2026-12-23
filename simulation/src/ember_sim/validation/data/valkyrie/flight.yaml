@@ -1,0 +1,22 @@
+name: Valkyrie
+team: Bisky Team
+event: Dima 2025
+source: docs/examples/valkyrie_flight_sim.ipynb
+environment:
+  site: {name: "Dima, Spain", latitude_deg: 43.077771, longitude_deg: -2.684446, elevation: 592.0}
+  datetime: "2025-07-26T12:00+02:00"
+  atmosphere: {model: offset, ground_temperature: 297.7, ground_pressure: 94777.0}
+launch: {rail_length: 3.87, elevation_deg: 87.0, azimuth_deg: 30.0}
+measured:
+  altimeter: barometric
+  apogee_reading: 2059.0
+  apogee_time: 20.9
+  official_apogee: 2098.02
+notebook: {apogee: 2247.849, apogee_time: 20.884}
+notes:
+  - The official apogee is 39 m above the highest value of the published record, for no stated reason.
+  - No weather for the day of the flight. The notebook used a forecast for the same date a year later; its temperature and pressure at the site are used here, with a standard lapse rate and no wind.
+  - The team's drag coefficient is 0.35 at every speed.
+  - The main parachute, due at 500 m, did not open. The record falls at 20 m/s down to the ground.
+  - The notebook's rail is 5 m long, the team's launch file says 10 m.
+  - At liftoff RocketPy finds a static margin of 0.0 calibres, Ember one of 1.8. RocketPy leaves out the lift that fins induce on the body.

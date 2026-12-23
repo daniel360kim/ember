@@ -1,0 +1,24 @@
+name: Camoes
+team: Rocket Experiment Division
+event: European Rocketry Challenge 2023
+source: docs/examples/camoes_flight_sim.ipynb
+environment:
+  site: {name: "Santa Margarida, Portugal", latitude_deg: 39.3900032, longitude_deg: -8.2895384, elevation: 160.0}
+  datetime: "2023-10-14T14:00+01:00"
+launch: {rail_length: 10.1654, elevation_deg: 84.0, azimuth_deg: 133.0}
+measured:
+  altimeter: barometric
+  apogee_reading: 3015.2
+  apogee_time: 24.3
+  official_apogee: 3015.0
+# data/rockets/camoes/actuation.csv, and closing at apogee as in the notebook
+airbrakes:
+  time: [0.0, 3.8, 3.85, 11.4, 12.0, 13.0, 14.0, 15.0, 16.0, 17.0, 18.0, 19.0, 19.6, 19.65]
+  deployment: [0.0, 0.0, 1.0, 0.946, 0.722, 0.533, 0.451, 0.409, 0.385, 0.370, 0.372, 0.377, 0.383, 0.0]
+notebook: {apogee: 3003.284, apogee_time: 23.034, rerun: 3004.9}
+tuned:
+  - The airbrakes follow the deployment recorded in flight, where they were steering the rocket to 3000 m.
+published:
+  environment.site.elevation: 107.0
+notes:
+  - The accelerometer implies 10200 N s in 4.7 s, not the 11000 N s in 3.7 s of the thrust curve, which looks computed rather than measured.

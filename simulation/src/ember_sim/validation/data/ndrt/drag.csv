@@ -1,0 +1,5 @@
+# Zero-lift drag coefficient on the body cross-section, as the team used it
+# ndrt_2020_flight_sim.ipynb
+mach,cd,power_on
+0.000,0.4400,0
+1.000,0.4400,0

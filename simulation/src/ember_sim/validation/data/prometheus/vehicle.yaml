@@ -1,0 +1,81 @@
+# Prometheus, Western Engineering Rocketry Team, Spaceport America Cup 2022.
+#
+# Walls, materials, fin thickness and section, button size and parachute diameters are assumed, see
+# ../README.md. The rest is from RocketPy's prometheus_2022_flight_sim.ipynb, except where a comment
+# says otherwise. Stations are RocketPy's positions.
+schema: ember.vehicle/2
+name: Prometheus
+description: 139.7 mm rocket on a Cesaroni M1520, Western Engineering Rocketry Team, 2022
+
+stages:
+  - name: sustainer
+    body:
+      - type: nose_cone
+        name: nose
+        shape: haack
+        shape_param: 0.0
+        length: 0.742
+        diameter: 0.1397
+        material: fiberglass
+      - type: body_tube
+        name: tube
+        length: 1.487
+        diameter: 0.1397
+        wall_thickness: 0.002
+        material: fiberglass
+
+    parts:
+      - type: fin_set
+        name: fins
+        parent: tube
+        count: 3
+        root_chord: 0.268
+        tip_chord: 0.136
+        span: 0.13
+        sweep: 0.066
+        thickness: 0.004
+        section: rounded
+        material: fiberglass
+        placement: {anchor: aft, offset: 0.005}
+      - type: rail_buttons
+        name: rail buttons
+        parent: tube
+        spacing: 0.48
+        mass: 0.0
+        placement: {anchor: aft, offset: 0.20515}
+      - type: parachute
+        name: drogue
+        parent: tube
+        diameter: 0.6096
+        cd: 1.6
+        mass: 0.0
+        placement: {anchor: fore}
+        trigger: {event: apogee}
+      - type: parachute
+        name: main
+        parent: tube
+        diameter: 1.8288
+        cd: 2.2
+        mass: 0.0
+        placement: {anchor: fore}
+        trigger: {event: altitude, altitude: 457.2}
+
+    measured:
+      mass: 13.93
+      cg: [0.0, 0.0, 0.9549]
+      inertia: [4.87, 4.87, 0.05]
+
+    motors:
+      - name: M1520
+        station: 0.0
+        motor:
+          kind: curve
+          name: M1520-BS
+          manufacturer: Cesaroni
+          time: [0.0, 0.04, 0.082, 0.176, 0.748, 1.652, 2.676, 3.89, 4.399, 4.616, 4.877, 4.897]
+          thrust: [0.0, 1427.8, 1706.4, 1620.5, 1734.2, 1827.1, 1715.7, 1423.2, 1404.6, 661.66, 69.649, 0.0]
+          propellant_mass: 3.737
+          total_mass: 6.718
+          diameter: 0.098
+          length: 0.548
+          exit_diameter: 0.054

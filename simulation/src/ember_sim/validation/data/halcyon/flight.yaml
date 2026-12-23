@@ -1,0 +1,19 @@
+name: Halcyon
+team: Aerospace Team Graz
+event: European Rocketry Challenge 2023
+source: docs/examples/halcyon_flight_sim.ipynb
+environment:
+  site: {name: "Santa Margarida, Portugal", latitude_deg: 39.388692, longitude_deg: -8.287814, elevation: 160.0}
+  datetime: "2023-10-13T14:00+01:00"
+launch: {rail_length: 9.212, elevation_deg: 85.0, azimuth_deg: 90.0}
+measured:
+  altimeter: barometric
+  apogee_reading: 3466.7
+  apogee_time: 27.9
+  official_apogee: 3450.0
+notebook: {apogee: 3212.856, apogee_time: 26.363}
+published:
+  environment.site.elevation: 130.0
+notes:
+  - The accelerometer implies 9500 N s in 4.3 s with 2500 N at the start, where the hot fire of the thrust curve has 9760 N s in 5 s with 2100 N.
+  - The parachute opened just before apogee, at 27.9 s; the pressure is disturbed from there on.

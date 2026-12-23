@@ -1,0 +1,20 @@
+name: Bella Lui
+team: EPFL Rocket Team
+event: Kaltbrunn 2020
+source: docs/examples/bella_lui_flight_sim.ipynb
+environment:
+  site: {name: "Kaltbrunn, Switzerland", latitude_deg: 47.213476, longitude_deg: 9.003336, elevation: 407.0}
+  datetime: "2020-02-22T13:00+00:00"
+launch: {rail_length: 2.9644, elevation_deg: 89.0, azimuth_deg: 45.0}
+measured:
+  altimeter: barometric
+  apogee_reading: 458.7
+  apogee_time: 10.6
+notebook: {apogee: 460.540, apogee_time: 10.608, rerun: 460.4}
+published:
+  vehicle.stages.0.motors.0.motor.propellant_mass: 0.823772
+  vehicle.stages.0.motors.0.motor.total_mass: 0.824772
+  vehicle.stages.0.measured.inertia: [0.78267, 0.78267, 0.064244]
+notes:
+  - The record was filtered by the team; which sensors went into it is not stated. The air was within 2 K of the standard atmosphere, so a barometer would have read true.
+  - The notebook does not say where the drag coefficients come from.

@@ -1,0 +1,17 @@
+name: Andromeda
+team: Aristotle Space and Aeronautics Team
+event: European Rocketry Challenge 2022
+source: docs/examples/andromeda_flight_sim.ipynb
+environment:
+  site: {name: "Santa Margarida, Portugal", latitude_deg: 39.388692, longitude_deg: -8.287814, elevation: 160.0}
+  datetime: "2022-10-14T14:00+01:00"
+launch: {rail_length: 10.4002, elevation_deg: 84.0, azimuth_deg: 133.0}
+measured:
+  altimeter: barometric
+  apogee_reading: 3436.9
+  apogee_time: 27.2
+  official_apogee: 3443.0
+notebook: {apogee: 3614.946, apogee_time: 25.838, rerun: 3613.5}
+notes:
+  - The predicted speed just passes Mach 1, while the team's drag curve ends at 0.85.
+  - The record falls at 8 m/s from apogee on, so the main parachute must have opened there and not at 500 m.

@@ -1,0 +1,86 @@
+# Bella Lui, EPFL Rocket Team, Kaltbrunn 2020.
+#
+# Walls, materials, fin thickness and section, button size and parachute diameters are assumed, see
+# ../README.md. The rest is from RocketPy's bella_lui_flight_sim.ipynb, except where a comment
+# says otherwise. Station = RocketPy's position + 1.1356 m.
+schema: ember.vehicle/2
+name: Bella Lui
+description: 156 mm rocket on an AeroTech K828, EPFL Rocket Team, 2020
+
+stages:
+  - name: sustainer
+    body:
+      - type: nose_cone
+        name: nose
+        shape: ogive
+        length: 0.242
+        diameter: 0.156
+        material: fiberglass
+      - type: body_tube
+        name: tube
+        length: 2.3856
+        diameter: 0.156
+        wall_thickness: 0.002
+        material: fiberglass
+      - type: transition
+        name: tail
+        length: 0.05
+        fore_diameter: 0.156
+        aft_diameter: 0.135
+        material: fiberglass
+
+    parts:
+      - type: fin_set
+        name: fins
+        parent: tube
+        count: 3
+        root_chord: 0.28
+        tip_chord: 0.125
+        span: 0.2
+        sweep: 0.155
+        thickness: 0.004
+        section: rounded
+        material: fiberglass
+        placement: {anchor: aft, offset: 0.0556}
+      - type: rail_buttons
+        name: rail buttons
+        parent: tube
+        spacing: 0.6
+        mass: 0.0
+        placement: {anchor: aft, offset: 0.58075}
+      - type: parachute
+        name: drogue
+        parent: tube
+        diameter: 0.816497    # drag area 0.7854 m^2
+        cd: 1.5
+        mass: 0.0
+        placement: {anchor: fore}
+        trigger: {event: apogee, delay: 1.0}
+
+    measured:
+      # Includes the empty motor case. The notebook's transverse inertia, 0.783 kg m^2, would need all mass within 0.2 m of the
+      # CG; this is that of a uniform rod.
+      mass: 18.227
+      cg: [0.0, 0.0, 1.1356]
+      inertia: [10.9, 10.9, 0.064244]
+
+    motors:
+      - name: K828
+        station: 0.0
+        # Propellant mass from a comment in the notebook. Its grains, 85.6 mm across in a 54 mm motor, come to 0.824 kg.
+        motor:
+          kind: curve
+          name: K828FJ
+          manufacturer: AeroTech
+          time: [
+            0.0, 0.01, 0.02, 0.04, 0.06, 0.08, 0.13, 0.2, 0.5, 0.65, 1.0, 1.08, 1.19, 1.42, 1.51, 1.69, 1.75, 1.83, 1.89, 1.95, 2.0, 2.15, 2.2,
+            2.23, 2.27, 2.33, 2.39, 2.5]
+          thrust: [
+            0.0, 1112.1, 1238.6, 1303.8, 1135.1, 1077.5, 1031.5, 1016.2, 993.18, 1004.7, 985.51, 974.01, 974.01, 954.83, 935.66, 912.65, 885.81,
+            893.48, 843.63, 774.6, 667.23, 444.82, 364.29, 260.76, 184.06, 111.21, 49.85, 0.0]
+          propellant_mass: 1.373
+          total_mass: 1.373
+          diameter: 0.054
+          length: 0.579
+          propellant_length: 0.4632
+          propellant_offset: 0.3

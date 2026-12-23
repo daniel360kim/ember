@@ -1,0 +1,19 @@
+name: NDRT 2020
+team: Notre Dame Rocketry Team
+event: Three Oaks 2020
+source: docs/examples/ndrt_2020_flight_sim.ipynb
+environment:
+  site: {name: "Three Oaks, Michigan", latitude_deg: 41.775447, longitude_deg: -86.572467, elevation: 206.0}
+  datetime: "2020-02-23T16:00+00:00"
+launch: {rail_length: 1.462, elevation_deg: 90.0, azimuth_deg: 181.0}
+measured:
+  altimeter: barometric
+  apogee_reading: 1320.2
+  apogee_time: 17.2
+  official_apogee: 1316.7
+notebook: {apogee: 1293.430, apogee_time: 16.650, rerun: 1297.5}
+published:
+  vehicle.stages.0.measured.inertia: [73.316, 73.316, 0.15982]
+notes:
+  - The team's drag coefficient is 0.44 at every speed.
+  - The rocket leaves the rail at 13 m/s in a wind of 6 m/s.

@@ -1,0 +1,18 @@
+name: Lince
+team: Student Team for Aerospace and Rocketry UC3M
+event: European Rocketry Challenge 2023
+source: docs/examples/lince_flight_sim.ipynb
+environment:
+  site: {name: "Santa Margarida, Portugal", latitude_deg: 39.3897, longitude_deg: -8.288964, elevation: 158.0}
+  datetime: "2023-10-12T11:00+01:00"
+launch: {rail_length: 10.45951, elevation_deg: 84.0, azimuth_deg: 133.0}
+measured:
+  altimeter: barometric
+  apogee_reading: 3585.5
+  apogee_time: 25.9
+  official_apogee: 3587.0
+notebook: {apogee: 3284.107, apogee_time: 24.721, rerun: 3285.2}
+notes:
+  - The accelerometer implies 5700 N s, 9 percent more than the thrust curve, which RocketPy ships without a header or source.
+  - The main parachute opened at apogee and disturbed the pressure for three seconds from 26.9 s on.
+  - At apogee the rocket released a payload of 0.33 kg, which stays on board here.
