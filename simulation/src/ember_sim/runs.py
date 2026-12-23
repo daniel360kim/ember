@@ -47,6 +47,10 @@ Status = Literal["queued", "running", "stopping", "done", "stopped", "failed"]
 FINAL = ("done", "stopped", "failed")
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$")
 
+# A configuration is written once and read several times on the way to a flight. libyaml takes a tenth of the time.
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+_YAML_DUMPER = getattr(yaml, "CSafeDumper", yaml.SafeDumper)
+
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -98,14 +102,15 @@ def _locked(path: Path, patience: float = 5.0) -> Iterator[None]:
         lock.unlink(missing_ok=True)
 
 
-def _git_info() -> dict[str, Any]:
-    def git(*args: str) -> str:
-        return subprocess.run(["git", *args], cwd=Path(__file__).parent, capture_output=True, text=True, timeout=5, check=True).stdout.strip()
-
+def _git_info(folder: Path = Path(__file__).parent) -> dict[str, Any]:
+    """Which version of the source code this is; empty if it does not come from a repository."""
     try:
-        return {"commit": git("rev-parse", "HEAD"), "branch": git("rev-parse", "--abbrev-ref", "HEAD"), "dirty": bool(git("status", "--porcelain", "-uno"))}
+        status = subprocess.run(["git", "status", "--porcelain=v2", "--branch", "-uno"], cwd=folder, capture_output=True, text=True, timeout=5, check=True).stdout
     except (OSError, subprocess.SubprocessError):
         return {}
+    lines = status.splitlines()
+    facts = dict(line.removeprefix("# branch.").split(" ", 1) for line in lines if line.startswith("# branch."))
+    return {"commit": facts["oid"], "branch": facts["head"], "dirty": any(not line.startswith("#") for line in lines)}
 
 
 class Run:
@@ -130,7 +135,7 @@ class Run:
 
     @property
     def config(self) -> dict[str, Any]:
-        return yaml.safe_load((self.path / "config.yaml").read_text(encoding="utf-8")) or {}
+        return yaml.load((self.path / "config.yaml").read_text(encoding="utf-8"), Loader=_YAML_LOADER) or {}
 
     def start(self) -> None:
         self._started = time.monotonic()
@@ -213,7 +218,7 @@ class RunStore:
         path = self.root / run_id
         path.mkdir(parents=True)
         plain = config.model_dump(mode="json", by_alias=True) if hasattr(config, "model_dump") else json_safe(config)
-        (path / "config.yaml").write_text(yaml.safe_dump(plain, sort_keys=False, allow_unicode=True), encoding="utf-8")
+        (path / "config.yaml").write_text(yaml.dump(plain, Dumper=_YAML_DUMPER, sort_keys=False, allow_unicode=True), encoding="utf-8")
         import torch
 
         info = {
