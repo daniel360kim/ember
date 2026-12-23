@@ -5,8 +5,10 @@ All geometry has been condensed into tables of Mach number by ``build``. One eva
 * the body's attached cross-flow load, which is linear in the cross-flow and its rate of change
   along the axis, so a few numbers carry it;
 * the body's separated cross-flow drag, summed over strips;
-* every fin, with the flow at its own aerodynamic centre;
-* the axial force, friction with ``V u`` and pressure with ``u |u|``.
+* every fin, with the flow at its own aerodynamic centre and, if it stands behind others, in the
+  wash of their wakes;
+* the axial force, friction with ``V u`` and pressure with ``u |u|``;
+* skin friction on a spinning body.
 
 Because each piece sees the local velocity ``v + w x r``, pitch, yaw and roll damping, the
 shift of the centre of pressure with incidence and the forcing by cant and control fins need
@@ -90,7 +92,7 @@ class AeroForces(nn.Module):
         def buffer(name, value, dtype=torch.float64):
             self.register_buffer(name, torch.as_tensor(value, dtype=dtype))
 
-        buffer("re_columns", [[0, nodes, 2 * nodes, 1, nodes + 1, 2 * nodes + 1]], torch.long)
+        buffer("re_columns", [[k * nodes + side for side in (0, 1) for k in range(4)]], torch.long)
         buffer("base_filled", [[0.0, 1.0 / t.base_area, 1.0 / t.base_area] if t.base_area > 0 else [0.0] * 3])
         buffer("to_axis", [[-1.0, -1.0, 0.0]])
         buffer("turn", [[0.0, -1.0], [1.0, 0.0]])       # (x, y) @ turn = (y, -x)
@@ -101,12 +103,15 @@ class AeroForces(nn.Module):
         self.brake_area = t.brake_area
         self.fins, self.controls = t.fin_count, t.control_count
         self.canted = bool(self.fins and abs(t.fin_cant).max() > 0)
+        self.wakes = t.wash is not None
         if self.fins:
             buffer("fin_normal", t.fin_normal)          # (2, F)
             buffer("fin_radial", t.fin_radial)          # (2, F), times the radius of the fin's centre
             buffer("fin_radius", t.fin_radius.reshape(-1, 1))
             buffer("fin_centroid", t.fin_centroid.reshape(1, -1))
             buffer("fin_cant", t.fin_cant.reshape(1, -1))
+            if self.wakes:
+                buffer("wake_reach", t.wake_reach)      # (F, F), fin ahead by fin behind
             buffer("mix_alike", t.mix_alike)            # (n, F): each set's mean deflection
             buffer("mix_differing", t.mix_differing)    # (n, F): what is left of each fin's own
 
@@ -131,26 +136,26 @@ class AeroForces(nn.Module):
         speed = torch.sqrt(v2)
         mach = speed / air.sound_speed
         flow = _Flow(u, speed, u / speed, air.sound_speed, torch.log10(air.density * speed / air.viscosity + 1.0))
-        body, by_re, axial, fins, cp0 = self.by_mach(mach).split(self._cuts, dim=-1)
+        body, by_re, axial, fins, wash, cp0 = self.by_mach(mach).split(self._cuts, dim=-1)
 
         # Lateral loads: [f, m] over -rho/2, m about the aft end.
         across = v[:, :2]
         growth = w[:, :2] @ self.turn
         y = torch.stack([across - growth * zc, growth], dim=-1)
-        lateral, roll, induced = self._lateral(flow, body, fins, y, growth, w[:, 2:3], fin_deflection)
+        lateral, roll, induced = self._lateral(flow, body, fins, wash, y, growth, w[:, 2:3], fin_deflection)
         f, m = lateral[..., 0], lateral[..., 1]
         if self.cp_override is not None:
             still = torch.zeros_like(growth)
-            rigid = self._lateral(flow, body, fins, torch.stack([across, still], dim=-1), still, still[:, :1], fin_deflection)[0]
+            rigid = self._lateral(flow, body, fins, wash, torch.stack([across, still], dim=-1), still, still[:, :1], fin_deflection)[0]
             m = m - rigid[..., 1] + self.cp_override * rigid[..., 0]
-        along = self._axial(flow, by_re, axial, exhaust_area, airbrake)
+        along, spin_drag = self._axial(flow, by_re, axial, exhaust_area, airbrake)
 
         half_rho = -0.5 * air.density
         normal, drag = half_rho * ep.cn_scale, half_rho * ep.ca_scale
         q_s = -half_rho * v2 * self.ref_area
         f, m = normal * f, normal * (m + (ep.cp_shift - zc) * f)   # m about the CG from here on
         f_z = drag * along
-        m_z = q_s * self.ref_length * ep.roll_moment_bias
+        m_z = q_s * self.ref_length * ep.roll_moment_bias + normal * speed * spin_drag * w[:, 2:3]
         if self.fins:
             m_z = m_z + normal * roll
             if induced is not None:
@@ -172,14 +177,15 @@ class AeroForces(nn.Module):
         # For logs and margins. ``cp`` falls back to its small-angle limit as the force vanishes.
         per_q = 1.0 / (q_s + 1e-9)
         f2, small = (f * f).sum(-1, keepdim=True), (1e-3 * q_s) ** 2 + 1e-12
-        cp = zc + ((m * f).sum(-1, keepdim=True) + small * (cp0 - zc)) / (f2 + small)
+        cp = zc + ((m * f).sum(-1, keepdim=True) + small * (cp0 + ep.cp_shift - zc)) / (f2 + small)
         return Loads(force, moment, {
             "alpha": alpha, "mach": mach, "dynamic_pressure": q_s / self.ref_area,
             "cn": torch.sqrt(f2 + 1e-24) * per_q, "ca": -f_z * per_q, "cp": cp,
         })
 
-    def _axial(self, flow: _Flow, by_re: Tensor, plain: Tensor, exhaust_area: Tensor, airbrake: Tensor | None) -> Tensor:
-        """Axial force over ``-rho/2``.
+    def _axial(self, flow: _Flow, by_re: Tensor, plain: Tensor, exhaust_area: Tensor, airbrake: Tensor | None) -> tuple[Tensor, Tensor]:
+        """Axial force over ``-rho/2``, and what ``-rho/2 V`` times the spin rate multiplies to give
+        the moment of skin friction, m^4.
 
         Friction goes with ``V u``. Base and pressure come as half the sum and half the difference
         of the nose-first and the tail-first drag area, so ``even u|u| + odd u^2`` picks the right
@@ -189,17 +195,18 @@ class AeroForces(nn.Module):
         at = ((flow.log_re - self.re_start) * self.re_inverse).clamp(0.0, self.re_last)
         below = at.long().clamp_min(0)
         pick = by_re.gather(1, below + self.re_columns)
+        areas, spin_drag = torch.lerp(pick[:, :4], pick[:, 4:], at - below).split([3, 1], dim=-1)
         # friction, even base, odd base; burning nozzles fill part of the base.
-        areas = torch.lerp(pick[:, :3], pick[:, 3:], at - below) * (1.0 - exhaust_area * self.base_filled).clamp_min(0.0) + plain[:, :3]
+        areas = areas * (1.0 - exhaust_area * self.base_filled).clamp_min(0.0) + plain[:, :3]
         square = u * u.abs()
         total = (areas * torch.cat([flow.speed * u, square, u * u], dim=-1)).sum(-1, keepdim=True)
         if airbrake is not None:
             if self.brake_area is None:
                 raise ValueError("airbrakes are deployed, but the aerodynamic model has no drag area for them; pass brake_area to build_aero")
             total = total + self.brake_area * airbrake * square
-        return total
+        return total, spin_drag
 
-    def _lateral(self, flow: _Flow, body: Tensor, fins: Tensor, y: Tensor, growth: Tensor, spin: Tensor, deflection: Tensor | None):
+    def _lateral(self, flow: _Flow, body: Tensor, fins: Tensor, wash: Tensor, y: Tensor, growth: Tensor, spin: Tensor, deflection: Tensor | None):
         """``[f, m]`` of the whole vehicle, and the roll moment and axial force of the fins."""
         u = flow.u
         # Attached cross-flow on the body. The root is cos(alpha / 2) (Allen and Perkins).
@@ -217,13 +224,13 @@ class AeroForces(nn.Module):
         out = out + (side * weight.unsqueeze(1)) @ self.stations.T
         if not self.fins:
             return out, None, None
-        loads, roll, induced = self._fins(flow, fins, y, growth, spin, deflection)
+        loads, roll, induced = self._fins(flow, fins, wash, y, growth, spin, deflection)
         return out + loads, roll, induced
 
-    def _fins(self, flow: _Flow, row: Tensor, y: Tensor, growth: Tensor, spin: Tensor, deflection: Tensor | None):
+    def _fins(self, flow: _Flow, row: Tensor, wash: Tensor, y: Tensor, growth: Tensor, spin: Tensor, deflection: Tensor | None):
         """``[f, m]``, roll moment and axial force of all fins; the last is None for undeflected ones."""
         u, cosine = flow.u, flow.cosine
-        (slope, extra, held, held_z, z_meets, z_half, cant_gain, pitch_gain, spin_radius, vortex, plate, stall) = row.unflatten(
+        (slope, extra, held, held_z, z_meets, z_half, spin_radius, vortex, plate, stall, cant_gain, pitch_gain, canted) = row.unflatten(
             -1, (FIN_CHANNELS, self.fins)).unbind(1)
         # Attached lift acts at the aerodynamic centre, which moves to the other quarter of the
         # chord in tail-first flow; the fin meets the flow at the mirror point of its chord.
@@ -234,7 +241,7 @@ class AeroForces(nn.Module):
         incidence = None
         if self.canted:
             incidence = self.fin_cant
-            normal = normal - u * cant_gain * incidence
+            normal = normal - u * canted
         if deflection is not None:
             if deflection.shape[-1] != self.controls:
                 raise ValueError(f"got {deflection.shape[-1]} fin deflections, but {self.controls} fins are steerable")
@@ -243,11 +250,11 @@ class AeroForces(nn.Module):
             normal = normal - u * (cant_gain * alike + pitch_gain * differing)
             incidence = alike + differing if incidence is None else incidence + alike + differing
         along = u - growth @ self.fin_radial
+        if self.wakes:
+            normal = normal + self._wake_wash(flow, y[..., 0], wash, normal * (1.0 - self._stalled(normal, along, stall)[0]))
         # Past the stall a fin is a plate with C_N = C_N(90 deg) sin a (2 - sin a), which keeps 91
         # percent of its broadside force at 45 deg and joins the attached branch without a dip.
-        steep = normal.abs()
-        total = torch.sqrt(normal * normal + along * along + _EPS)
-        stalled = torch.sigmoid((steep / total - stall) / _STALL_WIDTH)
+        stalled, steep, total = self._stalled(normal, along, stall)
         flying = 1.0 - stalled
         attached = flying * slope * along.abs() * normal
         separated = (flying * vortex * steep + stalled * plate * (2.0 * total - steep)) * normal
@@ -258,3 +265,22 @@ class AeroForces(nn.Module):
         loads = torch.stack([force, moment], dim=1) @ self.fin_normal.T          # (B, 2, 2), rows f and m
         induced = None if incidence is None else -(on_fin * incidence).sum(-1, keepdim=True)
         return loads.transpose(1, 2), on_fin @ self.fin_radius, induced
+
+    @staticmethod
+    def _stalled(normal: Tensor, along: Tensor, stall: Tensor) -> tuple[Tensor, Tensor, Tensor]:
+        """Share of each fin's attached flow that is gone, its normal speed and its speed, m/s."""
+        steep = normal.abs()
+        total = torch.sqrt(normal * normal + along * along + _EPS)
+        return torch.sigmoid((steep / total - stall) / _STALL_WIDTH), steep, total
+
+    def _wake_wash(self, flow: _Flow, across: Tensor, wash: Tensor, lifting: Tensor) -> Tensor:
+        """Change (B, F) of the normal velocity at fins behind others, m/s.
+
+        ``across`` (B, 2) is the lateral velocity of the tail, ``lifting`` (B, F) the normal velocity
+        of every fin as far as it carries attached lift. A wake leaves with the free stream, so it
+        rises off the fins behind as the incidence grows. In tail-first flight it is blown away from
+        them; that the other fins then stand in a wake is left out.
+        """
+        forward = flow.u.clamp_min(0.0) ** 2
+        near = forward / (forward + (across * across).sum(-1, keepdim=True) * self.wake_reach.flatten() + _EPS)
+        return (lifting.unsqueeze(1) @ (wash * near).unflatten(-1, (self.fins, self.fins))).squeeze(1)

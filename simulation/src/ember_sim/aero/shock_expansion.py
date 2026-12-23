@@ -9,7 +9,8 @@ slender-body theory cannot do.
 
 The method needs an attached shock. A blunt tip is replaced, up to the station where the
 surface slope falls to what a cone can carry, by a cap with modified Newtonian pressure and
-slender-body lift; the march starts behind it.
+slender-body lift; the march starts behind it. A shoulder too steep for the flow to follow is
+treated in the same way, and the march goes on behind it with the flow from ahead of it.
 """
 
 from __future__ import annotations
@@ -24,6 +25,9 @@ _NODES, _WEIGHTS = np.polynomial.legendre.leggauss(6)
 
 #: Surface slope handed from the blunt cap to the march, as a share of the detachment angle.
 _HANDOVER = 0.8
+#: Flow that a shoulder slows down below this Mach number is not marched through: the gradients of
+#: the method grow without bound toward Mach 1, and a shoulder of 2 percent added 27 percent of lift.
+_SLOWEST = 1.3
 
 
 @dataclass
@@ -45,7 +49,7 @@ def solve(mach: float, x: np.ndarray, r: np.ndarray) -> SupersonicBody | None:
     """March the method along the profile ``(x, r)`` from the nose tip aft.
 
     Returns None when the method does not apply: a detached shock over most of the nose, or
-    flow turned back to subsonic by a flare.
+    subsonic flow behind it. The drag of a step in radius is not included.
     """
     x, r = np.asarray(x, float), np.asarray(r, float)
     dx, dr = np.diff(x), np.diff(r)
@@ -57,20 +61,20 @@ def solve(mach: float, x: np.ndarray, r: np.ndarray) -> SupersonicBody | None:
     q_inf = 0.5 * GAMMA * mach * mach
     pts, cps, drag, lift = [], [], [], []
 
+    def lump(at: float, cp: float, area: float, per_area: float = 2.0) -> None:
+        """One load for a whole element that widens by ``area``: slender-body lift unless told otherwise."""
+        pts.append([at])
+        cps.append([cp])
+        drag.append([area])
+        lift.append([per_area * area])
+
     # Cap: modified Newtonian pressure, slender-body lift.
-    if start > 0 or r[0] > 0:
-        cp0 = float(stagnation_cp(mach))
-        if r[0] > 0:
-            pts.append([x[0]])
-            cps.append([0.9 * cp0])  # mean over a flat face behind a bow shock (Hoerner p. 16-13)
-            drag.append([np.pi * r[0] ** 2])
-            lift.append([2.0 * np.pi * r[0] ** 2])
-        for i in range(start):
-            area = np.pi * (r[i + 1] ** 2 - r[i] ** 2)
-            pts.append([0.5 * (x[i] + x[i + 1])])
-            cps.append([cp0 * np.sin(slope[i]) ** 2])
-            drag.append([area])
-            lift.append([2.0 * area])
+    cp0 = float(stagnation_cp(mach))
+    gained = np.pi * np.diff(r**2)
+    if r[0] > 0:
+        lump(x[0], 0.9 * cp0, np.pi * r[0] ** 2)  # mean over a flat face behind a bow shock (Hoerner p. 16-13)
+    for i in range(start):
+        lump(0.5 * (x[i] + x[i + 1]), cp0 * np.sin(slope[i]) ** 2, gained[i])
 
     d1 = max(slope[start], 1e-4)
     p_end, m_end, lift_c = (float(v) for v in cone_flow(mach, d1))
@@ -78,17 +82,21 @@ def solve(mach: float, x: np.ndarray, r: np.ndarray) -> SupersonicBody | None:
     grad, load, prev = 0.0, np.tan(d1) * lift_c, d1
     for i in range(start, len(dx)):
         if dx[i] <= 0:
+            if dr[i] > 0:
+                lump(x[i], 0.0, gained[i])
             continue
         d2 = slope[i]
         # A closing element has no tangent cone; free-stream pressure and the slender-body
         # slope stand in for it (the report's footnote 8).
         p_c, _, slope_c = (float(v) for v in cone_flow(mach, min(d2, limit)))
+        m2 = float(mach_after_turn(m_end, prev - d2))
+        if i > start and (d2 > limit or m2 < min(_SLOWEST, m_end)):
+            follows = d2 <= limit
+            lump(0.5 * (x[i] + x[i + 1]), (p_c - 1.0) / q_inf if follows else cp0 * np.sin(d2) ** 2, gained[i], slope_c if follows else 2.0)
+            continue
         if i == start:
             p2, grad2, load2 = p_end, 0.0, load
         else:
-            m2 = float(mach_after_turn(m_end, prev - d2))
-            if m2 <= 1.02:
-                return None
             p2 = total * float(pressure_ratio(m2))
             b1, b2 = _gradient_coefficient(p_end, m_end), _gradient_coefficient(p2, m2)
             o1, o2 = float(area_ratio(m_end)), float(area_ratio(m2))

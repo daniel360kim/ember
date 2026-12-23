@@ -73,3 +73,33 @@ def finite_span(factor, beta_aspect):
     """
     f, x = np.asarray(factor, float), np.asarray(beta_aspect, float)
     return f * (2.0 + np.sqrt(4.0 + x * x)) / (2.0 + np.sqrt(4.0 + (f * x) ** 2))
+
+
+def wake_wash(radius: float, span_ahead: float, angles_ahead: np.ndarray, span_behind: float, angles_behind: np.ndarray,
+              points: int = 64) -> tuple[np.ndarray, np.ndarray]:
+    """What the wake of fins ahead does to the normal velocity felt by fins behind them, 1/m^2.
+
+    Entry (j, i), times the lift-curve slope (m^2) and the normal velocity of fin j ahead, is the
+    change on fin i behind; it is negative where the wake takes lift away. The first matrix holds for
+    the force on the fin behind, the second for its rolling moment. Spans are of one exposed panel,
+    angles are roll positions, ``radius`` is that of the body beside the fins behind.
+
+    The trailing vortices of an elliptically loaded fin form a flat sheet that follows the skin,
+    each with its image inside the body. The fin behind averages their wash, for the force with the
+    span loading it has in uniform flow, for the rolling moment with the one it has where the flow
+    grows with the distance from the axis: a small wake close to the root does less to the roll. Both
+    are exact for a slender fin on a wall (reverse-flow theorem). The distance between the fins drops
+    out: the panel method moves by 1.5 percent from a gap of 0.3 to 5 body diameters.
+    """
+    t = 0.5 * np.pi * (np.arange(points) + 0.5) / points
+    y = np.sin(t)                                           # stations of strips and vortices over the span
+    uniform = np.cos(t) ** 2                                # loading times the width of a strip
+    growing = radius * uniform + span_behind / np.pi * (uniform + y**2 * np.cos(t) * np.arccosh(1.0 / y))
+    weights = np.stack([uniform / uniform.sum(), growing / growing.sum()], axis=1)
+    shed = 2.0 / (span_ahead * points) * y                  # their first moment about the root is 1
+    at, vortex = radius + span_behind * y[:, None], radius + span_ahead * y
+    turn = np.exp(1j * (np.asarray(angles_ahead)[:, None] - np.asarray(angles_behind)))[..., None, None]
+    apart, inside = at - vortex * turn, at - radius**2 / vortex * turn
+    core = 0.02 * min(span_ahead, span_behind)              # a real wake is not infinitely thin
+    wash = (apart.conj() / (np.abs(apart) ** 2 + core**2) - 1.0 / inside).real @ shed @ weights / (2.0 * np.pi)
+    return 0.5 * wash[..., 0], 0.5 * wash[..., 1]           # lift = rho V (integral of circulation) = rho V^2 / 2 slope alpha

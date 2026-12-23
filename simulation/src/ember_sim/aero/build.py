@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 import numpy as np
+import torch
 
 from ..geometry.model import FinGeometry, VehicleGeometry
 from ..spec.vehicle import AeroOptions
-from .body import CROSSFLOW_TRANSITION, BodyAero, Profile, body_aero
+from .body import CROSSFLOW_TRANSITION, BodyAero, Profile, body_aero, inviscid
 from .coefficients import coefficients_at
 from .correction import fit_correction
 from .database import AeroDatabase
 from .drag import DragPart, drag_parts
 from .fins import FinAero, fin_aero
+from .flow import smoothstep
+from .interference import wake_wash
 from .model import AeroForces
 from .tables import FIN_CHANNELS, AeroTables, small_angle
 
@@ -19,6 +22,13 @@ from .tables import FIN_CHANNELS, AeroTables, small_angle
 MACH = np.linspace(0.0, 5.0, 201)
 #: log10 of the Reynolds number per metre.
 LOG_RE = np.linspace(2.0, 9.0, 36)
+#: Taper of the body, deg, up to which the flow follows it, and from which it is gone.
+_SEPARATION = (8.0, 12.0)
+#: A wake that has drifted this many spans of the fin that shed it out of its plane takes half as
+#: much from the fins behind. Fitted to the share of its lift that a rectangular fin set keeps in
+#: line behind an equal one, 0.28, 0.47, 0.72 and 0.85 at 0, 4, 8 and 12 deg (C. E. Grigsby, NACA RM
+#: L52H05, 1952, second-hand, for a gap taken as 4 body diameters).
+_WAKE_DRIFT = 0.5
 
 
 def build_aero(
@@ -53,21 +63,53 @@ def build_aero(
         if options.cp_override is not None or options.cd_override is not None:
             raise ValueError("cp_override and cd_override contradict an aerodynamic database; remove one or the other")
     body = body_aero(g, MACH, options.strips)
-    fins = [(f.name, fin_aero(f, MACH, _cylinder_behind(body.profile, f))) for f in g.fins]
+    fins = _fin_sets(g, body.profile)
     parts, base_area = drag_parts(g, body.profile, body.supersonic, MACH, 10.0**LOG_RE, options.laminar_fraction)
     model = AeroForces(_tables(g, options, body, fins, parts, base_area, brake_area))
     if database is not None:
-        model.correction = fit_correction(database, lambda points: coefficients_at(model, points), g.ref_area, g.ref_diameter)
+        attached = _inviscid_model(g, options, body)
+        model.correction = fit_correction(database, lambda points: coefficients_at(model, points), lambda points: coefficients_at(attached, points),
+                                          g.ref_area, g.ref_diameter)
+        if model.correction is not None:
+            model.by_mach.values[:, -1] = torch.as_tensor(_centre(model.tables, g.ref_area * model.correction.slopes(MACH)))
     return model
 
 
-def _cylinder_behind(p: Profile, fin: FinGeometry) -> float:
-    """Length of constant-radius body from the fin's root leading edge aft, m."""
-    start = p.length - fin.z_root_le
-    x = np.linspace(start, p.length, 200)
-    narrower = np.interp(x, p.x, p.r) < 0.98 * fin.body_radius
-    end = x[np.argmax(narrower)] if narrower.any() else p.length
-    return float(max(end - start, 0.0))
+def _inviscid_model(g: VehicleGeometry, options: AeroOptions, body: BodyAero) -> AeroForces:
+    """Lateral loads as a solver without viscosity sees them: nothing separates, not even from a
+    steep boat-tail, there is no boundary layer, and small parts have no drag to turn the rocket."""
+    return AeroForces(_tables(g, options, inviscid(body, MACH), _fin_sets(g, body.profile, viscous=False), [], 0.0, None))
+
+
+def _fin_sets(g: VehicleGeometry, p: Profile, viscous: bool = True) -> list[tuple[str, FinAero]]:
+    rings = _rings(g.fins)
+    abreast = [sum(f.count for f, r in zip(g.fins, rings) if r == ring) for ring in rings]
+    return [(f.name, fin_aero(f, MACH, _attached_behind(p, f) if viscous else f.z_root_le, n, viscous)) for f, n in zip(g.fins, abreast)]
+
+
+def _rings(fins: list[FinGeometry]) -> list[int]:
+    """Which ring every set belongs to. Fins of similar size that stand side by side act on each
+    other as one ring, whether they come as one set of three or as three sets of one."""
+    rings = list(range(len(fins)))
+    for i, a in enumerate(fins):
+        for j, b in enumerate(fins[:i]):
+            overlap = min(a.z_root_le, b.z_root_le) - max(a.z_root_le - a.root_chord, b.z_root_le - b.root_chord)
+            if overlap > 0.5 * min(a.root_chord, b.root_chord) and 0.5 < a.span / b.span < 2.0:
+                rings = [rings[j] if r == rings[i] else r for r in rings]
+    return rings
+
+
+def _attached_behind(p: Profile, fin: FinGeometry) -> float:
+    """Length of body behind the fin's root leading edge that carries attached flow, m.
+
+    The dead air behind a step or a steep boat-tail cannot take over lift from the fins. The slope is
+    taken over a tenth of a diameter, so that the edge of a joint does not count.
+    """
+    x = np.linspace(p.length - fin.z_root_le, p.length, 400)
+    half = 0.05 * p.diameter
+    taper = np.degrees(np.arctan((np.interp(x - half, p.x, p.r) - np.interp(x + half, p.x, p.r)) / (2.0 * half)))
+    attached = np.minimum.accumulate(1.0 - smoothstep(taper, *_SEPARATION))
+    return float(np.trapezoid(attached, x))
 
 
 def _halves(forward: np.ndarray, reverse: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -89,19 +131,27 @@ def _tables(g: VehicleGeometry, options: AeroOptions, body: BodyAero, fins: list
         crossflow_step=step, crossflow=np.stack([turbulent, laminar - turbulent], axis=1),
         brake_area=brake_area, cp_override=options.cp_override, body=body, fin_sets=fins, parts=parts,
     )
-    slopes = small_angle(t)
-    slope, moment = sum(v[0] for v in slopes.values()), sum(v[1] for v in slopes.values())
+    alike = np.zeros((0, 0))
+    if fins:
+        alike = _add_fins(t, fins, _rings(g.fins))
+        _add_wakes(t, g.fins, [f for _, f in fins], alike)
     blocks = [
         _body_channels(body),
         *_drag_channels(g, options, parts),
-        _fin_channels(fins),
-        (moment / np.where(np.abs(slope) < 1e-12, 1e-12, slope))[:, None],
+        _fin_channels(t, alike),
+        np.zeros((len(MACH), 0)) if t.wash is None else t.wash.reshape(len(MACH), -1),
+        (_centre(t) if options.cp_override is None else np.full(len(MACH), options.cp_override))[:, None],
     ]
     t.channels = np.concatenate(blocks, axis=1)
     t.channel_sizes = [b.shape[1] for b in blocks]
-    if fins:
-        _add_fins(t, fins)
     return t
+
+
+def _centre(t: AeroTables, correction: np.ndarray | float = 0.0) -> np.ndarray:
+    """Centre of pressure as the incidence goes to zero, m. ``correction`` (2, M) is what a database
+    adds to the slope of the normal force (m^2) and to that of its first moment (m^3)."""
+    slope, moment = np.sum(list(small_angle(t).values()), axis=0) + correction
+    return moment / np.where(np.abs(slope) < 1e-12, 1e-12, slope)
 
 
 def _body_channels(body: BodyAero) -> np.ndarray:
@@ -129,7 +179,7 @@ def _drag_channels(g: VehicleGeometry, options: AeroOptions, parts: list[DragPar
     shape = (len(MACH), len(LOG_RE))
     if options.cd_override is not None:
         flat = np.full(len(MACH), options.cd_override * g.ref_area)
-        return np.zeros((shape[0], 3 * shape[1])), flat[:, None] * [0.0, 1.0, 0.0, 0.0, 0.0]
+        return np.zeros((shape[0], 4 * shape[1])), flat[:, None] * [0.0, 1.0, 0.0, 0.0, 0.0]
 
     def total(kind: str, side: str, columns: int) -> np.ndarray:
         return sum((getattr(p, side) for p in parts if p.kind == kind), np.zeros((shape[0], columns)))
@@ -138,27 +188,35 @@ def _drag_channels(g: VehicleGeometry, options: AeroOptions, parts: list[DragPar
     even, odd = _halves(total("pressure", "forward", 1), total("pressure", "reverse", 1))
     turn_x, turn_y = (sum((p.forward * p.lateral[k] for p in parts if p.kind == "pressure"), np.zeros((shape[0], 1))) for k in (0, 1))
     plain = np.concatenate([np.zeros_like(even), even, odd, turn_y, -turn_x], axis=1)
-    return np.concatenate([total("friction", "forward", shape[1]), *base], axis=1), plain
+    spin = sum((p.forward * p.spin_radius**2 for p in parts if p.kind == "friction"), np.zeros(shape))
+    return np.concatenate([total("friction", "forward", shape[1]), *base, spin], axis=1), plain
 
 
-def _fin_channels(fins: list[tuple[str, FinAero]]) -> np.ndarray:
+def _fin_channels(t: AeroTables, alike: np.ndarray) -> np.ndarray:
     """``FIN_CHANNELS`` columns for every fin, in the order ``AeroForces._fins`` unpacks them."""
-    if not fins:
+    if not t.fin_sets:
         return np.zeros((len(MACH), 0))
     out = []
-    for _, f in fins:
+    for _, f in t.fin_sets:
         columns = [
             f.slope, f.upwash - 1.0, 1.0 + f.carry, f.carry * f.z_carry,
             2.0 * f.z_centroid - 0.5 * (f.z_ac + f.z_reversed), 0.5 * (f.z_ac - f.z_reversed),
-            f.cant_gain, np.full_like(f.slope, f.pitch_gain), f.roll_radius, f.vortex, f.broadside, f.stall,
+            f.roll_radius, f.vortex, f.broadside, f.stall, f.cant_gain, np.full_like(f.slope, f.pitch_gain),
         ]
-        assert len(columns) == FIN_CHANNELS
         out.append(np.repeat(np.stack(columns, axis=1)[:, :, None], f.count, axis=2))
-    return np.concatenate(out, axis=2).reshape(len(MACH), -1)
+    out = np.concatenate(out, axis=2)
+    cant_gain, pitch_gain = out[:, -2], out[:, -1]
+    mean = t.fin_cant @ alike
+    out = np.concatenate([out, (cant_gain * mean + pitch_gain * (t.fin_cant - mean))[:, None]], axis=1)
+    assert out.shape[1] == FIN_CHANNELS
+    return out.reshape(len(MACH), -1)
 
 
-def _add_fins(t: AeroTables, fins: list[tuple[str, FinAero]]) -> None:
-    """Constant fin geometry, and how deflections of steerable fins spread over their sets."""
+def _add_fins(t: AeroTables, fins: list[tuple[str, FinAero]], rings: list[int]) -> np.ndarray:
+    """Constant fin geometry, and how deflections of steerable fins spread over their rings.
+
+    Returns the matrix (F, F) that replaces the value at every fin by the mean over its ring.
+    """
     each = [(f, k) for _, f in fins for k in range(f.count)]
     angle = np.array([f.angles[k] for f, k in each])
     t.fin_count = len(each)
@@ -167,10 +225,41 @@ def _add_fins(t: AeroTables, fins: list[tuple[str, FinAero]]) -> None:
     t.fin_radial = np.stack([np.cos(angle), np.sin(angle)]) * t.fin_radius
     t.fin_centroid = np.array([f.z_centroid for f, _ in each])
     t.fin_cant = np.array([np.sin(f.cant) for f, _ in each])
+    ring = np.repeat(rings, [f.count for _, f in fins])
+    together = ring[:, None] == ring
+    alike = together / together.sum(axis=0)
     steered = [i for i, (f, _) in enumerate(each) if f.controlled]
     t.control_count = len(steered)
-    own, mean = np.zeros((len(steered), len(each))), np.zeros((len(steered), len(each)))
-    for row, i in enumerate(steered):
-        own[row, i] = 1.0
-        mean[row, [j for j, (f, _) in enumerate(each) if f is each[i][0]]] = 1.0 / each[i][0].count
-    t.mix_alike, t.mix_differing = mean, own - mean
+    t.mix_alike, t.mix_differing = alike[steered], (np.eye(len(each)) - alike)[steered]
+    return alike
+
+
+def _add_wakes(t: AeroTables, shapes: list[FinGeometry], fins: list[FinAero], alike: np.ndarray) -> None:
+    """Let fins feel the wakes of the sets ahead of them, if there are any. Within a ring there are none.
+
+    A wash is to the fins behind what a deflection of theirs would be: the part that is alike
+    on a ring meets more resistance from the neighbours than the rest.
+    """
+    first = np.cumsum([0, *(f.count for f in fins)])
+    force, roll, reach = np.zeros((3, t.fin_count, t.fin_count))
+    for j, (ahead, a) in enumerate(zip(shapes, fins)):
+        for i, (behind, b) in enumerate(zip(shapes, fins)):
+            gap = a.z_trailing - b.z_centroid
+            if gap > 0.0 and not alike[first[j], first[i]]:
+                pair = slice(first[j], first[j + 1]), slice(first[i], first[i + 1])
+                force[pair], roll[pair] = wake_wash(behind.body_radius, ahead.span, a.angles, behind.span, b.angles)
+                reach[pair] = (gap / (_WAKE_DRIFT * ahead.span)) ** 2
+    if not reach.any():
+        return
+
+    def per_fin(name: str) -> np.ndarray:
+        return np.concatenate([np.broadcast_to(getattr(f, name), (f.count, len(MACH))) for f in fins]).T[:, None]
+
+    itself = np.eye(t.fin_count)
+    # Alike on a full ring it rolls the rocket and nothing else. On a lone fin it is the whole force.
+    lone = np.hypot(*(t.fin_normal @ alike))
+    common = (lone * force + (1.0 - lone) * roll) @ alike
+    felt = common * per_fin("cant_gain") + force @ (itself - alike) * per_fin("pitch_gain")
+    # A wake is as strong as what the wakes ahead of it have left to the fin that sheds it.
+    t.wash = np.linalg.inv(itself - per_fin("slope").swapaxes(1, 2) * felt) - itself
+    t.wake_reach = reach

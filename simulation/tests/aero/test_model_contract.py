@@ -1,14 +1,15 @@
 """What the plant and the learning code rely on: signs, invariances, parameters, gradients, batching."""
 
 import copy
+from dataclasses import replace
 
 import numpy as np
 import pytest
 import torch
-from test_model_shapes import air, basic_finner, fin_set, loads, model_rocket, rocket
+from test_model_shapes import air, fin_set, loads, model_rocket, rocket
 from torch.utils._python_dispatch import TorchDispatchMode
 
-from ember_sim.aero import AeroForces, build_aero, static_coefficients
+from ember_sim.aero import AeroDatabase, AeroForces, AeroPoint, build_aero, static_coefficients
 from ember_sim.core.params import EpisodeParams
 from ember_sim.core.types import AirState
 from ember_sim.geometry.model import DragItem, VehicleGeometry
@@ -127,6 +128,33 @@ def test_turning_everything_about_the_axis(finned):
     scale = a.force_b.norm(dim=1, keepdim=True)
     np.testing.assert_allclose(b.force_b / scale, a.force_b @ turn.T / scale, atol=1e-9)
     np.testing.assert_allclose(b.moment_b / scale, a.moment_b @ turn.T / scale, atol=1e-9)
+
+
+def test_mirrored_flow_mirrors_the_loads(finned):
+    """Reflection in the plane of a fin turns the loads into their mirror image, at any speed and rate."""
+    v, w, cg = random_flight(200, seed=5)
+    mirror = torch.tensor([1.0, -1.0, 1.0], dtype=F64)              # rates and moments are pseudovectors
+    cg = cg * torch.tensor([1.0, 0.0, 1.0], dtype=F64)
+    a, b = loads(finned, v, w, cg), loads(finned, v * mirror, -w * mirror, cg)
+    np.testing.assert_allclose(b.force_b * mirror, a.force_b, atol=1e-12 * float(a.force_b.abs().max()))
+    np.testing.assert_allclose(-b.moment_b * mirror, a.moment_b, atol=1e-12 * float(a.moment_b.abs().max()))
+
+
+@pytest.mark.parametrize("control, cant", [(None, 0.0), (None, 0.03), (FinControl(), 0.0)])
+def test_a_ring_may_come_as_several_sets(control, cant):
+    """Four fins described one by one or as two pairs fly, roll and steer like one set of four."""
+    whole = model_rocket(count=4, control=control, cant=cant)
+    fin = whole.fins[0]
+    v, w, cg = random_flight(50)
+    deflection = {"fin_deflection": [0.05, -0.02, 0.01, 0.03]} if control else {}
+    expected = loads(build_aero(whole), v, w, cg, **deflection)
+    for size in (1, 2):
+        split = model_rocket()
+        split.fins = [replace(fin, count=size, rotation=k * np.pi / 2) for k in range(4 // size)]
+        order = {"fin_deflection": [0.05, 0.01, -0.02, 0.03]} if control and size == 2 else deflection
+        out = loads(build_aero(split), v, w, cg, **order)
+        np.testing.assert_allclose(out.force_b, expected.force_b, rtol=1e-9, atol=1e-9)
+        np.testing.assert_allclose(out.moment_b, expected.moment_b, rtol=1e-9, atol=1e-9)
 
 
 def test_moments_are_taken_about_the_cg(finned):
@@ -255,6 +283,29 @@ def test_testing_overrides():
     assert damping[1] < 0.5 * damping[0] < 0.0
 
 
+def test_centre_of_pressure_at_zero_incidence(finned):
+    """Where the force vanishes the log and the quoted stability margin show the limit of the model that
+    flies, with its override or its shift, not that of the plain one."""
+    forced = build_aero(model_rocket(), AeroOptions(cp_override=0.3))
+    assert float(static_coefficients(forced, 0.2, 0.0)["z_cp"]) == pytest.approx(0.3, rel=1e-6)
+    straight = (0.0, 0.0, 60.0)
+    at_rest, shifted = (float(loads(finned, straight, params={"cp_shift": s}).aux["cp"]) for s in (0.0, 0.02))
+    assert shifted - at_rest == pytest.approx(0.02, rel=1e-6)
+
+
+def test_quoted_slope_ignores_a_load_without_incidence():
+    """A single canted fin pushes the rocket aside flying straight. That is no part of the slope or the
+    stability margin, which are those of the same rocket without cant."""
+    whole = model_rocket()
+    plain, bent = model_rocket(), model_rocket()
+    plain.fins = [replace(whole.fins[0], count=1, rotation=2.0 * np.pi * k / 3) for k in range(3)]
+    bent.fins = [replace(plain.fins[0], cant=0.02), *plain.fins[1:]]
+    a, b = (static_coefficients(build_aero(g), 0.3, 0.0) for g in (plain, bent))
+    assert abs(float(b["cy"])) > 0.02
+    for name in ("cn_alpha", "z_cp"):
+        assert float(b[name]) == pytest.approx(float(a[name]), rel=0.01), name
+
+
 def test_drag_off_the_axis_turns_the_rocket():
     """A lug at +x drags at +x: the force -z there gives a moment about +y."""
     g = rocket(0.1, 0.025, 0.3, items=[DragItem("lug", "protuberance", 0.2, 1e-4, 1.0, lateral=(0.015, 0.0))])
@@ -282,11 +333,18 @@ def test_needs_a_body():
 # -- gradients ---------------------------------------------------------------------------------
 
 
-def test_gradients_match_finite_differences():
-    """Through every branch: cant, deflection, lug, exhaust, brakes and episode parameters."""
+@pytest.mark.parametrize("staged", [False, True])
+def test_gradients_match_finite_differences(staged):
+    """Through every branch: cant, deflection, lug, exhaust, brakes, episode parameters, the wake of
+    fins ahead and the correction by a database with side force."""
     g = model_rocket(count=4, cant=0.02, control=FinControl())
     g.drag_items = [DragItem("lug", "protuberance", 0.2, 1e-5, 1.0, lateral=(0.015, 0.0))]
-    model = build_aero(g, brake_area=1e-4)
+    database = None
+    if staged:
+        g.fins.append(fin_set(3, 0.03, 0.02, 0.02, 0.01, 0.0125, ahead=0.15, rotation=0.3))
+        database = AeroDatabase(g.ref_area, g.ref_diameter, [AeroPoint(m, a, 0.8, 9.0 * a, 20.0 * a, cy=a, cs=2.0 * a, cl=0.01)
+                                                             for m in (0.1, 1.0) for a in (0.05, 0.4, 2.0)])
+    model = build_aero(g, database=database, brake_area=1e-4)
     v, w, cg = random_flight(5, seed=3)
     ep = EpisodeParams.nominal(5, dtype=F64).data
 

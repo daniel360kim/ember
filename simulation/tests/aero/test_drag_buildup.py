@@ -5,11 +5,11 @@ import pytest
 from scipy.optimize import brentq
 from test_model_shapes import INCH, basic_finner, fin_set, model_rocket, nose_radius, rocket
 
-from ember_sim.aero import drag_breakdown, flow, static_coefficients
+from ember_sim.aero import drag_breakdown, flow, stability_breakdown, static_coefficients
 from ember_sim.aero.build import build_aero
 from ember_sim.aero.drag import boattail, skin_friction
 from ember_sim.aero.body import body_aero
-from ember_sim.geometry.model import DragItem
+from ember_sim.geometry.model import BodySegment, DragItem, VehicleGeometry
 from ember_sim.spec.vehicle import AeroOptions
 
 
@@ -118,17 +118,48 @@ def test_nose_drag_rises_smoothly_through_mach_one():
     (0.985, 0.653, 0.2, {0.3: 0.0407, 0.6: 0.0494, 0.8: 0.0586}),
     (1.07, 0.700, 0.35, {0.6: 0.031, 0.8: 0.038, 1.1: 0.105, 1.28: 0.087}),
     (2.0, 0.506, 0.25, {1.91: 0.056}),
-    (0.52, 0.700, 0.5, {0.6: 0.065, 1.0: 0.178, 1.2: 0.195}),
+    (0.52, 0.700, 0.18, {0.6: 0.065, 0.8: 0.094, 0.9: 0.123, 1.0: 0.178, 1.1: 0.217, 1.2: 0.195}),
+    (0.765, 0.59, 0.13, {0.6: 0.067, 0.8: 0.110, 0.9: 0.178, 0.95: 0.204, 1.0: 0.249, 1.2: 0.223, 1.3: 0.199}),
+    (0.560, 0.70, 0.21, {0.6: 0.071, 0.8: 0.114, 0.9: 0.155, 0.95: 0.186, 1.0: 0.212, 1.2: 0.208, 1.3: 0.180}),
+    (0.563, 0.59, 0.19, {0.6: 0.084, 0.8: 0.142, 0.9: 0.163, 0.95: 0.187, 1.2: 0.246, 1.3: 0.217}),
 ])
 def test_boattail_surface_drag(length, aft, tolerance, measured):
-    """Cones of 3, 10, 8, 7 and 16 deg behind a cylinder (Compton, NASA TN D-6789; Cubbage, NACA RM
-    L57B21; Cortright and Schroeder, NACA RM E51F26; second-hand). Lengths and diameters in
-    calibres. Small in absolute terms; the steep one reads 49 percent high at Mach 1."""
+    """Cones of 3, 10, 8, 7, 16, 15, 15 and 20 deg behind a cylinder (Compton, NASA TN D-6789; Cubbage,
+    NACA RM L57B21; Cortright and Schroeder, NACA RM E51F26; Compton and Runckel, NASA TM X-1960;
+    second-hand). Lengths and diameters in calibres."""
     g = rocket(3.0, 1.0, 5.0, boattail=(length, aft))
     b = body_aero(g, np.array([0.0, 1.0]), 24)
     mach = np.array(list(measured))
     area, _ = boattail(b.profile, len(b.profile.x) - 2, len(b.profile.x) - 1, b.supersonic, mach)
     np.testing.assert_allclose(area / g.ref_area, list(measured.values()), rtol=tolerance)
+
+
+def shouldered(angle: float, ratio: float = 1.04) -> VehicleGeometry:
+    """An ogive and a tube on a wider tube, with a shoulder of the given angle (deg) between them."""
+    r, wide = 0.025, 0.025 * ratio
+    length = (wide - r) / np.tan(np.radians(angle)) if angle < 90.0 else 0.0
+    s = np.linspace(1.0, 0.0, 81)
+    shoulder = [BodySegment("shoulder", "transition", np.array([0.3, 0.3 + length]), np.array([wide, r]), 0.0)] if length else []
+    return VehicleGeometry([
+        BodySegment("rear", "tube", np.array([0.0, 0.3]), np.array([wide, wide]), 0.0), *shoulder,
+        BodySegment("front", "tube", np.array([0.3 + length, 0.6]), np.array([r, r]), 0.0),
+        BodySegment("nose", "nose", 0.75 - 0.15 * s, r * nose_radius("ogive", s, 3.0), 0.0),
+    ], [], [], 2.0 * wide, 0.75, wide)
+
+
+@pytest.mark.parametrize("mach", [0.5, 1.2, 2.0, 3.0])
+def test_a_small_shoulder_costs_little_at_any_angle(mach):
+    """One millimetre of extra radius sits in the boundary layer whether it comes as a step or as a
+    chamfer, and leaves the nose ahead of it alone. Lift grows by what the wider tube displaces."""
+    step = build_aero(shouldered(90.0))
+    nose = of(drag_breakdown(step, mach), "nose", "pressure")[0]
+    drag = float(static_coefficients(step, mach, 0.0)["ca"])
+    slope = stability_breakdown(step, mach)["body"]["cn_alpha"][0]
+    for angle in (10.0, 30.0, 45.0, 80.0):
+        model = build_aero(shouldered(angle))
+        assert of(drag_breakdown(model, mach), "nose", "pressure")[0] == pytest.approx(nose, rel=1e-6), angle
+        assert float(static_coefficients(model, mach, 0.0)["ca"]) == pytest.approx(drag, abs=0.012), angle
+        assert stability_breakdown(model, mach)["body"]["cn_alpha"][0] == pytest.approx(slope, rel=0.12), angle
 
 
 def test_boattail_pays_off_and_exhaust_fills_the_base():

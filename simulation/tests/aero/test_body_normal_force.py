@@ -2,11 +2,11 @@
 
 import numpy as np
 import pytest
-from test_model_shapes import ARCAS_REYNOLDS, arcas_robin, loads, nose_radius, rocket
+from test_model_shapes import ARCAS_REYNOLDS, air, arcas_robin, loads, nose_radius, rocket
 
 from ember_sim.aero import axisymmetric, flow, shock_expansion
 from ember_sim.aero.build import build_aero
-from ember_sim.aero.coefficients import stability_breakdown, static_coefficients
+from ember_sim.aero.coefficients import drag_breakdown, stability_breakdown, static_coefficients
 from ember_sim.geometry.model import BodySegment, VehicleGeometry
 from ember_sim.spec.vehicle import AeroOptions
 
@@ -167,6 +167,18 @@ def test_pitch_damping_of_a_body(cg):
     assert damping == pytest.approx(-1.2 * speed * g.ref_area * cg**2, rel=0.06)
 
 
+def test_skin_friction_damps_the_spin_of_a_bare_body():
+    """Wall shear follows the helix of the flow over a spinning tube: tau r A = (cf rho V / 2) w r^2 A."""
+    d, speed, spin = 0.076, 60.0, 4.0
+    model = build_aero(plain_tube(d, 0.95))
+    friction = drag_breakdown(model, speed / 340.0)["tube"]["friction"][0] * model.ref_area
+    same_air = air(viscosity=1.7894e-5 * 1.2 / 1.225 * 340.0 / 340.294)             # Reynolds number of the breakdown
+    for direction in (1.0, -1.0):
+        roll = loads(model, (0.0, 0.0, direction * speed), (0.0, 0.0, spin), state=same_air).moment_b[0]
+        assert float(roll[2]) == pytest.approx(-0.5 * 1.2 * speed * friction * (0.5 * d) ** 2 * spin, rel=2e-3)
+        np.testing.assert_allclose(roll[:2], 0.0, atol=1e-12)
+
+
 def test_tail_first_flight():
     """The base is now the front: its lift acts there, and the lateral momentum leaves at the
     nose. So the damping arm runs from the CG to the nose."""
@@ -192,6 +204,34 @@ def test_boattail_takes_lift_away():
             c = static_coefficients(model, mach, np.abs(alpha), reynolds=ARCAS_REYNOLDS)
             cm = np.sign(alpha) * (c["cm"] - c["cn"] * 0.3 * g.length / g.ref_diameter)
             assert np.polyfit(alpha, cm, 1)[0] == pytest.approx(moment, rel=0.025)
+
+
+def test_a_segment_of_three_points_keeps_its_shape():
+    """A nose on a tube drawn as one segment flies like the same drawn as two."""
+    z, r = np.array([0.0, 0.8, 1.0]), np.array([0.05, 0.05, 0.0])
+    whole = VehicleGeometry([BodySegment("body", "nose", z, r, 0.0)], [], [], 0.1, 1.0, 0.05)
+    pieces = VehicleGeometry([BodySegment("tube", "tube", z[:2], r[:2], 0.0), BodySegment("nose", "nose", z[1:], r[1:], 0.0)], [], [], 0.1, 1.0, 0.05)
+    a, b = (static_coefficients(build_aero(g), np.array([0.3, 2.0]), 0.05) for g in (whole, pieces))
+    for name in ("ca", "cn", "cm"):
+        np.testing.assert_allclose(a[name], b[name], rtol=1e-6)
+
+
+def test_flared_cone():
+    """A blunt cone with an 18.5 deg flare, slope and centre of pressure (base diameters from the tip)
+    fitted over 0 to 12 deg, NASA TN D-4865 (second-hand). From Mach 2.96 the laminar boundary layer
+    of the test left the flare, which no attached-flow method models."""
+    joint, blend = 0.0977517, 0.34302                       # base diameters; two arcs make the nose
+    x = [np.linspace(0.0, joint, 40), np.linspace(joint, blend, 40)[1:], np.array([1.1006, 1.609])]
+    r = [np.sqrt(np.maximum(0.257**2 - (0.257 - x[0]) ** 2, 0.0)), np.sqrt(0.429**2 - (x[1] - 0.3635786) ** 2) - 0.135, np.array([0.3299, 0.5])]
+    x, r, cuts = np.concatenate(x), np.concatenate(r), [80, 79, 78, 0]
+    segments = [BodySegment(n, "transition", 1.609 - x[a : b + 1][::-1], r[a : b + 1][::-1], 0.0) for n, a, b in zip(("flare", "cone", "nose"), cuts[1:], cuts)]
+    model = build_aero(VehicleGeometry(segments, [], [], 1.0, 1.609, 0.5))
+    alpha = np.radians([0.0, 4.0, 8.0, 12.0])
+    for mach, slope, centre in ((1.5, 1.650, 0.81), (1.9, 1.800, 0.89), (2.3, 1.667, 0.92)):
+        c = static_coefficients(model, mach, alpha, reynolds=3e5)
+        fit = np.polyfit(alpha, c["cn"], 1)[0]
+        assert fit == pytest.approx(slope, rel=0.2)
+        assert np.polyfit(alpha, c["cn"] * 1.609 - c["cm"], 1)[0] / fit == pytest.approx(centre, abs=0.12)
 
 
 def test_radius_steps_and_flat_fronts():

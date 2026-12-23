@@ -13,7 +13,7 @@ Two mechanisms, after Allen and Perkins (NACA Report 1048, 1951) and Jorgensen (
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 from scipy.interpolate import PchipInterpolator
@@ -77,8 +77,10 @@ class BodyAero:
 def _simplify(x: np.ndarray, r: np.ndarray, elements: int) -> tuple[np.ndarray, np.ndarray]:
     """Resample a curved piece with elements that share its turning and its length equally."""
     chord = r[0] + (r[-1] - r[0]) * (x - x[0]) / max(x[-1] - x[0], 1e-12)
-    if np.max(np.abs(r - chord)) < 1e-3 * max(r.max(), 1e-9) or len(x) < 4:
+    if np.max(np.abs(r - chord)) < 1e-3 * max(r.max(), 1e-9):
         return x[[0, -1]], r[[0, -1]]
+    if len(x) <= elements + 1:
+        return x, r
     angle = np.arctan2(np.diff(r), np.diff(x))
     mid = 0.5 * (x[1:] + x[:-1])
     turning = np.concatenate([[0.0], np.cumsum(np.abs(np.diff(angle)))])
@@ -130,19 +132,21 @@ def _developed(step: np.ndarray) -> np.ndarray:
     return np.where(step < 0, _CLOSING * step, step)
 
 
-def _attached_load(p: Profile) -> np.ndarray:
+def _attached_load(p: Profile, viscous: bool = True) -> np.ndarray:
     """Attached load below Mach 1, nose first, from potential flow.
 
-    The outer flow sees a body widened by the boundary layer and closing less than it does. The
-    displacement thickness is that of a turbulent flat plate, 0.046 x Re_x^-0.2, at 60 m/s at
-    sea level. It adds 5 percent of lift to a body 6 diameters long and 18 percent at 24, and
-    varies only as Re^-0.2. Mach number is left out: linear theory moves the centre of pressure
+    With ``viscous`` the outer flow sees a body widened by the boundary layer and closing less than
+    it does. The displacement thickness is that of a turbulent flat plate, 0.046 x Re_x^-0.2, at
+    60 m/s at sea level. It adds 5 percent of lift to a body 6 diameters long and 18 percent at 24,
+    and varies only as Re^-0.2. Mach number is left out: linear theory moves the centre of pressure
     forward as Mach 1 nears, ogive-cylinders in tunnels show it moving slightly aft.
     """
     x, r = np.append(p.x[0], p.x), np.append(0.0, p.r)  # a flat front is a face to panel, too
     x, r = axisymmetric.panels(x, r, p.diameter)
-    r = r + 0.046 * 4.1e6**-0.2 * x**0.8
-    return axisymmetric.normal_force(x, np.sqrt(np.append(0.0, np.cumsum(_developed(np.diff(r**2))))))
+    if viscous:
+        r = r + 0.046 * 4.1e6**-0.2 * x**0.8
+        r = np.sqrt(np.append(0.0, np.cumsum(_developed(np.diff(r**2)))))
+    return axisymmetric.normal_force(x, r)
 
 
 def _reversed_load(p: Profile) -> np.ndarray:
@@ -152,14 +156,23 @@ def _reversed_load(p: Profile) -> np.ndarray:
     return np.array([load.sum() + 2.0 * np.pi * p.r[-1] ** 2, load @ z])
 
 
+def _over_mach(p: Profile, slow: np.ndarray, solved: dict[float, shock_expansion.SupersonicBody], machs: np.ndarray) -> np.ndarray:
+    """(M, 2): the attached load ``slow`` up to Mach 1, joined to the shock-expansion solutions."""
+    nodes = [0.0, 1.0, *solved]
+    values = [slow, slow, *([s.slope_area, p.length * s.slope_area - s.moment] for s in solved.values())]
+    return PchipInterpolator(nodes, np.array(values), axis=0)(np.clip(machs, 0.0, nodes[-1]))
+
+
+def inviscid(b: BodyAero, machs: np.ndarray) -> BodyAero:
+    """The same body as a solver without viscosity sees it: no boundary layer and no separation."""
+    load = _over_mach(b.profile, _attached_load(b.profile, viscous=False), b.supersonic, machs)
+    return replace(b, load=load, crossflow=np.zeros_like(b.crossflow))
+
+
 def body_aero(g: VehicleGeometry, machs: np.ndarray, strips: int) -> BodyAero:
     """Prepare the body's normal force."""
     p = body_profile(g)
     solved = {m: s for m in SUPERSONIC_NODES if (s := shock_expansion.solve(m, p.x, p.r)) is not None}
-    slow = _attached_load(p)
-    nodes = [0.0, 1.0, *solved]
-    values = [slow, slow, *([s.slope_area, p.length * s.slope_area - s.moment] for s in solved.values())]
-    load = PchipInterpolator(nodes, np.array(values), axis=0)(np.clip(machs, 0.0, nodes[-1]))
 
     x, r, z = _slices(p)
     dx, r_mid = np.diff(x), 0.5 * (r[1:] + r[:-1])
@@ -172,7 +185,7 @@ def body_aero(g: VehicleGeometry, machs: np.ndarray, strips: int) -> BodyAero:
     tilt = 1.0 - 2.0 * centre / p.length
     tilt = tilt - (area @ tilt) / area.sum()
     return BodyAero(
-        profile=p, load=load, load_reversed=_reversed_load(p),
+        profile=p, load=_over_mach(p, _attached_load(p), solved, machs), load_reversed=_reversed_load(p),
         strip_area=area, strip_z=centre, strip_tilt=tilt,
         crossflow_mach=_MN, crossflow=crossflow_table(p.length / p.diameter), supersonic=solved,
     )

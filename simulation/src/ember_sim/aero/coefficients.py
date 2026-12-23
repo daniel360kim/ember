@@ -12,6 +12,9 @@ from .flow import standard_air
 from .model import AeroForces
 from .tables import small_angle
 
+#: Incidence that stands in for zero where a limit is taken, rad.
+_TILT = np.radians(0.001)
+
 
 def static_coefficients(aero: AeroForces, mach, alpha, *, phi=0.0, altitude=0.0, exhaust_area=0.0, reynolds=None) -> dict[str, np.ndarray]:
     """Coefficients in steady flight, in the convention of ``aero.database``.
@@ -25,20 +28,26 @@ def static_coefficients(aero: AeroForces, mach, alpha, *, phi=0.0, altitude=0.0,
     All of them broadcast together.
 
     Returns:
-        ``ca``, ``cn``, ``cm`` (about the aft end), ``cy``, ``cl``; ``cd`` and ``lift`` along and
-        across the airflow; ``cn_alpha`` (cn over alpha) and ``z_cp`` (m from the aft end, where the
-        normal force acts; the moment of drag on off-axis parts is in ``cm`` only), both continued
-        smoothly to zero incidence.
+        ``ca``, ``cn``, ``cm`` (about the aft end), ``cy``, ``cs``, ``cl``; ``cd`` and ``lift`` along
+        and across the airflow; ``cn_alpha`` (cn over alpha) and ``z_cp`` (m from the aft end, where
+        the normal force acts; the moment of drag on off-axis parts is in ``cm`` and ``cs`` only),
+        both continued smoothly to zero incidence.
     """
     given = (mach, alpha, phi, altitude, exhaust_area, np.nan if reynolds is None else reynolds)
     given = np.broadcast_arrays(*(np.asarray(q, float) for q in given))
     shape = given[0].shape
-    m, a, *rest = (q.ravel() for q in given)
-    out = _evaluate(aero, m, a, *rest)
-    # At zero incidence slope and centre of pressure are limits: take them at 0.01 deg.
-    tilted = np.maximum(a, np.radians(0.01))
-    near = _evaluate(aero, m, tilted, *rest)
-    out["cn_alpha"], out["z_cp"] = near["cn"] / tilted, near["z_cp"]
+    given = [q.ravel() for q in given]
+    a = given[1]
+    out = _evaluate(aero, *given)
+    out["cn_alpha"] = out["cn"] / np.maximum(a, _TILT)
+    still = a < _TILT
+    if still.any():
+        # Limits, from two opposite tilts: that cancels a load which is there without incidence, such
+        # as that of a single canted fin.
+        m, _, roll, *rest = (q[still] for q in given)
+        tilts = [_evaluate(aero, m, np.full_like(m, _TILT), roll + turn, *rest) for turn in (0.0, np.pi)]
+        cn, cm = (0.5 * (tilts[0][k] + tilts[1][k]) for k in ("cn", "cm"))
+        out["cn_alpha"][still], out["z_cp"][still] = cn / _TILT, aero.ref_length * cm / cn
     out["cd"] = out["ca"] * np.cos(a) + out["cn"] * np.sin(a)
     out["lift"] = out["cn"] * np.cos(a) - out["ca"] * np.sin(a)
     return {k: v.reshape(shape) for k, v in out.items()}
@@ -70,6 +79,7 @@ def _evaluate(aero: AeroForces, mach, alpha, phi, altitude, exhaust_area, reynol
         "cn": -(force[:, 0] * c + force[:, 1] * s) / q_s,
         "cy": (force[:, 0] * s - force[:, 1] * c) / q_s,
         "cm": -(moment[:, 1] * c - moment[:, 0] * s) / (q_s * aero.ref_length),
+        "cs": (moment[:, 0] * c + moment[:, 1] * s) / (q_s * aero.ref_length),
         "cl": moment[:, 2] / (q_s * aero.ref_length),
         "z_cp": out.aux["cp"].cpu().double().numpy()[:, 0],
     }
@@ -81,8 +91,8 @@ def coefficients_at(aero: AeroForces, points: list[AeroPoint]) -> dict[str, np.n
     def column(name: str) -> np.ndarray:
         return np.array([getattr(p, name) for p in points], float)  # a missing Reynolds number becomes NaN
 
-    mach = column("mach")
-    return _evaluate(aero, mach, column("alpha"), column("phi"), column("altitude"), np.zeros_like(mach), column("reynolds"))
+    exhaust = np.where([p.power_on for p in points], column("exhaust_area"), 0.0)
+    return _evaluate(aero, column("mach"), column("alpha"), column("phi"), column("altitude"), exhaust, column("reynolds"))
 
 
 def drag_breakdown(aero: AeroForces, mach, *, altitude=0.0, exhaust_area=0.0) -> dict[str, dict[str, np.ndarray]]:
@@ -110,7 +120,8 @@ def drag_breakdown(aero: AeroForces, mach, *, altitude=0.0, exhaust_area=0.0) ->
 def stability_breakdown(aero: AeroForces, mach) -> dict[str, dict[str, np.ndarray]]:
     """Normal-force slope (per rad on the reference area) and centre of pressure (m from the
     aft end) at zero incidence, per component and in total, without ``cp_override`` or a
-    database. Fins include the lift they hand over to the body."""
+    database. Fins include the lift they hand over to the body, less what the wakes of fins ahead
+    of them take."""
     t, m = aero.tables, np.atleast_1d(np.asarray(mach, float))
     items = small_angle(t)
     items["total"] = (sum(v[0] for v in items.values()), sum(v[1] for v in items.values()))

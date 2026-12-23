@@ -30,6 +30,12 @@ _SUPERSONIC = (1.07, 1.12, 1.2, 1.3, 1.45, 1.65, 1.9, 2.3, 3.0, 4.0, 5.0)
 #: aspect ratio 1 (NASA TN D-3767 and TR R-428, read second-hand).
 _VORTEX_LIFT = 2.9
 
+#: Slope of wings with sharp sections (double wedge, biconvex; 6 to 9 percent thick) over that of twins with
+#: round-nosed ones: mean of two pairs of delta wings (NACA RM L51F01) and one of rolling fins (RM L50B10),
+#: second-hand. Pairs differ by up to 0.2. It nearly halves the excess of slope against the two Arcas Robin
+#: models from Mach 0.6 to 0.95 (NASA TN D-4013), which were not used to choose it.
+_SHARP_SECTION = ((0.75, 0.90, 0.95, 1.0, 1.1), (0.93, 0.85, 0.80, 0.95, 1.0))
+
 
 @dataclass
 class FinAero:
@@ -43,6 +49,7 @@ class FinAero:
     cant: float              # rad
     radius: float            # m, of the aerodynamic centre
     z_centroid: float        # m, where separated loads act
+    z_trailing: float        # m, trailing edge abeam of the centroid, where the wake leaves
     z_reversed: float        # m, aerodynamic centre in tail-first flight
     slope: np.ndarray        # m^2/rad, isolated fin
     z_ac: np.ndarray         # m
@@ -115,11 +122,13 @@ def stall_angle(aspect: float) -> float:
     return float(np.radians(min(45.0, 14.0 + 24.0 / aspect**1.6)))
 
 
-def fin_aero(fin: FinGeometry, machs: np.ndarray, body_end: float) -> FinAero:
+def fin_aero(fin: FinGeometry, machs: np.ndarray, body_end: float, abreast: int | None = None, viscous: bool = True) -> FinAero:
     """Prepare one fin set.
 
-    ``body_end`` is the distance from the root leading edge aft to where the body stops being
-    a cylinder of the root's radius, which limits the lift the fins can hand over to it.
+    ``body_end`` is the distance from the root leading edge aft over which the body carries
+    attached flow, which limits the lift the fins can hand over to it. ``abreast`` counts the fins
+    that stand side by side at this station, for sets that share it with others. Without
+    ``viscous`` the fins are flat plates in attached flow at every incidence.
     """
     o = np.asarray(fin.outline, float)
     s, r = float(o[:, 1].max()), max(float(fin.body_radius), 0.0)
@@ -127,7 +136,7 @@ def fin_aero(fin: FinGeometry, machs: np.ndarray, body_end: float) -> FinAero:
         raise ValueError(f"fin set {fin.name!r} has no span outside the body")
     area, centroid = outline_area(o)
     aspect = 2.0 * s * s / area
-    le, te = lifting_surface.chord_line(o, np.zeros(1))
+    le, te = lifting_surface.chord_line(o, np.array([0.0, centroid[1]]))
     root = float(te[0] - le[0])
     solved, onto_body, x_reversed = _panel_loads(tuple(map(tuple, np.round(o, 7))), round(r, 7), round(max(body_end, 0.0), 7))
     nodes = np.array(_SUBSONIC + _SUPERSONIC)
@@ -135,10 +144,10 @@ def fin_aero(fin: FinGeometry, machs: np.ndarray, body_end: float) -> FinAero:
 
     # Neighbouring fins and the body change the flow each fin sees. At finite span they do so less;
     # above Mach 1 a neighbour is felt only on the part of the root behind its Mach line.
-    tau = r / (r + s)
-    pair, ring = cross_flow_factors(2, tau), cross_flow_factors(fin.count, tau)
+    tau, abreast = r / (r + s), abreast or fin.count
+    pair, ring = cross_flow_factors(2, tau), cross_flow_factors(abreast, tau)
     beta = np.sqrt(np.abs(1.0 - machs**2))
-    gap = 2.0 * np.pi * max(r, 1e-9) / fin.count
+    gap = 2.0 * np.pi * max(r, 1e-9) / abreast
     felt = np.clip(1.0 - gap * beta / max(root, 1e-9), 0.0, 1.0)
 
     def neighbours(factor: float) -> np.ndarray:
@@ -155,6 +164,8 @@ def fin_aero(fin: FinGeometry, machs: np.ndarray, body_end: float) -> FinAero:
     # hand above Mach 1, where thin wings keep gaining force to larger angles; 45 deg is assumed.
     supersonic = smoothstep(machs, 0.9, 1.4)
     stall = stall_angle(aspect)
+    separated = 1.0 if viscous else 0.0
+    sharp = np.interp(machs, *_SHARP_SECTION) if viscous and fin.section == "double_wedge" else 1.0
     # Flat plate broadside: 1.17 at rest (Hoerner, Fluid-Dynamic Drag, p. 3-16), split here into
     # a stagnation part and a wake part so that it follows the Mach number.
     front, rear = 0.75 * stagnation_cp(machs), np.where(machs < 1.0, 0.42 + 0.2 * machs**2, 0.62 / np.maximum(machs, 1.0))
@@ -164,8 +175,9 @@ def fin_aero(fin: FinGeometry, machs: np.ndarray, body_end: float) -> FinAero:
         cant=fin.cant,
         radius=radius,
         z_centroid=float(fin.z_root_le - centroid[0]),
+        z_trailing=float(fin.z_root_le - te[1]),
         z_reversed=float(fin.z_root_le - x_reversed),
-        slope=slope,
+        slope=slope * sharp,
         z_ac=fin.z_root_le - _aerodynamic_centre(nodes, [p.x for p in solved], machs),
         upwash=upwash,
         carry=carry / upwash,
@@ -173,9 +185,9 @@ def fin_aero(fin: FinGeometry, machs: np.ndarray, body_end: float) -> FinAero:
         cant_gain=neighbours(ring.cant),
         pitch_gain=ring.deflection,
         roll_radius=roll / (slope * radius),
-        vortex=area * _VORTEX_LIFT * (1.0 - supersonic),
-        broadside=area * (front + rear),
-        stall=np.sin(stall + (np.radians(45.0) - stall) * supersonic),
+        vortex=separated * area * _VORTEX_LIFT * (1.0 - supersonic),
+        broadside=separated * area * (front + rear),
+        stall=np.sin(stall + (np.radians(45.0) - stall) * supersonic) if viscous else np.full(len(machs), 2.0),
         controlled=fin.control is not None,
     )
 
@@ -204,12 +216,14 @@ def _carry_over(o: np.ndarray, r: float, aspect: float, machs: np.ndarray, plana
     the root leading edge.
 
     ``planar`` holds both at the supersonic nodes. ``slender`` is the slender-body factor K_B(W)
-    times the share of the root chord that lies beside a cylindrical body. It is used up to the
+    times the share of the root chord that lies beside attached flow. It is used up to the
     Mach number where NACA Report 1307 (eq. 22) hands over to the planar supersonic model, which
     knows where the body ends. The two do not meet, so they are faired between Mach 1.1 and 0.1
-    beyond the hand-over. Counting only the cylindrical part is what the planar model does too;
+    beyond the hand-over. Counting only the part ahead of dead air is what the planar model does too;
     with the full factor the slope of two Arcas Robin models, whose fins overlap a 15 deg
-    boattail, read 20 to 25 percent high at Mach 1.2 instead of 9 to 14 (NASA TN D-4013).
+    boattail, read 20 to 25 percent high at Mach 1.2 instead of 9 to 14 (NASA TN D-4013). A vortex
+    lattice with a flat body that ends there gives them 0.85 of the full load on fins and body, this
+    rule 0.87.
     """
     slender_x, line_x = _lifting_line_centre(o, r)
     beta = np.sqrt(np.abs(1.0 - machs**2))

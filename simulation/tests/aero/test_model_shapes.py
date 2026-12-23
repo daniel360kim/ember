@@ -81,14 +81,17 @@ def basic_finner(diameter: float = 0.03, roughness: float = 2e-6) -> VehicleGeom
 
 
 def arcas_robin(*, long: bool = False, fins: bool = True, cant: float = 0.0) -> VehicleGeometry:
-    """NASA's half-scale Arcas Robin tunnel models (TN D-4013, TN D-4014; second-hand)."""
+    """NASA's half-scale Arcas Robin tunnel models (TN D-4013, TN D-4014; second-hand).
+
+    The real boattail narrows at 15 deg to a diameter of 1.308 in and flares to 1.47 in over its last
+    0.053 in. No flow follows such a lip: it is drawn as the edge of a straight cone of 12 deg."""
     x = np.array([0.0, 2.375, 3.375, 4.375, 5.375, 6.375, 7.375, 8.375, 9.375])
     r = np.array([0.0, 0.414, 0.554, 0.688, 0.804, 0.908, 0.988, 1.062, 1.125])
     fine = np.linspace(9.375, 0.0, 60)
     length = (51.69 if long else 39.14) + 1.81
     smooth = 2e-6
     segments = [
-        BodySegment("boattail", "transition", INCH * np.array([0.0, 0.053, 1.81]), INCH * np.array([0.735, 0.654, 1.125]), smooth),
+        BodySegment("boattail", "transition", INCH * np.array([0.0, 1.81]), INCH * np.array([0.735, 1.125]), smooth),
         BodySegment("tube", "tube", INCH * np.array([1.81, length - 9.375]), INCH * np.array([1.125, 1.125]), smooth),
         BodySegment("nose", "nose", INCH * (length - fine), INCH * PchipInterpolator(x, r)(fine), smooth),
     ]

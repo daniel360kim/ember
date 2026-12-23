@@ -1,11 +1,14 @@
 """Whole vehicles: wind tunnels, ballistic ranges, Barrowman's hand calculations, OpenRocket and
 the panel method. Tolerances are what the model achieves, not what one would wish."""
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 from test_model_shapes import ARCAS_REYNOLDS, INCH, arcas_robin, basic_finner, fin_set, loads, rocket
 
-from ember_sim.aero import build_aero, drag_breakdown, stability_breakdown, static_coefficients
+from ember_sim.aero import build_aero, drag_breakdown, flow, stability_breakdown, static_coefficients
+from ember_sim.aero.panel import PanelSystem
 from ember_sim.geometry.model import DragItem
 
 
@@ -62,6 +65,26 @@ def test_basic_finner_normal_force(finner):
     np.testing.assert_allclose(10.0 - c["z_cp"] / 0.03, centre, atol=0.3)
 
 
+def test_basic_finner_axial_force(finner):
+    """DREV range fits from Mach 1.08 to 3.15 (second-hand), within 6 percent.
+
+    The model's square fins are taken out and the real ones put in by hand: single wedges, 8 percent
+    thick at the blunt trailing edge, whose faces have Ackeret's drag (t/c)^2 / beta, and whose leading
+    edge is a cylinder of radius 0.004 d under two thirds of the stagnation pressure. That edge is 4 to
+    13 percent of the total; without it the sum reads 6 to 16 percent low. What is still missing is of
+    the size of what cold walls add to friction in a range."""
+    mach = np.array([1.077, 1.293, 1.832, 2.375, 2.718, 3.147])
+    measured = np.array([0.863, 0.731, 0.585, 0.484, 0.435, 0.373])
+    reynolds = np.array([7.15, 8.63, 12.2, 15.73, 17.8, 21.05]) * 1e6 / 10.0      # on the diameter
+    parts, calibres = drag_breakdown(finner, mach), 4.0 / np.pi                    # d^2 over the reference area
+    square = parts["fins"]["pressure"]
+    body = static_coefficients(finner, mach, 0.0, reynolds=reynolds)["ca"] - square
+    trailing = 4 * 0.08 * calibres * np.interp(mach, [1.0, 1.1, 1.2, 1.4, 1.6, 2.0, 2.5, 3.0, 4.0], [0.50, 0.50, 0.45, 0.365, 0.30, 0.22, 0.16, 0.12, 0.07])
+    faces = 4 * calibres * 0.08**2 / np.sqrt(mach**2 - 1.0 + 1.3 * 0.08 ** (2 / 3))
+    leading = 4 * 0.008 * calibres * flow.stagnation_cp(mach) * 2.0 / 3.0
+    np.testing.assert_allclose(body + trailing + faces + leading, measured, rtol=0.06)
+
+
 def rate_derivative(model, mach, axis, cg):
     """Moment coefficient per ``rate d / 2 V`` about body ``axis``."""
     g, e = model.tables, 1e-2
@@ -110,8 +133,11 @@ def test_basic_finner_pitch_damping(finner):
 @pytest.mark.parametrize("long, mach, slope, centre, tolerance", [
     (False, [1.5, 1.8, 2.3, 2.96, 3.96, 4.63], [13.43, 11.99, 9.89, 8.77, 7.73, 7.55], [78.2, 76.0, 72.2, 67.0, 60.7, 56.5], 0.06),
     (True, [1.8, 2.3, 2.96, 3.96, 4.63], [11.83, 10.04, 8.84, 8.09, 7.97], [77.4, 72.0, 66.2, 59.5, 55.5], 0.06),
-    # Subsonic the flow separates from the 15 deg boattail under the fins, which this model does not know.
-    (False, [0.6, 0.8, 0.95, 1.0, 1.2], [11.05, 9.92, 11.88, 15.79, 15.42], [74.7, 70.9, 76.5, 83.6, 85.2], 0.40),
+    # Below Mach 1 the fins carry less than theory says, from dead air over the boattail and from their sharp
+    # section, of which the model has a part; at Mach 1 they suddenly carry more. There the centres of the two
+    # models read 12 percent of the length apart, and only the short one is compared.
+    (False, [0.6, 0.8, 0.9, 0.95, 1.0, 1.2], [11.05, 9.92, 10.22, 11.88, 15.79, 15.42], [74.7, 70.9, 71.6, 76.5, 83.6, 85.2], 0.27),
+    (True, [0.6, 0.8, 0.9, 1.2], [11.17, 10.64, 11.80, 15.15], [76.8, 75.6, 76.2, 82.0], 0.27),
 ])
 def test_arcas_robin(long, mach, slope, centre, tolerance):
     """Slope fitted over +-4 deg and centre of pressure in percent of the length from the tip,
@@ -124,7 +150,7 @@ def test_arcas_robin(long, mach, slope, centre, tolerance):
         cn = np.sign(alpha) * static_coefficients(model, m, np.abs(alpha), reynolds=ARCAS_REYNOLDS)["cn"]
         assert np.polyfit(alpha, cn, 1)[0] == pytest.approx(s, rel=tolerance), m
         cp = 100.0 * (1.0 - float(static_coefficients(model, m, 0.0)["z_cp"]) / g.length)
-        assert cp == pytest.approx(x, abs=3.0 if tolerance < 0.1 else 8.5), m
+        assert cp == pytest.approx(x, abs=3.0 if tolerance < 0.1 else 7.0), m
 
 
 def test_arcas_cant():
@@ -203,11 +229,117 @@ def test_against_the_panel_method(shape, slope, centre):
     """Three-dimensional potential flow on the real shape, written separately (``aero.panel``).
     It has no boundary layer and stops the lift on the body at the base, so it reads 5 to 6
     percent lower; the centres of pressure agree within a tenth of a diameter."""
-    from ember_sim.aero.panel import PanelSystem
-
     g = openrocket_design(shape)
     alpha = np.radians(1.0)
     flow = PanelSystem(g, 0.0, 1200).solve(alpha)
     b = stability_breakdown(build_aero(g), 0.0)["total"]
     assert b["cn_alpha"][0] == pytest.approx(flow.cn / alpha, rel=slope)
     assert b["z_cp"][0] == pytest.approx(flow.cm / flow.cn * g.ref_diameter, abs=centre * g.ref_diameter)
+
+
+def against_panels(g, mach=0.0):
+    """Slope over that of the panel method, and how much further aft the centre of pressure lies, in
+    diameters. Both average over two roll angles, which is exact for rings of three or more fins."""
+    alpha = np.radians(1.0)
+    system = PanelSystem(g, mach, 1100)
+    flows = [system.solve(alpha, phi) for phi in (0.0, np.pi / 2)]
+    cn, cm = (sum(getattr(f, name) for f in flows) for name in ("cn", "cm"))
+    b = stability_breakdown(build_aero(g), mach)["total"]
+    return b["cn_alpha"][0] * 2.0 * alpha / cn, cm / cn - b["z_cp"][0] / g.ref_diameter
+
+
+@pytest.mark.parametrize("aft, mach", [(0.95, 0.0), (0.9, 0.7), (0.75, 0.0)])
+def test_fins_on_a_mild_taper(aft, mach):
+    """On a tail that narrows at 1 to 6 deg the flow stays attached and the fins work as on a cylinder.
+    Taking the body to end where it narrows by 2 percent cost up to 22 percent of the slope."""
+    d = 0.1
+    fins = fin_set(4, d, 0.5 * d, d, 0.5 * d, 0.5 * d * (aft + (1.0 - aft) * 1.05 / 1.2), ahead=0.05 * d, thickness=0.002)
+    slope, further_aft = against_panels(rocket(3 * d, d, 8 * d, [fins], boattail=(1.2 * d, aft * d)), mach)
+    assert slope == pytest.approx(1.0, abs=0.06)
+    assert further_aft == pytest.approx(0.0, abs=0.12)
+
+
+def staged(count=3, *, gap=2.0, ahead=1.0, turn=0.0, cant=0.0):
+    """Two fin sets, ``gap`` diameters apart, the front one with ``ahead`` times the span of the rear one."""
+    d = 0.1
+    rear, front = (fin_set(count, 1.5 * d, 0.75 * d, span * d, 0.75 * d, 0.5 * d, thickness=0.002, ahead=forward * d)
+                   for span, forward in ((1.0, 0.0), (ahead, 1.5 + gap)))
+    front.name, front.rotation, front.cant = "front", np.radians(turn), np.radians(cant)
+    return rocket(3 * d, d, 12 * d, [rear, front])
+
+
+@pytest.mark.parametrize("options", [{}, {"gap": 0.5}, {"count": 4, "turn": 45.0}, {"count": 4, "ahead": 0.5}, {"ahead": 1.4}])
+def test_fins_behind_others_fly_in_their_wake(options):
+    """Two stages, canards: in line, close together, turned against each other, of different size. Adding
+    the sets up as if each flew alone puts the slope 18 to 61 percent too high and the centre of pressure
+    0.5 to 1.6 diameters too far aft: stable on paper only. OpenRocket does so."""
+    slope, further_aft = against_panels(staged(**options))
+    assert slope == pytest.approx(1.0, abs=0.12)
+    assert further_aft == pytest.approx(0.0, abs=0.2)
+
+
+@pytest.mark.parametrize("sweeps", [(1.6,), (0.0, 1.6), (1.6, 0.0)])
+def test_swept_fins_and_wakes(sweeps):
+    """The centroid of a strongly swept fin lies behind its own root chord. It is still no fin behind
+    itself, and one behind others only where its trailing edge has passed theirs. Sweeps in root
+    chords, of one set and of the rear and the front one of two."""
+    d = 0.1
+    sets = [fin_set(3, d, 0.6 * d, d, sweep * d, 0.5 * d, ahead=(1.3 + 3.5 * k) * d, thickness=0.002) for k, sweep in enumerate(sweeps)]
+    slope, further_aft = against_panels(rocket(3 * d, d, 10 * d, sets))
+    assert slope == pytest.approx(1.0, abs=0.1)
+    assert further_aft == pytest.approx(0.0, abs=0.2)
+
+
+@pytest.mark.parametrize("canards", [False, True])
+def test_two_opposed_fins_steer(canards):
+    """Two of four tail fins, or two canards ahead of them, set at 2 deg to push the same way: force and
+    moment about the aft end against the panel method."""
+    d, a = 0.1, np.radians(2.0)
+    size, ahead = (0.7, 6.0 * d) if canards else (1.0, 0.0)
+
+    def fin(angle, cant, scale=1.0, ahead=0.0):
+        return fin_set(1, 1.2 * d * scale, 0.6 * d * scale, d * scale, 0.6 * d * scale, 0.5 * d, ahead=ahead, thickness=0.002,
+                       rotation=angle, cant=cant)
+
+    tail = [fin(k * np.pi / 2, 0.0) for k in ((0, 1, 2, 3) if canards else (1, 3))]
+    g = rocket(3 * d, d, 10 * d, [*tail, fin(0.0, a, size, ahead), fin(np.pi, -a, size, ahead)])
+    panel, ours = PanelSystem(g, 0.0, 1100).solve(0.0, np.pi / 2), static_coefficients(build_aero(g), 0.02, 0.0, phi=np.pi / 2)
+    alone = 0.13 if canards else 0.27                                      # force of the pair without fins behind it
+    assert float(ours["cn"]) == pytest.approx(panel.cn, abs=0.1 * alone)
+    assert float(ours["cm"]) == pytest.approx(panel.cm, rel=0.08)
+
+
+@pytest.mark.parametrize("options", [{}, {"ahead": 0.5, "turn": 10.0}])
+def test_canards_lose_their_roll_control_to_the_fins_behind(options):
+    """The wake of canted canards turns the tail fins the other way. With canards smaller than the fins it
+    meets them near the root, where a push rolls the rocket less (panel method, within a quarter)."""
+    g = staged(4, gap=4.0, cant=2.0, **options)
+    front = replace(g, fins=g.fins[1:])
+    ours = [float(static_coefficients(build_aero(x), 0.02, 0.0)["cl"]) for x in (front, g)]
+    panel = [PanelSystem(x, 0.0, 1100).solve(0.0).cl for x in (front, g)]
+    assert ours[0] == pytest.approx(panel[0], rel=0.06)
+    assert ours[1] - ours[0] == pytest.approx(panel[1] - panel[0], rel=0.25)
+    assert ours[1] < 0.35 * ours[0]
+
+
+def test_wakes_leave_the_fins_behind_as_the_incidence_grows():
+    """Rectangular fins in line behind equal ones at Mach 1.62 keep 0.06 to 0.28 of their lift near zero
+    incidence and more as it grows; turned by 45 deg they keep 0.62 to 0.84 (C. E. Grigsby, NACA RM L51J15
+    and L52H05, second-hand). Body and span are those of the models and the gap is in the middle of those
+    tested; their chord is not known here and taken as 0.8 in."""
+    d = 0.7 * INCH
+    chord, span = 0.8 * INCH, 0.65 * INCH
+
+    def normal_force(*sets):
+        return static_coefficients(build_aero(rocket(3 * d, d, 9.0 * INCH - 3 * d, sets)), 1.62, np.radians([0.5, 4.0, 8.0, 12.0]))["cn"]
+
+    def fins(ahead=0.0, turn=0.0):
+        return fin_set(4, chord, chord, span, 0.0, 0.5 * d, ahead=ahead, thickness=5e-4, rotation=np.radians(turn))
+
+    body, alone = normal_force(), normal_force(fins())
+    kept = {}
+    for turn in (0.0, 45.0):
+        front = fins(chord + 4.0 * d, turn)
+        kept[turn] = (normal_force(front, fins()) - normal_force(front)) / (alone - body)
+    assert 0.06 < kept[0.0][0] < 0.28 and 0.62 < kept[45.0][0] < 0.84
+    np.testing.assert_allclose(kept[0.0], [0.28, 0.47, 0.72, 0.85], atol=0.16)

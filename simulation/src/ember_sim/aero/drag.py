@@ -42,10 +42,17 @@ _EDGE_BASE = ((0.95, 1.0, 1.1, 1.2, 1.4, 1.6, 2.0, 2.5, 3.0, 4.0, 5.0), (0.45, 0
 _RISE_MACH = (0.8, 0.85, 0.9, 0.95, 1.0, 1.05, 1.1, 1.15, 1.2, 1.3, 1.4, 1.5)
 _RISE_SMOOTH = (0.0, 0.0, 0.0, 0.05, 0.28, 0.68, 0.83, 0.90, 0.93, 0.97, 0.99, 1.0)
 _RISE_CORNER = (0.0, 0.05, 0.20, 0.50, 0.93, 1.24, 1.39, 1.32, 1.21, 1.10, 1.04, 1.0)
-# Boattail drag through Mach 1 over its value at Mach 1.3: Compton (NASA TN D-6789) and Cubbage
-# (NACA RM L57B21), 3 to 16 deg, second-hand.
-_TAIL_MACH = (0.9, 0.95, 1.0, 1.05, 1.1, 1.2, 1.3)
-_TAIL_RISE = (0.8, 1.15, 1.4, 1.4, 1.22, 1.12, 1.0)
+# Boattail drag through Mach 1 over its value at Mach 1.3, second-hand. The first from cones of 3 to 10 deg
+# by Compton (NASA TN D-6789) and Cubbage (NACA RM L57B21), used up to 12 deg. Steeper ones peak lower:
+# mean of seven cones of 15 and 16 deg by Compton and Runckel (NASA TM X-1960), Harrington (TM X-1785)
+# and Cubbage, used from 16 deg.
+_TAIL_MACH = (0.6, 0.8, 0.9, 0.95, 1.0, 1.05, 1.1, 1.2, 1.3)
+_TAIL_RISE = (0.0, 0.5, 0.8, 1.15, 1.4, 1.4, 1.22, 1.12, 1.0)
+_STEEP_TAIL_RISE = (0.32, 0.49, 0.74, 0.94, 1.08, 1.10, 1.10, 1.04, 1.0)
+#: Mean length of those cones in body diameters.
+_STEEP_TAIL_LENGTH = 0.65
+#: Largest mean suction on them at Mach 1.3. A cone of 20 deg stays below it, theory does not.
+_MOST_TAIL_SUCTION = 0.35
 
 
 #: Reynolds number per metre at 60 m/s and sea level, for effects too small to deserve a table.
@@ -61,6 +68,7 @@ class DragPart:
     forward: np.ndarray      # m^2, nose-first flow
     reverse: np.ndarray      # m^2, tail-first flow
     lateral: tuple[float, float] = (0.0, 0.0)  # m, where the force acts
+    spin_radius: float = 0.0  # m, lever arm of friction against a spin; 0 for fins, whose lift does far more
 
 
 def skin_friction(reynolds, mach, roughness: float = 0.0, laminar: float = 0.0) -> np.ndarray:
@@ -117,6 +125,12 @@ def _table(mach, table) -> np.ndarray:
 def _layer(x: float) -> float:
     """Turbulent boundary-layer thickness (m) at distance ``x`` (m) from the nose."""
     return 0.37 * x * (_TYPICAL_REYNOLDS * max(x, 1e-3)) ** -0.2
+
+
+def _shade(height: float, x: float) -> float:
+    """Wind speed that a step or a short shoulder of ``height`` m meets at distance ``x`` from the
+    nose, over the free one: small ones sit in the slow air of the boundary layer (Hoerner p. 5-6)."""
+    return min(1.0, 0.75 * (height / _layer(x)) ** (1.0 / 3.0))
 
 
 _STEP = 9
@@ -191,21 +205,28 @@ def boattail(p: Profile, i: int, j: int, solved, mach: np.ndarray) -> tuple[np.n
     E51F26), de Moraes and Nowitzky (NACA RM L54C16) and Kurzweg (in NACA TN 3819), second-hand.
     No base behind a cone steeper than 10 deg was available, so beta stops there.
     From about 16 deg the flow separates and both tend to base pressure.
+
+    Through Mach 1 the drag of a steep cone falls with its length as it does at low speed. Seven cones
+    of 15 and 16 deg then agree within 13 percent rms from Mach 0.6 to 1.3, and one of 20 deg, kept to
+    check, within 9.
     """
     d1, lost = 2.0 * p.r[i], np.pi * (p.r[i] ** 2 - p.r[j] ** 2)
     length = p.x[j] - p.x[i]
     angle = np.degrees(np.arctan2(p.r[i] - p.r[j], length))
     apart = float(smoothstep(angle, 16.0, 30.0))
     base = _table(mach, _BASE)
-    slow = base * np.exp(-length / (1.6 * d1)) * lost
-    march = _march_area(solved, p.x[i], p.x[j], mach)
+    fall = 1.6 * d1
+    slow = base * np.exp(-length / fall) * lost
+    march = _march_area(solved, p.x[i], p.x[j], np.append(mach, 1.3))
     if march is None:
         attached = slow
     else:
-        fast = np.maximum(march, 0.0)
-        at_13 = max(float(_march_area(solved, p.x[i], p.x[j], 1.3)), 0.0)
-        rise = np.maximum(slow, at_13 * np.interp(mach, _TAIL_MACH, _TAIL_RISE) * smoothstep(mach, 0.8, 0.9))
-        attached = np.where(mach >= 1.3, fast, rise)
+        march = np.clip(march, 0.0, _MOST_TAIL_SUCTION * lost)
+        fast, at_13 = march[:-1], march[-1]
+        steep = np.clip((angle - 12.0) / 4.0, 0.0, 1.0)
+        shorter = np.exp((_STEEP_TAIL_LENGTH * d1 - length) / fall) ** np.clip((1.3 - mach) / 0.1, 0.0, 1.0)
+        through = (1.0 - steep) * np.interp(mach, _TAIL_MACH, _TAIL_RISE) + steep * shorter * np.interp(mach, _TAIL_MACH, _STEEP_TAIL_RISE)
+        attached = np.where(mach >= 1.3, fast, np.maximum(slow, at_13 * through))
     coefficient = np.interp(mach, (0.8, 1.2, 1.75, 3.24), (0.098, 0.07, 0.053, 0.028))
     relief = np.clip(1.0 - coefficient * min(angle, 10.0) * (length / d1) ** 0.4, -0.15, 1.0)
     return (1.0 - apart) * attached + apart * base * lost, (1.0 - apart) * relief + apart
@@ -221,9 +242,11 @@ def body_friction(g: VehicleGeometry, p: Profile, mach: np.ndarray, reynolds: np
     parts = []
     for seg in g.segments:
         z, r = np.asarray(seg.z, float), np.asarray(seg.r, float)
-        wetted = 2.0 * np.pi * float(np.sum(0.5 * (r[1:] + r[:-1]) * np.diff(z)))
-        area = form * wetted * skin_friction(reynolds[None, :] * p.length, mach[:, None], seg.roughness / p.length, laminar)
-        parts.append(DragPart(seg.name, "friction", area, area))
+        middle = 0.5 * (r[1:] + r[:-1])
+        wetted = 2.0 * np.pi * middle * np.diff(z)
+        cf = skin_friction(reynolds[None, :] * p.length, mach[:, None], seg.roughness / p.length, laminar)
+        area = form * wetted.sum() * cf
+        parts.append(DragPart(seg.name, "friction", area, area, spin_radius=float(np.sqrt(wetted @ middle**2 / wetted.sum()))))
     return parts
 
 
@@ -244,7 +267,8 @@ def body_pressure(g: VehicleGeometry, p: Profile, solved, mach: np.ndarray) -> t
         length = p.x[j] - p.x[i]
         name = _segment_name(g, p.length - 0.5 * (p.x[i] + p.x[j]))
         if kind == 1:
-            add(name, nose_pressure(p, i, j, solved, mach), area * base * np.exp(-length / (3.2 * p.r[j])))
+            shade = _shade(p.r[j] - p.r[i], p.x[i]) if i > 0 else 1.0
+            add(name, shade**2 * nose_pressure(p, i, j, solved, mach), area * base * np.exp(-length / (3.2 * p.r[j])))
         elif kind == -1:
             forward, keeps = boattail(p, i, j, solved, mach)
             slope = np.arctan2(p.r[i] - p.r[j], length)
@@ -252,9 +276,7 @@ def body_pressure(g: VehicleGeometry, p: Profile, solved, mach: np.ndarray) -> t
             if p.length - p.x[j] < 0.25 * p.diameter:
                 relief = keeps
         elif kind == _STEP and area > 0:
-            # Small steps sit in the slow air of the boundary layer (Hoerner p. 5-6).
-            height = abs(p.r[j] - p.r[i])
-            shade = min(1.0, 0.75 * (height / _layer(p.x[i])) ** (1.0 / 3.0))
+            shade = _shade(abs(p.r[j] - p.r[i]), p.x[i])
             facing, lee = 0.8 * shade**2 * cp0 * area, 0.2 * shade * area * base / base[0]
             widens = p.r[j] > p.r[i]
             add("radius step", facing if widens else lee, lee if widens else facing)

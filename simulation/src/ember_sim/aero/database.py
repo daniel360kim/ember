@@ -55,7 +55,7 @@ class AeroPoint:
     altitude: float = 0.0        # m, sets Reynolds number when it is not given
     power_on: bool = False
     exhaust_area: float = 0.0    # m^2 of base filled by exhaust when power_on
-    source: str = ""             # "panel", "lbm", "euler", "su2-rans", "tunnel", ...
+    source: str = ""             # "panel", "lbm", "euler", "su2-rans", "tunnel", ...; see ``correction.INVISCID``
     meta: dict = field(default_factory=dict)
 
 
@@ -79,9 +79,10 @@ class AeroDatabase:
 
     def merged(self, other: "AeroDatabase") -> "AeroDatabase":
         """Points of both, rescaled to this database's reference quantities."""
-        ka = other.ref_area / self.ref_area
-        kd = ka * other.ref_diameter / self.ref_diameter
-        moved = [AeroPoint(**{**asdict(p), "ca": p.ca * ka, "cn": p.cn * ka, "cy": p.cy * ka, "cm": p.cm * kd, "cl": p.cl * kd, "cs": p.cs * kd}) for p in other.points]
+        ka, longer = other.ref_area / self.ref_area, other.ref_diameter / self.ref_diameter
+        kd = ka * longer
+        moved = [AeroPoint(**{**asdict(p), "ca": p.ca * ka, "cn": p.cn * ka, "cy": p.cy * ka, "cm": p.cm * kd, "cl": p.cl * kd, "cs": p.cs * kd,
+                              "reynolds": None if p.reynolds is None else p.reynolds / longer}) for p in other.points]
         return AeroDatabase(self.ref_area, self.ref_diameter, self.points + moved, self.geometry, self.description)
 
     def save(self, path: str | Path) -> None:

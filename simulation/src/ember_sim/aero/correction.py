@@ -5,6 +5,10 @@ number, flow angle, roll angle and Reynolds number. It is added to the engineeri
 the flight is near the samples and fades out away from them, so damping, unsampled angles and
 unsampled speeds are always covered. A coefficient that a source does not know, such as the axial
 force of an inviscid panel method, is NaN in the sample and stays uncorrected.
+
+Samples of an inviscid solver are compared with the engineering model without its viscous parts.
+Otherwise the correction would take those away: the crossflow drag of the body, the vortex lift and
+stall of the fins, the widening of the body by its boundary layer.
 """
 
 from __future__ import annotations
@@ -19,11 +23,18 @@ from ..core.interp import TableND
 from .database import AeroDatabase, AeroPoint
 from .flow import smoothstep
 
+#: ``AeroPoint.source`` of solvers that know neither friction nor separation. Their axial force is
+#: left out for that reason.
+INVISCID = ("panel", "euler", "su2-euler")
+
 #: Distance beyond the last sample over which the correction dies out.
 FADE_ALPHA = np.radians(10.0)
 FADE_MACH = 0.2
 #: Samples at or below this Mach number are used down to rest: the flow is incompressible there.
 INCOMPRESSIBLE = 0.5
+#: Samples at or below this incidence are used down to zero: the flow is attached there, and loads
+#: grow in proportion. A sample broadside to the wind says nothing about the slope at zero.
+PROPORTIONAL = np.radians(15.0)
 #: Below this incidence a sample says nothing about the normal-force slope.
 _MIN_ALPHA = np.radians(0.25)
 #: Samples closer than this in Mach number belong to one sweep in incidence.
@@ -38,43 +49,49 @@ Baseline = Callable[[list[AeroPoint]], dict[str, np.ndarray]]
 class DatabaseCorrection(nn.Module):
     """Bilinear table of coefficient differences in Mach number and incidence.
 
-    Normal force and pitching moment are stored over ``sin(alpha)``, which makes the
-    correction linear in the cross-flow and smooth at zero incidence. Side force is not
-    corrected: the database has no yawing moment to go with it.
+    Lateral forces and their moments are stored over ``sin(alpha)``, which makes the
+    correction linear in the cross-flow and smooth at zero incidence.
     """
 
     def __init__(self, machs: np.ndarray, alphas: np.ndarray, values: np.ndarray, ref_length: float):
         super().__init__()
         self.table = TableND([machs, alphas], values)
         self.ref_length = float(ref_length)
+        self.register_buffer("quarter_turn", torch.tensor([[0.0, 1.0], [-1.0, 0.0]], dtype=torch.float64))  # (x, y) @ it = (-y, x)
 
     def forward(self, mach: Tensor, alpha: Tensor, direction: Tensor, zc: Tensor) -> tuple[Tensor, Tensor, Tensor, Tensor]:
         """``direction``: lateral velocity over speed (B, 2). Returns force and first moment
         about ``zc`` per q S (B, 2), axial and rolling coefficient differences (B, 1)."""
-        cn, cm, ca, cl = self.table(mach, alpha).split(1, dim=-1)
-        return cn * direction, (cm * self.ref_length - cn * zc) * direction, ca, cl
+        force, moment, ca, cl = self.table(mach, alpha).split([2, 2, 1, 1], dim=-1)      # normal, side; the same about z = 0
+        axes = torch.stack([direction, direction @ self.quarter_turn], dim=1)            # (B, 2, 2), rows normal and side
+        lateral = torch.stack([force, moment * self.ref_length - force * zc], dim=1) @ axes
+        return lateral[:, 0], lateral[:, 1], ca, cl
+
+    def slopes(self, machs: np.ndarray) -> np.ndarray:
+        """(2, M): change of the slope of the normal force and of its first moment about z = 0 (m)
+        at zero incidence, over ``q S``."""
+        mach = torch.as_tensor(machs, dtype=self.table.flat.dtype, device=self.table.flat.device)
+        at_rest = self.table(mach, torch.zeros_like(mach)).double().cpu().numpy()
+        return np.stack([at_rest[:, 0], at_rest[:, 2] * self.ref_length])
 
 
-def _differences(database: AeroDatabase, baseline: Baseline, ref_area: float, ref_diameter: float) -> np.ndarray:
-    """(P, 6): Mach, alpha and the four differences, NaN where a sample has nothing to say."""
-    for p in database.points:
-        if not (np.isfinite(p.mach) and np.isfinite(p.alpha) and p.mach >= 0 and -1e-9 <= p.alpha <= np.pi + 1e-9):
-            raise ValueError(f"aero database sample with Mach {p.mach} and incidence {p.alpha} rad is out of range")
-    ours = baseline(database.points)
-    ka = database.ref_area / ref_area
-    kd = ka * database.ref_diameter / ref_diameter
-    alpha = database.array("alpha")
-    sine = np.sin(alpha)
+def _baseline(points: list[AeroPoint], viscous: Baseline, inviscid: Baseline) -> dict[str, np.ndarray]:
+    """What the engineering model says to the same question: with or without viscosity, like the source."""
+    full, attached = viscous(points), inviscid(points)
+    without = np.isin([p.source for p in points], INVISCID)
+    return {k: np.where(without, np.nan if k == "ca" else attached[k], full[k]) for k in full}
+
+
+def _differences(database: AeroDatabase, ours: dict[str, np.ndarray]) -> np.ndarray:
+    """(P, 8): Mach, alpha and the six differences, NaN where a sample has nothing to say."""
+    change = {name: database.array(name) - ours[name] for name in ("cn", "cy", "cm", "cs", "ca", "cl")}
+    sine = np.sin(database.array("alpha"))
     sine = np.where(sine > np.sin(_MIN_ALPHA), sine, np.nan)
+    for name in ("cn", "cy", "cm", "cs"):
+        change[name] = change[name] / sine
     # Without the nozzle size a power-on sample cannot be separated from its base drag.
-    power_off = np.where([p.power_on for p in database.points], np.nan, 1.0)
-    return np.stack([
-        database.array("mach"), alpha,
-        (database.array("cn") * ka - ours["cn"]) / sine,
-        (database.array("cm") * kd - ours["cm"]) / sine,
-        (database.array("ca") * ka - ours["ca"]) * power_off,
-        database.array("cl") * kd - ours["cl"],
-    ], axis=1)
+    change["ca"][[p.power_on and not p.exhaust_area > 0.0 for p in database.points]] = np.nan
+    return np.stack([database.array("mach"), database.array("alpha"), *change.values()], axis=1)
 
 
 def _nodes(samples: np.ndarray, end: float, step: float) -> np.ndarray:
@@ -98,40 +115,70 @@ def _across(at: np.ndarray, curves: np.ndarray, machs: np.ndarray) -> np.ndarray
     return weight[:, None] * (curves[lo] + t[:, None] * (curves[hi] - curves[lo]))
 
 
-def _curves(rows: np.ndarray, column: int, alphas: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """One curve in incidence per sampled Mach number, on the nodes ``alphas``.
-
-    A curve is held below its first sample. Beyond its last one it fades toward what sweeps
-    that reach further say at this Mach number, so scattered samples support each other.
-    """
+def _sweeps(rows: np.ndarray, column: int) -> tuple[np.ndarray, list[np.ndarray], list[np.ndarray]]:
+    """Samples of one coefficient by Mach number, ascending: the Mach numbers, and the incidences and
+    differences sampled at each. Repeated samples are averaged."""
     good = rows[np.isfinite(rows[:, column])]
-    sweeps = []
+    machs, alphas, values = [], [], []
     while len(good):
         same = np.abs(good[:, 0] - good[:, 0].min()) <= _SAME_MACH
         here, good = good[same], good[~same]
         a = np.unique(np.round(here[:, 1], 6))
-        sweeps.append((float(here[:, 0].mean()), a, np.array([here[np.abs(here[:, 1] - x) < 2e-6, column].mean() for x in a])))
-    machs, curves = np.zeros(0), np.zeros((0, len(alphas)))
-    for m, a, v in sorted(sweeps, key=lambda sweep: -sweep[1][-1]):
-        own = 1.0 - smoothstep(alphas, a[-1], a[-1] + FADE_ALPHA)
-        curve = own * np.interp(alphas, a, v) + (1.0 - own) * _across(machs, curves, np.array([m]))[0]
-        i = np.searchsorted(machs, m)
-        machs, curves = np.insert(machs, i, m), np.insert(curves, i, curve, axis=0)
-    return machs, curves
+        machs.append(here[:, 0].mean())
+        alphas.append(a)
+        values.append(np.array([here[np.abs(here[:, 1] - x) < 2e-6, column].mean() for x in a]))
+    return np.array(machs), alphas, values
 
 
-def fit_correction(database: AeroDatabase, baseline: Baseline, ref_area: float, ref_diameter: float) -> DatabaseCorrection | None:
-    """Tabulate the differences of a database from ``baseline``.
+def _supported(machs: np.ndarray, curves: np.ndarray, trust: np.ndarray, order: np.ndarray) -> np.ndarray:
+    """Replace every curve, as far as it is not to be trusted, by what those before it in ``order``
+    say at its Mach number."""
+    curves, done = curves.copy(), np.zeros(0, int)
+    for i in order:
+        others = _across(machs[done], curves[done], machs[i : i + 1])[0]
+        curves[i] = trust[i] * curves[i] + (1.0 - trust[i]) * others
+        done = np.sort(np.append(done, i))
+    return curves
+
+
+def _curves(rows: np.ndarray, column: int, alphas: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """One curve in incidence per sampled Mach number, on the nodes ``alphas``.
+
+    Beyond its last sample a curve fades toward what sweeps that reach further say at this Mach
+    number, so scattered samples support each other. Below its first one it is held, or, if that
+    is at a large incidence, fades in the same way toward sweeps that start lower.
+    """
+    machs, sampled, values = _sweeps(rows, column)
+    if len(machs) == 0:
+        return machs, np.zeros((0, len(alphas)))
+    first, last = (np.array([a[k] for a in sampled])[:, None] for k in (0, -1))
+    curves = np.stack([np.interp(alphas, a, v) for a, v in zip(sampled, values)])
+    curves = _supported(machs, curves, 1.0 - smoothstep(alphas - last, 0.0, FADE_ALPHA), np.argsort(-last[:, 0], kind="stable"))
+    begins = np.where(first > PROPORTIONAL, smoothstep(alphas - first, -FADE_ALPHA, 0.0), 1.0)
+    return machs, _supported(machs, curves, begins, np.argsort(first[:, 0], kind="stable"))
+
+
+def fit_correction(database: AeroDatabase, viscous: Baseline, inviscid: Baseline, ref_area: float, ref_diameter: float) -> DatabaseCorrection | None:
+    """Tabulate the differences of a database from the engineering model.
 
     Works for a full grid, a single sweep or scattered points: samples are first joined along
     incidence at each Mach number, then across Mach number. Repeated samples, including several
     roll angles, are averaged. A sample is reproduced exactly unless another one lies within
-    0.005 of its Mach number, which makes the two one sweep.
+    0.005 of its Mach number, which makes the two one sweep, or its source is ``INVISCID``: then
+    what viscosity does is added to it.
+
+    Args:
+        viscous: coefficients of the engineering model as it flies.
+        inviscid: the same without friction and separation.
     """
     if not database.points:
         return None
-    rows = _differences(database, baseline, ref_area, ref_diameter)
+    for p in database.points:
+        if not (np.isfinite(p.mach) and np.isfinite(p.alpha) and p.mach >= 0 and -1e-9 <= p.alpha <= np.pi + 1e-9):
+            raise ValueError(f"aero database sample with Mach {p.mach} and incidence {p.alpha} rad is out of range")
+    database = AeroDatabase(ref_area, ref_diameter).merged(database)
+    rows = _differences(database, _baseline(database.points, viscous, inviscid))
     alphas = _nodes(rows[:, 1], np.pi, _STEP_ALPHA)
     machs = _nodes(rows[:, 0], rows[:, 0].max() + FADE_MACH, _STEP_MACH)
-    values = np.stack([_across(*_curves(rows, 2 + k, alphas), machs) for k in range(4)], axis=2)
+    values = np.stack([_across(*_curves(rows, 2 + k, alphas), machs) for k in range(6)], axis=2)
     return DatabaseCorrection(machs, alphas, values, ref_diameter)

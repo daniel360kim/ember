@@ -1,12 +1,16 @@
 """Blending samples of a better source over the engineering model."""
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
-from test_model_shapes import loads, model_rocket
+from test_model_shapes import loads, model_rocket, rocket
 
 from ember_sim.aero import AeroDatabase, AeroPoint, build_aero, static_coefficients
+from ember_sim.aero.build import _inviscid_model
 from ember_sim.aero.coefficients import coefficients_at
 from ember_sim.aero.correction import FADE_ALPHA, FADE_MACH
+from ember_sim.geometry.model import DragItem
 from ember_sim.spec.vehicle import AeroOptions
 
 NAMES = ("ca", "cn", "cm", "cl")
@@ -82,6 +86,81 @@ def test_supersonic_samples_say_nothing_about_low_speed(shape, plain):
     assert float(static_coefficients(model, 1.5, alpha)["cn"]) != pytest.approx(float(static_coefficients(plain, 1.5, alpha)["cn"]), rel=0.02)
 
 
+def test_panel_samples_leave_viscous_loads_in_place(shape, plain):
+    """A panel method knows attached flow only. Two samples pull the slope to its own, but the crossflow
+    drag of the body and the vortex lift of the fins, a third of the force at 12 deg, stay."""
+    from ember_sim.aero.panel import panel_database
+
+    slope = lambda m: float(static_coefficients(m, 0.3, 0.0)["cn_alpha"])  # noqa: E731
+    potential = panel_database(shape, [0.3], np.radians([0.0, 4.0, 12.0]), resolution=1000)
+    model = build_aero(shape, database=AeroDatabase(potential.ref_area, potential.ref_diameter, potential.points[:2], potential.geometry))
+    panel = potential.points[1].cn / np.sin(potential.points[1].alpha)
+    assert slope(plain) > 1.04 * panel, "this rocket is one where the two differ"
+    assert slope(model) == pytest.approx(panel, rel=0.035), "the boundary layer's share of the body's lift is kept, too"
+    steep = [float(static_coefficients(m, 0.3, potential.points[2].alpha)["cn"]) for m in (plain, model)]
+    assert steep[1] == pytest.approx(steep[0], rel=0.05) and steep[1] > 1.35 * potential.points[2].cn
+
+
+def test_nothing_is_corrected_where_an_inviscid_source_agrees(shape, plain):
+    """Samples that repeat the model's own potential flow change nothing, also behind a steep
+    boat-tail and with a launch lug, neither of which such a source can judge."""
+    g = rocket(0.1, 0.025, 0.3, [replace(shape.fins[0], z_root_le=0.06)], boattail=(0.02, 0.012),
+               items=[DragItem("lug", "protuberance", 0.2, 2e-5, 1.0, lateral=(0.015, 0.0))])
+    flying = build_aero(g)
+    mach, alpha = np.array([0.3, 0.3, 0.7]), np.radians([2.0, 8.0, 5.0])
+    c = static_coefficients(_inviscid_model(g, AeroOptions(), flying.tables.body), mach, alpha)
+    points = [AeroPoint(m, a, np.nan, float(c["cn"][i]), float(c["cm"][i]), source="euler") for i, (m, a) in enumerate(zip(mach, alpha))]
+    model = build_aero(g, database=AeroDatabase(g.ref_area, g.ref_diameter, points))
+    v = 100.0 * np.stack([np.sin(alpha), 0.0 * alpha, np.cos(alpha)], axis=1)
+    for a, b in zip(vars(loads(model, v, cg=(0.0, 0.0, 0.2))).values(), vars(loads(flying, v, cg=(0.0, 0.0, 0.2))).values()):
+        if not isinstance(a, dict):
+            np.testing.assert_allclose(a, b, rtol=1e-6, atol=1e-7)
+
+
+@pytest.mark.parametrize("phi", [0.0, 0.7])
+def test_side_force_acts_where_its_moment_says(shape, plain, phi):
+    """``F_b = -q S (cn e + cy e')`` with e' a quarter turn ahead of the cross-flow e, and the side
+    force at ``z = d cs / cy``."""
+    d = sample(shape, plain, np.array([0.3]), np.array([0.1]), phi=phi, cy=0.3, cs=2.0)
+    model = build_aero(shape, database=d)
+    c = coefficients_at(model, d.points)
+    assert c["cy"][0] == pytest.approx(0.3, rel=1e-6) and c["cs"][0] == pytest.approx(2.0, rel=1e-6)
+    along, aside = np.array([np.cos(phi), np.sin(phi), 0.0]), np.array([-np.sin(phi), np.cos(phi), 0.0])
+    out = loads(model, 102.0 * (np.sin(0.1) * along + [0.0, 0.0, np.cos(0.1)]), cg=(0.0, 0.0, shape.ref_diameter * 2.0 / 0.3))
+    force, moment = out.force_b[0].numpy(), out.moment_b[0].numpy()
+    assert -force @ aside == pytest.approx(0.3 * float(out.aux["dynamic_pressure"]) * shape.ref_area, rel=1e-6)
+    assert abs(moment @ along) < 1e-6 * abs(moment @ aside), "about its own point of action the side force turns nothing"
+
+
+def test_powered_drag_is_compared_with_powered_drag(shape, plain):
+    """With the nozzle size a sample taken with the motor burning corrects the drag, of the coast, too."""
+    area = 0.6 * plain.tables.base_area
+    burning = AeroPoint(0.3, 0.0, 0.7, 0.0, 0.0, power_on=True, exhaust_area=area)
+    model = build_aero(shape, database=AeroDatabase(shape.ref_area, shape.ref_diameter, [burning]))
+    ca = lambda m, exhaust: float(static_coefficients(m, 0.3, 0.0, exhaust_area=exhaust)["ca"])  # noqa: E731
+    assert ca(model, area) == pytest.approx(0.7, rel=1e-5)
+    assert ca(model, 0.0) - ca(plain, 0.0) == pytest.approx(0.7 - ca(plain, area), rel=1e-4)
+
+
+@pytest.mark.parametrize("degrees", [60.0, 90.0, 180.0])
+def test_a_sample_at_large_incidence_stays_there(shape, plain, degrees):
+    """How a rocket falls broadside says nothing about its slope, or its drag, flying straight."""
+    alpha = np.radians(degrees)
+    model = build_aero(shape, database=sample(shape, plain, np.array([0.3]), np.array([alpha])))
+    straight, there = ([static_coefficients(m, 0.3, a) for m in (model, plain)] for a in (np.radians(3.0), alpha))
+    for name in ("cn", "cm", "ca"):
+        assert float(straight[0][name]) == pytest.approx(float(straight[1][name]), rel=1e-9), name
+    assert float(there[0]["ca"]) == pytest.approx(float(truth(plain, 0.3, alpha)["ca"]), rel=1e-3, abs=1e-3)
+
+
+def test_quoted_centre_of_pressure_is_the_corrected_one(shape, plain):
+    """At zero incidence, too, where the stability margin is read off."""
+    model = build_aero(shape, database=sample(shape, plain, np.array([0.3]), np.radians([2.0])))
+    at_rest, near = static_coefficients(model, 0.3, np.radians([0.0, 0.3]))["z_cp"]
+    assert at_rest == pytest.approx(near, rel=2e-3)
+    assert abs(at_rest - float(static_coefficients(plain, 0.3, 0.0)["z_cp"])) > 0.02 * shape.ref_diameter
+
+
 def test_damping_still_comes_from_the_engineering_model(corrected, plain):
     """The database knows steady flight only; what rates add does not change."""
     v, w, cg = (3.0, 0.0, 150.0), (0.0, 2.0, 1.0), (0.0, 0.0, 0.2)
@@ -149,6 +228,16 @@ def test_other_reference_sizes(shape, grid, corrected):
     c = [static_coefficients(m, 0.45, 0.1) for m in (model, corrected)]
     for name in NAMES:
         assert float(c[0][name]) == pytest.approx(float(c[1][name]), rel=1e-9, abs=1e-12)
+
+
+def test_reynolds_number_goes_with_the_reference_diameter(shape, plain):
+    """A sample that repeats the model changes nothing, also when its Reynolds number is on another length."""
+    d, reynolds = shape.ref_diameter, 1e5
+    ca = float(static_coefficients(plain, 0.3, 0.0, reynolds=reynolds)["ca"])
+    other = AeroDatabase(shape.ref_area, 4.0 * d, [AeroPoint(0.3, 0.0, ca, 0.0, 0.0, reynolds=4.0 * reynolds)])
+    for database in (other, AeroDatabase(shape.ref_area, d).merged(other)):
+        corrected = build_aero(shape, database=database)
+        assert float(static_coefficients(corrected, 0.3, 0.0)["ca"]) == pytest.approx(float(static_coefficients(plain, 0.3, 0.0)["ca"]), rel=1e-6)
 
 
 def test_wrong_databases_are_refused(shape, plain, grid):
