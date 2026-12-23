@@ -1,0 +1,18 @@
+# The training run of the v1 prototype in today's simulator: gradients through whole boosts that
+# start on the pad with a tilt, a policy that puts out body torque, attitude and rate costs only.
+name: atlas v1 method
+vehicle: atlas
+task:
+  type: ascent
+  start: pad
+  initial_tilt_deg: 5.8           # v1 always started from 3 and 5 degrees about x and y
+  initial_rate_deg_s: 0
+  weights: {tilt: 10.0, rate: 1.0, gimbal: 0.0, gimbal_rate: 0.0}
+estimator: {type: truth}
+policy:
+  hidden: [64, 64]
+  activation: relu
+  action: torque
+algorithm: {type: bptt, learning_rate: 5.0e-3}
+num_envs: 100
+iterations: 100

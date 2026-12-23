@@ -1,0 +1,29 @@
+# Fall tail first from about 20 m, light the motor and touch down softly near the pad.
+#
+# Hard on purpose. A finless rocket tumbles when it falls tail first, and nothing can steer it before
+# the motor lights, so the starts are close to upright and not far above the ignition height. A solid
+# motor cannot be throttled: lit 6 cm too high it stops the rocket in the air and lifts it again, lit
+# 18 cm too low it arrives faster than the 2 m/s that count as a landing. The third action lets the
+# policy shift the ignition height by up to 20 percent; tilting the thrust away is all it can do later.
+name: atlas landing
+vehicle: atlas
+task:
+  type: landing
+  altitude: [16, 24]
+  descent_speed: [10, 14]
+  lateral_offset: 1.0
+  initial_tilt_deg: 1.0
+  ignition_authority: 0.2
+randomization:
+  parameters:
+    thrust_scale: {low: 0.99, high: 1.01}
+    dry_mass_scale: {low: 0.99, high: 1.01}
+    gimbal_bias: {low: -0.004, high: 0.004}
+    wind_offset: {low: [-1, -1, 0], high: [1, 1, 0]}
+estimator: {type: noisy}
+policy:
+  hidden: [128, 128]
+  observations: [attitude_error, body_rate, altitude, velocity, position, burn_fraction, previous_action]
+algorithm: {type: ppo, horizon: 64, gamma: 0.995}
+num_envs: 1024
+iterations: 600

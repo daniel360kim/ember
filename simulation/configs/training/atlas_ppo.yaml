@@ -1,0 +1,13 @@
+# The same task with a method that knows nothing about the physics. It needs many more flights.
+# Two past observations let the policy see the lag of the servo and of the command.
+name: atlas ppo
+vehicle: atlas
+task: {type: ascent, start: mixed}
+estimator: {type: noisy}
+policy:
+  hidden: [64, 64]
+  observations: [attitude_error, body_rate, previous_action]
+  history: 3
+algorithm: {type: ppo, horizon: 64}
+num_envs: 1024
+iterations: 400

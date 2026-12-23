@@ -1,0 +1,21 @@
+# The one to start with: learn to hold the Atlas upright from ignition to burnout.
+#
+# Short-horizon actor-critic uses the gradients of the simulator and needs the fewest flights.
+# Leaving out `randomization` keeps the usual spread of every parameter: motor, servo, mass,
+# aerodynamics, wind and sensors. The air here is a light, gusty breeze on top of that.
+name: atlas shac
+vehicle: atlas
+environment:
+  wind: {model: log, speed: 2.0, reference_height: 2.0}
+  turbulence: {model: dryden, intensity: 0.15}
+task: {type: ascent, start: mixed}
+randomization_ramp: 40            # nominal rockets first, the full spread after 40 iterations
+estimator: {type: noisy}
+policy:
+  type: mlp
+  hidden: [64, 64]
+  observations: [attitude_error, body_rate, previous_action]
+  action: gimbal
+algorithm: {type: shac, horizon: 32}
+num_envs: 512
+iterations: 200

@@ -1,0 +1,15 @@
+# Improve the PID that already runs on the flight computer instead of replacing it: the network
+# only adds up to 30 percent of the gimbal range, so a bad network cannot do much harm.
+name: atlas pid plus network
+vehicle: atlas
+task: {type: ascent, start: mixed}
+estimator: {type: mahony}         # the filter that runs on the flight computer
+policy:
+  hidden: [32, 32]
+  observations: [attitude_error, body_rate, attitude_integral, previous_action]
+  action: residual
+  residual_base: {type: pid, kp: 0.8, ki: 0.1, kd: 0.15}
+  residual_scale: 0.3
+algorithm: {type: shac, horizon: 32}
+num_envs: 512
+iterations: 150
