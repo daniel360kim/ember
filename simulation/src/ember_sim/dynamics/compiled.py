@@ -46,6 +46,7 @@ import copy
 import ctypes
 import dataclasses
 import enum
+import functools
 import hashlib
 import inspect
 import json
@@ -895,11 +896,13 @@ static inline V abs(V a) { return a < 0 ? -a : a; }
 static inline V sign(V a) { return real_part((a < 0) - (a > 0)); }
 static inline I remainder(I a, I b) { I r = a % b; return r < 0 ? r + b : r; }
 
-// Lane by lane, in a form the compiler can turn into calls of vector functions.
+// Lane by lane, in a form the compiler can turn into calls of vector functions. Not inline, because it would then check
+// every load in the program against the arrays of every call. With the 256 waves of turbulence that takes ten times as long.
+#define ALONE static __attribute__((noinline, const))
 #define FUNCTION(f) \
-  static inline V f(V a) { alignas(64) real x[W], y[W]; V r; EACH x[l] = a[l]; _Pragma("omp simd") EACH y[l] = std::f(x[l]); EACH r[l] = y[l]; return r; }
+  ALONE V f(V a) { alignas(64) real x[W], y[W]; V r; EACH x[l] = a[l]; _Pragma("omp simd") EACH y[l] = std::f(x[l]); EACH r[l] = y[l]; return r; }
 #define FUNCTION2(f) \
-  static inline V f(V a, V b) { alignas(64) real x[W], y[W], z[W]; V r; EACH x[l] = a[l]; EACH y[l] = b[l]; \
+  ALONE V f(V a, V b) { alignas(64) real x[W], y[W], z[W]; V r; EACH x[l] = a[l]; EACH y[l] = b[l]; \
     _Pragma("omp simd") EACH z[l] = std::f(x[l], y[l]); EACH r[l] = z[l]; return r; }
 @FUNCTIONS@ FUNCTION2(atan2) FUNCTION2(pow)
 
@@ -1320,7 +1323,9 @@ class CompiledPlant:
     Args:
         plant: copied, so later changes to it have no effect here.
         background: False waits for the compiler instead of flying eagerly until it is done. Results
-            are then the same to the last bit in every run, which the change from one to the other prevents.
+            are then the same to the last bit in every run. Otherwise they depend on when the native code
+            takes over, and an adaptive integrator turns a difference in the last bit into one of the
+            size of its own error, because it chooses other steps.
         cache_dir: where libraries are kept, ``ember/native`` in the user's cache folder by default.
             They are run without further questions, so nobody else may have write access.
 
@@ -1331,7 +1336,7 @@ class CompiledPlant:
     """
 
     def __init__(self, plant: Plant, *, background: bool = True, cache_dir: str | Path | None = None):
-        self._background, self._usable, self._warned = background, False, False
+        self._background, self._cache_dir, self._usable, self._warned = background, cache_dir, False, False
         self._libraries: dict[tuple, _Library] = {}
         self.plant = plant
         try:
@@ -1363,9 +1368,11 @@ class CompiledPlant:
         self._assemble = _assembler(_evaluate(self.plant, *self._conditions), iter(range(1000)))
 
     def __getattr__(self, name: str) -> Any:
-        if name == "plant":         # not there yet, as in copy.copy
-            raise AttributeError(name)
         return getattr(self.plant, name)
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        """Copies and pickles contain the plant only and look the native code up again."""
+        return functools.partial(CompiledPlant, background=self._background, cache_dir=self._cache_dir), (self.plant,)
 
     # -- what a plant does --------------------------------------------------------------------------
 

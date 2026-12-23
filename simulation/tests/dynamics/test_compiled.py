@@ -1,10 +1,13 @@
 """Native code against the eager plant it is made from, and the promises made about its cache."""
 
 import contextlib
+import copy
 import dataclasses
 import enum
 import gc
 import os
+import pickle
+import re
 import shutil
 import subprocess
 import sys
@@ -421,16 +424,16 @@ def test_a_folder_that_others_can_write_to_is_refused(tmp_path):
 
 
 def test_only_libraries_unused_for_a_month_are_removed(tmp_path):
-    name, month = f"plant-{'0' * 32}-{'1' * 16}", 31 * 86400
-    ages = {f"{name}.so": month, f"{name}.json": month, f"rk4-{'2' * 32}-{'3' * 16}.so": 86400, "thesis.so": month, "plant-notes.json": month}
-    (tmp_path / f"plant-{'4' * 32}-abcdefgh").mkdir()       # left behind by a process that was killed
-    for file, age in {**ages, f"plant-{'4' * 32}-abcdefgh": month}.items():
-        path = tmp_path / file
-        if not path.exists():
-            path.write_text("")
-        os.utime(path, (time.time() - age,) * 2)
+    library = f"plant-{'0' * 32}-{'1' * 16}"
+    (tmp_path / f"plant-{'2' * 32}-abcdefgh").mkdir()       # by a process that was killed at work
+    for name in (f"{library}.so", f"{library}.json", "thesis.so", "plant-notes.json"):
+        (tmp_path / name).write_text("")
+    for path in tmp_path.iterdir():
+        os.utime(path, (time.time() - 31 * 86400,) * 2)
+    recent = tmp_path / f"rk4-{'3' * 32}-{'4' * 16}.so"
+    recent.write_text("")
     compiled._tidy(tmp_path)
-    assert files(tmp_path) == {f"rk4-{'2' * 32}-{'3' * 16}.so", "thesis.so", "plant-notes.json"}
+    assert files(tmp_path) == {recent.name, "thesis.so", "plant-notes.json"}
 
 
 def test_the_eager_plant_serves_while_the_code_is_built(filled, monkeypatch):
@@ -450,6 +453,14 @@ def test_the_eager_plant_serves_while_the_code_is_built(filled, monkeypatch):
         xdot, gradients = fast(*given), differentiate(fast.evaluate, plant, 3)
     assert_same({"xdot": xdot}, {"xdot": plant(*given)})
     assert_same(gradients, differentiate(plant.evaluate, plant, 3), rtol=1e-10)
+
+
+@pytest.mark.parametrize("twin", [copy.deepcopy, lambda fast: pickle.loads(pickle.dumps(fast))])
+def test_copies_find_the_code_again(filled, builds, twin):
+    plant = rod()
+    fast, given = twin(CompiledPlant(plant, background=False, cache_dir=filled)), conditions(plant, 3)
+    assert_same({"xdot": native(fast, lambda: fast(*given))}, {"xdot": plant(*given)})
+    assert not builds
 
 
 def test_random_numbers_of_the_caller_are_left_alone(filled):
@@ -584,16 +595,17 @@ def test_shipped_vehicles(tmp_path, name, mode):
 
 
 @pytest.mark.slow
-@pytest.mark.skipif(not shutil.which("clang++"), reason="needs clang++")
-def test_another_compiler(tmp_path, monkeypatch, builds):
-    """With some settings clang works on the program of a complete vehicle for minutes."""
-    monkeypatch.setenv("CXX", "clang++")
-    start = time.process_time() + sum(os.times()[2:4])
-    plant = shipped("atlas", mode="pad")
+@pytest.mark.parametrize("compiler, limit", [("g++", 8.0), ("clang++", 20.0)])
+def test_compilers_cope_with_a_large_program(tmp_path, monkeypatch, compiler, limit):
+    """They need 3 and 6 s of CPU time. Harmless-looking details of the C++ code and of the options have made that 12 to 25 and over 60."""
+    if not shutil.which(compiler):
+        pytest.skip(f"needs {compiler}")
+    monkeypatch.setenv("CXX", compiler)
+    plant, compiling = everything(), lambda: sum(os.times()[2:4])       # s, CPU time of all subprocesses so far
+    given, before = conditions(plant, 60), compiling()
     fast = CompiledPlant(plant, background=False, cache_dir=tmp_path)
-    given = conditions(plant, 60)
-    assert_same(tensors(native(fast, lambda: fast.evaluate(*given))), tensors(plant.evaluate(*given)))
-    assert len(builds) == 1 and time.process_time() + sum(os.times()[2:4]) - start < 30.0
+    assert_same(tensors(native(fast, lambda: fast.evaluate(*given))), tensors(plant.evaluate(*given)), rtol=1e-10)
+    assert compiling() - before < limit
 
 
 @pytest.mark.slow
@@ -607,3 +619,14 @@ print(any(library.loaded for library in fast._libraries.values()))
 """
     seen = [subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, check=True).stdout.strip() for _ in range(2)]
     assert seen == ["False", "True"], "the first process builds, the second one finds"
+
+
+@pytest.mark.slow
+def test_the_benchmark_shows_a_table_and_the_same_flight_twice():
+    tool = [sys.executable, str(SIMULATION / "tools" / "benchmark.py"), "--batches", "2", "--seconds", "0.01", "--threads", "1"]
+    shown = subprocess.run(tool, capture_output=True, text=True, check=True).stdout
+    assert "cannot be used" not in shown
+    speed_ups = [int(n) for n in re.findall(r"/s +(\d+)x$", shown, re.MULTILINE)]
+    assert len(speed_ups) == 4 and min(speed_ups) > 3
+    apogees = [float(h) for h in re.findall(r"apogee ([\d.]+) m", shown)]
+    assert len(apogees) == 2 and abs(apogees[0] - apogees[1]) < 0.01

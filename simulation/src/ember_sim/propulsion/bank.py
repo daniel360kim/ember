@@ -60,6 +60,8 @@ class MotorBank(nn.Module):
         self._constant("burn_time", [m.burn_time for m in self.motors])
 
         rows = max((len(m.time) + 1 for m in self.motors), default=2)
+        # A few standard lengths, so that swapping the motor reuses the compiled dynamics.
+        rows = 2 ** math.ceil(math.log2(rows))
         knots = np.full((self.count, rows - 1), np.inf)
         table = np.zeros((self.count, rows, 4, _CHANNELS))
         for k, motor in enumerate(self.motors):

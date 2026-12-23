@@ -44,6 +44,19 @@ Imports point downward only. `spec` imports neither torch nor a geometry kernel.
 optional packages (OpenCASCADE, gmsh, FastAPI, gymnasium, onnx) are imported inside the
 functions that need them, with an error message naming the extra to install.
 
+### Native dynamics
+
+`dynamics/compiled.py` runs the plant's own torch code once on symbolic tensors, turns the
+recorded operators into one C++ function and compiles it with the local compiler (cached per
+user, checked against the eager plant when loaded). A flight takes about half a second instead
+of ten, and there is still only one copy of the physics. Without a compiler everything works,
+just slowly. What this asks of physics code:
+
+- numbers of the vehicle are floats or tensors on modules, never literals chosen by a branch;
+- no Python branching on the state: use `torch.where`;
+- a torch operator nobody has used before may need a line in `_RULES`; until then the plant
+  runs eagerly and the warning names the operator.
+
 ## From a file to a flight
 
 1. `spec.VehicleSpec` validates YAML. Its JSON Schema also generates the Studio's forms, so

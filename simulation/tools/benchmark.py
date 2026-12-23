@@ -143,6 +143,8 @@ def flight(vehicle: VehicleSpec, folder: Path) -> None:
     print("\none flight, float64")
     for name, rhs, budget in (("compiled", lambda plant: CompiledPlant(plant, background=False), 3.0), ("eager", None, 0.0)):
         simulator, flown = FlightSimulator(sim.vehicle, sim.settings, sim.launch, sim.loop, rhs=rhs), []
+        if rhs is not None:
+            simulator.fly(ep)       # not on the clock: it waits for the code of the integrator's steps
         seconds = seconds_per_call(lambda: flown.append(simulator.fly(ep)[0]), CPU, budget)
         summary = flown[-1].summary
         print(f"  {name:10}{seconds:7.2f} s   apogee {summary['apogee']:.3f} m, {summary['flight_time']:.3f} s in the air", flush=True)
