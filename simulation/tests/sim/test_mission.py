@@ -1,0 +1,147 @@
+"""Missions from the specification to the files of a run."""
+
+import json
+import math
+from functools import partial
+
+import numpy as np
+import pytest
+from flight_vehicles import VACUUM, chute, motor, stage, vehicle
+
+import ember_sim.sim.mission as mission_module
+from ember_sim import jobs
+from ember_sim.dynamics import compiled
+from ember_sim.runs import RunStore
+from ember_sim.sim.dispersion import sample_dispersions
+from ember_sim.sim.flight import FlightSimulator
+from ember_sim.sim.mission import build_simulator, run_mission
+from ember_sim.sim.result import Flight
+from ember_sim.sim.statistics import HEADLINES
+from ember_sim.spec import DispersionSpec, LaunchSpec, MissionSpec, PidSpec, SimulationSpec
+from ember_sim.studio.configs import load_job
+
+
+@pytest.fixture(autouse=True)
+def no_compiler(request, monkeypatch):
+    """Building native code for the small vehicles here would take longer than flying them."""
+    if "slow" not in request.keywords:
+        monkeypatch.setattr(compiled, "CompiledPlant", lambda plant: plant)
+
+
+def mission(**kw) -> MissionSpec:
+    """A hop in vacuum with a parachute that finds no air, dispersed in thrust."""
+    dispersions = DispersionSpec(parameters={"thrust_scale": {"low": 0.9, "high": 1.1}, "launch_tilt": {"low": -0.05, "high": 0.05}})
+    settings = SimulationSpec(rtol=1e-4, atol=1e-5, output_rate=20, physics=VACUUM)
+    return MissionSpec(**{"name": "hop", "vehicle": vehicle(stage(motors=[motor(burn=0.5)], parts=[chute()])), "launch": LaunchSpec(mode="pad"),
+                          "simulation": settings, "dispersions": dispersions, "seed": 3, **kw})
+
+
+def test_one_flight():
+    r = run_mission(mission())
+    assert list(r.flights) == [0] and r.nominal.parameters == {} and r.rows[0]["outcome"] == "landed"
+    assert r.statistics["count"] == 1 and r.statistics["numbers"]["apogee"]["nominal"] == r.nominal.summary["apogee"] == r.rows[0]["apogee"]
+
+
+def test_a_batch_does_not_depend_on_how_it_is_split(monkeypatch):
+    whole = run_mission(mission(flights=7))
+    monkeypatch.setattr(mission_module, "_BATCH", (3, 4))
+    monkeypatch.setattr(mission_module, "_KEPT_FLIGHTS", 5)
+    fractions = []
+    split = run_mission(mission(flights=7), progress=lambda fraction, text: fractions.append(fraction))
+    assert list(whole.flights) == list(range(7)) and list(split.flights) == list(range(5)), "not every time history is kept"
+    assert len(split.rows) == 7 and fractions == sorted(fractions)
+    for a, b in zip(whole.rows, split.rows):
+        assert a["outcome"] == b["outcome"] and a["parameters"] == b["parameters"]
+        np.testing.assert_allclose([a[k] for k in HEADLINES], [b[k] for k in HEADLINES], rtol=1e-6, atol=1e-9)
+    assert whole.rows[0]["parameters"] == {} and whole.rows[1]["parameters"].keys() == {"thrust_scale", "launch_tilt"}
+    apogees = [r["apogee"] for r in whole.rows]
+    assert np.corrcoef([r["parameters"].get("thrust_scale", 1.0) for r in whole.rows], apogees)[0, 1] > 0.99
+
+
+def test_unsuccessful_flights_are_kept_beyond_the_limit(monkeypatch):
+    monkeypatch.setattr(mission_module, "_KEPT_FLIGHTS", 2)
+    heavy = DispersionSpec(parameters={"thrust_scale": {"low": 0.2, "high": 0.45}})       # weight takes 0.33 of the thrust
+    r = run_mission(mission(flights=12, dispersions=heavy))
+    stayed = [n for n, row in enumerate(r.rows) if row["outcome"] == "no_liftoff"]
+    assert 2 < len(stayed) < 11 and set(r.flights) == {0, 1, *stayed}
+    assert r.statistics["success_rate"] == pytest.approx(1 - len(stayed) / 12) and r.statistics["outcomes"]["no_liftoff"] == len(stayed)
+
+
+def test_the_job_leaves_its_results_in_the_run(tmp_path):
+    run = jobs.create_job(RunStore(tmp_path), "flight", mission(flights=6))
+    summary = jobs.execute(run)
+    assert run.info["status"] == "done" and run.info["summary"]["flights"] == 6 and summary["success_rate"] == 1.0
+    assert summary["spread"]["apogee"].keys() == {"mean", "std", "p5", "p50", "p95"} and "rail_exit_speed" not in summary
+    written = json.loads((run.path / "artifacts" / "flights.json").read_text())
+    assert written["saved"] == list(range(6)) and len(written["flights"]) == 6 and written["statistics"]["count"] == 6
+    assert written["flights"][0]["rail_exit_speed"] is None, "JSON has no NaN"
+    for n in written["saved"]:
+        flight = Flight.load(run.path / "artifacts" / "flights" / f"{n}.npz")
+        assert flight.summary["apogee"] == pytest.approx(written["flights"][n]["apogee"], rel=1e-5) and flight.event("landing")
+        assert len(flight.time) == len(flight.data["altitude"])
+
+
+def test_a_stopped_job_keeps_what_is_finished(tmp_path, monkeypatch):
+    monkeypatch.setattr(mission_module, "_BATCH", (2, 2))
+    run = jobs.create_job(RunStore(tmp_path), "flight", mission(flights=8))
+    monkeypatch.setattr(type(run), "should_stop", lambda self: (self.path / "artifacts" / "flights.json").exists())
+    summary = jobs.execute(run)
+    assert run.info["status"] == "stopped" and summary["flights"] == 2
+    run = jobs.create_job(RunStore(tmp_path), "flight", mission())
+    monkeypatch.setattr(type(run), "should_stop", lambda self: True)
+    assert jobs.execute(run) == {}
+
+
+def test_identical_flights_are_pointed_out(tmp_path):
+    run = jobs.create_job(RunStore(tmp_path), "flight", mission(flights=2, dispersions=DispersionSpec(enabled=False)))
+    jobs.execute(run)
+    assert any("same parameters" in m["text"] for m in run.messages())
+
+
+def test_the_flight_computer_runs_only_when_there_is_something_to_do(root):
+    folder = root / "configs" / "missions"
+    free = MissionSpec(vehicle="atlas", launch=LaunchSpec(mode="pad"))
+    assert build_simulator(free, base_dir=folder).loop is None
+    watched = build_simulator(free.model_copy(update={"estimator": free.estimator.model_copy(update={"type": "mahony"})}), base_dir=folder)
+    assert watched.loop is not None and watched.loop.controller is None
+    steered = build_simulator(free.model_copy(update={"controller": PidSpec()}), base_dir=folder)
+    assert steered.loop.controller is not None and steered.loop.dt == pytest.approx(0.01)
+    with pytest.raises(FileNotFoundError, match="no vehicle file 'nobody'"):
+        build_simulator(MissionSpec(vehicle="nobody"), base_dir=folder)
+
+
+def examples(root):
+    return sorted((root / "configs" / "missions").glob("*.yaml"))
+
+
+def test_example_missions_can_be_built(root):
+    assert len(examples(root)) >= 4
+    for path in examples(root):
+        spec = load_job("flight", path)
+        sim = build_simulator(spec)
+        assert sim.timeline.devices, f"{path.name} comes down without a parachute"
+        assert spec.flights == 1 or spec.dispersions.enabled and spec.dispersions.parameters
+
+
+@pytest.mark.slow
+def test_example_missions_come_home(root):
+    for path in examples(root):
+        nominal = run_mission(load_job("flight", path, ["flights=1"])).nominal
+        row = nominal.summary
+        assert nominal.event("landing") and nominal.event("deploy") and not nominal.event("lost_control"), path.name
+        assert row["apogee"] > 50 and row["landing_speed"] < 12 and math.isfinite(row["drift"]), path.name
+
+
+@pytest.mark.slow
+@pytest.mark.filterwarnings("error::RuntimeWarning")    # there is one if the native code cannot be had
+def test_native_code_flies_like_the_plant(root, monkeypatch):
+    monkeypatch.setattr(compiled, "CompiledPlant", partial(compiled.CompiledPlant, background=False))
+    mission = load_job("flight", root / "configs" / "missions" / "atlas-monte-carlo.yaml", ["simulation.stop=apogee"])
+    native = build_simulator(mission)
+    eager = FlightSimulator(native.vehicle, native.settings, native.launch, native.loop)
+    ep = sample_dispersions(mission.dispersions, 3)
+    for a, b in zip(native.fly(ep), eager.fly(ep)):
+        assert [e.name for e in a.events] == [e.name for e in b.events]
+        np.testing.assert_allclose(a.time, b.time, atol=1e-6)
+        np.testing.assert_allclose(a.data["position"], b.data["position"], atol=1e-5)
+        np.testing.assert_allclose(a.data["gimbal_command"], b.data["gimbal_command"], atol=1e-6)

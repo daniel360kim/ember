@@ -1,25 +1,36 @@
 r"""Six-degree-of-freedom equations of motion of a rocket with changing mass.
 
-States are the position and velocity of the *instantaneous* centre of mass C, the attitude
-and the body rates (``core.state``). Writing momentum balance for the open system "airframe
-plus the propellant still inside" with the Reynolds transport theorem gives, for exhaust
-leaving along the motor axis (Eke, *Dynamics of Variable Mass Systems*, NASA CR-1998-208246,
-is the standard reference for the same result):
+The system is everything inside the airframe up to the nozzle exits: structure, motors, the
+propellant left, and the gas on its way out. Its states (``core.state``) are the position of
+the *instantaneous* centre of mass C, the velocity ``v``, which is momentum over mass, the
+attitude and the body rates. Momentum balance for this open system with the Reynolds transport
+theorem gives, for exhaust leaving nozzle exit k along the motor axis at the rate ``mdot_k``
+(Eke, *Dynamics of Variable Mass Systems*, NASA CR-1998-208246, is the standard reference for
+the method):
 
-  m a_C       = F_aero + T + m g + F_flow
+  x_C_dot     = v - s / m,                      s = sum_k mdot_k L_k
+  m v_dot     = F_aero + T + m g - w x s + mdot (s / m + c_dot)
   I w_dot     = M_C - w x (I w + h) - h_dot - I_dot w - sum_k mdot_k [ L_k x (w x L_k) + J_k w ]
-  F_flow      = -2 sum_k mdot_k w x L_k + 2 mdot c_dot
 
 ``L_k`` runs from C to nozzle exit k, ``J_k = diag(R^2/4, R^2/4, R^2/2)`` accounts for the
 finite exit radius, ``c_dot`` is the drift of C through the airframe, and ``h`` is the angular
-momentum of internal parts relative to the airframe (swinging motor, reaction wheel). The
-last two terms of the moment equation are jet damping. Because C already includes the
+momentum of internal parts relative to the airframe (swinging motor, reaction wheel).
+
+``s`` is there because burning moves C forward through the airframe while nothing solid moves:
+what C gains, the gas carries aft. The airframe itself moves at ``v - s / m - c_dot``. The two
+corrections nearly cancel and leave the momentum of the gas between grain and nozzle, 1 mm/s
+for an F motor and 2 cm/s for an M, so ``v`` is what an accelerometer on board integrates to.
+In terms of the velocity of C the force would contain the derivative of ``mdot``.
+
+The last two terms of the moment equation are jet damping. Because C already includes the
 displaced motor, gimbal deflection moves the CG and its reaction torque appears through
 ``h_dot``; no separate "tail wags dog" patch is needed, and momentum is conserved to
 integrator precision (tests/dynamics/test_plant.py).
 
-The one term left out is the start-up force ``d(mdot)/dt L``, about 0.05 N for the few
-milliseconds of an F-class ignition transient.
+Left out is what the exhaust does to a motor that swings or stands off the axis: the Coriolis
+force on the gas inside, and the momentum it takes from the sideways motion of the nozzle. While
+the gimbal of Atlas slews at 100 deg/s that is 0.3 percent of its moment, and as good as 0.1 ms of
+servo lag; otherwise it is ten times less.
 """
 
 from __future__ import annotations
@@ -34,6 +45,9 @@ from ..core.types import Loads, PlantOutput
 from ..spec.simulation import PhysicsOptions
 from .interfaces import NEVER, EpisodeContext, Kinematics, PlantModule
 from .mass import MassModel, rotate_by
+
+_FOOTING = 1e-3         # m, height over which the ground takes up the weight of a rocket
+_STOPPING_TIME = 0.01   # s, in which it stops one that slides back; explicit steps may be 2.7 times longer
 
 
 class ControlLayout:
@@ -57,7 +71,11 @@ class ControlLayout:
 
 
 class LaunchGuide(nn.Module):
-    """Rail (or, with zero length, a pad): motion along one direction only, no rotation.
+    """Rail (or, with zero length, a pad): motion along one direction only, no rotation, no sinking below the foot.
+
+    It is the airframe that slides along the guide, and the centre of mass drifts through it as
+    propellant burns. While the rocket stands, its centre of mass is taken to stand still, too: it
+    drifts by less than a millimetre before a motor lifts the rocket.
 
     ``origin_w`` is where the vehicle's aft end stands before launch. The direction of each
     row is the nominal one turned by ``ep.launch_tilt``.
@@ -179,8 +197,11 @@ class Plant(nn.Module):
         if self.servo is not None and opt.gimbal_inertia:
             sw = self._swing(ge, cg, ms.mass, nozzle, d_gim * ep.gimbal_gain, d_rate * ep.gimbal_gain)
             h_rel, h_rel_dot, cg_rate = sw[0], sw[1], cg_rate + sw[3]
-        # Airspeed of the airframe material at the CG station (C itself drifts by cg_rate).
-        v_air_b = matvec(rot_t, vel - air.wind_w) - cg_rate
+        # What the velocity state has over that of C, which is s / m, and over that of the airframe.
+        stream = (prop.mdot.unsqueeze(-1) * arm).sum(1) if opt.mass_flow_forces else torch.zeros_like(pos)
+        over_cg = stream / ms.mass
+        over_airframe = over_cg + cg_rate
+        v_air_b = matvec(rot_t, vel - air.wind_w) - over_airframe
         if self.aero is not None and opt.aerodynamics:
             exhaust = (prop.burning * p.exit_radius**2).sum(1, keepdim=True) * torch.pi
             if not opt.power_on_base_drag:
@@ -208,9 +229,10 @@ class Plant(nn.Module):
                 aux.update(out.aux)
 
         # Exhaust and internal mass flow.
+        velocity = vel
         if opt.mass_flow_forces:
-            flow = -2.0 * cross(omega, (prop.mdot.unsqueeze(-1) * arm).sum(1)) + 2.0 * prop.mdot.sum(1, keepdim=True) * cg_rate
-            force = force + flow
+            force = force - cross(omega, stream) + prop.mdot.sum(1, keepdim=True) * over_airframe
+            velocity = vel - matvec(rot, over_cg)
         rhs = moment - cross(omega, matvec(ms.inertia, omega) + h_rel) - h_rel_dot
         if self.servo is not None and opt.gimbal_inertia:
             rhs = rhs - matvec(sw[2], omega)
@@ -226,9 +248,10 @@ class Plant(nn.Module):
         accel = matvec(rot, specific) + air.gravity_w - 2.0 * cross(self.environment.earth_rate_w.expand_as(vel), vel)
 
         if self.guide is not None:
-            accel, omega_dot, specific = self._constrain(accel, omega_dot, pos, vel, rot_t, air, cg, ctx)
+            drift = matvec(rot, cg_rate) if opt.mass_flow_forces else torch.zeros_like(vel)
+            velocity, accel, omega_dot, specific = self._constrain(velocity, accel, omega_dot, drift, pos, vel, rot_t, air, cg, ctx)
 
-        parts = [vel, quat_deriv(quat, omega), accel, omega_dot, d_gim, d_rate]
+        parts = [velocity, quat_deriv(quat, omega), accel, omega_dot, d_gim, d_rate]
         parts += [extra_dot[name] for name in self.layout.extra]
         return PlantOutput(
             xdot=torch.cat(parts, dim=-1), air=air, mass=ms, propulsion=prop, aero=aero, thrust=thrust,
@@ -263,8 +286,12 @@ class Plant(nn.Module):
         i_dot = p_dot.diagonal(dim1=-2, dim2=-1).sum(-1)[..., None, None] * eye - p_dot + b + b.transpose(1, 2)
         return h, hd, i_dot, (m * r_dot).sum(1) / mass
 
-    def _constrain(self, accel, omega_dot, pos, vel, rot_t, air, cg, ctx):
-        """While guided: slide along the rail, never backwards off its foot, no rotation."""
+    def _constrain(self, velocity, accel, omega_dot, drift, pos, vel, rot_t, air, cg, ctx):
+        """While guided: slide along the rail without turning, and stand on its foot.
+
+        The first three arguments are the rates of position, velocity and body rate in free flight;
+        ``drift`` is the velocity of C through the airframe in world axes.
+        """
         g = self.guide
         d = g.direction(ctx.ep)
         speed = (vel * d).sum(-1, keepdim=True)
@@ -272,9 +299,12 @@ class Plant(nn.Module):
         if g.friction > 0:
             side = (accel - along * d).norm(dim=-1, keepdim=True)
             along = along - g.friction * side * speed.gt(1e-3)
-        at_foot = (g.travel(pos, cg, ctx.ep) <= 1e-9) & (speed <= 1e-9)
-        along = torch.where(at_foot, along.clamp_min(0.0), along)
+        # The ground pushes but does not pull. It takes hold within a millimetre, not at a point: rounding
+        # errors, or a gimbal that swings the motor and shifts the CG, must not set a standing rocket in motion.
+        contact = (1.0 - g.travel(pos, cg, ctx.ep) / _FOOTING).clamp(0.0, 1.0)
+        along = along + contact * (-speed / _STOPPING_TIME - along).clamp_min(0.0)
         held = ctx.on_rail > 0.5
+        v = torch.where(held, vel + (1.0 - contact) * drift, velocity)
         a = torch.where(held, along * d, accel)
         wd = torch.where(held, torch.zeros_like(omega_dot), omega_dot)
-        return a, wd, matvec(rot_t, a - air.gravity_w)
+        return v, a, wd, matvec(rot_t, a - air.gravity_w)

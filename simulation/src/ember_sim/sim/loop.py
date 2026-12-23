@@ -20,7 +20,6 @@ from torch import Tensor, nn
 from ..control.base import Controller, NavState, Reference
 from ..control.guidance_base import Guidance
 from ..core.params import EpisodeParams
-from ..core.state import S
 from ..core.types import PlantOutput
 from ..dynamics.interfaces import EpisodeContext
 from ..estimation.base import Estimator
@@ -37,7 +36,7 @@ class LoopMemory:
     controller: Tensor
     chain: Tensor
     command: Tensor         # (B, nu) last command issued by the controller, before the chain
-    launch_quat: Tensor     # (B, 4) attitude at launch, for guidance
+    launch_quat: Tensor     # (B, 4) attitude at launch as the estimator found it, for guidance
 
     def where(self, mask: Tensor, other: "LoopMemory") -> "LoopMemory":
         m = mask.reshape(-1, 1)
@@ -83,8 +82,10 @@ class ActuatorChain(nn.Module):
             g = straight_through((g / self.step).round() * self.step, g)
         if self.deadband > 0:
             g = straight_through(torch.where((g - sent).abs() > self.deadband, g, sent), g)
+        # The linkage trails the command by its free play. The gradient leaves that out: small commands
+        # would otherwise have none at all, and an untrained policy, which gives only those, could not learn.
         half = 0.5 * (self.backlash + ep.gimbal_backlash)
-        moved = torch.minimum(torch.maximum(play, g - half), g + half)
+        moved = g + (play - g).detach().clamp(-half, half)
         hist = torch.cat([torch.cat([moved, command[:, 2:]], dim=-1).unsqueeze(1), hist[:, :-1]], dim=1)
         lag = ((self.delay + ep.control_delay.clamp(0.0, MAX_EXTRA_DELAY)) / self.dt)
         n = lag.detach().floor().clamp(max=self.depth - 2)
@@ -106,14 +107,15 @@ class ClosedLoop(nn.Module):
         """Alignment before launch. ``out`` is the plant evaluated at ``x``."""
         b, like = x.shape[0], dict(device=x.device, dtype=x.dtype)
         sens = self.sensors.initial_memory(out, x, ctx.ep)
-        meas, sens = self.sensors(t, out, x, ctx.ep, sens)
+        meas = self.sensors.at_rest(t, out, x, ctx.ep, sens)
+        est = self.estimator.initial_memory(meas, x)
         return LoopMemory(
             sensors=sens,
-            estimator=self.estimator.initial_memory(meas, x),
+            estimator=est,
             controller=self.controller.initial_memory(b, **like) if self.controller is not None else x.new_zeros(b, 0),
             chain=self.chain.initial_memory(b, **like),
             command=x.new_zeros(b, self.chain.channels),
-            launch_quat=x[:, S.QUAT],
+            launch_quat=self.estimator(t, meas, x, est)[0].quat,
         )
 
     def observe(self, t: Tensor, out: PlantOutput, x: Tensor, ctx: EpisodeContext, mem: LoopMemory,

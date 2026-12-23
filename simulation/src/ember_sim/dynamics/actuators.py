@@ -18,6 +18,9 @@ class GimbalServo(nn.Module):
     state keeps the right-hand side Lipschitz, so adaptive steps and gradients behave.
     Free play, quantization and transport delay act on the command stream between control
     ticks and live in the closed loop (``sim``), not here.
+
+    The first-order model is v1's. Its speed jumps with the command, which would take an infinite
+    torque, so the airframe's reaction to the accelerating motor is left out with it.
     """
 
     def __init__(self, spec: Gimbal):

@@ -250,7 +250,7 @@ def build_flex(
 
 def _motors_through_burn(motors: PropulsionModel, instants: int = 5) -> list[tuple[float, list[tuple[MassItem, bool]]]]:
     """Propellant left, and the cases and grains with whether they swing, at instants of the burn."""
-    t = torch.linspace(0.0, float(motors.burn_time.max()), instants, dtype=torch.float64).unsqueeze(-1)
+    t = torch.linspace(0.0, max(motors.burn_time.tolist(), default=0.0), instants, dtype=torch.float64).unsqueeze(-1)
     state = motors.sample(t, t.new_zeros(instants, motors.count), torch.full_like(t, P_SL), EpisodeParams.nominal(instants, dtype=torch.float64))
     aft, axis, swings = (a.double().numpy() for a in (motors.aft_b, motors.axis_b, motors.gimbaled))
     cases = [a.double().expand(instants, *a.shape).numpy() for a in (motors.case_mass, motors.case_cg, motors.case_inertia)]

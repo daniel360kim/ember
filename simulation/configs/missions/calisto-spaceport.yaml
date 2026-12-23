@@ -1,0 +1,8 @@
+# Calisto from Spaceport America on a standard day, with a drogue at apogee and the main parachute
+# at 800 m. RocketPy flies the same rocket; see tests/sim/test_flight_against_rocketpy.py.
+name: Calisto at Spaceport America
+vehicle: calisto
+environment:
+  site: {name: Spaceport America, latitude_deg: 32.99, longitude_deg: -106.97, elevation: 1400}
+  wind: {model: power_law, speed: 4.0, from_deg: 220, gradient_height: 500}
+launch: {mode: rail, rail_length: 5.2, elevation_deg: 85, azimuth_deg: 0}

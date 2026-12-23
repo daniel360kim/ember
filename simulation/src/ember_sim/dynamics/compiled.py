@@ -1,0 +1,1536 @@
+r"""The plant as native code, made from its own Python source.
+
+::
+
+    fast = CompiledPlant(plant)
+    xdot = fast(t, x, u, ctx)               # what plant(t, x, u, ctx) returns, to rounding error
+    out = fast.evaluate(t, x, u, ctx)       # what plant.evaluate returns
+    x = fast.step(t, x, u, ctx, 0.01)       # one RK4 step
+
+One evaluation of the plant is several hundred torch operators. For a single rocket nearly all of
+its 2 ms is spent on calling them; for thousands of rockets every operator walks through memory
+again. This module turns the same equations into one C++ function. Nobody writes them twice:
+
+*Recording.* The plant's code runs once on :class:`_Symbolic` tensors, whose elements are names of
+C++ variables instead of numbers. Each operator it reaches adds statements to a :class:`_Program`
+for one rocket. Gradients are torch's own: autograd differentiates the recorded run, and the
+operators of its backward pass go into a second program in the same way.
+
+*Building.* The machine's C++ compiler translates the statements. A variable is a SIMD vector with
+one lane per rocket, 8 in double and 16 in single precision, and torch's threads share the rows of
+a large batch. One library serves every batch size.
+
+*Keeping.* Everything about a vehicle that is a number (tensors and floats) is an input of the
+program. Everything else (classes, integers, switches, table sizes) is its *structure* and is
+compiled in, so rockets of the same structure share a library in the cache. The name of the file is
+a hash of the structure, the source code of the physics, the torch version and the processor's
+instruction set. Where the Python code branches on a float, as in ``if friction > 0``, recording
+notices, and the value of that float becomes part of the structure.
+
+*Checking.* Whenever a library is loaded it is compared with the eager plant under a few dozen random
+conditions, in case the hash has missed a change or the compiler has made a mistake. Whatever goes
+wrong, the eager plant takes over, with one warning that says why.
+
+The integrators benefit from the same machinery: :meth:`CompiledPlant.run` turns any function of the
+state derivative, such as a Runge-Kutta step, into native code that calls the plant's.
+
+Two things to know when changing the physics. An operator that has not been used before may need a
+rule in ``_RULES``; the warning names it. And in rows that are not finite, more numbers may be NaN in the
+eager plant than here, because zero times anything is left out of the programs.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import copy
+import ctypes
+import dataclasses
+import enum
+import hashlib
+import inspect
+import json
+import math
+import operator
+import os
+import platform
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import warnings
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, Callable, Iterator, Sequence, Union
+
+import numpy as np
+import torch
+from torch import Tensor, nn
+from torch.autograd.function import once_differentiable
+from torch.utils._pytree import tree_leaves, tree_map
+
+from ..core.integrate import rk4_step
+from ..core.params import PARAMS, EpisodeParams
+from ..core.state import S
+from ..core.types import PlantOutput
+from .interfaces import NEVER, EpisodeContext
+from .plant import Plant
+
+
+class _Unsupported(Exception):
+    """There is no native code for something the plant does. The message says for what."""
+
+
+# --- programs -------------------------------------------------------------------------------------
+
+# Kinds of variables, by their type in C++: a real number, an integer, a truth value, several reals.
+_REAL, _INT, _MASK, _MANY = "V", "I", "M", "auto"
+
+_KINDS = {torch.float32: _REAL, torch.float64: _REAL, torch.int64: _INT, torch.int32: _INT, torch.bool: _MASK}
+
+
+class _Var:
+    """The result of a statement: a number known only when the program runs."""
+
+    __slots__ = ("program", "index", "kind")
+
+    def __init__(self, program: _Program, index: int, kind: str):
+        self.program, self.index, self.kind = program, index, kind
+
+    def __format__(self, spec: str) -> str:
+        return f"v{self.index}"
+
+    def __add__(self, other):
+        return _arithmetic("+", self, other)
+
+    def __radd__(self, other):
+        return _arithmetic("+", other, self)
+
+    def __sub__(self, other):
+        return _arithmetic("-", self, other)
+
+    def __rsub__(self, other):
+        return _arithmetic("-", other, self)
+
+    def __mul__(self, other):
+        return _arithmetic("*", self, other)
+
+    def __rmul__(self, other):
+        return _arithmetic("*", other, self)
+
+    def __neg__(self):
+        return self.program.add(self.kind, "-{}", self)
+
+
+_Cell = Union[_Var, float, int, bool]       # an element of a symbolic tensor
+
+
+class _Literal:
+    """A plain number in C++: ``{}`` makes a vector of it, ``{:d}`` leaves it alone."""
+
+    def __init__(self, value: float | int | bool):
+        self.value = value
+
+    def __format__(self, spec: str) -> str:
+        v = self.value
+        if spec:
+            return str(v)
+        if isinstance(v, int):              # true is minus one
+            return f"whole({-int(v) if isinstance(v, bool) else v})"
+        return f"splat({v!r})" if math.isfinite(v) else f"splat({'NAN' if math.isnan(v) else 'INFINITY' if v > 0 else '-INFINITY'})"
+
+
+class _Program:
+    """Straight-line code for one rocket.
+
+    A statement is a C++ expression with a placeholder for each operand. One that exists already
+    is not added again, and :meth:`code` leaves out whatever the outputs do not depend on.
+    """
+
+    def __init__(self, dtype: torch.dtype):
+        self.dtype = dtype
+        self.statements: list[tuple[str, str, tuple[_Cell, ...]]] = []
+        self.widths: list[int] = []             # numbers per rocket in each input
+        self.outputs: list[np.ndarray] = []     # of cells
+        self.shown: int | None = None           # how many outputs are for the caller, if not all; the others are for the gradient
+        self._known: dict[tuple, _Var] = {}
+
+    def add(self, kind: str, text: str, *operands: _Cell) -> _Var:
+        key = (text, *(c.index if isinstance(c, _Var) else repr(c) for c in operands))
+        if key not in self._known:
+            self._known[key] = _Var(self, len(self.statements), kind)
+            self.statements.append((kind, text, operands))
+        return self._known[key]
+
+    def input(self, *shape: int) -> _Symbolic:
+        """The next input, one rocket's part of a batch: (1, *shape)."""
+        first, size = sum(self.widths), math.prod(shape)
+        self.widths.append(size)
+        return _Symbolic(self, _array([self.add(_REAL, "in[{:d}]", first + k) for k in range(size)]).reshape(1, *shape))
+
+    def output(self, *values: Tensor) -> None:
+        self.outputs += [_as(_REAL, _loaded(v)) for v in values]
+
+    def code(self) -> str:
+        cells = [c for output in self.outputs for c in output.flat]
+        needed: set[int] = set()
+        waiting = [c.index for c in cells if isinstance(c, _Var)]
+        while waiting:
+            if (i := waiting.pop()) not in needed:
+                needed.add(i)
+                waiting += [c.index for c in self.statements[i][2] if isinstance(c, _Var)]
+        write = lambda c: c if isinstance(c, _Var) else _Literal(c)  # noqa: E731
+        lines = [f"  const {kind} v{i} = {text.format(*map(write, operands))};" for i in sorted(needed) for kind, text, operands in [self.statements[i]]]
+        return "\n".join([*lines, *(f"  out[{k}] = {write(c)};" for k, c in enumerate(cells))])
+
+
+def _array(cells: Any) -> np.ndarray:
+    """A cell or a list of cells as an array, which numpy is kept from interpreting."""
+    if isinstance(cells, np.ndarray):
+        return cells
+    out = np.empty(len(cells) if isinstance(cells, list) else (), object)
+    out[...] = cells
+    return out
+
+
+# --- operators on cells -----------------------------------------------------------------------------
+
+
+def _kind(cell: _Cell) -> str:
+    if isinstance(cell, _Var):
+        return cell.kind
+    return _MASK if isinstance(cell, bool) else _INT if isinstance(cell, int) else _REAL
+
+
+def _common(cells: Sequence[_Cell]) -> str:
+    kinds = {_kind(c) for c in cells}
+    return _REAL if _REAL in kinds else _INT if _INT in kinds else _MASK
+
+
+def _convert(cell: _Cell, kind: str) -> _Cell:
+    have = _kind(cell)
+    if have == kind:
+        return cell
+    if not isinstance(cell, _Var):
+        return {_REAL: float, _INT: int, _MASK: bool}[kind](cell)
+    if kind == _MASK:
+        return cell.program.add(_MASK, "{} != {}", cell, _convert(0, have))
+    if have == _MASK:                       # true is minus one
+        return _convert(cell.program.add(_INT, "-{}", cell), kind)
+    return cell.program.add(kind, "real_part({})" if kind == _REAL else "whole_part({})", cell)
+
+
+def _as(kind: str, cells: np.ndarray) -> np.ndarray:
+    return _array(np.frompyfunc(lambda c: _convert(c, kind), 1, 1)(cells))
+
+
+def _arithmetic(op: str, a: _Cell, b: _Cell) -> _Cell:
+    """``a op b``, of which at least one is a variable, without adding zero or multiplying by zero or one.
+
+    The matrices of a rocket are full of structural zeros; leaving them out halves the programs.
+    """
+    if isinstance(a, np.ndarray) or isinstance(b, np.ndarray):
+        return NotImplemented       # numpy takes the array apart and comes back here
+    kind = _common((a, b))
+    if kind == _MASK:
+        return _both(a, b) if op == "*" else _either(a, b)
+    a, b = _convert(a, kind), _convert(b, kind)
+    for c, other in ((a, b), (b, a)):
+        if not isinstance(c, _Var) and op == "*" and c in (0, 1):
+            return other if c else c
+    if not isinstance(b, _Var) and b == 0:
+        return a
+    if not isinstance(a, _Var) and a == 0:
+        return b if op == "+" else -b
+    return (a if isinstance(a, _Var) else b).program.add(kind, f"{{}} {op} {{}}", a, b)
+
+
+def _elementwise(fold: Callable, text: str, kind: str | None = None, *, operands: int = 2) -> Callable[..., Any]:
+    """An operator on each element by itself: ``text`` for variables, ``fold`` for plain numbers.
+
+    Operands are brought to a common kind, which is also that of the result unless ``kind`` is given.
+    """
+    def one(*cells: _Cell) -> _Cell:
+        lead = next((c for c in cells if isinstance(c, _Var)), None)
+        if lead is None:
+            return np.asarray(fold(*cells)).item()
+        common = _REAL if kind == _REAL else _common(cells)
+        return lead.program.add(kind or common, text, *(_convert(c, common) for c in cells))
+
+    return np.frompyfunc(one, operands, 1)
+
+
+def _logical(op: str, absorbing: bool) -> Callable[..., Any]:
+    """And, or: one operand equal to ``absorbing`` settles the result, the opposite changes nothing."""
+    def one(a: _Cell, b: _Cell) -> _Cell:
+        for c, other in ((a, b), (b, a)):
+            if not isinstance(c, _Var):
+                return absorbing if bool(c) == absorbing else other
+        return a.program.add(_MASK, f"{{}} {op} {{}}", a, b)
+
+    return np.frompyfunc(one, 2, 1)
+
+
+def _choice(condition: _Cell, yes: _Cell, no: _Cell) -> _Cell:
+    kind = _common((yes, no))
+    yes, no = _convert(yes, kind), _convert(no, kind)
+    return condition.program.add(kind, "{} ? {} : {}", condition, yes, no) if isinstance(condition, _Var) else yes if condition else no
+
+
+def _quotient(a: _Cell, b: _Cell) -> _Cell:
+    if isinstance(b, _Var) and not isinstance(a, _Var) and a == 0:
+        return 0.0
+    return _division(a, b)
+
+
+_SMOOTH = {name: _elementwise(getattr(np, numpy_name), name + "({})", _REAL, operands=1) for name, numpy_name in {
+    "sqrt": "sqrt", "exp": "exp", "log": "log", "log10": "log10", "sin": "sin", "cos": "cos", "tan": "tan", "sinh": "sinh", "cosh": "cosh",
+    "tanh": "tanh", "asin": "arcsin", "acos": "arccos", "atan": "arctan", "asinh": "arcsinh", "floor": "floor"}.items()}
+_division, _divide = _elementwise(np.divide, "{} / {}", _REAL), np.frompyfunc(_quotient, 2, 1)
+_maximum, _minimum = _elementwise(np.maximum, "max({}, {})"), _elementwise(np.minimum, "min({}, {})")
+_sign = _elementwise(np.sign, "sign({})", operands=1)
+_both, _either, _where = _logical("&", False), _logical("|", True), np.frompyfunc(_choice, 3, 1)
+_invert = np.frompyfunc(lambda c: c.program.add(_MASK, "~{}", c) if isinstance(c, _Var) else not c, 1, 1)
+
+
+def _power(x: np.ndarray, exponent: Any) -> Any:
+    if isinstance(exponent, (int, float)) and exponent in (1, 2, 3, 4):
+        return math.prod([x] * int(exponent))
+    if isinstance(exponent, (int, float)) and exponent == 0.5:
+        return _SMOOTH["sqrt"](x)
+    return _elementwise(np.power, "pow({}, {})", _REAL)(x, exponent)
+
+
+def _clamp(x: np.ndarray, low: Any = None, high: Any = None) -> Any:
+    x = x if low is None else _maximum(x, low)
+    return x if high is None else _minimum(x, high)
+
+
+def _reduce(combine: Callable[..., Any]) -> Callable[..., Any]:
+    """An operator that combines all elements along some dimensions."""
+    def rule(x: np.ndarray, dim: Any = None, keepdim: bool = False, **_: Any) -> Any:
+        axes = None if dim is None or dim == [] else dim if isinstance(dim, int) else tuple(dim)
+        return combine.reduce(x, axis=axes, keepdims=keepdim)
+
+    return rule
+
+
+def _sum(x: np.ndarray, dim: Any = None, keepdim: bool = False, **_: Any) -> Any:
+    if not x.size:
+        return _reduce(np.add)(np.zeros(x.shape), dim, keepdim).astype(object)
+    return _reduce(np.add)(_as(_INT, x) if _kind(x.flat[0]) == _MASK else x, dim, keepdim)
+
+
+def _mean(x: np.ndarray, dim: Any = None, keepdim: bool = False, **_: Any) -> Any:
+    total = _sum(x, dim, keepdim)
+    return total * (np.size(total) / x.size)
+
+
+def _norm(x: np.ndarray, order: float = 2, dim: Any = None, keepdim: bool = False, **_: Any) -> Any:
+    if order != 2:
+        raise _Unsupported(f"norms of order {order}")
+    return _SMOOTH["sqrt"](_sum(x * x, dim, keepdim))
+
+
+def _cross(a: np.ndarray, b: np.ndarray, dim: int = -1) -> np.ndarray:
+    a, b = np.broadcast_arrays(np.moveaxis(a, dim, 0), np.moveaxis(b, dim, 0))
+    return np.moveaxis(np.stack([a[i] * b[j] - a[j] * b[i] for i, j in ((1, 2), (2, 0), (0, 1))]), 0, dim)
+
+
+def _filled(shape: Sequence[int], value: _Cell, dtype: torch.dtype) -> np.ndarray:
+    out = np.empty(tuple(shape), object)
+    out.fill(_convert(value, _KINDS[dtype]))
+    return out
+
+
+# --- views ------------------------------------------------------------------------------------------
+
+# These work on arrays of anything, so a table can be turned and cut without loading it.
+
+
+def _along(x: np.ndarray, dim: int, key: Any) -> np.ndarray:
+    return x[(slice(None),) * (dim % x.ndim) + (key,)]
+
+
+def _slice(x: np.ndarray, dim: int = 0, start: int | None = None, end: int | None = None, step: int = 1) -> np.ndarray:
+    return _along(x, dim, slice(start, None if end is None else min(end, x.shape[dim]), step))
+
+
+def _select(x: np.ndarray, dim: int, index: int) -> np.ndarray:
+    return _along(x, dim, slice(index, index + 1 or None)).squeeze(dim)     # a view even if a single element is left
+
+
+def _diagonal(x: np.ndarray, offset: int = 0, dim1: int = 0, dim2: int = 1) -> np.ndarray:
+    d = np.diagonal(x, offset, dim1, dim2)
+    d.flags.writeable = True            # it is a proper view, but numpy hands it out read-only
+    return d
+
+
+def _split(x: np.ndarray, size: int | Sequence[int], dim: int = 0) -> list[np.ndarray]:
+    return np.split(x, range(size, x.shape[dim], size) if isinstance(size, int) else np.cumsum(size)[:-1], axis=dim)
+
+
+def _expand(x: np.ndarray, size: Sequence[int], **_: Any) -> np.ndarray:
+    new = len(size) - x.ndim
+    return np.broadcast_to(x, [x.shape[k - new] if n == -1 else n for k, n in enumerate(size)])
+
+
+_VIEWS: dict[str, Callable[..., Any]] = {
+    "detach": lambda x: x, "alias": lambda x: x, "clone": lambda x, **_: x.copy(),
+    "view": np.reshape, "_unsafe_view": np.reshape, "expand": _expand, "permute": np.transpose, "transpose": np.swapaxes, "t": np.transpose,
+    "unsqueeze": np.expand_dims, "squeeze": lambda x, dim: np.squeeze(x, dim) if x.shape[dim] == 1 else x,
+    "slice": _slice, "select": _select, "diagonal": _diagonal, "split": _split, "split_with_sizes": _split,
+    "unbind": lambda x, dim=0: [_select(x, dim, i) for i in range(x.shape[dim])],
+}
+
+
+def _gradient_of(view: Callable[..., np.ndarray]) -> Callable[..., np.ndarray]:
+    """The backward pass of a view: the gradient where the view looked, zero elsewhere."""
+    def rule(gradient: np.ndarray, shape: Sequence[int], *where: Any) -> np.ndarray:
+        out = _filled(shape, 0.0, torch.float64)
+        view(out, *where)[...] = gradient
+        return out
+
+    return rule
+
+
+# --- tables -----------------------------------------------------------------------------------------
+
+_LARGE = 256        # a matrix product with a table of more elements becomes a loop
+_WHOLE = 4096       # a table of more elements can only be looked up
+
+
+class _Table:
+    """A tensor of vehicle data, the same for every rocket.
+
+    ``places`` are positions in data tensor number ``slot``, in the shape of this tensor. Views
+    rearrange them. Numbers are loaded only when they are calculated with.
+    """
+
+    def __init__(self, program: _Program, slot: int, kind: str, places: np.ndarray):
+        self.program, self.slot, self.kind, self.places = program, slot, kind, places
+
+    def show(self, places: np.ndarray) -> _Table:
+        return _Table(self.program, self.slot, self.kind, places)
+
+    def load(self) -> np.ndarray:
+        if self.places.size > _WHOLE:
+            raise _Unsupported(f"calculating with all {self.places.size} numbers of a table; look up what is needed")
+        text = f"{'splat' if self.kind == _REAL else 'whole'}(d{self.slot}[{{:d}}])"
+        return _array(np.frompyfunc(lambda k: self.program.add(self.kind, text, int(k)), 1, 1)(self.places))
+
+    def stride(self, dim: int) -> int:
+        """Distance between neighbours along a dimension, which has to be the same everywhere."""
+        gaps = np.diff(self.places, axis=dim)
+        if gaps.size and np.any(gaps != gaps.flat[0]):
+            raise _Unsupported("lookups in a table whose rows are not evenly spaced")
+        return int(gaps.flat[0]) if gaps.size else 0
+
+
+def _index(table: Any, indices: Sequence[Any]) -> np.ndarray:
+    """Rows of a table, by numbers known at run time. For safety they are kept inside the table."""
+    if not isinstance(table, _Table) or len(indices) != 1 or indices[0] is None:
+        raise _Unsupported("indexing with a tensor, except to look up rows of a table of vehicle data")
+    program, stride, first = table.program, table.stride(0), table.places[0]
+
+    def row(i: _Cell) -> list[_Cell]:
+        start = program.add(_INT, "clamp({}, {:d})", i, len(table.places) - 1) * stride
+        return [program.add(table.kind, f"gather(d{table.slot} + {{:d}}, {{}})", int(k), start) for k in first.flat]
+
+    rows = _loaded(indices[0])
+    return _array([c for i in rows.flat for c in row(i)]).reshape(*rows.shape, *first.shape)
+
+
+def _searchsorted(table: Any, values: Any, *, right: bool = False, side: str | None = None, **_: Any) -> np.ndarray:
+    values = _loaded(values)
+    if not isinstance(table, _Table) or table.places.shape[:-1] != values.shape[:-1]:
+        raise _Unsupported("searchsorted, except in a table of vehicle data with one row for each row of values")
+    table.stride(-1)
+    text = f"search<{'true' if right or side == 'right' else 'false'}>(d{table.slot} + {{:d}}, {{:d}}, {{}})"
+    lines = zip(table.places.reshape(-1, table.places.shape[-1]), values.reshape(-1, values.shape[-1]))
+    return _array([table.program.add(_INT, text, int(row[0]), len(row), v) for row, line in lines for v in line]).reshape(values.shape)
+
+
+def _matmul(a: Any, b: Any) -> np.ndarray:
+    """Matrix product. With a large table it is a loop; otherwise it is written out, which leaves out the zeros."""
+    if isinstance(a, _Table) and a.places.size > _LARGE:
+        turned = b.show(np.swapaxes(b.places, -1, -2)) if isinstance(b, _Table) else np.swapaxes(b, -1, -2)
+        return np.swapaxes(_matmul(turned, a.show(np.swapaxes(a.places, -1, -2))), -1, -2)
+    a = _loaded(a)
+    if not isinstance(b, _Table) or b.places.size <= _LARGE:
+        return a @ _loaded(b)
+    if b.places.ndim != 2:
+        raise _Unsupported("products with a stack of large tables")
+    n, m = b.places.shape
+    text = f"product<{m}>({_blanks(n)}, d{b.slot} + {{:d}}, {{:d}}, {{:d}})"
+    rows = [b.program.add(_MANY, text, *(_convert(c, _REAL) for c in row), int(b.places[0, 0]), b.stride(0), b.stride(1)) for row in a.reshape(-1, n)]
+    return _array([b.program.add(_REAL, "{}[{:d}]", row, k) for row in rows for k in range(m)]).reshape(*a.shape[:-1], m)
+
+
+def _blanks(count: int) -> str:
+    """Placeholders for the elements of an array in C++."""
+    return "{{" + ", ".join(["{}"] * count) + "}}"
+
+
+def _chosen(cells: Sequence[_Cell], i: _Var) -> _Cell:
+    """Element ``i`` of a list.
+
+    Where the cells are the same expression of different operands, the choice is passed on to the
+    operands. To interpolate a whole row of a table and then take a few numbers of the result, as the
+    drag of the vehicle does, thus becomes interpolating these few.
+    """
+    alike = lambda values: all(v is values[0] or (not isinstance(v, _Var) and v == values[0]) for v in values)  # noqa: E731
+    if alike(cells):
+        return cells[0]
+    program = i.program
+    if all(isinstance(c, _Var) for c in cells):
+        kind, text, _ = program.statements[cells[0].index]
+        statements = [program.statements[c.index] for c in cells]
+        if "[" not in text and all(s[:2] == (kind, text) for s in statements):
+            operands = list(zip(*(s[2] for s in statements)))
+            if not text.startswith("gather("):
+                return program.add(kind, text, *(_chosen(o, i) for o in operands))
+            places, starts = operands
+            if alike(starts) and all(p == places[0] + k for k, p in enumerate(places)):
+                return program.add(kind, text, places[0], starts[0] + program.add(_INT, "clamp({}, {:d})", i, len(cells) - 1))
+    row = program.add(_MANY, f"std::array<V, {len(cells)}>{_blanks(len(cells))}", *(_convert(c, _REAL) for c in cells))
+    return program.add(_REAL, "pick({}, {})", row, i)
+
+
+def _gather(x: np.ndarray, dim: int, index: np.ndarray, **_: Any) -> np.ndarray:
+    """Elements of each row, by numbers known at run time."""
+    if x.ndim != 2 or dim % 2 != 1:
+        raise _Unsupported("gather along anything but the last of two dimensions")
+    return _array([_chosen(row, i) if isinstance(i, _Var) else row[i] for row, line in zip(x, index) for i in line]).reshape(index.shape)
+
+
+def _scatter_add(x: np.ndarray, dim: int, index: np.ndarray, source: np.ndarray) -> np.ndarray:
+    """The backward pass of :func:`_gather`."""
+    if x.ndim != 2 or dim % 2 != 1:
+        raise _Unsupported("scatter_add along anything but the last of two dimensions")
+    out = x.copy()
+    for k, (line, values) in enumerate(zip(index, source)):
+        pairs = [(i, v) for i, v in zip(line, values) if isinstance(v, _Var)]       # the others are zero
+        if pairs:
+            program, n = pairs[0][1].program, x.shape[1]
+            row = program.add(_MANY, f"scatter<{n}>({_blanks(len(pairs))}, {_blanks(len(pairs))})", *(i for i, _ in pairs), *(v for _, v in pairs))
+            out[k] = out[k] + _array([program.add(_REAL, "{}[{:d}]", row, c) for c in range(n)])
+    return out
+
+
+# --- symbolic tensors ---------------------------------------------------------------------------------
+
+
+class _BranchedOn(Exception):
+    """Python code asked for numbers of the vehicle, given by their slots, to decide what to do."""
+
+    def __init__(self, slots: set[int]):
+        super().__init__(slots)
+        self.slots = slots
+
+
+def _reveal(x: np.ndarray) -> Any:
+    """``float(tensor)`` or ``bool(tensor)``, which only works for what is part of the structure."""
+    if not isinstance(x.flat[0], _Var):
+        return x.flat[0]
+    slots, waiting = set(), [x.flat[0]]
+    while waiting:
+        cell = waiting.pop()
+        _, text, operands = cell.program.statements[cell.index]
+        if found := re.match(r"(splat|whole)\(d(\d+)\[", text):
+            slots.add(int(found[2]))
+        elif text.startswith("in["):
+            raise _Unsupported("a Python branch on the state of the rocket; use torch.where")
+        waiting += [o for o in operands if isinstance(o, _Var)]
+    raise _BranchedOn(slots)
+
+
+def _loaded(x: Any) -> Any:
+    """The cells of what an operator was given."""
+    if isinstance(x, _Symbolic):
+        return x.cells
+    if isinstance(x, _Table):
+        return x.load()
+    if isinstance(x, Tensor):       # one that the plant made itself, like torch.eye
+        return x.detach().cpu().numpy().astype(object)
+    return x
+
+
+_RULES: dict[str, Callable[..., Any]] = {
+    **_SMOOTH,
+    "add": lambda a, b, alpha=1: a + b * alpha, "sub": lambda a, b, alpha=1: a - b * alpha, "rsub": lambda a, b, alpha=1: b - a * alpha,
+    "mul": operator.mul, "div": _divide, "neg": operator.neg, "reciprocal": lambda x: _divide(1.0, x), "rsqrt": lambda x: _divide(1.0, _SMOOTH["sqrt"](x)),
+    "pow": _power, "abs": _elementwise(abs, "abs({})", operands=1), "sgn": _sign, "sign": _sign, "atan2": _elementwise(np.arctan2, "atan2({}, {})", _REAL),
+    "remainder": _elementwise(np.remainder, "remainder({}, {})"), "sigmoid": lambda x: _divide(1.0, 1.0 + _SMOOTH["exp"](-x)),
+    "maximum": _maximum, "minimum": _minimum, "clamp": _clamp, "clamp_min": _maximum, "clamp_max": _minimum,
+    "gt": _elementwise(operator.gt, "{} > {}", _MASK), "ge": _elementwise(operator.ge, "{} >= {}", _MASK), "eq": _elementwise(operator.eq, "{} == {}", _MASK),
+    "lt": _elementwise(operator.lt, "{} < {}", _MASK), "le": _elementwise(operator.le, "{} <= {}", _MASK), "ne": _elementwise(operator.ne, "{} != {}", _MASK),
+    "logical_and": _both, "bitwise_and": _both, "logical_or": _either, "bitwise_or": _either, "logical_not": _invert, "bitwise_not": _invert,
+    "where": _where, "masked_fill": lambda x, mask, value: _where(mask, value, x),
+    "sum": _sum, "mean": _mean, "amax": _reduce(_maximum), "amin": _reduce(_minimum), "any": _reduce(_either), "all": _reduce(_both),
+    "linalg_vector_norm": _norm, "linalg_cross": _cross, "mm": _matmul, "bmm": _matmul, "mv": _matmul,
+    "cat": lambda xs, dim=0: np.concatenate(xs, dim), "stack": lambda xs, dim=0: np.stack(xs, dim),
+    "slice_backward": _gradient_of(_slice), "select_backward": _gradient_of(_select), "diagonal_backward": _gradient_of(_diagonal),
+    "index": _index, "searchsorted": _searchsorted, "gather": _gather, "scatter_add": _scatter_add, "_local_scalar_dense": _reveal,
+    "fill": lambda x, value: np.full(x.shape, value, object),
+}
+#: Operators whose result has the dtype they are told, or else that of their first operand.
+_TYPED: dict[str, Callable[..., Any]] = {
+    "_to_copy": lambda x, dtype, **_: _as(_KINDS[dtype], x), "full_like": lambda x, value, dtype, **_: _filled(x.shape, value, dtype),
+    "zeros_like": lambda x, dtype, **_: _filled(x.shape, 0, dtype), "ones_like": lambda x, dtype, **_: _filled(x.shape, 1, dtype),
+    "empty_like": lambda x, dtype, **_: _filled(x.shape, 0, dtype), "new_empty": lambda x, size, dtype, **_: _filled(size, 0, dtype),
+    "new_zeros": lambda x, size, dtype, **_: _filled(size, 0, dtype), "new_ones": lambda x, size, dtype, **_: _filled(size, 1, dtype),
+    "new_full": lambda x, size, value, dtype, **_: _filled(size, value, dtype),
+}
+_ON_TABLES = ("index", "searchsorted", "mm", "bmm")     # operators that want tables as they are
+
+
+def _in_simpler_terms(func: Any, args: Sequence[Any], kwargs: dict[str, Any]) -> Any:
+    """An operator without a rule, by means of torch's own definition of it if there is one."""
+    from torch._decomp import decomposition_table
+
+    try:
+        if func._can_decompose():
+            return func.decompose(*args, **kwargs)
+        return decomposition_table[func](*args, **kwargs)
+    except (KeyError, _Unsupported):
+        raise _Unsupported(f"the operator {func._schema.name}; add a rule for it to _RULES in {__name__}") from None
+
+
+class _Symbolic(Tensor):
+    """A tensor that holds cells or a table instead of numbers. Torch operators on it add to its program."""
+
+    @staticmethod
+    def __new__(cls, program: _Program, held: np.ndarray | _Table):
+        cells = held.places if isinstance(held, _Table) else held
+        kind = held.kind if isinstance(held, _Table) else _kind(cells.flat[0]) if cells.size else _REAL
+        self = Tensor._make_wrapper_subclass(cls, cells.shape, dtype={_REAL: program.dtype, _INT: torch.int64, _MASK: torch.bool}[kind])
+        self.program, self.held = program, held
+        return self
+
+    @property
+    def cells(self) -> np.ndarray:
+        if isinstance(self.held, _Table):
+            self.held = self.held.load()
+        return self.held
+
+    @classmethod
+    def __torch_function__(cls, func, types, args=(), kwargs=None):
+        kwargs = kwargs or {}
+        with torch._C.DisableTorchFunctionSubclass():
+            if func in (Tensor.clamp, torch.clamp) and any(isinstance(b, Tensor) for b in (*args[1:], *kwargs.values())):
+                # Its bounds are two numbers or two tensors. A float of the vehicle is a tensor here, a literal beside it is not.
+                bound = lambda b: args[0].new_tensor(b) if isinstance(b, (int, float)) else b  # noqa: E731
+                args, kwargs = (args[0], *map(bound, args[1:])), {k: bound(b) for k, b in kwargs.items()}
+            return func(*args, **kwargs)
+
+    @classmethod
+    def __torch_dispatch__(cls, func, types, args=(), kwargs=None):
+        name, kwargs = func._schema.name.removeprefix("aten::"), kwargs or {}
+        program = next(a.program for a in tree_leaves((args, kwargs)) if isinstance(a, _Symbolic))
+        if name in _VIEWS:
+            held = args[0].held
+            table = isinstance(held, _Table)
+            result = _VIEWS[name](held.places if table else held, *args[1:], **kwargs)
+            wrap = lambda part: cls(program, held.show(part) if table else _array(part))  # noqa: E731
+            return [wrap(part) for part in result] if isinstance(result, list) else wrap(result)
+        in_place = name.endswith("_") and name[:-1] in _RULES
+        rule = _RULES.get(name[:-1] if in_place else name) or _TYPED.get(name)
+        if rule is None:
+            return _in_simpler_terms(func, args, kwargs)
+        if name in _TYPED:
+            kwargs = {**kwargs, "dtype": kwargs.get("dtype") or args[0].dtype}
+            if kwargs["dtype"].is_floating_point and kwargs["dtype"] != program.dtype:
+                raise _Unsupported("mixed single and double precision")
+        prepare = (lambda a: a.held if isinstance(a, _Symbolic) else _loaded(a)) if name in _ON_TABLES else _loaded
+        with np.errstate(all="ignore"):
+            result = rule(*tree_map(prepare, args), **tree_map(prepare, kwargs))
+        if in_place:
+            args[0].cells[...] = _as(_KINDS[args[0].dtype], result)
+            return args[0]
+        return result if rule is _reveal else cls(program, _array(result))
+
+
+# --- the numbers and the structure of a plant ------------------------------------------------------------
+
+
+class _Unseen:
+    """Stands in for an attribute that is neither a number nor structure. The equations must not use it."""
+
+    def __init__(self, path: str):
+        self.__dict__["_path"] = path
+
+    def __getattr__(self, name: str) -> Any:
+        raise _Unsupported(f"{self._path}, which is neither a tensor nor a plain value")
+
+    __call__ = __getitem__ = __iter__ = __len__ = __bool__ = __eq__ = lambda self, *_: self.__getattr__("")
+
+
+def _is_plain(value: Any) -> bool:
+    if isinstance(value, (tuple, list)):
+        return all(map(_is_plain, value))
+    if isinstance(value, dict):
+        return all(_is_plain(k) and _is_plain(v) for k, v in value.items())
+    return value is None or isinstance(value, (bool, int, str, slice, enum.Enum, np.integer, np.bool_, torch.dtype))
+
+
+def _describe(value: Any) -> str:
+    """Everything there is to know about a plain value or an object made of them."""
+    if isinstance(value, (tuple, list)):
+        return f"({', '.join(map(_describe, value))})"
+    if isinstance(value, dict):
+        return "{" + ", ".join(f"{_describe(k)}: {_describe(v)}" for k, v in value.items()) + "}"
+    if isinstance(value, float) or _is_plain(value):
+        return repr(value)
+    if hasattr(value, "__dict__") and not callable(value):
+        return f"{type(value).__module__}.{type(value).__qualname__} {_describe(vars(value))}"
+    raise _Unsupported(f"a {type(value).__name__} as part of the structure")
+
+
+_MODULE_INTERNALS = frozenset(vars(nn.Module()))
+
+
+def _separate(plant: nn.Module, number: Callable[[str, Tensor | float], Any], fixed: frozenset[str]) -> tuple[nn.Module, list[str]]:
+    """A copy of a module tree with its numbers replaced, and a description of everything else.
+
+    ``number(path, value)`` is called for each tensor and float, always in the same order, and
+    returns what to put there. Floats named in ``fixed`` stay as they are. Two plants with the same
+    description run through the same code and differ in their numbers only.
+    """
+    structure: list[str] = []
+    copies: dict[int, tuple[str, Any]] = {}
+
+    def attributes(path: str, values: dict[str, Any]) -> dict[str, Any]:
+        return {name: replica(f"{path}.{name}", value) for name, value in values.items()}
+
+    def replica(path: str, value: Any) -> Any:
+        if isinstance(value, float):
+            structure.append(f"{path}: number")
+            replacement = number(path, float(value))
+            return float(value) if path in fixed else replacement
+        if _is_plain(value):
+            structure.append(f"{path} = {value!r}")
+            return value
+        if id(value) in copies:
+            first, twin = copies[id(value)]
+            structure.append(f"{path} is {first}")
+            return twin
+        kind = type(value)
+        name = f"{kind.__module__}.{kind.__qualname__}"
+        if isinstance(value, Tensor):
+            structure.append(f"{path}: {value.dtype} {tuple(value.shape)}")
+            twin = number(path, value)
+        elif isinstance(value, nn.Module):
+            structure.append(f"{path}: {name}")
+            twin = object.__new__(kind)
+            copies[id(value)] = path, twin
+            state = vars(value)
+            twin.__dict__ = {
+                **{k: attributes(path, v) if k in ("_buffers", "_parameters", "_modules") else v for k, v in state.items() if k in _MODULE_INTERNALS},
+                **attributes(path, {k: v for k, v in state.items() if k not in _MODULE_INTERNALS}),
+            }
+        elif hasattr(kind, "model_fields"):     # a specification
+            structure.append(f"{path}: {name}")
+            twin = SimpleNamespace(**attributes(path, {k: getattr(value, k) for k in kind.model_fields}))
+        elif hasattr(value, "__dict__") and _is_plain(vars(value)):
+            structure.append(f"{path}: {name} {vars(value)!r}")
+            twin = value
+        else:
+            structure.append(f"{path}: {name}, not used")
+            twin = _Unseen(path)
+        copies[id(value)] = path, twin
+        return twin
+
+    return replica("plant", plant), structure
+
+
+def _as_data(value: Tensor | float, dtype: torch.dtype) -> Tensor:
+    """A number or table of the vehicle in the form in which C++ reads it."""
+    if isinstance(value, float):
+        return torch.tensor([value], dtype=dtype)
+    if not value.is_floating_point():
+        value = -value.long() if value.dtype == torch.bool else value.long()        # true is minus one
+    return value.contiguous()
+
+
+# --- recording ----------------------------------------------------------------------------------------------
+
+
+def _flatten(value: Any) -> list[Tensor]:
+    """The tensors in nested dataclasses and dictionaries."""
+    if isinstance(value, Tensor):
+        return [value]
+    if not isinstance(value, dict) and not dataclasses.is_dataclass(value):
+        raise _Unsupported(f"an output of the plant that is a {type(value).__name__}")
+    parts = value.values() if isinstance(value, dict) else (getattr(value, f.name) for f in dataclasses.fields(value))
+    return [tensor for part in parts for tensor in _flatten(part)]
+
+
+def _held(u: Tensor, ctx: EpisodeContext) -> tuple[Tensor, ...]:
+    """What stays the same during a step, as (rows, width) tensors."""
+    return u, ctx.ep.data, ctx.t_ignite, ctx.on_rail, ctx.t_deploy, ctx.fill_time
+
+
+def _evaluate(plant: Any, t: Tensor, x: Tensor, *held: Tensor) -> PlantOutput:
+    u, parameters, t_ignite, on_rail, t_deploy, fill_time = held
+    return plant.evaluate(t, x, u, EpisodeContext(EpisodeParams(parameters), t_ignite, on_rail, t_deploy, fill_time))
+
+
+def _record_plant(plant: Plant, dtype: torch.dtype, fixed: frozenset[str], widths: Sequence[int], *, gradient: bool) -> _Program:
+    """All outputs of the plant for ``t, x, *held``, or the sensitivities to these inputs for given ones to all outputs."""
+    program = _Program(dtype)
+    slots = iter(range(1_000_000))
+
+    def symbol(path: str, value: Tensor | float) -> _Symbolic:
+        kind, shape = (_REAL, ()) if isinstance(value, float) else (_KINDS[value.dtype], tuple(value.shape))
+        return _Symbolic(program, _Table(program, next(slots), kind, np.arange(math.prod(shape)).reshape(shape)))
+
+    twin, _ = _separate(plant, symbol, fixed)
+    inputs = [program.input(w).requires_grad_(gradient) for w in widths]
+    with torch.set_grad_enabled(gradient):
+        outputs = _flatten(_evaluate(twin, *inputs))
+    if gradient:
+        outputs = _vjp(outputs, [program.input(*v.shape[1:]) for v in outputs], inputs)
+    program.output(*outputs)
+    return program
+
+
+def _record_function(function: Callable, structure: dict[str, Any], plant: _Loaded, widths: Sequence[int]) -> _Program:
+    """``function(f, *inputs)``, where ``f(t, x)`` calls the C++ function of the plant.
+
+    The last ``widths`` are those of :func:`_held`. The derivatives that ``f`` returned are outputs,
+    too, because the gradient needs them.
+    """
+    program = _Program(plant.dtype)
+    inputs = [program.input(w) for w in widths]
+    held = inputs[2 - len(plant.inputs):]
+    derivatives: list[Tensor] = []
+
+    def f(t: Tensor, x: Tensor) -> Tensor:
+        derivatives.append(_invoke(plant, [t, x, *held])[0])
+        return derivatives[-1]
+
+    with torch.no_grad():
+        outputs = function(f, *inputs[:-len(held)], **structure)
+    program.output(*outputs, *derivatives)
+    program.shown = len(outputs)
+    return program
+
+
+def _record_function_gradient(function: Callable, structure: dict[str, Any], value: _Loaded, plant: _Loaded) -> _Program:
+    """Sensitivities to the inputs of ``value``, the native ``function``, with calls of the gradient function of the plant."""
+    program = _Program(plant.dtype)
+    inputs = [program.input(w).requires_grad_() for w in value.inputs]
+    derivatives = iter([program.input(w) for w in value.outputs[value.shown:]])
+    held = inputs[2 - len(plant.outputs):]
+    with torch.enable_grad():
+        outputs = function(lambda t, x: _Known.apply(plant, next(derivatives), t, x, *held), *inputs[:-len(held)], **structure)
+    program.output(*_vjp(outputs, [program.input(w) for w in value.outputs[:value.shown]], inputs))
+    return program
+
+
+class _Known(torch.autograd.Function):
+    """A state derivative that was worked out before. Its gradient calls the gradient function of the plant."""
+
+    @staticmethod
+    def forward(ctx, plant: _Loaded, derivative: _Symbolic, *inputs: _Symbolic) -> Tensor:
+        ctx.plant, ctx.inputs = plant, inputs
+        return derivative.detach()
+
+    @staticmethod
+    @once_differentiable
+    def backward(ctx, seed):
+        others = [seed.new_zeros(1, w) for w in ctx.plant.inputs[len(ctx.inputs) + 1:]]
+        return None, None, *_invoke(ctx.plant, [*ctx.inputs, seed, *others])
+
+
+def _vjp(outputs: Sequence[Tensor], seeds: Sequence[Tensor], inputs: Sequence[Tensor]) -> list[Tensor]:
+    """Sensitivities to the inputs, zero where there is no connection."""
+    pairs = [(v, s) for v, s in zip(outputs, seeds) if v.requires_grad]
+    gradients = torch.autograd.grad([v for v, _ in pairs], inputs, [s for _, s in pairs], allow_unused=True)
+    return [torch.zeros_like(v) if g is None else g for v, g in zip(inputs, gradients)]
+
+
+def _invoke(plant: _Loaded, arguments: Sequence[_Symbolic]) -> list[_Symbolic]:
+    """Call a C++ function of the plant from another program, which is given ``plant.address`` in place of data."""
+    program, cells = arguments[0].program, [_convert(c, _REAL) for a in arguments for c in a.cells.flat]
+    total = sum(plant.outputs)
+    result = program.add(_MANY, f"call<{total}>((Block*)data[0], (const void* const*)data[1], {_blanks(len(cells))})", *cells)
+    values = _array([program.add(_REAL, "{}[{:d}]", result, k) for k in range(total)])
+    return [_Symbolic(program, part.reshape(1, -1)) for part in np.split(values, np.cumsum(plant.outputs)[:-1])]
+
+
+# --- C++ ------------------------------------------------------------------------------------------------------
+
+_TEMPLATE = r"""
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <type_traits>
+#define __FAST_MATH__ 1     // the condition under which glibc offers its vector functions
+#include <cmath>
+#undef __FAST_MATH__
+
+typedef @REAL@ real;
+constexpr int W = 64 / sizeof(real);                        // rockets side by side
+typedef real V __attribute__((vector_size(64)));
+typedef decltype(V{} < V{}) I;                              // integers as wide as a real
+typedef I M;                                                // 0 or -1
+typedef std::remove_reference<decltype(I{}[0])>::type integer;
+#define EACH for (int l = 0; l < W; ++l)
+
+static inline V splat(real a) { return a - V{}; }
+static inline I whole(integer a) { return a - I{}; }
+static inline V real_part(I a) { return __builtin_convertvector(a, V); }
+static inline I whole_part(V a) { return __builtin_convertvector(a, I); }
+static inline V max(V a, V b) { return (a > b) | (a != a) ? a : b; }        // NaN wins, as in torch
+static inline V min(V a, V b) { return (a < b) | (a != a) ? a : b; }
+static inline I max(I a, I b) { return a > b ? a : b; }
+static inline I min(I a, I b) { return a < b ? a : b; }
+static inline I clamp(I a, integer last) { return min(max(a, I{}), whole(last)); }
+static inline V abs(V a) { return a < 0 ? -a : a; }
+static inline V sign(V a) { return real_part((a < 0) - (a > 0)); }
+static inline I remainder(I a, I b) { I r = a % b; return r < 0 ? r + b : r; }
+
+// Lane by lane, in a form the compiler can turn into calls of vector functions.
+#define FUNCTION(f) \
+  static inline V f(V a) { alignas(64) real x[W], y[W]; V r; EACH x[l] = a[l]; _Pragma("omp simd") EACH y[l] = std::f(x[l]); EACH r[l] = y[l]; return r; }
+#define FUNCTION2(f) \
+  static inline V f(V a, V b) { alignas(64) real x[W], y[W], z[W]; V r; EACH x[l] = a[l]; EACH y[l] = b[l]; \
+    _Pragma("omp simd") EACH z[l] = std::f(x[l], y[l]); EACH r[l] = z[l]; return r; }
+@FUNCTIONS@ FUNCTION2(atan2) FUNCTION2(pow)
+
+static inline V gather(const real* table, I i) { V r; EACH r[l] = table[i[l]]; return r; }
+static inline I gather(const int64_t* table, I i) { I r; EACH r[l] = table[i[l]]; return r; }
+template <size_t N> static inline V pick(const std::array<V, N>& a, I i) { i = clamp(i, N - 1); V r; EACH r[l] = a[i[l]][l]; return r; }
+
+template <int N, size_t K> static inline std::array<V, N> scatter(const I (&i)[K], const V (&v)[K]) {
+  std::array<V, N> a{};
+  for (size_t k = 0; k < K; ++k) { const I at = clamp(i[k], N - 1); EACH a[at[l]][l] += v[k][l]; }
+  return a;
+}
+
+template <bool RIGHT> static inline I search(const real* sorted, int n, V v) {      // how many numbers come before each value
+  I r;
+  EACH {
+    const real *p = sorted, x = v[l];
+    for (int left = n; left > 0;) {
+      const int half = (left + 1) / 2;
+      p += (RIGHT ? p[half - 1] <= x : p[half - 1] < x) ? half : 0;
+      left -= half;
+    }
+    r[l] = p - sorted;
+  }
+  return r;
+}
+
+template <int M, size_t N> static std::array<V, M> product(const V (&x)[N], const real* table, int down, int across) {
+  std::array<V, M> y{};
+  for (int first = 0; first < M; first += 8) {              // as many sums as fit the registers
+    const int m = std::min(8, M - first);
+    V sum[8] = {};
+    for (size_t n = 0; n < N; ++n) for (int k = 0; k < m; ++k) sum[k] += x[n] * table[n * down + (first + k) * across];
+    for (int k = 0; k < m; ++k) y[first + k] = sum[k];
+  }
+  return y;
+}
+
+typedef void Block(const void* const* data, const V* in, V* out);
+template <int N, size_t K> static inline std::array<V, N> call(Block* function, const void* const* data, const V (&in)[K]) {
+  std::array<V, N> out;
+  function(data, in, out.data());
+  return out;
+}
+
+extern "C" void block(const void* const* data, const V* in, V* out) {
+@CODE@
+}
+
+constexpr int INPUTS = @INPUTS@, OUTPUTS = @OUTPUTS@, WIDTHS_IN[] = {@WIDTHS_IN@}, WIDTHS_OUT[] = {@WIDTHS_OUT@};
+extern "C" const int layout[] = {INPUTS, OUTPUTS, @SHOWN@, @WIDTHS_IN@, @WIDTHS_OUT@};
+
+static inline void load(const real* rows, int width, int n, V* to) {        // lanes beyond the last row repeat it
+  for (int c = 0; c < width; ++c) EACH to[c][l] = rows[std::min(l, n - 1) * width + c];
+}
+static inline void store(const V* from, int width, int n, real* rows) {
+  for (int c = 0; c < width; ++c) for (int l = 0; l < n; ++l) rows[l * width + c] = from[c][l];
+}
+
+// Every input and output is an array of rows. A null pointer reads as zeros and is not written to.
+// With ``joined``, there is one array for all outputs, whose rows hold them side by side.
+extern "C" void run(int64_t rows, int threads, const real* const* in, const void* const* data, real* const* out, int joined) {
+  constexpr int total_in = @TOTAL_IN@, total_out = @TOTAL_OUT@;
+  #pragma omp parallel for num_threads(threads) schedule(static)
+  for (int64_t first = 0; first < rows; first += W) {
+    const int n = std::min<int64_t>(W, rows - first);
+    V a[total_in], b[total_out];
+    for (int k = 0, at = 0; k < INPUTS; at += WIDTHS_IN[k++]) {
+      if (in[k]) load(in[k] + first * WIDTHS_IN[k], WIDTHS_IN[k], n, a + at);
+      else std::fill_n(a + at, WIDTHS_IN[k], V{});
+    }
+    block(data, a, b);
+    if (joined) { store(b, total_out, n, out[0] + first * total_out); continue; }
+    for (int k = 0, at = 0; k < OUTPUTS; at += WIDTHS_OUT[k++])
+      if (out[k]) store(b + at, WIDTHS_OUT[k], n, out[k] + first * WIDTHS_OUT[k]);
+  }
+}
+"""
+
+
+def _source(program: _Program, data: Sequence[Tensor]) -> str:
+    """The complete C++ file of a program."""
+    code, widths, pointers = program.code(), [v.size for v in program.outputs], []
+    for k in sorted({int(k) for k in re.findall(r"\bd(\d+)\b", code)}):
+        kind = "real" if data[k].is_floating_point() else "int64_t"
+        pointers.append(f"  const {kind}* const d{k} = (const {kind}*)data[{k}];")
+    parts = {
+        "REAL": "double" if program.dtype == torch.float64 else "float", "FUNCTIONS": " ".join(f"FUNCTION({name})" for name in _SMOOTH),
+        "CODE": "\n".join([*pointers, code]), "INPUTS": len(program.widths), "OUTPUTS": len(widths), "SHOWN": program.shown or len(widths),
+        "WIDTHS_IN": ", ".join(map(str, program.widths)), "WIDTHS_OUT": ", ".join(map(str, widths)), "TOTAL_IN": sum(program.widths), "TOTAL_OUT": sum(widths),
+    }
+    return re.sub(r"@(\w+)@", lambda m: str(parts[m[1]]), _TEMPLATE)
+
+
+# --- building and keeping --------------------------------------------------------------------------------------
+
+# The search for operations to combine into vectors (slp) finds nothing here, but keeps clang busy for minutes.
+_FLAGS = ("-O3", "-fno-tree-slp-vectorize", "-std=c++17", "-fPIC", "-shared", "-fno-math-errno", "-fno-trapping-math", "-ffp-contract=fast", "-w")
+
+
+def default_cache_dir() -> Path:
+    """Where libraries are kept unless the caller wants them elsewhere."""
+    return Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "ember" / "native"
+
+
+def _private(folder: Path) -> Path:
+    """The folder, once it is certain that nobody else can put code there for us to run."""
+    try:
+        folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+    except OSError as error:
+        raise _Unsupported(f"there is no place to keep it ({error}); set the environment variable XDG_CACHE_HOME to a folder of yours") from None
+    if os.name == "posix":
+        status = folder.stat()
+        if status.st_uid != os.getuid() or status.st_mode & 0o022:
+            raise _Unsupported(f"the cache folder {folder} belongs to somebody else or can be changed by others; run 'chmod go-w' on it or use another one")
+    return folder
+
+
+def _tidy(folder: Path) -> None:
+    """Remove what has not been used for a month. Every change of the physics or of torch leaves libraries behind."""
+    for path in folder.iterdir():
+        if re.fullmatch(r"\w+-[0-9a-f]{32}-\w+(\.so|\.json)?", path.name):       # nothing but what comes from here
+            with contextlib.suppress(OSError):      # another process may be doing the same
+                status = path.stat()
+                if time.time() - max(status.st_atime, status.st_mtime) > 30 * 86400:
+                    shutil.rmtree(path) if path.is_dir() else path.unlink()
+
+
+def _digest(*parts: bytes | str) -> str:
+    h = hashlib.sha256()
+    for part in parts:
+        h.update(part.encode() if isinstance(part, str) else part)
+        h.update(b"\0")
+    return h.hexdigest()
+
+
+# What programs are made from, this file included. It is read now, because the code in memory stays what it is when a file is edited later.
+_PHYSICS = [f for part in ("aero", "core", "dynamics", "environment", "propulsion") for f in sorted((Path(__file__).parents[1] / part).glob("*.py"))]
+_SOURCE = _digest(*(f.read_bytes() for f in _PHYSICS))
+_STARTED, _PROCESS = time.time(), os.urandom(16).hex()
+
+
+def _source_of(thing: Any) -> bytes | str:
+    """The source code of a class or a function, together with all else in its file."""
+    with contextlib.suppress(OSError, TypeError):
+        file = Path(inspect.getsourcefile(thing))
+        if file in _PHYSICS:
+            return file.name
+        if file.stat().st_mtime < _STARTED:
+            return file.read_bytes()
+    return f"{_PROCESS} {id(thing)}"        # edited since, or typed into a notebook: no other process can tell whether it has the same
+
+
+def _processor() -> str:
+    """What decides which instructions a library may contain. Different machines can share a home folder."""
+    try:
+        return next(line for line in Path("/proc/cpuinfo").read_text().splitlines() if line.startswith(("flags", "Features")))
+    except (OSError, StopIteration):
+        return f"{platform.system()} {platform.machine()} {platform.processor()}"
+
+
+def _compile(source: str, library: Path) -> None:
+    wishes = [shlex.split(os.environ.get("CXX", "")), ["g++"], ["clang++"], ["c++"]]
+    compiler = next((c for c in wishes if c and shutil.which(c[0])), None)
+    if compiler is None:
+        raise _Unsupported("there is no C++ compiler; install g++ or clang++, or name one in the environment variable CXX")
+    native = ["-mcpu=native"] if platform.machine() in ("arm64", "aarch64") else ["-march=native", "-mprefer-vector-width=512"]
+    file = library.with_suffix(".cpp")
+    file.write_text(source)
+    for wishes in ([*native, "-fopenmp"], native, []):      # not every clang has OpenMP or knows the processor
+        run = subprocess.run([*compiler, *_FLAGS, *wishes, str(file), "-o", str(library), "-lm"], capture_output=True, text=True, check=False, timeout=600)
+        if run.returncode == 0:
+            return
+        if run.returncode < 0:      # which says nothing about the options, so there must not be a library with fewer of them
+            raise _Unsupported(f"{compiler[0]} was stopped by signal {-run.returncode}")
+    raise _Unsupported(f"{compiler[0]} failed: " + next((line for line in run.stderr.splitlines() if "error" in line), run.stderr[:200]))
+
+
+class _Library:
+    """A C++ function that is looked up in the cache, or else written, compiled and added to it.
+
+    Args:
+        kind: what the files are called, besides a hash.
+        parts: returns what the code depends on, besides the source of the physics, torch and the processor.
+        numbers: the floats of the plant by path. Some may turn out to be compiled into the code.
+        write: returns the C++ source, and the numbers that are compiled into it.
+        load: makes a function of a library, or raises if it is not right.
+
+    In the end there is either the function, ``loaded``, or the reason why there is none, ``failure``.
+    """
+
+    def __init__(self, folder: Path, kind: str, parts: Callable[[], Sequence[str | bytes]], numbers: dict[str, float],
+                 write: Callable[[], tuple[str, dict[str, float]]], load: Callable[[Path], _Loaded]):
+        self.folder, self.kind, self.parts, self.numbers, self.write, self.load = folder, kind, parts, numbers, write, load
+        self.loaded: _Loaded | None = None
+        self.failure: Exception | None = None
+        self.builder = threading.Thread(target=self._attempt, args=[self._build], name=f"building native code ({kind})")
+
+    def obtain(self, *, background: bool) -> None:
+        """Look the library up, and start building it if it is not there."""
+        self._attempt(self._find)
+        if self.loaded is None and self.failure is None:
+            self.builder.start()
+            if not background:
+                self.builder.join()
+
+    def _attempt(self, way: Callable[[], _Loaded | None]) -> None:
+        try:
+            with torch.inference_mode(False):
+                self.loaded = way()
+        except Exception as error:  # noqa: BLE001 - whatever it is, there is still the eager plant
+            self.failure = error
+
+    def _find(self) -> _Loaded | None:
+        self.name = f"{self.kind}-{_digest(_SOURCE, torch.__version__, _processor(), *self.parts())[:32]}"
+        for note in sorted(_private(self.folder).glob(f"{self.name}-*.json")):
+            with contextlib.suppress(Exception):        # damaged, or no longer right: it will be built again
+                facts, library = json.loads(note.read_text()), note.with_suffix(".so")
+                if all(self.numbers.get(path) == v for path, v in facts["numbers"].items()) and _digest(library.read_bytes()) == facts["digest"]:
+                    return self.load(library)
+        return None
+
+    def _build(self) -> _Loaded:
+        """Write, compile and check the library, and only then put it into the cache."""
+        _tidy(self.folder)
+        with tempfile.TemporaryDirectory(dir=self.folder, prefix=f"{self.name}-") as scratch:
+            source, numbers = self.write()
+            library = Path(scratch) / f"{self.name}-{_digest(json.dumps(numbers))[:16]}.so"
+            _compile(f'{source}extern "C" const char name[] = "{self.name}";\n', library)
+            loaded = self.load(library)
+            note = library.with_suffix(".json")
+            note.write_text(json.dumps({"numbers": numbers, "digest": _digest(library.read_bytes())}))
+            for file in (library, note):        # in this order, because the note says that the library is complete
+                file.chmod(0o600)               # nobody else may change it, whatever the umask
+                os.replace(file, self.folder / file.name)
+        return loaded
+
+
+# --- calling -----------------------------------------------------------------------------------------------------
+
+_FEW = 32           # rows up to which the outputs share an array, which is faster to allocate and slower to use
+_MANY_ROWS = 256    # rows from which it pays to wake up torch's other threads
+
+
+def _pointers(tensors: Sequence[Tensor | None]) -> ctypes.Array:
+    return (ctypes.c_void_p * len(tensors))(*[None if v is None else v.data_ptr() for v in tensors])
+
+
+class _Loaded:
+    """The C++ function of a library, with its data.
+
+    Args:
+        data: pointers to the numbers of the vehicle, or the ``address`` of another function to call.
+        owner: what these pointers lead to. It has to live as long as this function, which a gradient
+            that is still to be computed can keep in use when the plant is long forgotten.
+
+    Attributes:
+        inputs, outputs: numbers per row in each.
+        shown: outputs that are for the caller. The others are for the gradient function, which takes the
+            inputs, these other outputs, and the sensitivity to each output shown.
+        address: pointers to the function and to its data, for programs that call it.
+    """
+
+    def __init__(self, path: Path, data: ctypes.Array, dtype: torch.dtype, owner: Any):
+        library = ctypes.CDLL(str(path))
+        if not path.name.startswith(ctypes.cast(library.name, ctypes.c_char_p).value.decode() + "-"):
+            raise _Unsupported("the library was built for something else")       # and could crash if it were called
+        self.dtype, self._data, self._owner = dtype, data, owner
+        self.address = (ctypes.c_void_p * 2)(ctypes.cast(library.block, ctypes.c_void_p), ctypes.addressof(data))
+        self._run = library.run
+        self._run.argtypes, self._run.restype = [ctypes.c_int64, ctypes.c_int, *[ctypes.c_void_p] * 3, ctypes.c_int], None
+        layout = ctypes.cast(library.layout, ctypes.POINTER(ctypes.c_int))
+        inputs, outputs, self.shown = layout[:3]
+        self.inputs, self.outputs = layout[3:3 + inputs], layout[3 + inputs:3 + inputs + outputs]
+
+    def __call__(self, inputs: Sequence[Tensor | None], wanted: Sequence[bool]) -> list[Tensor | None]:
+        """The outputs that are wanted, (rows, width) each. Inputs that are None count as zero."""
+        inputs = [v if v is None else v.contiguous() for v in inputs]
+        rows = len(inputs[0])
+        joined = rows <= _FEW and all(wanted)
+        if joined:
+            arrays = [torch.empty(rows, sum(self.outputs), dtype=self.dtype)]
+        else:
+            arrays = [torch.empty(rows, w, dtype=self.dtype) if wish else None for wish, w in zip(wanted, self.outputs)]
+        self._run(rows, torch.get_num_threads() if rows >= _MANY_ROWS else 1, _pointers(inputs), self._data, _pointers(arrays), joined)
+        return list(arrays[0].split_with_sizes(self.outputs, 1)) if joined else arrays
+
+
+class _Differentiable(torch.autograd.Function):
+    """The first ``shown`` outputs of a C++ function whose gradient is another one."""
+
+    @staticmethod
+    def forward(ctx, value: _Loaded, gradient: _Loaded, shown: int, *inputs: Tensor):
+        outputs = value(inputs, [k < shown or k >= value.shown for k in range(len(value.outputs))])
+        ctx.gradient, ctx.absent = gradient, value.shown - shown
+        ctx.save_for_backward(*inputs, *outputs[value.shown:])
+        ctx.set_materialize_grads(False)
+        return tuple(outputs[:shown])
+
+    @staticmethod
+    @once_differentiable
+    def backward(ctx, *seeds):
+        return None, None, None, *ctx.gradient([*ctx.saved_tensors, *seeds, *[None] * ctx.absent], ctx.needs_input_grad[3:])
+
+
+def _assembler(template: Any, places: Iterator[int]) -> Callable[[Sequence[Tensor]], Any]:
+    """The reverse of :func:`_flatten`: puts (rows, width) tensors into nested dataclasses and dictionaries like ``template``."""
+    if isinstance(template, Tensor):
+        k, shape = next(places), template.shape[1:]
+        return (lambda values: values[k]) if len(shape) == 1 else (lambda values: values[k].unflatten(1, shape))
+    if isinstance(template, dict):
+        entries = {name: _assembler(part, places) for name, part in template.items()}
+        return lambda values: {name: part(values) for name, part in entries.items()}
+    kind, parts = type(template), [_assembler(getattr(template, f.name), places) for f in dataclasses.fields(template)]
+    return lambda values: kind(*[part(values) for part in parts])
+
+
+# --- checking ------------------------------------------------------------------------------------------------------
+
+_TOLERANCE = {torch.float64: 1e-10, torch.float32: 1e-3}    # difference from the eager plant, over the largest value; a good library stays 100 times below
+
+
+def _some_conditions(plant: Plant, rows: int, dtype: torch.dtype) -> tuple[Tensor, ...]:
+    """Random but plausible ``t, x, *held`` from all phases of a flight, always the same ones."""
+    generator = torch.Generator().manual_seed(0)
+    uniform = lambda low, high, size: low + (high - low) * torch.rand(rows, size, generator=generator, dtype=dtype)  # noqa: E731
+    normal = lambda spread, size: spread * torch.randn(rows, size, generator=generator, dtype=dtype)  # noqa: E731
+    ep = EpisodeParams(torch.cat([uniform(*(p.spread or (p.nominal, p.nominal)), p.size) for p in PARAMS], dim=-1))
+    ctx = plant.context(ep)
+    t = uniform(0.0, 5.0, 1)
+    x = torch.cat([
+        normal(30.0, 2), uniform(0.0, 500.0, 1), nn.functional.normalize(normal(0.3, 4) + t.new_tensor([0.0, 0.0, 0.0, 1.0]), dim=-1),
+        normal(20.0, 3), normal(1.0, 3), normal(0.05, 2), normal(0.5, 2), uniform(0.0, 0.1, plant.layout.dim - S.BASE),
+    ], dim=-1)
+    phase = torch.arange(rows).unsqueeze(-1) % 4        # guided, burning, coasting, descending
+    never = torch.full_like(t, NEVER)
+    return t, x, *_held(uniform(-0.1, 0.1, plant.controls.dim), ctx.replace(
+        on_rail=ctx.on_rail * (phase == 0),
+        t_ignite=torch.where(phase < 2, t * uniform(0.0, 1.0, ctx.t_ignite.shape[1]), never),
+        t_deploy=torch.where(phase == 3, t * uniform(0.0, 1.0, ctx.t_deploy.shape[1]), never),
+        fill_time=uniform(0.1, 1.0, ctx.fill_time.shape[1]),
+    ))
+
+
+def _variations(inputs: Sequence[Tensor], rows: int = 40) -> list[Tensor]:
+    """The first rows of ``inputs``, repeated as often as necessary, with every number but those of the first row changed a little."""
+    generator, which = torch.Generator().manual_seed(0), torch.arange(rows)
+
+    def vary(v: Tensor) -> Tensor:
+        v = v.detach()[which % len(v)]
+        change, shift = torch.randn(2, *v.shape, generator=generator, dtype=v.dtype) * (which > 0).unsqueeze(-1)
+        return v * (1.0 + 0.1 * change) + 0.01 * shift
+
+    return [vary(v) for v in inputs]
+
+
+def _check(loaded: _Loaded, eager: Callable[..., Sequence[Tensor]], inputs: Sequence[Tensor]) -> None:
+    """Raise unless a C++ function returns what the Python function ``eager`` does."""
+    def reference(given: Sequence[Tensor]) -> list[Tensor]:
+        with torch.no_grad():
+            return list(eager(*given))
+
+    _compare(loaded, reference, inputs, loaded.outputs[:loaded.shown])
+
+
+def _check_gradient(loaded: _Loaded, value: _Loaded, eager: Callable[..., Sequence[Tensor]], inputs: Sequence[Tensor]) -> None:
+    """The same for a gradient function, which goes with the function ``value``."""
+    outputs = value(inputs, [True] * len(value.outputs))
+    generator = torch.Generator().manual_seed(1)
+    sizes = [v.nan_to_num(posinf=0.0, neginf=0.0).abs().amax() for v in outputs[:value.shown]]
+    seeds = [torch.randn(v.shape, generator=generator, dtype=v.dtype) / (size + 1e-6) for v, size in zip(outputs, sizes)]
+
+    def reference(given: Sequence[Tensor]) -> list[Tensor]:
+        with torch.enable_grad():
+            leaves = [v.detach().clone().requires_grad_() for v in given[:len(inputs)]]
+            return _vjp(eager(*leaves), seeds, leaves)
+
+    _compare(loaded, reference, [*inputs, *outputs[value.shown:], *seeds], loaded.outputs)
+
+
+def _compare(loaded: _Loaded, reference: Callable[[Sequence[Tensor]], list[Tensor]], inputs: Sequence[Tensor], widths: Sequence[int]) -> None:
+    """Raise unless a C++ function agrees with ``reference``, up to a small fraction of the largest value.
+
+    What rounding errors of the inputs do to the result is allowed for, too, because some results,
+    like the error estimate of an accurate step, are little else. One row in ten may be an exception:
+    rounding can take it to the other side of a threshold, where a derivative or the verdict on a step
+    is a different one.
+    """
+    generator, eps = torch.Generator().manual_seed(2), torch.finfo(loaded.dtype).eps
+    nudge = lambda v: v * (1.0 + 4.0 * eps * torch.randn(v.shape, generator=generator, dtype=v.dtype).sign())  # noqa: E731
+    expected, nudged = reference(inputs), reference([nudge(v) for v in inputs])
+    if loaded.inputs != [v.shape[1] for v in inputs] or widths != [v.shape[1] for v in expected]:
+        raise _Unsupported("the native code has other inputs or outputs")
+    for k, (native, eager, other) in enumerate(zip(loaded(inputs, [True] * len(loaded.outputs)), expected, nudged)):
+        if eager.numel():
+            usable = eager.isfinite() & other.isfinite()        # some random condition may be absurd
+            eager, off, noise = (torch.where(usable, v, 0.0).abs() for v in (eager, (native - eager).nan_to_num(nan=math.inf), other - eager))
+            allowed = _TOLERANCE[loaded.dtype] * (eager.amax(0) + 0.01 * eager.max()) + 1e3 * noise.amax(0) + 1e-30
+            wrong = (off > allowed).any(1)
+            if int(wrong.sum()) > len(wrong) // 10:
+                raise _Unsupported(f"output {k} of the native code is off by {float((off / allowed).max()):.2g} times what is allowed")
+
+
+# --- the compiled plant ------------------------------------------------------------------------------------------------
+
+
+def _rk4(f: Callable[[Tensor, Tensor], Tensor], t: Tensor, x: Tensor, dt: Tensor) -> tuple[Tensor]:
+    return (rk4_step(f, t, x, dt),)
+
+
+class CompiledPlant:
+    """Does what the plant does where it is called, many times faster.
+
+    The first time a vehicle of a new structure is seen its code has to be built, which takes a few
+    seconds; the eager plant serves in the meantime. Code for gradients is built when a gradient is
+    first asked for. Later processes find both in the cache.
+
+    Args:
+        plant: copied, so later changes to it have no effect here.
+        background: False waits for the compiler instead of flying eagerly until it is done. Results
+            are then the same to the last bit in every run, which the change from one to the other prevents.
+        cache_dir: where libraries are kept, ``ember/native`` in the user's cache folder by default.
+            They are run without further questions, so nobody else may have write access.
+
+    Whatever else a plant has (``layout``, ``controls``, ``context``, ``propulsion``, ...) is there, too.
+    Gradients flow to ``t``, ``x``, ``u`` and the context, and only once. Second derivatives need the
+    plant itself. So do gradients with respect to the numbers of the vehicle, and the transforms of
+    ``torch.func``; for these it takes over by itself.
+    """
+
+    def __init__(self, plant: Plant, *, background: bool = True, cache_dir: str | Path | None = None):
+        self._background, self._usable, self._warned = background, False, False
+        self._libraries: dict[tuple, _Library] = {}
+        self.plant = plant
+        try:
+            self._folder = Path(cache_dir) if cache_dir is not None else default_cache_dir()
+            with torch.inference_mode(False), torch.no_grad():
+                self._take_apart(plant)
+        except Exception as error:  # noqa: BLE001 - whatever it is, there is still the eager plant
+            self._warn(error)
+        else:
+            self._usable = True
+            self._plant_code(gradient=False)
+
+    def _take_apart(self, plant: Plant) -> None:
+        """Copy the plant and separate its numbers from its structure."""
+        numbers: dict[str, Tensor | float] = {}
+        _separate(plant, numbers.setdefault, frozenset())
+        if any(isinstance(v, Tensor) and v.requires_grad for v in numbers.values()):
+            raise _Unsupported("gradients with respect to the numbers of a vehicle need the plant itself")
+        self.plant = copy.deepcopy(plant)
+        self._numbers: dict[str, Tensor | float] = {}
+        _, self._structure = _separate(self.plant, self._numbers.setdefault, frozenset())
+        tensors = [v for v in self._numbers.values() if isinstance(v, Tensor)]
+        kinds = {v.dtype for v in tensors if v.is_floating_point()}
+        if len(kinds) != 1 or not all(v.is_cpu for v in tensors):
+            raise _Unsupported("the plant has to be on the CPU, and of one precision")
+        self._dtype = kinds.pop()
+        self._data = [_as_data(v, self._dtype) for v in self._numbers.values()]
+        self._conditions = _some_conditions(self.plant, 40, self._dtype)
+        self._assemble = _assembler(_evaluate(self.plant, *self._conditions), iter(range(1000)))
+
+    def __getattr__(self, name: str) -> Any:
+        if name == "plant":         # not there yet, as in copy.copy
+            raise AttributeError(name)
+        return getattr(self.plant, name)
+
+    # -- what a plant does --------------------------------------------------------------------------
+
+    def __call__(self, t: Tensor, x: Tensor, u: Tensor, ctx: EpisodeContext) -> Tensor:
+        """State derivative, like ``plant(t, x, u, ctx)``."""
+        outputs = self._call((t, x, *_held(u, ctx)), 1, self._plant_code)
+        return outputs[0] if outputs is not None else self.plant(t, x, u, ctx)
+
+    def evaluate(self, t: Tensor, x: Tensor, u: Tensor, ctx: EpisodeContext) -> PlantOutput:
+        """Everything known at one instant, like ``plant.evaluate(t, x, u, ctx)``."""
+        outputs = self._call((t, x, *_held(u, ctx)), None, self._plant_code)
+        return self._assemble(outputs) if outputs is not None else self.plant.evaluate(t, x, u, ctx)
+
+    # -- and what is built on it ----------------------------------------------------------------------
+
+    def step(self, t: Tensor, x: Tensor, u: Tensor, ctx: EpisodeContext, dt: float | Tensor) -> Tensor:
+        """State after an RK4 step of ``dt`` seconds, like ``core.integrate.rk4_step`` on the plant."""
+        return self.run(_rk4, (t, x, dt), u, ctx)[0]
+
+    def run(self, function: Callable[..., Sequence[Tensor]], inputs: Sequence[Tensor | float], u: Tensor, ctx: EpisodeContext,
+            **structure: Any) -> Sequence[Tensor]:
+        """``function(f, *inputs, **structure)`` in native code, ``f(t, x)`` being the state derivative under ``u`` and ``ctx``.
+
+        For the steps of integrators, whose own arithmetic would otherwise take longer than the plant.
+
+        Args:
+            function: defined at the top level of a module and made of torch operators on (rows, width)
+                tensors. It returns a sequence of such tensors, all of them real. A change in its file
+                leads to new code; if it uses functions from other files, except those of the physics,
+                a change there is only found if it makes a difference to the call that comes first.
+            inputs: tensors with one row for each rocket, or a number for all of them.
+            structure: what else the function needs to know. It may branch on this, but not on ``inputs``.
+        """
+        if getattr(sys.modules[function.__module__], function.__qualname__, None) is not function:
+            raise TypeError(f"{function.__qualname__} is not defined at the top level of its module, so what it refers to could change without notice")
+        inputs = [v if isinstance(v, Tensor) else u.new_full((len(u), 1), v) for v in inputs]
+        everything = (*inputs, *_held(u, ctx))
+        outputs = self._call(everything, None, lambda gradient: self._function_code(function, structure, everything, gradient))
+        return outputs if outputs is not None else function(lambda t, x: self(t, x, u, ctx), *inputs, **structure)
+
+    def wait(self, *, gradient: bool = False) -> bool:
+        """Block until no code is being built any more, that for gradients of the plant included if wanted. False if some of it failed."""
+        self._join()
+        if gradient and self._usable:
+            self._plant_code(gradient=True)
+            self._join()
+        return self._usable and all(library.loaded is not None for library in self._libraries.values())
+
+    # -- machinery ---------------------------------------------------------------------------------------
+
+    def _join(self) -> None:
+        for library in list(self._libraries.values()):
+            if library.builder.is_alive():
+                library.builder.join()
+
+    def _call(self, inputs: Sequence[Tensor], shown: int | None, code: Callable[[bool], _Loaded | None]) -> Sequence[Tensor] | None:
+        """The first ``shown`` outputs of a C++ function, or None if the eager plant has to do it."""
+        if not self._usable or not inputs[0].numel():
+            return None
+        obstacle = self._obstacle(inputs)
+        value = None if obstacle else code(False)
+        if value is not None and value.inputs != [v.shape[1] for v in inputs]:
+            obstacle = f"it was called with rows of {[v.shape[1] for v in inputs]} numbers instead of {value.inputs}"
+        if obstacle:
+            self._warn(obstacle)
+        if obstacle or value is None:
+            return None
+        shown = value.shown if shown is None else shown
+        if torch.is_grad_enabled() and any(v.requires_grad for v in inputs):
+            gradient = code(True)
+            return None if gradient is None else _Differentiable.apply(value, gradient, shown, *inputs)
+        return value(inputs, [k < shown for k in range(len(value.outputs))])[:shown]
+
+    def _obstacle(self, inputs: Sequence[Tensor]) -> str | None:
+        """Why these inputs cannot be handed to C++, if they cannot."""
+        if torch._C._are_functorch_transforms_active() or torch.autograd.forward_ad._current_level >= 0:
+            return "torch.func and forward-mode gradients have to see every operator"
+        first = inputs[0].shape
+        for v in inputs:
+            shape = v.shape
+            if len(shape) != 2 or shape[0] != first[0] or v.dtype != self._dtype or not v.is_cpu:
+                return (f"it was called with a {v.dtype} tensor of shape {tuple(shape)} on {v.device}, "
+                        f"where it takes {self._dtype} on the CPU with as many rows as the time, which has shape {tuple(first)}")
+        return None
+
+    def _plant_code(self, gradient: bool) -> _Loaded | None:
+        return self._code((gradient,), lambda: self._plant_library(gradient))
+
+    def _function_code(self, function: Callable, structure: dict[str, Any], inputs: Sequence[Tensor], gradient: bool) -> _Loaded | None:
+        key = (function, gradient, *(v.shape[1] for v in inputs), *structure.items())
+        return self._code(key, lambda: self._function_library(function, structure, inputs, gradient))
+
+    def _code(self, key: tuple, make: Callable[[], _Library | None]) -> _Loaded | None:
+        """The function of a library, if it is there by now. Asking for the first time looks it up or starts building it."""
+        library = self._libraries.get(key)
+        if library is None:
+            library = make()
+            if library is None:         # something it depends on is not there
+                return None
+            self._libraries[key] = library
+            library.obtain(background=self._background)
+        if library.failure is not None:
+            self._warn(library.failure)
+        return library.loaded
+
+    def _plant_library(self, gradient: bool) -> _Library | None:
+        value = self._plant_code(False) if gradient else None
+        if gradient and value is None:
+            return None
+
+        def parts() -> list[str | bytes]:
+            return [*self._structure, *(_source_of(type(m)) for m in self.plant.modules()), f"gradient: {gradient}"]
+
+        def write() -> tuple[str, dict[str, float]]:
+            paths, fixed = list(self._numbers), frozenset()
+            while True:
+                try:
+                    program = _record_plant(self.plant, self._dtype, fixed, [v.shape[1] for v in self._conditions], gradient=gradient)
+                    return _source(program, self._data), {path: self._numbers[path] for path in sorted(fixed)}
+                except _BranchedOn as branch:
+                    names = {paths[k] for k in branch.slots}
+                    if any(isinstance(self._numbers[name], Tensor) for name in names):
+                        raise _Unsupported(f"a Python branch on the numbers in {' and '.join(sorted(names))}") from None
+                    fixed |= names
+
+        def eager(*inputs: Tensor) -> list[Tensor]:
+            return [v.flatten(1) for v in _flatten(_evaluate(self.plant, *inputs))]
+
+        def load(path: Path) -> _Loaded:
+            loaded = _Loaded(path, _pointers(self._data), self._dtype, self._data)
+            _check_gradient(loaded, value, eager, self._conditions) if gradient else _check(loaded, eager, self._conditions)
+            return loaded
+
+        floats = {path: v for path, v in self._numbers.items() if isinstance(v, float)}
+        return _Library(self._folder, "gradient" if gradient else "plant", parts, floats, write, load)
+
+    def _function_library(self, function: Callable, structure: dict[str, Any], inputs: Sequence[Tensor], gradient: bool) -> _Library | None:
+        plant = self._plant_code(gradient)
+        value = self._function_code(function, structure, inputs, False) if gradient else plant
+        if plant is None or value is None:
+            return None
+        own = len(inputs) - len(self._conditions) + 2       # the others are those of ``_held``
+        widths, examples = [v.shape[1] for v in inputs], _variations(inputs)
+
+        def parts() -> list[str | bytes]:
+            return [f"{function.__module__}.{function.__qualname__}", _source_of(function), _describe(structure),
+                    f"{self._dtype} {widths} {plant.inputs} {plant.outputs} gradient: {gradient}"]
+
+        def write() -> tuple[str, dict[str, float]]:
+            program = _record_function_gradient(function, structure, value, plant) if gradient else _record_function(function, structure, plant, widths)
+            return _source(program, ()), {}
+
+        def eager(*inputs: Tensor) -> Sequence[Tensor]:
+            return function(lambda t, x: _evaluate(self.plant, t, x, *inputs[own:]).xdot, *inputs[:own], **structure)
+
+        def load(path: Path) -> _Loaded:
+            loaded = _Loaded(path, plant.address, self._dtype, plant)
+            _check_gradient(loaded, value, eager, examples) if gradient else _check(loaded, eager, examples)
+            return loaded
+
+        return _Library(self._folder, function.__name__.strip("_"), parts, {}, write, load)
+
+    def _warn(self, reason: str | Exception) -> None:
+        if not self._warned:
+            self._warned = True
+            if isinstance(reason, Exception) and not isinstance(reason, _Unsupported):
+                reason = f"{type(reason).__name__}: {reason}"
+            warnings.warn(f"the plant runs without native code, many times slower than it could: {reason}", RuntimeWarning, stacklevel=2)

@@ -16,7 +16,7 @@ from ember_sim.core.state import S, StateLayout
 from ember_sim.dynamics.mass import MassModel
 from ember_sim.dynamics.plant import LaunchGuide, Plant
 from ember_sim.sim.adaptive import Event, IntegrationError, integrate, next_tick
-from ember_sim.spec.simulation import PhysicsOptions
+from ember_sim.spec.simulation import PhysicsOptions, SimulationSpec
 
 F64 = torch.float64
 G = 9.81
@@ -406,6 +406,13 @@ def test_single_precision():
                   events=[APOGEE, Event("ground", HEIGHT.fn, -1, terminal=True)])
     assert s.x.dtype == s.samples.x.dtype == torch.float32
     np.testing.assert_allclose([float(s.events.first("apogee")[0]), float(s.t)], [20 / G, (20 + math.sqrt(400 + 20 * G)) / G], rtol=1e-5)
+
+
+def test_single_precision_flies_at_the_default_tolerance():
+    """``SimulationSpec(dtype="float32")`` has to work without touching the tolerances as well."""
+    spec = SimulationSpec(dtype="float32")
+    s = integrate(forced, 0.0, tensor([[1.0, 0.3]]).float(), t_end=40.0, rtol=spec.rtol, atol=spec.atol, dt0=spec.dt, dt_max=spec.dt_max)
+    np.testing.assert_allclose(s.x[0], reference(forced, 0.0, [1.0, 0.3], 40.0).y[:, -1], atol=2e-5)
 
 
 # --- loud failures ----------------------------------------------------------------------------------

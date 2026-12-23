@@ -84,10 +84,7 @@ stages:
         station: 0.0
         nozzle_exit_diameter: 0.066
         # RocketPy combines the published thrust curve with its own grains: 5 of 66 x 120 mm with a
-        # 30 mm core, 5 mm apart, 1815 kg/m^3, centred 0.397 m from the nozzle, 2.956 kg in all. The
-        # 1.815 kg case has its CG at 0.317 m and inertias 0.125 and 0.002 kg m^2 in RocketPy; this
-        # schema puts the CG of a case at mid-length, 0.3785 m, which moves the CG of the rocket at
-        # liftoff by 6 mm toward the nose.
+        # 30 mm core, 5 mm apart, 1815 kg/m^3, centred 0.397 m from the nozzle, 2.956 kg in all.
         motor:
           kind: curve
           name: M1670-BS
@@ -103,3 +100,5 @@ stages:
           propellant_offset: 0.397
           core_diameter: 0.03
           burn: core
+          case_cg: 0.317
+          case_inertia: [0.125, 0.002]

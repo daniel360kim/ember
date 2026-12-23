@@ -70,6 +70,24 @@ def compass_direction(elevation_deg: float, azimuth_deg: float) -> np.ndarray:
     return np.array([math.cos(el) * math.sin(az), math.cos(el) * math.cos(az), math.sin(el)])
 
 
+def find_vehicle(vehicle: str | VehicleSpec, base_dir: str | Path | None = None) -> tuple[VehicleSpec, Path]:
+    """A vehicle given inline or by file name, and the folder its own file references start from.
+
+    A bare name such as ``atlas`` is looked for in ``base_dir`` and in the ``vehicles`` folder
+    beside it, with or without the .yaml ending.
+    """
+    from ..io.v1_yaml import load_vehicle
+
+    folder = Path(base_dir) if base_dir is not None else Path()
+    if isinstance(vehicle, VehicleSpec):
+        return vehicle, folder
+    places = [f / (vehicle + suffix) for f in (folder, folder.parent / "vehicles") for suffix in ("", ".yaml", ".yml")]
+    file = next((p for p in places if p.is_file()), None)
+    if file is None:
+        raise FileNotFoundError(f"no vehicle file {vehicle!r} in {folder.resolve()} or {(folder.parent / 'vehicles').resolve()}")
+    return load_vehicle(file), file.parent
+
+
 def compile_vehicle(
     spec: VehicleSpec,
     environment=None,
@@ -148,7 +166,9 @@ def _configuration(spec: VehicleSpec, stages: Sequence[Stage], environment, guid
     aero = build_aero(built.geometry, spec.aero, database, brake_area=brakes.cd * brakes.area if brakes else None)
     servo = GimbalServo(gimbal) if gimbal else None
     modules = _modules(spec, built)
-    if spec.structure.flexible:
+    # The rigid motion does not feel the bending, only the flight computer does, and nothing is steered
+    # any more once a stage has dropped off.
+    if spec.structure.flexible and len(stages) == len(spec.stages):
         modules.append(_bending(spec, stages, built, bank, aero, servo, pivot, swing))
     plant = Plant(
         environment, bank, MassModel(built.airframe, bank, pivot, swing),

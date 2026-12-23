@@ -80,6 +80,21 @@ def test_upper_stage_without_a_motor_coasts():
     assert v.configurations[0].built.geometry.length == pytest.approx(v.configurations[1].built.geometry.length + 0.6)
 
 
+def test_bending_is_followed_until_a_stage_drops_off():
+    """The measured frequency is that of the complete rocket. What is left of it is steered by nobody, and
+    its mode, at a kilohertz here, would only slow the simulation down."""
+    tube = dict(diameter=0.06, material="fiberglass")
+    top = Stage(name="payload", body=[NoseCone(length=0.2, diameter=0.06), BodyTube(length=0.3, **tube)])
+    bottom = Stage(name="booster", body=[BodyTube(length=0.6, **tube)], motors=[MotorMount(motor="Estes F15")])
+    stiff = Structure(flexible=True, frequency_hz=33.0)
+    stack, payload = (c.plant for c in compile_vehicle(VehicleSpec(name="two", stages=[top, bottom], structure=stiff)).configurations)
+    bent = evaluate(stack, flex=[1.0, 0.0, 0.0, 0.0], t=0.0).xdot[0, stack.layout["flex"]]
+    assert float(bent[2]) == pytest.approx(-(2 * math.pi * 33.0) ** 2)
+    assert "flex" not in payload.layout
+    glider = compile_vehicle(VehicleSpec(name="glider", stages=[top], structure=stiff)).plant
+    assert "flex" in glider.layout, "a rocket may be flexible without any motor"
+
+
 def test_launch_direction_is_a_compass_bearing(atlas):
     np.testing.assert_allclose(compass_direction(80, 90), [math.cos(math.radians(80)), 0, math.sin(math.radians(80))], atol=1e-12)
     plant = compile_vehicle(atlas, launch=LaunchSpec(mode="rail", elevation_deg=85, azimuth_deg=0)).plant

@@ -1,0 +1,209 @@
+"""Missions: one flight or a Monte Carlo batch, from the specification to the results.
+
+    result = run_mission(MissionSpec.from_yaml(path), base_dir=path.parent)
+    result.flights[0].summary["apogee"], result.statistics["success_rate"]
+
+The command line and the Studio go through :func:`run_job`, which leaves in the run directory
+
+    artifacts/flights/<n>.npz   sim.result.Flight: 0 is the nominal flight, then as many as fit
+    artifacts/flights.json      {"flights": [sim.statistics.summary_row, ...], one per flight
+                                 "statistics": sim.statistics.batch_statistics,
+                                 "saved": [n, ...], the flights that have a file}
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Callable, Iterator
+
+import numpy as np
+import torch
+
+from ..core.params import EpisodeParams
+from ..runs import Run, json_safe
+from ..spec.mission import MissionSpec
+from .dispersion import sample_dispersions
+from .flight import FlightSimulator, FlightStopped, Progress
+from .loop import ClosedLoop
+from .result import Flight
+from .statistics import HEADLINES, SUCCESSFUL, altitude_history, band_clock, batch_statistics, summary_row
+from .vehicle import Vehicle, compile_vehicle, find_vehicle
+
+_BATCH = (16, 256)              # fewest flights integrated together, also at first, and most; more hardly raises the throughput
+_SAMPLES_AT_ONCE = 500_000      # recorded instants of one batch held in memory, about 1 kB each
+_KEPT_FLIGHTS = 200             # time histories kept besides those of unsuccessful flights
+_KEPT_FAILURES = 100
+_KEPT_SAMPLES = 1_000_000       # over all of them, about 100 bytes each on disk
+
+
+@dataclass
+class MissionResult:
+    flights: dict[int, Flight]      # time histories by flight number: 0, the nominal one, and as many as were kept
+    rows: list[dict[str, Any]]      # headline numbers, outcome and dispersed parameters of every flight
+    statistics: dict[str, Any]      # see sim.statistics.batch_statistics
+
+    @property
+    def nominal(self) -> Flight:
+        return self.flights[0]
+
+
+def run_mission(mission: MissionSpec, *, base_dir: str | Path | None = None, progress: Progress | None = None,
+                should_stop: Callable[[], bool] | None = None) -> MissionResult:
+    """Fly a mission.
+
+    Args:
+        base_dir: folder of the mission file, where relative file names start from.
+        progress: called a few times per second with a fraction from 0 to 1 and a text.
+        should_stop: when it returns true, the flights in progress are given up and the
+            finished ones returned.
+    """
+    ep, batches = _campaign(mission, base_dir, progress, should_stop)
+    tally, kept = _Tally(ep), {}
+    for flights in batches:
+        kept.update(tally.add(flights))
+    return MissionResult(kept, tally.rows, tally.statistics())
+
+
+def run_job(run: Run) -> dict[str, Any]:
+    """The job "flight" of ``jobs.py``. Results appear while it runs, so a long one can be watched."""
+    mission = MissionSpec.model_validate(run.config)
+    ep, batches = _campaign(mission, None, run.progress, run.should_stop)
+    if mission.flights > 1 and bool((ep.data == ep.data[:1]).all()):
+        run.message("all flights have the same parameters; enable dispersions to see a spread", "warning")
+    tally, saved, lines = _Tally(ep), [], []
+    for flights in batches:
+        if not tally.rows:
+            for warning in flights[0].warnings:
+                run.message(f"nominal flight: {warning}", "warning")
+        for n, flight in tally.add(flights):
+            flight.save(run.file("artifacts", "flights", f"{n}.npz"))
+            saved.append(n)
+        if len(tally.rows) >= 1.1 * len(lines):     # not after each of hundreds of batches, because the file grows
+            _write_results(run, tally, lines, saved)
+    if len(lines) < len(tally.rows):
+        _write_results(run, tally, lines, saved)
+    return run_summary(tally.rows, tally.statistics())
+
+
+def run_summary(rows: list[dict[str, Any]], statistics: dict[str, Any]) -> dict[str, Any]:
+    """The summary of a run: numbers of the nominal flight, then what a batch adds to them."""
+    if not rows:
+        return {}
+    out = {"outcome": rows[0]["outcome"], **{k: rows[0][k] for k in HEADLINES if math.isfinite(rows[0][k])}}
+    if len(rows) > 1:
+        shown = ("mean", "std", "p5", "p50", "p95")
+        out = {"flights": len(rows), "success_rate": statistics["success_rate"], **out, "outcomes": statistics["outcomes"],
+               "spread": {name: {k: spread[k] for k in shown} for name, spread in statistics["numbers"].items() if spread["std"] > 0.0}}
+    return out
+
+
+def build_simulator(mission: MissionSpec, *, base_dir: str | Path | None = None) -> FlightSimulator:
+    """The vehicle of a mission, its flight computer, and the simulator that flies them.
+
+    On the CPU the plant is translated into native code. For a new kind of vehicle that takes some
+    seconds, during which it already flies with the plant as it is.
+    """
+    from ..dynamics.compiled import CompiledPlant
+
+    s, device = mission.simulation, torch.device(mission.simulation.device or "cpu")
+    spec, folder = find_vehicle(mission.vehicle, base_dir)
+    vehicle = compile_vehicle(spec, mission.environment, mission.launch, physics=s.physics, base_dir=folder)
+    vehicle = vehicle.to(device=device, dtype=getattr(torch, s.dtype))
+    return FlightSimulator(vehicle, s, mission.launch, _flight_computer(mission, vehicle, base_dir), rhs=CompiledPlant if device.type == "cpu" else None)
+
+
+def _flight_computer(mission: MissionSpec, vehicle: Vehicle, base_dir: str | Path | None) -> ClosedLoop | None:
+    from ..control.factory import build_controller
+    from .assemble import build_loop
+
+    steers = mission.controller.type != "none"
+    if not steers and mission.estimator.type == "truth":
+        return None     # its control ticks would change nothing and only hold up the integrator
+    dt = 1.0 / vehicle.spec.avionics.control_rate
+    controller = build_controller(mission.controller, vehicle, dt=dt, base_dir=base_dir) if steers else None
+    return build_loop(vehicle, estimator=mission.estimator, guidance=mission.guidance, controller=controller, dt=dt)
+
+
+def _campaign(mission: MissionSpec, base_dir: str | Path | None, progress: Progress | None,
+              should_stop: Callable[[], bool] | None) -> tuple[EpisodeParams, Iterator[list[Flight]]]:
+    """Episode parameters of all flights, and the flights batch by batch."""
+    if progress is not None:
+        progress(0.0, "building the vehicle")
+    sim = build_simulator(mission, base_dir=base_dir)
+    like = sim.vehicle.plant.mass.air_mass
+    ep = sample_dispersions(mission.dispersions, mission.flights, mission.seed, dtype=like.dtype, device=like.device)
+    return ep, _batches(sim, ep, mission.seed, progress, should_stop)
+
+
+def _batches(sim: FlightSimulator, ep: EpisodeParams, seed: int, progress: Progress | None, should_stop: Callable[[], bool] | None) -> Iterator[list[Flight]]:
+    """Fly everybody, as many at a time as memory allows. Ends early when asked to stop."""
+    total, done, size = ep.batch, 0, _BATCH[0]
+    while done < total:
+        end = min(done + size, total)
+
+        def report(fraction: float, text: str) -> None:
+            which = f"flights {done + 1} to {end} of {total}: " if total > 1 else ""
+            progress((done + fraction * (end - done)) / total, which + text)
+
+        try:
+            # Sensor noise is drawn per batch, hence a seed of its own for each.
+            flights = sim.fly(ep.index(slice(done, end)), seed=seed + done, progress=report if progress is not None else None, should_stop=should_stop)
+        except FlightStopped:
+            return
+        yield flights
+        longest = max(len(f.time) for f in flights)
+        done, size = end, int(np.clip(_SAMPLES_AT_ONCE // max(longest, 1), *_BATCH))
+
+
+class _Tally:
+    """Keeps what the statistics need of every flight and decides whose time history is worth keeping."""
+
+    def __init__(self, ep: EpisodeParams):
+        self.parameters = ep.data.cpu().double().numpy()
+        self.rows: list[dict[str, Any]] = []
+        self.clock: np.ndarray | None = None
+        self.altitudes: list[np.ndarray] = []
+        self.failures = self.samples = 0
+
+    def add(self, flights: list[Flight]) -> list[tuple[int, Flight]]:
+        """Count these flights. Returns those to keep, with their numbers."""
+        if self.clock is None:
+            self.clock = band_clock(flights)
+        kept = []
+        for n, flight in enumerate(flights, start=len(self.rows)):
+            self.rows.append(summary_row(flight))
+            self.altitudes.append(altitude_history(flight, self.clock))
+            failed = self.rows[-1]["outcome"] not in SUCCESSFUL
+            self.failures += failed
+            if n == 0 or (self.samples < _KEPT_SAMPLES and (n < _KEPT_FLIGHTS or (failed and self.failures <= _KEPT_FAILURES))):
+                self.samples += len(flight.time)
+                kept.append((n, flight))
+        return kept
+
+    def statistics(self) -> dict[str, Any]:
+        return batch_statistics(self.rows, self.parameters[:len(self.rows)], self.clock, np.array(self.altitudes)) if self.rows else {}
+
+
+def _write_results(run: Run, tally: _Tally, lines: list[str], saved: list[int]) -> None:
+    """Write ``flights.json``, in one step because the Studio may be reading. ``lines`` are the flights already in it."""
+    lines += map(_compact, tally.rows[len(lines):])
+    path = run.file("artifacts", "flights.json")
+    draft = path.with_suffix(".tmp")
+    draft.write_text(f'{{"flights": [{", ".join(lines)}], "statistics": {_compact(tally.statistics())}, "saved": {saved}}}', encoding="utf-8")
+    os.replace(draft, path)
+
+
+def _compact(content: Any) -> str:
+    """JSON with six significant digits, because there can be a hundred thousand flights."""
+    def shorten(v: Any) -> Any:
+        if isinstance(v, float):
+            return float(f"{v:.6g}")
+        if isinstance(v, dict):
+            return {k: shorten(x) for k, x in v.items()}
+        return [shorten(x) for x in v] if isinstance(v, (list, tuple)) else v
+
+    return json.dumps(json_safe(shorten(content)))

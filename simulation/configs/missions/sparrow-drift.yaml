@@ -1,0 +1,19 @@
+# A finned model rocket needs no steering. What spreads it over the field is the wind: 300 flights
+# from a rod that leans five degrees into it.
+name: Sparrow drift
+vehicle: sparrow
+environment:
+  site: {name: sod farm, latitude_deg: 40.0, elevation: 50}
+  wind: {model: power_law, speed: 3.0, from_deg: 270}
+launch: {mode: rail, rail_length: 1.2, elevation_deg: 85, azimuth_deg: 270}
+flights: 300
+dispersions:
+  parameters:
+    thrust_scale: {distribution: normal, low: 0.95, high: 1.05}
+    dry_mass_scale: {distribution: normal, low: 0.97, high: 1.03}
+    ca_scale: {distribution: normal, low: 0.85, high: 1.15}
+    cn_scale: {low: 0.9, high: 1.1}
+    launch_tilt: {distribution: normal, low: -0.0175, high: 0.0175}
+    wind_offset: {distribution: normal, low: [-1.5, -1.5, 0.0], high: [1.5, 1.5, 0.0]}
+    chute_cd_scale: {low: 0.85, high: 1.15}
+    deploy_delay: {low: 0.0, high: 1.0}
