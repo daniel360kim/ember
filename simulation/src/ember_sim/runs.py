@@ -80,17 +80,17 @@ def _locked(path: Path, patience: float = 5.0) -> Iterator[None]:
 
     A job and the Studio may change ``run.json`` at the same moment; without this a rename in
     the browser could undo the job's final status. A lock left behind by a killed process is
-    taken over after ``patience`` seconds, far longer than anyone holds it.
+    removed when it is ``patience`` seconds old, far longer than anyone holds it.
     """
     lock = path.with_name(f".{path.name}.lock")
-    deadline = time.monotonic() + patience
     while True:
         try:
             os.close(os.open(lock, os.O_CREAT | os.O_EXCL))
             break
         except FileExistsError:
-            if time.monotonic() > deadline:
-                lock.unlink(missing_ok=True)
+            with contextlib.suppress(FileNotFoundError):    # released in the meantime
+                if time.time() - lock.stat().st_mtime > patience:
+                    lock.unlink()
             time.sleep(0.005)
     try:
         yield

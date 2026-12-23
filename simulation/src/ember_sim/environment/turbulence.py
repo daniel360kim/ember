@@ -27,7 +27,11 @@ waves are folded into one matrix product.
 
 *Drift.* Taylor's hypothesis: the pattern moves with the mean wind. One speed is used for
 all heights, because carrying each height at its own wind would shear the pattern further
-and further as time passes. On top of it every wave drifts at a random speed of order sigma
+and further as time passes. It is the wind at 4 m, because the choice matters most to a rocket
+that is slower than the wind. One that hovers between 2 and 10 m then meets gusts with the
+spectrum that the wind around it calls for, to 20 %. For a rocket that climbs at 20 m/s through
+100 m they are 5 % too slow, for one that sinks from there at 5 m/s under a parachute 25 % too
+fast. On top of the drift every wave moves at a random speed of order sigma
 (``w_n = sigma k_n xi_n`` with normal ``xi_n``), because eddies are swept along by larger ones
 (Tennekes 1975, J. Fluid Mech. 67, 561). In flight that is negligible; for a hovering rocket
 in still air it is what makes the gusts change at all.
@@ -60,7 +64,7 @@ _REALISATIONS = 16384
 _SHORTEST_WAVE = 1.0    # m
 _EDGE_WAVES = 8         # shortest waves, which stand in for everything shorter
 _SHIFT = 5000.0         # m, half-width of the random displacement between realisations
-_DRIFT_HEIGHT = 30.0    # m, the pattern is carried at the mean wind of this height
+_DRIFT_HEIGHT = 4.0     # m, the pattern is carried at the mean wind of this height
 
 # MIL-F-8785C section 3.7.2.1: isotropic scale length above 2000 ft.
 _HIGH_ALTITUDE_LENGTH = {"dryden": 1750 * _FT, "von_karman": 2500 * _FT}

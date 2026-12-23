@@ -15,11 +15,11 @@ import numpy as np
 import trimesh
 
 from ..geometry.model import TriMesh
-from .model import CadPart, TreeBuilder
+from .model import CadPart, TreeBuilder, check_size
 from .report import listed
 from .threemf import PlacedMesh, read_3mf
 from .triangles import (
-    bodies, compact, consistent_winding, encloses, fill_small_holes, is_closed, open_edges, sheet_properties, solid_properties, unique_faces, weld,
+    bodies, compact, consistent_winding, encloses, face_normals, fill_small_holes, is_closed, open_edges, sheet_properties, solid_properties, unique_faces, weld,
 )
 
 _OBJ_OPTIONS = {"split_objects": True, "split_groups": True, "group_material": False}
@@ -48,16 +48,18 @@ class _Surface:
 
 def read_meshes(path: Path, fmt: str, tree: TreeBuilder) -> tuple[list[CadPart], float | None, list[str]]:
     """Parts in metres (assuming millimetres when the file has no unit), its unit or None, warnings."""
-    shapes, unit = read_3mf(path) if fmt == "3mf" else _read_with_trimesh(path, fmt)
-    shapes = [s for s in shapes if len(s.faces)]
+    read, unit = read_3mf(path) if fmt == "3mf" else _read_with_trimesh(path, fmt)
+    shapes = [(s, whole) for s, whole in map(_without_lost_corners, read) if len(s.faces)]
     if not shapes:
         raise ValueError(f"{path.name} contains no triangles")
     scale = unit if unit is not None else 1e-3
     root = tree.add([path.stem], None, path.stem) if len(shapes) > 1 else None
     parts: list[CadPart] = []
     named: dict[str, _Surface] = {}
-    for shape in shapes:
+    incomplete = []
+    for shape, whole in shapes:
         node = tree.add([shape.name], root, path.stem)
+        incomplete += [] if whole else [node]
         surfaces = _solids(shape.vertices * scale, shape.faces)
         for k, s in enumerate(surfaces, start=1):
             name = node if len(surfaces) == 1 else tree.add([f"{node} body {k}"], node, "body")
@@ -70,8 +72,16 @@ def read_meshes(path: Path, fmt: str, tree: TreeBuilder) -> tuple[list[CadPart],
         ("closed surfaces inside were taken for the walls of cavities, not for solids within a solid", lambda s: s.assumed),
         ("the surface is open, so there is no volume", lambda s: not s.closed),
     )
-    affected = [(text, [name for name, s in named.items() if applies(s)]) for text, applies in notes]
+    affected = [("triangles with a corner at no finite position were left out", incomplete)]
+    affected += [(text, [name for name, s in named.items() if applies(s)]) for text, applies in notes]
     return parts, unit, [f"{listed(names)}: {text}" for text, names in affected if names]
+
+
+def _without_lost_corners(shape: PlacedMesh) -> tuple[PlacedMesh, bool]:
+    """The mesh without triangles that have a NaN or infinite coordinate, and whether it had none."""
+    kept = shape.faces[np.isfinite(shape.vertices).all(axis=1)[shape.faces].all(axis=1)]
+    whole = len(kept) == len(shape.faces)
+    return shape if whole else replace(shape, faces=kept), whole
 
 
 def _read_with_trimesh(path: Path, fmt: str) -> tuple[list[PlacedMesh], float | None]:
@@ -79,12 +89,14 @@ def _read_with_trimesh(path: Path, fmt: str) -> tuple[list[PlacedMesh], float | 
         scene = trimesh.load_scene(path, file_type=fmt, **(_OBJ_OPTIONS if fmt == "obj" else {}))
     except Exception as e:  # trimesh raises whatever its many parsers raise
         raise ValueError(f"{path.name} is not a readable {fmt.upper()} file ({e})") from e
-    shapes = []
+    shapes, triangles = [], 0
     for node in sorted(scene.graph.nodes_geometry):
         transform, key = scene.graph[node]
         mesh = scene.geometry[key]
         if not isinstance(mesh, trimesh.Trimesh):
             continue
+        triangles += len(mesh.faces)
+        check_size(path.name, len(shapes), triangles)       # a scene can hold the same mesh many times
         faces = np.asarray(mesh.faces, np.int64)
         name = "" if node == path.name else node
         shapes.append(PlacedMesh(name, _color(mesh), trimesh.transform_points(mesh.vertices, transform), faces if np.linalg.det(transform[:3, :3]) > 0 else faces[:, ::-1]))
@@ -127,16 +139,19 @@ def _turned(s: _Surface) -> _Surface:
 
 
 def _around(outer: _Surface, inner: _Surface) -> bool:
-    """Whether a closed surface contains all of another one, judged by some of its vertices.
+    """Whether a closed surface contains all of another one, judged by points just under some faces of that one.
 
-    Extreme vertices come first: they tell parts that only run into each other from cavities.
+    Under them, because parts touch: every corner of a bulkhead is on the bore of its tube. Faces at
+    the extremes come first: they tell parts that only run into each other from cavities.
     """
     (lo, hi), (low, high) = outer.bounds, inner.bounds
     if (low < lo).any() or (high > hi).any():
         return False
-    v = inner.vertices
-    probes = np.unique(np.concatenate([v.argmin(0), v.argmax(0), np.linspace(0, len(v) - 1, 9).astype(int)]))
-    return all(encloses(outer.vertices, outer.faces, v[k]) for k in probes)
+    v, f = inner.vertices, inner.faces
+    extreme = np.isin(f, np.concatenate([v.argmin(0), v.argmax(0)])).any(axis=1)
+    probes = f[np.concatenate([np.flatnonzero(extreme), np.linspace(0, len(f) - 1, 9).astype(int)])]
+    under = v[probes].mean(axis=1) - 1e-4 * np.linalg.norm(high - low) * face_normals(v, probes)[0]
+    return all(encloses(outer.vertices, outer.faces, point) for point in under)
 
 
 def _weld_until_closed(vertices: np.ndarray, faces: np.ndarray) -> tuple[np.ndarray, np.ndarray]:

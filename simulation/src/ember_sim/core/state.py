@@ -13,7 +13,7 @@ from torch import Tensor
 class S:
     POS = slice(0, 3)         # vehicle CG in the launch-site ENU frame (z up), m
     QUAT = slice(3, 7)        # body -> world, scalar-last
-    VEL = slice(7, 10)        # inertial velocity of the CG in the ENU frame, m/s
+    VEL = slice(7, 10)        # momentum over mass in the ENU frame, m/s; what this means while a motor burns: dynamics.plant
     OMEGA = slice(10, 13)     # body rates in the body frame, rad/s
     GIMBAL = slice(13, 15)    # actual nozzle deflection (toward body +x, +y), rad
     GIMBAL_RATE = slice(15, 17)

@@ -138,6 +138,25 @@ def test_pattern_drifts_with_the_mean_wind():
     assert moved > 0.97 and stayed < 0.8
 
 
+@pytest.mark.parametrize("height", [2.0, 5.0, 10.0])
+def test_a_hovering_rocket_meets_gusts_as_fast_as_the_wind_carries_them(height):
+    """At a fixed point the standard's spectrum applies with the mean wind of that height as the speed."""
+    env = turbulent(wind=Wind(model="log", speed=5.0), sigma=0.5)
+    seeds, n, step = 64, 512, 0.1
+    mean = profile_table(env, [height])["wind_speed"][0]
+    t = torch.arange(n, dtype=torch.float64).repeat(seeds)[:, None] * step
+    ep = EpisodeParams.nominal(seeds * n, dtype=torch.float64).replace(gust_seed=((torch.arange(seeds) + 0.5) / seeds).repeat_interleave(n)[:, None])
+    with torch.no_grad():
+        east = env.sample(t, torch.tensor([[0.0, 0.0, height]], dtype=torch.float64).expand(len(t), 3), ep).wind_w[:, 0]
+    u = east.reshape(seeds, n).numpy() - mean
+    window, w = np.hanning(n + 1)[:-1], 2 * np.pi * np.fft.rfftfreq(n, step)
+    psd = (np.abs(np.fft.rfft(u * window, axis=1)) ** 2).mean(axis=0) * 2 * step / (2 * np.pi * (window**2).sum())
+    lu, _, su, _ = low_altitude(max(height, 10 * FT))
+    truth = (0.5 * su) ** 2 * spectrum("dryden", "along", w / mean, lu) / mean
+    felt = (w > 2 * np.pi * 0.1) & (w < 2 * np.pi * 2.0)        # what tilts a rocket and what its control loop has to fight
+    assert psd[felt].sum() / truth[felt].sum() == pytest.approx(1.0, abs=0.25)
+
+
 def test_hovering_in_still_air_the_gusts_still_change():
     """Eddies carried past each other at sigma: the memory of a gust is of order L / sigma, 60 s here."""
     u = gusts(turbulent(), [[0, 0, 60]] * 4, times=[0, 1, 5, 400], seeds=4096)[..., 2]

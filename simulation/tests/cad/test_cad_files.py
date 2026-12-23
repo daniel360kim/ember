@@ -8,7 +8,7 @@ import pytest
 import trimesh
 
 import plain_meshes as pm
-from ember_sim.cad import load_cad
+from ember_sim.cad import load_cad, model, threemf
 from ember_sim.cad.triangles import solid_properties
 
 
@@ -207,6 +207,19 @@ def test_a_solid_inside_a_cavity_and_parts_that_overlap_stay_solids(tmp_path):
     assert sorted(round(p.volume * 1e9, 6) for p in a.parts) == [4.0, 1000.0]
 
 
+@pytest.mark.parametrize("facets", [48, 24])
+def test_a_solid_that_fills_the_bore_of_a_tube_is_not_a_cavity(tmp_path, facets):
+    """All corners of a bulkhead or a motor can lie between those of the bore, just inside the material of the tube."""
+    tube = trimesh.creation.annulus(r_min=10.0, r_max=12.0, height=100.0, sections=48)
+    angle = 2 * np.pi * np.arange(facets) / facets + np.pi / 48
+    rim = list(zip(10.0 * np.cos(angle), 10.0 * np.sin(angle)))                                     # x and z of the corners, so the axis is y
+    disc, motor = ((v[:, [2, 0, 1]] + [0.0, 0.0, z], f) for z, (v, f) in ((20.0, pm.prism(rim, 3.0)), (-20.0, pm.prism(rim, 50.0))))
+    a = load_cad(save(tmp_path / "a.stl", (np.asarray(tube.vertices), np.asarray(tube.faces)), disc, motor))
+    area = 0.5 * facets * np.sin(2 * np.pi / facets) * 100.0
+    assert [p.volume * 1e9 for p in a.parts] == pytest.approx(sorted([tube.volume, 3 * area, 50 * area], reverse=True), rel=1e-5)
+    assert not any("cavities" in w for w in a.warnings)
+
+
 def test_an_open_surface_has_no_volume_but_keeps_its_shape(tmp_path):
     v, f = pm.lathe(np.array([0.0, 40.0]), np.array([10.0, 10.0]))
     wall = f[np.ptp(v[f][:, :, 2], axis=1) > 0]
@@ -234,6 +247,92 @@ def test_errors_say_what_to_do(tmp_path):
     (tmp_path / "empty.obj").write_text("# nothing\n")
     with pytest.raises(ValueError, match="empty.obj"):
         load_cad(tmp_path / "empty.obj")
+
+
+# --- untrusted files ----------------------------------------------------------------------------
+
+
+def write_3mf(path, resources: str, build: str = '<item objectid="1"/>', head: str = "", unit: str = "millimeter"):
+    model = f'{head}<model unit="{unit}" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><resources>{resources}</resources><build>{build}</build></model>'
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("3D/3dmodel.model", model)
+    return path
+
+
+BOX = f'<object id="1">{_3mf_mesh(1, 1, 1)}</object>'
+SHORT = '<object id="1"><mesh><vertices><vertex x="0" y="0" z="0"/></vertices><triangles><triangle {}/></triangles></mesh></object>'
+
+
+@pytest.mark.parametrize("resources, build, reason", [
+    ('<object id="1"><components><component objectid="1"/></components></object>', '<item objectid="1"/>', "contain each other"),
+    (BOX + "".join(f'<object id="{k}"><components>{f"<component objectid='{k - 1}'/>" * 10}</components></object>' for k in range(2, 11)),
+     '<item objectid="10"/>', "more than"),
+    (SHORT.format('v1="0" v2="1" v3="2"'), '<item objectid="1"/>', "corner that is not there"),
+    (SHORT.format('v1="0" v2="-1" v3="0"'), '<item objectid="1"/>', "corner that is not there"),
+    (SHORT.format('v1="0" v2="0"'), '<item objectid="1"/>', "<triangle> .* 'v3'"),
+    (SHORT.format('v1="0" v2="0" v3="first"'), '<item objectid="1"/>', "<triangle> .*'first'"),
+    (BOX, '<item objectid="1" transform="1 0 0"/>', "transform"),
+    (BOX, '<item objectid="7"/>', "object '7'"),
+], ids=["cycle", "ten to the ninth", "corner", "negative corner", "missing number", "no number", "transform", "no object"])
+def test_malformed_3mf_models_are_refused_in_words(tmp_path, resources, build, reason):
+    with pytest.raises(ValueError, match=f"a.3mf cannot be read as 3MF: .*{reason}"):
+        load_cad(write_3mf(tmp_path / "a.3mf", resources, build))
+
+
+def test_3mf_document_types_and_units_nobody_knows_are_refused(tmp_path):
+    """Entities can multiply ("billion laughs") or name other files; 3MF does not allow them."""
+    for entity in ('"&b;&b;"><!ENTITY b "ha"', 'SYSTEM "file:///etc/passwd"'):
+        with pytest.raises(ValueError, match="document type"):
+            load_cad(write_3mf(tmp_path / "a.3mf", BOX, head=f"<!DOCTYPE model [<!ENTITY a {entity}>]>"))
+    with pytest.raises(ValueError, match="unit 'parsec'"):
+        load_cad(write_3mf(tmp_path / "a.3mf", BOX, unit="parsec"))
+
+
+def test_a_zip_bomb_is_not_unpacked(tmp_path, monkeypatch):
+    monkeypatch.setattr(threemf, "MAX_BYTES", 1_000_000)
+    path = write_3mf(tmp_path / "a.3mf", BOX + " " * 5_000_000)
+    assert path.stat().st_size < 10_000
+    with pytest.raises(ValueError, match="unpacks to more than 1 MB"):
+        load_cad(path)
+
+
+def test_models_that_would_not_fit_in_memory_are_refused(cq, tmp_path, monkeypatch):
+    """Few bytes describe many parts when an assembly holds ten of another one."""
+    level = cq.Assembly(cq.Workplane().box(1, 1, 1), name="box")
+    for k in range(3):
+        outer = cq.Assembly(name=f"level {k}")
+        for j in range(10):
+            outer.add(level, name=f"{k}-{j}", loc=cq.Location(cq.Vector(2 * j * 10**k, 0, 0)))
+        level = outer
+    level.export(str(tmp_path / "a.step"))
+    ball = trimesh.creation.icosphere(subdivisions=4)
+    save(tmp_path / "a.stl", (np.asarray(ball.vertices), np.asarray(ball.faces)))
+    assert len(load_cad(tmp_path / "a.step").parts) == 1000
+    monkeypatch.setattr(model, "MAX_PARTS", 500)
+    monkeypatch.setattr(model, "MAX_TRIANGLES", 5000)
+    with pytest.raises(ValueError, match="a.step has more than 500 parts"):
+        load_cad(tmp_path / "a.step")
+    with pytest.raises(ValueError, match="a.stl has more than 5000 triangles; simplify the mesh"):
+        load_cad(tmp_path / "a.stl")
+
+
+def test_corners_that_are_nowhere_are_left_out(tmp_path):
+    """One broken triangle must not turn every mass and position into NaN."""
+    ball = trimesh.creation.icosphere(subdivisions=3, radius=10)
+    v, f = np.asarray(ball.vertices), np.asarray(ball.faces)
+    corners = v[f]
+    corners[7, 1] = np.nan, 0.0, 0.0
+    points, triples = corners.reshape(-1, 3), np.arange(3 * len(f)).reshape(-1, 3)
+    mesh = "".join('<vertex x="{}" y="{}" z="{}"/>'.format(*p) for p in points) + "</vertices><triangles>"
+    mesh += "".join('<triangle v1="{}" v2="{}" v3="{}"/>'.format(*t) for t in triples)
+    write_3mf(tmp_path / "a.3mf", f'<object id="1"><mesh><vertices>{mesh}</triangles></mesh></object>')
+    for path in (tmp_path / "a.3mf", save(tmp_path / "a.stl", (points, triples))):
+        a = load_cad(path)
+        [part] = a.parts
+        assert part.closed and part.volume == pytest.approx(ball.volume * 1e-9, rel=1e-3) and np.isfinite(part.mesh.vertices).all()
+        assert "a: small holes in the mesh were closed" in a.warnings
+    with pytest.raises(ValueError, match="a.ply contains no triangles"):
+        load_cad(save(tmp_path / "a.ply", (np.full_like(v, np.nan), f)))
 
 
 @pytest.mark.parametrize("suffix", ["step", "iges", "brep", "stl", "obj", "ply", "glb", "3mf"])

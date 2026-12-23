@@ -67,7 +67,7 @@ class PlantOutput:
     propulsion: PropulsionState
     aero: Loads
     thrust: Loads
-    accel_w: Tensor         # (B, 3) inertial acceleration of the CG
+    accel_w: Tensor         # (B, 3) m/s^2, rate of change of the velocity state
     omega_dot: Tensor       # (B, 3) body angular acceleration
     specific_force_b: Tensor  # (B, 3) non-gravitational acceleration at the CG (what an ideal IMU there reads)
     aux: dict[str, Tensor] = field(default_factory=dict)

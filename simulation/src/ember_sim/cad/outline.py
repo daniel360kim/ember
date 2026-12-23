@@ -13,7 +13,7 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 
-from .triangles import radial_outline, ray_hits
+from .triangles import directed_edges, radial_outline, ray_hits
 
 N_THETA = 360
 _DENSE = 0.3        # share of the rays that gives a first idea of the body radius
@@ -26,7 +26,7 @@ class Rings:
 
     z: np.ndarray       # (R,) ascending, m
     r: np.ndarray       # (R,)
-    count: np.ndarray   # (R,) vertices in the ring
+    count: np.ndarray   # (R,) corners of the polygon, at different roll angles
 
     @property
     def sagitta(self) -> float:
@@ -80,7 +80,7 @@ def measure_outline(vertices: np.ndarray, faces: np.ndarray, stations: int = 400
     """
     lo, hi = float(vertices[:, 2].min()), float(vertices[:, 2].max())
     length = hi - lo
-    rings = find_rings(vertices, 1e-6 * length)
+    rings = find_rings(vertices, faces, 1e-6 * length)
     eps = 2e-6 * length
     even = lo + length * (np.arange(stations) + 0.5) / stations
     edges = rings.z
@@ -149,24 +149,28 @@ def nose_evidence(o: Outline, hints: list[float]) -> tuple[float, list[str]]:
     z, r = o.z[o.body], o.r[o.body]
     lo, hi, top = z[0], z[-1], r.max()
     middle, half = 0.5 * (lo + hi), 0.5 * (hi - lo)
-    score, reasons = 0.0, []
+    reasons = []
 
-    flat_lo, flat_hi = (float(np.interp(at, z, r) / top) ** 2 for at in (lo + 0.004 * half, hi - 0.004 * half))
-    score += 4.0 * (flat_lo - flat_hi)
-    if abs(flat_lo - flat_hi) > 0.5:
+    (width_lo, taper_lo), (width_hi, taper_hi) = _end_shape(z - lo, r), _end_shape((hi - z)[::-1], r[::-1])
+    point_lo, point_hi = (float(np.clip((0.45 - w) / 0.2, 0.0, 1.0)) for w in (width_lo, width_hi))
+    score = 6.0 * (point_hi - point_lo)
+    if abs(point_hi - point_lo) > 0.5:
         reasons.append("one end is pointed and the other cut off flat")
-    full = z[r > 0.97 * top]
-    taper_lo, taper_hi = full[0] - lo, hi - full[-1]
-    if max(taper_lo, taper_hi) > 0.02 * half:
+    elif point_lo + point_hi > 1.0:
         score += 2.0 * (taper_hi - taper_lo) / (taper_hi + taper_lo)
-        reasons.append("the longer taper is taken as the nose")
+        reasons.append("both ends are pointed, and the longer taper is taken as the nose")
+    elif abs(width_hi - width_lo) > 0.03:
+        score += np.sign(width_hi - width_lo)
+        reasons.append("the end that narrows more is taken as the tail, because it is cut off flat")
 
-    out = np.where(o.body, o.rho.max(1) - o.r, 0.0)
+    out, width = np.where(o.body, o.rho.max(1) - o.r, 0.0), np.gradient(o.z)
     if out.max() > 0.25 * top:
-        weight = out * np.gradient(o.z)
-        centre = float((weight * o.z).sum() / weight.sum())
+        centre = float(np.average(o.z, weights=out * width))
         score -= 3.0 * (centre - middle) / half
-        tip, root = o.z[out > 0.9 * out.max()].mean(), o.z[out > 0.1 * out.max()].mean()
+        # The sweep is that of the tallest fins; there may be others elsewhere.
+        tallest, clear = int(out.argmax()), np.flatnonzero(out < 0.1 * out.max())
+        fin = slice(clear[clear < tallest].max(initial=-1) + 1, clear[clear > tallest].min(initial=len(out)))
+        tip, root = (float(np.average(o.z[fin], weights=width[fin] * (out[fin] > share * out.max()))) for share in (0.9, 0.0))
         score -= 10.0 * (tip - root) / half
         reasons.append("fins sit near the other end and sweep toward it" if (centre - middle) * (tip - root) > 0 else "fins sit near the other end")
     for at in hints:
@@ -175,8 +179,17 @@ def nose_evidence(o: Outline, hints: list[float]) -> tuple[float, list[str]]:
     return float(score), list(dict.fromkeys(reasons))
 
 
-def find_rings(vertices: np.ndarray, tol: float) -> Rings:
-    """Groups of vertices at one station and one radius that go all the way around the axis."""
+def _end_shape(x: np.ndarray, r: np.ndarray) -> tuple[float, float]:
+    """Width of an end over that of the body within 1.5 calibres of it, and the distance to the full width. ``x`` counts from the end."""
+    top = r.max()
+    return float(np.interp(0.01 * top, x, r) / r[x <= 3.0 * top].max()), float(x[r > 0.97 * top][0])
+
+
+def find_rings(vertices: np.ndarray, faces: np.ndarray, tol: float) -> Rings:
+    """Groups of vertices at one station and one radius that go all the way around the axis.
+
+    Edges of the mesh have to link most of them, because equal corners of many fins lie on a circle, too.
+    """
     rho = np.hypot(vertices[:, 0], vertices[:, 1])
     order = np.argsort(vertices[:, 2], kind="stable")
     level = np.empty(len(order), np.int64)
@@ -185,15 +198,21 @@ def find_rings(vertices: np.ndarray, tol: float) -> Rings:
     new = (np.diff(level[order]) > 0) | (np.diff(rho[order]) > tol)
     start = np.append(0, np.flatnonzero(new) + 1)
     count = np.diff(np.append(start, len(order)))
-    z, r, size = [], [], []
-    for a, n in zip(start[count >= 8], count[count >= 8]):
-        idx = order[a : a + n]
+    group = np.empty(len(order), np.int64)
+    group[order] = np.repeat(np.arange(len(start)), count)
+    edges = directed_edges(faces)
+    edges = np.unique(np.sort(edges[group[edges[:, 0]] == group[edges[:, 1]]], axis=1), axis=0)
+    links = np.bincount(group[edges[:, 0]], minlength=len(start))
+    z, r, corners = [], [], []
+    for k in np.flatnonzero((count >= 8) & (links > 0.75 * count)):
+        idx = order[start[k] : start[k] + count[k]]
         if rho[idx[0]] <= 10 * tol:
             continue
         angle = np.sort(np.arctan2(vertices[idx, 1], vertices[idx, 0]))
-        if max(np.diff(angle).max(), angle[0] + 2 * np.pi - angle[-1]) < np.radians(60.0):
+        gaps = np.append(np.diff(angle), angle[0] + 2 * np.pi - angle[-1])
+        if gaps.max() < np.radians(60.0):
             z.append(vertices[idx, 2].mean())
             r.append(rho[idx].mean())
-            size.append(n)
+            corners.append(np.count_nonzero(gaps > 1e-4))
     keep = np.argsort(z, kind="stable")
-    return Rings(*(np.array(a, float)[keep] for a in (z, r, size)))
+    return Rings(*(np.array(a, float)[keep] for a in (z, r, corners)))

@@ -81,6 +81,27 @@ def test_fins_under_a_step_stand_on_their_own_tube():
     np.testing.assert_allclose(b.items[-1].inertia, single.items[-1].inertia, rtol=1e-6, atol=1e-15)
 
 
+@pytest.mark.parametrize("thin, wide", [(0.05, 0.4), (0.1, 0.7), (0.3, 0.6), (0.7, 0.1)])
+def test_a_step_in_diameter_is_sharp_whatever_the_rounding_of_its_station(thin, wide):
+    """0.05 + 0.4 - 0.4 is less than 0.05: the tubes overlap by rounding."""
+    b = build(FinSet(name="fins", root_chord=0.02), body=[BodyTube(name="wide", length=wide, diameter=0.08), BodyTube(name="thin", length=thin, diameter=0.05)])
+    z = np.array([0.01, 0.5, 0.99])
+    np.testing.assert_allclose(b.geometry.radius(z * thin), 0.025, rtol=1e-12)
+    np.testing.assert_allclose(b.geometry.radius(thin + z * wide), 0.04, rtol=1e-12)
+    assert b.geometry.fins[0].body_radius == pytest.approx(0.025)
+
+
+@pytest.mark.parametrize("offset", [-0.05, -0.2, 0.33, 0.4], ids=["partly behind", "all behind", "partly ahead", "all ahead"])
+def test_fins_past_the_end_of_a_tube_stand_at_its_radius(offset):
+    tube = [BodyTube(name="tube", length=0.3, diameter=0.06)]
+    fins = FinSet(name="fins", count=4, placement=Placement(offset=offset))
+    b, inside = build(fins, body=tube), build(fins.model_copy(update={"placement": Placement(offset=0.1)}), body=tube)
+    f = b.geometry.fins[0]
+    assert (f.body_radius, f.outline.tolist()) == (pytest.approx(0.03), inside.geometry.fins[0].outline.tolist())
+    np.testing.assert_allclose(b.items[-1].inertia, inside.items[-1].inertia, rtol=1e-9, atol=1e-15)
+    assert any("past the end of 'tube'" in w for w in b.warnings)
+
+
 def test_a_motor_tube_may_stick_out_of_the_tail():
     tube = InnerTube(name="motor tube", length=0.1, diameter=0.031, placement=Placement(offset=-0.01))
     b = build(tube)

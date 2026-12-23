@@ -391,8 +391,8 @@ class CadModel(Spec):
     unit_scale: Optional[float] = F(None, "Metres per file unit; blank reads it from the file or assumes millimetres", gt=0)
     nose_direction: Literal["auto", "+x", "-x", "+y", "-y", "+z", "-z"] = F("auto", "Which file axis points at the nose")
     default_material: MaterialRef = F("pla", "Material for parts without an assignment")
-    part_materials: dict[str, MaterialRef] = F(doc="Material by part name", default_factory=dict)
-    part_masses: dict[str, float] = F(doc="Weighed mass by part name, kg", default_factory=dict)
+    part_materials: dict[str, MaterialRef] = F(doc="Material by name of a part or of an assembly around it", default_factory=dict)
+    part_masses: dict[str, float] = F(doc="Weighed mass by name, kg; for an assembly it covers everything inside", default_factory=dict)
     ignore_parts: list[str] = F(doc="Parts left out of mass and aerodynamics", default_factory=list)
     finish: Finish = F("printed_fdm", "Surface finish")
 
@@ -442,24 +442,32 @@ class Airbrakes(Spec):
 
 
 class Imu(Spec):
-    """Defaults: ST LSM6DSR as fitted on the Ember flight computer."""
+    """Defaults: ST LSM6DSR as the Ember firmware configures it.
 
-    rate: float = F(1000.0, "Samples per second delivered to the estimator", unit="Hz", gt=0)
+    Output rate and full scales follow from its register writes (CTRL1_XL 0xA4, CTRL2_G 0xAC,
+    gyro LPF1 off). Noise densities and the LPF2 corner are datasheet figures quoted
+    second-hand; the datasheet itself could not be opened when they were entered.
+    """
+
+    rate: float = F(6660.0, "Samples per second delivered to the estimator", unit="Hz", gt=0)
     gyro_noise_density: float = F(8.7e-5, "Gyro white noise", unit="rad/s/rtHz", ge=0)
     gyro_bias_instability: float = F(1.5e-4, "Gyro in-run bias drift, 1 sigma", unit="rad/s", ge=0)
     gyro_range_dps: float = F(2000.0, "Full scale", unit="deg/s", gt=0)
-    accel_noise_density: float = F(1.1e-3, "Accelerometer white noise", unit="m/s^2/rtHz", ge=0)
+    accel_noise_density: float = F(5.9e-4, "Accelerometer white noise", unit="m/s^2/rtHz", ge=0)
     accel_range_g: float = F(16.0, "Full scale", unit="g", gt=0)
     bits: int = F(16, "Converter resolution", ge=8, le=24)
-    bandwidth: float = F(200.0, "Low-pass bandwidth", unit="Hz", gt=0)
+    bandwidth: float = F(1440.0, "Low-pass bandwidth", unit="Hz", gt=0)
 
 
 class Barometer(Spec):
-    """Defaults: Bosch BMP388 as fitted on the Ember flight computer."""
+    """Defaults: Bosch BMP388 as the Ember firmware configures it (50 Hz, x8, IIR coefficient 3).
+
+    The filter alone delays by three samples; the noise figure is unverified.
+    """
 
     rate: float = F(50.0, "Samples per second", unit="Hz", gt=0)
     noise: float = F(1.2, "RMS pressure noise", unit="Pa", ge=0)
-    time_constant: float = F(0.05, "Filter plus vent lag", unit="s", ge=0)
+    time_constant: float = F(0.07, "Filter plus vent lag", unit="s", ge=0)
 
 
 class Avionics(Spec):

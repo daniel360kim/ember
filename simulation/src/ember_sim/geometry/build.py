@@ -252,7 +252,7 @@ class _Builder:
         return items
 
     def _fin_set(self, part: FinSet, name: str, z: float, parent: str, span: Span) -> MassItem:
-        fin = fin_geometry(part, name, z, self.geometry.radius)
+        fin = fin_geometry(part, name, z, self.geometry.radius, (0.0, self.geometry.length))
         self.fins.append(fin)
         room, over = span[1] - span[0], max(span[0] - z, z + fin.root_chord - span[1])
         if fin.root_chord > room + _SLACK:

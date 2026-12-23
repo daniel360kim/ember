@@ -36,16 +36,16 @@ def _speed(wind: Wind, height: np.ndarray) -> np.ndarray:
     """Boundary-layer profiles, zero at the ground and constant above the gradient height."""
     if wind.model == "constant":
         return np.full_like(height, wind.speed)
-    h = np.clip(height, 0.0, wind.gradient_height)
+    h, reference = np.clip(height, 0.0, wind.gradient_height), min(wind.reference_height, wind.gradient_height)
     if wind.model == "power_law":
-        return wind.speed * (h / wind.reference_height) ** wind.exponent
+        return wind.speed * (h / reference) ** wind.exponent
     # Neutral log law U = (u*/kappa) ln(h/z0), which is zero at the roughness length.
     z0 = wind.roughness_length
     if wind.reference_height <= z0:
         raise ValueError(
             f"wind.reference_height ({wind.reference_height:g} m) must be above wind.roughness_length ({z0:g} m) for the 'log' model"
         )
-    return wind.speed * np.log(np.maximum(h, z0) / z0) / math.log(wind.reference_height / z0)
+    return wind.speed * np.log(np.maximum(h, z0) / z0) / math.log(reference / z0)
 
 
 def _sounding_wind(spec: EnvironmentSpec, height: np.ndarray) -> np.ndarray:

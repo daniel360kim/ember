@@ -125,6 +125,19 @@ def test_outside_parts_come_back(read, drawn):
         np.testing.assert_allclose(f[0].lateral, t[0].lateral, atol=4e-4)
 
 
+@pytest.mark.parametrize("offset", [-0.05, -0.1, 0.35, 0.45], ids=["past the tail", "behind the tail", "past the front", "ahead of the front"])
+def test_a_fin_that_reaches_past_the_end_of_the_body_is_whole(tmp_path, offset):
+    tube = BodyTube(name="tube", length=0.4, diameter=0.06, wall_thickness=0.001, material="pla")
+    stage = Stage(body=[tube], parts=[fins("fins", offset, count=3)])
+    drawn = build_geometry([stage])
+    export_step([stage], tmp_path / "a.step")
+    result = cad_geometry(CadModel(file="a.step", nose_direction="+z"), base_dir=tmp_path)
+    mass = sum(i.mass for i in result.items if i.name.startswith("fins"))
+    assert mass == pytest.approx(next(i.mass for i in drawn.items if i.name == "fins"), rel=5e-3)
+    [f], [t] = result.geometry.fins, drawn.geometry.fins
+    np.testing.assert_allclose([f.root_chord, f.tip_chord, f.span, f.sweep, f.z_root_le, f.body_radius], [t.root_chord, t.tip_chord, t.span, t.sweep, t.z_root_le, 0.03], atol=1e-4)
+
+
 def test_stl_is_a_closed_binary_file_in_millimetres(drawn, tmp_path):
     skin = skin_mesh(drawn.geometry)
     export_stl(skin, tmp_path / "skin.stl")

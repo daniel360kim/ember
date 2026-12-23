@@ -36,6 +36,15 @@ def test_log_law():
         wind_at([1.0], Wind(model="log", speed=5.0, reference_height=0.02, roughness_length=0.05))
 
 
+@pytest.mark.parametrize("model", ["power_law", "log"])
+def test_a_speed_measured_above_the_boundary_layer_is_met(model):
+    """Say a forecast for 600 m: above the gradient height the wind has the same speed everywhere."""
+    wind = Wind(model=model, speed=10.0, reference_height=600.0, gradient_height=300.0)
+    speed = wind_at([10.0, 300.0, 600.0, 2000.0], wind)[:, 0]
+    assert speed[0] < 8.0
+    np.testing.assert_allclose(speed[1:], 10.0, rtol=1e-4)
+
+
 def test_wind_from_a_sounding():
     levels = [
         ProfileLevel(altitude=1000, pressure=89876, temperature=281.65, wind_east=2, wind_north=-1),

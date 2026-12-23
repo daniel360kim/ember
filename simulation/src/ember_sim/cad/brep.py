@@ -46,7 +46,7 @@ from OCP.XCAFApp import XCAFApp_Application
 from OCP.XCAFDoc import XCAFDoc_ColorGen, XCAFDoc_ColorSurf, XCAFDoc_DocumentTool, XCAFDoc_ShapeTool
 
 from ..geometry.model import TriMesh
-from .model import CadPart, TreeBuilder
+from .model import CadPart, TreeBuilder, check_size
 from .occ import quiet, static
 from .report import listed
 from .triangles import fill_small_holes, is_closed, sheet_properties, solid_properties, weld
@@ -142,6 +142,7 @@ class _DocumentReader:
         self.tree, self.path, self.fmt = tree, path, fmt
         self.unhealed: TDocStd_Document | None = None
         self.parts: list[CadPart] = []
+        self.triangles = 0
         self.products: dict[str, list[_Body]] = {}
         self.inexact: list[str] = []    # products weighed by their triangles
         self.damaged: list[str] = []    # products with surfaces that could not be read
@@ -149,6 +150,8 @@ class _DocumentReader:
         roots = TDF_LabelSequence()
         self.shapes.GetFreeShapes(roots)
         roots = _labels(roots)
+        known: dict[str, int] = {}
+        check_size(path.name, sum(_occurrences(root, known) for root in roots))
         self.mesh_options = _mesh_options(_diagonal([XCAFDoc_ShapeTool.GetShape_s(r) for r in roots]))
         for root in roots:
             self._visit(root, None, TopLoc_Location(), None, None)
@@ -174,14 +177,11 @@ class _DocumentReader:
         if XCAFDoc_ShapeTool.IsReference_s(label):
             location = location * XCAFDoc_ShapeTool.GetLocation_s(label)
             color = self._label_color(label) or color
-            product = TDF_Label()
-            XCAFDoc_ShapeTool.GetReferredShape_s(label, product)
+            product = _product(label)
             names = [_name(label)]
         names = [n for n in (_name(product), *names, *outer) if n]
         if XCAFDoc_ShapeTool.IsAssembly_s(product):
-            components = TDF_LabelSequence()
-            XCAFDoc_ShapeTool.GetComponents_s(product, components)
-            children = _labels(components)
+            children = _components(product)
             if len(children) == 1 and parent is not None:  # board exporters wrap every part in its own assembly
                 self._visit(children[0], parent, location, color, self._label_color(product) or inherited, tuple(names))
                 return
@@ -192,6 +192,8 @@ class _DocumentReader:
         bodies = self._bodies(product, names)
         if not bodies:
             return
+        self.triangles += sum(len(b.faces) for b in bodies)
+        check_size(self.path.name, len(self.parts), self.triangles)
         node = self.tree.add(names, parent, self.path.stem)
         if len(bodies) == 1:
             self.parts.append(_place(bodies[0], node, location, color or bodies[0].color or inherited))
@@ -528,6 +530,27 @@ def _explore(shape: TopoDS_Shape, kind, avoid=None) -> list[TopoDS_Shape]:
 
 def _labels(seq: TDF_LabelSequence) -> list[TDF_Label]:
     return [seq.Value(i + 1) for i in range(seq.Length())]
+
+
+def _product(label: TDF_Label) -> TDF_Label:
+    """The part or assembly that a component refers to, else the label itself."""
+    product = TDF_Label()
+    return product if XCAFDoc_ShapeTool.GetReferredShape_s(label, product) else label
+
+
+def _components(assembly: TDF_Label) -> list[TDF_Label]:
+    out = TDF_LabelSequence()
+    XCAFDoc_ShapeTool.GetComponents_s(assembly, out)
+    return _labels(out)
+
+
+def _occurrences(label: TDF_Label, known: dict[str, int]) -> int:
+    """How often parts occur in an assembly, without going through all of them. ``known`` has the numbers found so far."""
+    product = _product(label)
+    entry = _entry(product)
+    if entry not in known:
+        known[entry] = sum(_occurrences(c, known) for c in _components(product)) if XCAFDoc_ShapeTool.IsAssembly_s(product) else 1
+    return known[entry]
 
 
 def _entry(label: TDF_Label) -> str:

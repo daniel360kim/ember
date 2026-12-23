@@ -130,9 +130,9 @@ class VehicleGeometry:
 
     def radius(self, z: np.ndarray) -> np.ndarray:
         """Outer body radius at stations ``z`` (0 outside the vehicle)."""
-        zs = np.concatenate([s.z for s in self.segments])
+        # Neighbours can overlap by rounding, and interpolating across that would make cones out of a step.
+        zs = np.maximum.accumulate(np.concatenate([s.z for s in self.segments]))
         rs = np.concatenate([s.r for s in self.segments])
-        order = np.argsort(zs, kind="stable")
         z = np.asarray(z, float)
-        out = np.interp(z, zs[order], rs[order])
+        out = np.interp(z, zs, rs)
         return np.where((z < -1e-9) | (z > self.length + 1e-9), 0.0, out)

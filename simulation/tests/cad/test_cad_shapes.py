@@ -73,6 +73,15 @@ def test_a_coarse_mesh_still_gives_the_diameter_of_its_corners(facets):
     assert nose.shape == "ogive" and nose.param == pytest.approx(1.0, abs=5e-3)
 
 
+def test_the_rim_of_an_open_shell_is_exact():
+    """A tube modelled as a surface without thickness ends in edges that belong to one face only."""
+    v, f = pm.lathe(np.array([0.0, 500.0]), np.array([R, R]), 20)
+    outline = measure_outline(v, f[np.ptp(v[f][:, :, 2], axis=1) > 0])
+    assert (outline.rings.z.tolist(), outline.rings.count.tolist()) == ([0.0, 500.0], [20, 20])
+    [tube] = find_pieces(v, outline)
+    assert tube.r[0] == pytest.approx(R, rel=1e-9)
+
+
 def test_steps_flares_and_grooves():
     #                 tail cone    booster         groove between tubes       flare        payload    shoulder step   nose
     z = np.array([0.0, 40.0, 41.0, 300.0, 300.001, 300.5, 300.501, 420.0, 470.0, 600.0, 600.001, 650.0, 650.001, 800.0])
@@ -155,6 +164,29 @@ def test_nose_end_with_a_long_boat_tail():
     """The tail tapers for longer than the nose, but the fins tell."""
     v, f = pm.joined([pm.lathe(np.array([0.0, 150.0, 600.0, 690.0]), np.array([18.0, R, R, 0.0])), *[pm.fin(100, 50, 60, 40, 3, R, 160, roll) for roll in (0, 120, 240)]])
     assert nose_evidence(measure_outline(v, f), [])[0] > 2
+
+
+def test_a_thin_lower_stage_is_not_a_long_nose():
+    v, f = pm.lathe(np.array([0.0, 400.0, 400.001, 700.0, 800.0]), np.array([0.5 * R, 0.5 * R, R, R, 0.0]))
+    assert nose_evidence(measure_outline(v, f), [])[0] > 4
+    assert nose_evidence(measure_outline(v * [1, 1, -1], f), [])[0] < -4
+    canards = [pm.fin(60, 30, 50, -10, 3, R, 620, roll) for roll in (0, 90, 180, 270)]          # near the nose, and swept toward it
+    assert nose_evidence(measure_outline(*pm.joined([(v, f), *canards])), [])[0] > 2
+
+
+def test_sweep_is_that_of_one_set_of_fins_not_the_distance_between_two():
+    """The larger fins are ahead of the smaller ones; both sweep aft."""
+    large = [pm.fin(100, 50, 60, 40, 3, R, 380, roll) for roll in (0, 120, 240)]
+    small = [pm.fin(60, 30, 25, 20, 3, R, 0, roll) for roll in (0, 120, 240)]
+    alone, both = (nose_evidence(measure_outline(*pm.joined([BODY, *large, *more])), [])[0] for more in ([], small))
+    assert alone > 4 and both > alone, "fins at the tail can only add to the evidence"
+
+
+def test_the_boat_tail_of_a_booster_without_a_nose_is_not_its_nose():
+    v, f = pm.lathe(np.array([0.0, 60.0, 460.0]), np.array([0.7 * R, R, R]))
+    fins = [pm.fin(100, 50, 60, 40, 3, R, 60, roll) for roll in (0, 120, 240)]
+    assert nose_evidence(measure_outline(*pm.joined([(v, f), *fins])), [])[0] > 3
+    assert abs(nose_evidence(measure_outline(v, f), [])[0]) < 1.3, "without fins it is worth a question"
 
 
 def test_a_plain_tube_has_no_nose_end_unless_a_name_tells():

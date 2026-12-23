@@ -25,6 +25,7 @@ Offsets are 8-byte aligned.
 | Content | Header | Arrays |
 | --- | --- | --- |
 | Flight | `events, summary, parameters, warnings, channels` (everything recorded) | `time` (f8), one f4 array per requested channel; unknown names are left out |
+| Ensemble | `flights`, the numbers of the saved flights | `time` (f8), one f4 array `[flight][time]` or `[flight][time][component]` per channel, NaN after a flight has ended |
 | Snapshot | the snapshot's `meta` | the field names of `runs.Snapshot`, `c_<channel>` |
 | Flow solution | coefficients, `ca_parts`, `info`, `slices: [{name, origin, du, dv, fields, stride}]` | `mesh_v`, `mesh_f`, `cp`, `s<i>_<field>`, `h_<history>` |
 | Meshes | `components` | `v<i>` (f4), `f<i>` (u4) |
@@ -71,6 +72,22 @@ turns the rocket over. `min_gain` is the smallest proportional gain that holds i
 `aero_database` is null when the vehicle names no database, else `{file, problem}`. With a `problem` (another shape, no
 such file) the flight model leaves the database out.
 
+## Missions
+
+A mission is one flight or a Monte Carlo batch, ready to be started as a run of kind `flight`. Its id is the file stem
+in `<workspace>/configs/missions`.
+
+| Method, path | Body | Returns |
+| --- | --- | --- |
+| `GET /api/missions` | | `[{id, name, description, modified, vehicle, flights}]`, with `error` for files that cannot be read |
+| `GET /api/missions/{id}` | | `{id, spec}` |
+| `PUT /api/missions/{id}` | `{spec}` | saves, `{id, spec}` |
+| `POST /api/missions` | `{spec, id?}` | creates with a free id |
+| `DELETE /api/missions/{id}` | | moves the file to `<workspace>/.trash` |
+
+`description` is the comment at the top of the file, which survives saving. `vehicle` is the id of the vehicle it was
+made for, null when the file defines one of its own. Names of other files in `spec` are absolute as far as they exist.
+
 ## Aerodynamics
 
 | Method, path | Returns |
@@ -100,6 +117,9 @@ database, a vehicle names its `file` in `aero.database`.
 | `POST /api/environment/weather` | body `{latitude, longitude, time}`; an `Atmosphere` spec from Open-Meteo |
 | `POST /api/environment/sounding` | multipart NetCDF, CSV or Wyoming text; an `Atmosphere` spec |
 
+The header `X-Ember-Notes` of the last two holds a percent-encoded JSON list of what was assumed to fill gaps in the
+data.
+
 `depth[i][j]` of a section is the distance (m) from the port to the point `x_j, y_i` of a square around the grain, so
 the propellant left at a burned depth `b` is where `depth > b` inside the diameter. It is null for an end burner.
 
@@ -117,8 +137,9 @@ Every long computation is a run (see `runs.py`).
 | `POST /api/runs/{id}/stop` | asks the job to finish cleanly; a second call kills it, or answers 409 if the Studio did not start it |
 | `GET /api/runs/{id}/metrics?since=n` | `{rows, next}` |
 | `GET /api/runs/{id}/log?since=n` | `{rows, next}` |
-| `GET /api/runs/{id}/flights` | `{flights: [summary, ...], statistics}` |
+| `GET /api/runs/{id}/flights` | `{flights: [summary, ...], statistics, saved}`; grows while a batch is flown. `sim/statistics.py` describes the statistics. `saved` are the numbers of the flights that have a time history |
 | `GET /api/runs/{id}/flights/{n}?channels=` | *binary*: header `{events, summary, parameters, warnings, channels}`, arrays `time` and one per channel |
+| `GET /api/runs/{id}/ensemble?channels=&points=&end=` | *binary*: these channels of all saved flights at `points` common instants (200) from 0 to `end` seconds, by default the longest flight |
 | `GET /api/runs/{id}/snapshots/{iteration}` | *binary*: `Snapshot`, meta in the header |
 | `GET /api/runs/{id}/flow`, `/flow/{n}` | flow solutions: list, then *binary* `FlowSolution` |
 | `GET /api/runs/{id}/artifacts/{path}` | file |
@@ -129,8 +150,31 @@ Every long computation is a run (see `runs.py`).
 | --- | --- |
 | `POST /api/control/analyze` | body `{vehicle, environment, controller, estimator, time}`; open- and closed-loop poles, gain and phase margins, Bode arrays, step response, disc margin |
 | `POST /api/control/gains` | gain schedule over the burn for LQR and scheduled PID |
-| `POST /api/deploy/export` | body `{run or checkpoint, target: "cpp"\|"onnx"\|"torchscript", quantize?}`; files plus a parity report |
+| `POST /api/deploy/export` | body `{run?, checkpoint?, target: "cpp"\|"onnx"\|"torchscript", class_name?}`; `{files: [{name, text or base64}], report}` |
+| `GET /api/deploy/firmware` | whether the flight computer's own code can fly here: `{source, compiler, problem}`; `problem` is null if it can |
+| `POST /api/deploy/rehearsal` | body `{run, flight?}`; that flight once more with the flight computer in charge, parachute included: `{moments: [{state, time, altitude, speed}], problems, events, summary}` |
 | `POST /api/logs` | multipart flight log; `{path, columns, preview, guesses}` |
+
+`checkpoint` is a file name among the checkpoints of `run`, by default the best one, or without a run a `.pt` file in the
+workspace. An export takes some seconds, because the result flies next to the original first:
+
+```
+report = {
+  target, policy: {policy, run, checkpoint, vehicle, network, observes, commands, guidance},     texts for people
+  rate,                                                                                          Hz
+  parity: {flights: {states, largest_deg, rms_deg, command_deg}, random: {...}}, tolerance_deg,  against PyTorch
+  cost: {flash, ram, operations, time, load, rule},                                              C++ only: bytes, bytes, per run, s per run, share of the processor
+  launch: {time, weakest_thrust},                                                                C++ only: when the firmware notices the launch, and the share of the thrust it needs
+  interface: {period, gimbal_limit, inputs, initial_memory, ...},                                ONNX and TorchScript only; also in the metadata of the file
+  notes: ["..."]                                                                                 what to look out for, most important first
+}
+```
+
+`parity` is null without a compiler, and has no `flights` for a policy of unknown origin. A policy that needs what the flight
+computer cannot measure is refused with 422, and an export that computes something else than PyTorch with 500. A rehearsal needs a
+run of the kind `flight` whose controller is of the type `firmware` or `policy`. `moments` are the states that the flight
+computer enters (ARMED, BOOST, COAST, APOGEE, DESCENT, LANDED), `events` what really happened. The first one for a vehicle can
+take half a minute.
 
 ## Live updates
 

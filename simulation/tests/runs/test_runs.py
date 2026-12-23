@@ -1,10 +1,12 @@
 import json
 import os
+import threading
+import time
 
 import numpy as np
 import pytest
 
-from ember_sim.runs import RunStore, Snapshot
+from ember_sim.runs import RunStore, Snapshot, _locked
 from ember_sim.spec import MissionSpec
 
 
@@ -36,6 +38,25 @@ def test_reader_ignores_a_line_still_being_written(store):
     with open(run.path / "metrics.jsonl", "a") as f:
         f.write('{"iteration": 1, "lo')
     assert [m["iteration"] for m in run.metrics()] == [0]
+
+
+def test_a_lock_left_by_a_killed_process_is_taken_over_by_one_writer_at_a_time(tmp_path):
+    path, inside, most = tmp_path / "run.json", [], []
+    (tmp_path / ".run.json.lock").touch()
+
+    def write():
+        with _locked(path, patience=0.5):
+            inside.append(1)
+            most.append(len(inside))
+            time.sleep(0.03)
+            inside.pop()
+
+    writers = [threading.Thread(target=write) for _ in range(3)]
+    for w in writers:
+        w.start()
+    for w in writers:
+        w.join()
+    assert most == [1, 1, 1] and not list(tmp_path.iterdir())
 
 
 def test_cooperative_stop(store):

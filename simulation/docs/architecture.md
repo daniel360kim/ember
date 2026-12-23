@@ -16,7 +16,8 @@ each has a test.
 | Body frame `_b` | Origin on the centreline at the **aft end** of the assembled vehicle, **+z toward the nose**. "Station" means body z. |
 | Quaternion | Scalar-last `[x, y, z, w]`, rotates body to world. The firmware is scalar-first; convert only in `deploy`. |
 | Angular rate | Body frame, rad/s. |
-| Position, velocity | Of the *instantaneous* centre of mass. |
+| Position | Of the *instantaneous* centre of mass. |
+| Velocity | Momentum over mass: the velocity of the airframe, but for the gas on its way to the nozzle (1 mm/s for an F motor, 2 cm/s for an M). The centre of mass also drifts through the airframe while a motor burns. |
 | Gimbal deflection `(dx, dy)` | Tilts the thrust toward body +x, +y. So `+dx` torques about **-y** and `+dy` about **+x**. The firmware's `x_deg` has the opposite sign of `dx`; convert only in `deploy`. |
 | Compass angles | Degrees clockwise from north. Wind is given by the direction it blows *from*. |
 | Batch | First dimension always, scalars per row are `(B, 1)`. |
@@ -90,7 +91,29 @@ su2_database(g, cases, ...) -> AeroDatabase
 # sim
 compile_vehicle(spec, environment=None, launch=None, ...) -> Vehicle    # one Configuration per set of attached stages
 adaptive.integrate(f, t0, x0, ctx, *, t_end, events, stops, ...)        # every row has its own clock and events
+build_loop(vehicle, *, estimator, guidance, controller, dt=None) -> ClosedLoop
+
+# control
+build_controller(spec: ControllerSpec, vehicle, *, dt, base_dir=None) -> Controller
+build_guidance(spec: GuidanceSpec) -> Guidance
+loop_analysis(vehicle, controller, estimator=None, time=None, ...) -> dict[str, ndarray]
+
+# learn
+RocketVecEnv(spec: TrainingSpec, ...)                                   # reset, step, detach, set_difficulty, snapshot
+save_policy(path, controller, ...) / load_policy(path or run id)        # checkpoint format ember.policy/1
+
+# validation
+load_dataset() -> list[FlightCase]                                      # 16 real flights, true heights
+rocketpy_oracle.fly_case(case) / openrocket.simulate(path, ...)         # the same flight in other simulators
 ```
+
+In `RocketVecEnv.step`, `reward + cost = alive * dt`, and reaching burnout is a truncation with
+`success`, not a termination: bootstrap from `final_obs`. The environment and `PolicyController`
+share one `PolicyInterface`, so a policy gives the same commands in training and in flight
+analysis.
+
+Sensors draw noise only from the `generator` they are given; `None` means noise-free. Filters
+align on `SensorSuite.at_rest(...)`, never on a measurement taken under thrust.
 
 The moving mass of a gimbal (`Gimbal.moving_mass`) must also be a part, or be inside the
 measured airframe mass: the mass model takes it out of the airframe and lets it swing.

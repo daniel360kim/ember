@@ -9,6 +9,18 @@ import numpy as np
 
 from ..geometry.model import TriMesh
 
+# Files may come from anywhere, and a few bytes can place the same part a million times.
+MAX_PARTS = 50_000
+MAX_TRIANGLES = 5_000_000       # take about 5 GB and two minutes
+
+
+def check_size(name: str, parts: int, triangles: int = 0) -> None:
+    """Refuse a model that is too large to work with, whatever the size of its file."""
+    if parts > MAX_PARTS:
+        raise ValueError(f"{name} has more than {MAX_PARTS} parts; export only those that matter for the shape and weight")
+    if triangles > MAX_TRIANGLES:
+        raise ValueError(f"{name} has more than {MAX_TRIANGLES} triangles; simplify the mesh or export it with a coarser tolerance")
+
 
 @dataclass(frozen=True)
 class CadNode:
@@ -67,13 +79,14 @@ class TreeBuilder:
 
     def __init__(self) -> None:
         self.nodes: dict[str, CadNode] = {}
+        self._used: dict[str, int] = {}     # last number given to each name
 
     def add(self, aliases: list[str], parent: str | None, fallback: str) -> str:
         """Register an occurrence known by ``aliases``, best name first, and return its unique name."""
         known = tuple(dict.fromkeys(a for a in aliases if a))
-        base = known[0] if known else fallback
-        name, k = base, 2
+        name = base = known[0] if known else fallback
         while name in self.nodes:
-            name, k = f"{base} {k}", k + 1
+            self._used[base] = self._used.get(base, 1) + 1
+            name = f"{base} {self._used[base]}"
         self.nodes[name] = CadNode(name, known or (base,), parent)
         return name

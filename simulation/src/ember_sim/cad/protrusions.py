@@ -81,7 +81,7 @@ def find_protrusions(skin: Skin, z: np.ndarray, radius: Surface) -> list[Protrus
 
 def _body(z: np.ndarray, radius: Surface, clearance: float) -> Manifold:
     """The body of revolution, thickened by ``clearance`` all around and a little ahead of and behind its steps."""
-    side = 2.0 * clearance * np.array([-1.0, 0.0, 1.0])
+    side = clearance * np.array([-3.0, -2.0, 0.0, 2.0, 3.0])        # the outermost keep the end of a widened step from leaning over to the next station
     stations = np.unique(np.clip(z[:, None] + side, z[0], z[-1]))
     r = _widest(radius, stations, 2.0 * clearance, z[0], z[-1]) + clearance
     return revolved(np.r_[z[0] - clearance, stations, z[-1] + clearance], np.r_[r[0], r, r[-1]], 180)
@@ -133,7 +133,7 @@ def measure_fin(p: Protrusion, radius: Surface) -> Fin | None:
         points, holes = planform
         root = plane.T @ [0.5 * (points[0, 0] + points[-1, 0]), 0.5 * (points[0, 1] + points[-1, 1]), plane[2] @ centre]
         angle = float(np.arctan2(root[1], root[0]))
-    points = points - points[0]
+    body_radius, points = float(points[0, 1]), points - points[0]
     chord, span = float(points[-1, 0]), float(points[:, 1].max())
     if min(chord, span) < 1.5 * np.sqrt(12.0 * variance[0]):
         return None                                                     # a stub
@@ -151,7 +151,7 @@ def measure_fin(p: Protrusion, radius: Surface) -> Fin | None:
     thick = [float(np.ptp(c[:, 1])) for c in cuts]
     z_le = float(root[2] + 0.5 * chord)
     fin = Fin(p.part, _positive(angle), cant if abs(cant) > 1e-4 else 0.0, float(np.arcsin(np.clip(sideways @ [np.cos(angle), np.sin(angle), 0.0], -1, 1))),
-              z_le, float(radius(z_le)), outline, chord, span, float(np.median(thick)), max(thick) / min(thick), "square", holes)
+              z_le, body_radius, outline, chord, span, float(np.median(thick)), max(thick) / min(thick), "square", holes)
     return replace(fin, section=_section_shape(fin, cuts[len(cuts) // 2]))
 
 
@@ -183,31 +183,37 @@ def _planform(p: Protrusion, plane: np.ndarray, centre: np.ndarray, angle: float
     outline = np.asarray(polygons[int(np.argmax(areas))])               # counter-clockwise, x aft, y outward
     holes = -sum(a for a in areas if a < 0) / max(areas)
 
-    # The body under each corner; a canted root leaves the fin's middle plane sideways.
+    # The body under each corner; a canted root leaves the fin's middle plane sideways. Beside a step in
+    # diameter there are two: the foot stands on the narrower one, and the cut reached up to the wider.
     middle = lambda q: np.column_stack([q, np.full(len(q), plane[2] @ centre)]) @ plane  # noqa: E731
     spots = middle(outline)
-    under = _widest(radius, spots[:, 2], 2.0 * p.clearance)
+    under = np.stack([_widest(radius, spots[:, 2] + s, 2.0 * p.clearance) for s in (-p.clearance, p.clearance)])
     lift = outline[:, 1] - np.sqrt(np.maximum(under**2 - (spots @ [-np.sin(angle), np.cos(angle), 0.0]) ** 2, 0.0))
-    foot = np.flatnonzero(lift <= lift.min() + 1.5 * p.clearance)
+    above, cut = lift.max(0), lift.min(0) <= lift.max(0).min() + 1.5 * p.clearance
+    foot = np.flatnonzero(above <= above.min() + 1.5 * p.clearance)
     le, te = foot[outline[foot, 0].argmin()], foot[outline[foot, 0].argmax()]
-    outline = np.roll(outline, -te, axis=0)
-    around = outline[: (le - te) % len(outline) + 1][::-1]              # leading edge, tip, trailing edge
+    path = np.roll(np.arange(len(outline)), -te)[: (le - te) % len(outline) + 1][::-1]
+    around, cut = outline[path], cut[path]                              # leading edge, tip, trailing edge
 
-    def corner(edge: np.ndarray, inward: float) -> tuple[np.ndarray, float]:
+    def corner(edge: np.ndarray, cut: np.ndarray, inward: float) -> tuple[np.ndarray, float]:
         """Where an edge that starts at its foot meets the body radius, and the height below which it is replaced."""
-        low = edge[0, 1] + 2.0 * p.clearance + p.blur
+        top, foot = edge[:, 1].max(), edge[0, 1]
+        low = float(edge[: len(edge) if cut.all() else cut.argmin(), 1].max())
+        low = (low if low < 0.5 * (foot + top) else foot) + 2.0 * p.clearance + p.blur
         high = low + max(3.0 * p.clearance, 0.05 * float(np.ptp(edge[:, 1])))
         x0, x1 = _crossing(edge, low), _crossing(edge, high)
         slope = (x1 - x0) / (high - low)
+        # The line of the body goes on straight from inside the root, because the diameter may step at its end.
+        z0, z1 = middle(edge[:1])[0, 2] + inward * np.array([3.0, 4.0])
+        r0, r1 = radius(np.array([z0, z1]))
         q = np.array([x0, low])
         for _ in range(3):
-            # Looked up just inside the root, in case the diameter steps at its end.
-            y = float(radius(middle(q[None])[0, 2] + inward))
+            y = float(r0 + (r1 - r0) / (z1 - z0) * (middle(q[None])[0, 2] - z0))
             q = np.array([x0 + slope * (y - low), y])
         return q, low
 
-    first, low = corner(around, -1e-5 * size)
-    last, high = corner(around[::-1], 1e-5 * size)
+    first, low = corner(around, cut, -p.clearance)
+    last, high = corner(around[::-1], cut[::-1], p.clearance)
     top = int(around[:, 1].argmax())
     keep = np.where(np.arange(len(around)) <= top, around[:, 1] > low, around[:, 1] > high)
     return np.vstack([first, around[keep], last]), holes

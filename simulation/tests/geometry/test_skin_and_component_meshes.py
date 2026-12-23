@@ -60,6 +60,15 @@ def test_skin_is_one_closed_solid_of_the_right_volume(fins, section):
     assert skin.volume - body == pytest.approx(fin, rel=0.03)
 
 
+@pytest.mark.parametrize("fins", FINS)
+def test_drawn_fins_are_closed_solids_that_end_on_the_body(fins):
+    stage = rocket(FinSet(**{**dict(name="fins", parent="tube", root_chord=0.1, span=0.05, thickness=0.003), **FINS[fins]}))
+    b = build_geometry([stage])
+    solid = as_solid(component_meshes([stage], b)["fins"])
+    assert_closed(solid, one_piece=False)
+    assert solid.volume == pytest.approx(fin_set_mass(b.geometry.fins[0], 1.0, b.geometry.radius).mass, rel=1e-9)
+
+
 @pytest.mark.parametrize("shape, param", [
     ("conical", None), ("ogive", 1.0), ("ogive", 0.4), ("elliptical", None), ("power", 0.0), ("power", 0.5), ("parabolic", 0.5), ("haack", 0.0), ("haack", 1.0),
 ])

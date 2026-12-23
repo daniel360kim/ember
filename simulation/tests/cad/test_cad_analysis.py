@@ -81,6 +81,16 @@ def test_cant_is_positive_when_the_leading_edge_leads_the_roll(read):
     np.testing.assert_allclose(sizes, [100, 50, 60, 40, 3, 110], atol=0.02)
 
 
+@pytest.mark.parametrize("count", [6, 8, 12])
+def test_the_corners_of_many_fins_are_not_the_facets_of_a_body(read, count):
+    """Equal corners of eight fins lie on a circle, like the vertices of a tube with eight sides, and further out than all others."""
+    g = read(airframe() | fins(count, cant=8, span=90, embed=0.6)).geometry
+    assert [s.kind for s in g.segments] == ["tube", "nose"] and g.drag_items == []
+    assert (g.ref_diameter, g.length) == (pytest.approx(2e-3 * R, rel=1e-6), pytest.approx(1e-3 * LENGTH, abs=1e-6))
+    [f] = g.fins
+    assert (f.count, f.span) == (count, pytest.approx(0.09, abs=1e-4)) and np.degrees(f.cant) == pytest.approx(8, abs=0.05)
+
+
 def test_unevenly_spaced_fins_become_single_ones(read):
     angles = {"fin 1": 0, "fin 2": 100, "fin 3": 240}
     result = read(airframe() | {n: turned(fins(1, first=-360)["fin 1"], a) for n, a in angles.items()})
@@ -94,6 +104,20 @@ def test_two_sets_of_fins(read):
     main, front = sorted(read(airframe() | fins(4) | canards).geometry.fins, key=lambda f: f.z_root_le)
     assert (main.count, front.count) == (4, 2)
     assert (front.root_chord, front.span, front.z_root_le) == (pytest.approx(0.03, abs=1e-6), pytest.approx(0.025, abs=1e-6), pytest.approx(0.45, abs=1e-6))
+
+
+@pytest.mark.parametrize("booster", [20.0, 45.0], ids=["thinner", "wider"])
+def test_fins_beside_a_step_in_diameter(read, booster):
+    """The fins of the upper stage end where the booster begins, and strakes on the booster begin there."""
+    size = {"tip": 50, "sweep": 40, "thickness": 3, "body_radius": booster, "roll_deg": 0}
+    lower = {"fin": pm.fin(100, span=80, z_aft=-300, **size), "strake": pm.fin(90, span=30, z_aft=-90, **size)}
+    parts = airframe() | {"upper " + n: m for n, m in fins(3, z_aft=0).items()} | {"booster": moved(tube(booster, booster - 1.5, 0, 300), 0, 0, -300)}
+    parts |= {f"booster {n} {k}": turned(m, 90 * k + 45 * (n == "strake")) for n, m in lower.items() for k in range(4)}
+    found = sorted(read(parts).geometry.fins, key=lambda f: f.z_root_le)
+    truth = [(4, 100, 50, 80, 40, 100, booster), (4, 90, 50, 30, 40, 300, booster), (3, 100, 50, 60, 40, 400, R)]
+    assert [f.count for f in found] == [t[0] for t in truth]
+    sizes = [1e3 * np.array([f.root_chord, f.tip_chord, f.span, f.sweep, f.z_root_le, f.body_radius]) for f in found]
+    np.testing.assert_allclose(sizes, [t[1:] for t in truth], atol=0.1)
 
 
 def test_fins_that_only_touch_the_tube_are_joined_and_floating_ones_are_reported(read):

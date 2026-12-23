@@ -165,8 +165,11 @@ def _fin(fin: FinGeometry, surface: Surface) -> tuple[TopoDS_Shape, bool]:
     flat plates are lofted over the outline cut into strips, which needs a root that is level or
     a fin that is a single strip, and no notches.
     """
-    sink = _SINK * fin.body_radius + fin.thickness**2 / (8.0 * fin.body_radius)
+    r, half = fin.body_radius, 0.5 * fin.thickness
+    sink = min(_SINK * r + r - np.sqrt(max(r**2 - half**2, 0.0)), 0.9 * r)
     root = planform(fin, lambda z: np.maximum(surface(z) - sink, 0.0))[len(fin.outline) :]  # along the body, trailing edge first
+    if len(root) == 0:                                          # there is no body under it
+        root = np.array([(fin.root_chord, 0.0), (0.0, 0.0)])
     if fin.section != "square":
         sections = _sections(fin, root)
         if sections is not None:
@@ -227,7 +230,8 @@ def _polygon(points: np.ndarray | list) -> TopoDS_Wire:
 
 
 def _corners(polygon: np.ndarray) -> np.ndarray:
-    """The polygon without points on straight edges."""
+    """The polygon without repeated points and points on straight edges."""
+    polygon = polygon[np.linalg.norm(np.roll(polygon, -1, axis=0) - polygon, axis=1) > 1e-9]
     before, after = polygon - np.roll(polygon, 1, axis=0), np.roll(polygon, -1, axis=0) - polygon
     area = np.abs(before[:, 0] * after[:, 1] - before[:, 1] * after[:, 0])
     return polygon[area > 1e-11 * np.ptp(polygon, axis=0).max() ** 2]

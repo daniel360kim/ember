@@ -32,10 +32,14 @@ def root_chord(fin: FinSet) -> float:
     return float(_freeform_points(fin)[-1, 0]) if fin.shape == "freeform" else fin.root_chord
 
 
-def fin_geometry(fin: FinSet, name: str, z_aft: float, surface: Surface) -> FinGeometry:
-    """The fin set with its root trailing edge at station ``z_aft``."""
+def fin_geometry(fin: FinSet, name: str, z_aft: float, surface: Surface, ends: tuple[float, float] = (-np.inf, np.inf)) -> FinGeometry:
+    """The fin set with its root trailing edge at station ``z_aft``.
+
+    A root that begins ahead of the body, or misses it, is as far out as the nearer of its ``ends``.
+    """
     chord = root_chord(fin)
     fore, aft = _under_root(surface, z_aft + chord, chord, np.array([0.0, chord])).tolist()
+    fore = fore or float(surface(np.clip(z_aft + chord, *ends)))
     outline = fin_outline(fin, drop=fore - aft if aft > 0.0 else 0.0)
     span = float(outline[:, 1].max())
     tip = outline[outline[:, 1] > span * (1.0 - 1e-9), 0]
@@ -88,8 +92,8 @@ def _freeform_points(fin: FinSet) -> np.ndarray:
 
 
 def _crosses_itself(p: np.ndarray) -> bool:
-    """Whether two edges of a closed polygon properly intersect."""
-    a, b = p, np.roll(p, -1, axis=0)
+    """Whether two edges of an outline properly intersect. The root is none of them: it follows the body, not a straight line."""
+    a, b = p[:-1], p[1:]
     cross = lambda u, v: u[..., 0] * v[..., 1] - u[..., 1] * v[..., 0]  # noqa: E731
     side = lambda q: np.sign(cross((b - a)[:, None], q[None] - a[:, None]))  # noqa: E731  (edge, point)
     apart = side(a) * side(b) < 0
@@ -136,10 +140,12 @@ def _under_root(surface: Surface, z_root_le: float, chord: float, x) -> np.ndarr
 
 
 def bands(polygon: np.ndarray) -> np.ndarray:
-    """Cut a simple polygon at the height of every corner into trapezoids.
+    """Cut an outline, which runs up the leading and down the trailing edge, at the height of every corner into trapezoids.
 
     Returns (K, 6) rows ``y0, y1, le0, te0, le1, te1``: leading and trailing edge at the lower
     and the upper side. A fin with a notch has several trapezoids side by side at one height.
+    There are none where the edges have changed places, because the fin is under the surface of
+    the body, or where the outline doubles back on itself.
     """
     levels = np.unique(polygon[:, 1])
     levels = levels[np.append(True, np.diff(levels) > 1e-9 * np.ptp(levels))]
@@ -150,8 +156,10 @@ def bands(polygon: np.ndarray) -> np.ndarray:
     for y0, y1 in zip(levels, levels[1:]):
         across = (lo[:, 1] < 0.5 * (y0 + y1)) & (hi[:, 1] > 0.5 * (y0 + y1))
         x = np.array([_edges_at(y, lo[across], hi[across]) for y in (y0, y1)])
-        x = x[:, np.argsort(x.sum(axis=0))]
-        rows += [(y0, y1, *x[0, i : i + 2], *x[1, i : i + 2]) for i in range(0, x.shape[1], 2)]
+        order = np.argsort(x.sum(axis=0))
+        x, falls = x[:, order], down[across][order]
+        rows += [(y0, y1, *x[0, i : i + 2], *x[1, i : i + 2]) for i in range(0, len(order), 2)
+                 if falls[i + 1] and not falls[i] and np.ptp(x[:, i : i + 2], axis=1).max() > 1e-12]
     return np.array(rows)
 
 

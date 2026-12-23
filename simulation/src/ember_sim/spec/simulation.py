@@ -14,14 +14,14 @@ class PhysicsOptions(Spec):
     altitude_thrust: bool = F(True, "Correct thrust for ambient pressure")
     jet_damping: bool = F(True, "Rate damping from exhaust flow and changing inertia")
     mass_flow_forces: bool = F(True, "Small translational terms from the moving CG and internal mass flow")
-    gimbal_inertia: bool = F(True, "Reaction torque and CG shift from swinging the motor")
+    gimbal_inertia: bool = F(True, "Reaction of the airframe to the swinging motor; the CG moves with the motor either way")
     power_on_base_drag: bool = F(True, "Reduce base drag while the motor burns")
 
 
 class SimulationSpec(Spec):
     integrator: Literal["dopri5", "rk4"] = F("dopri5", "Adaptive 5(4) with event location, or fixed-step RK4")
     rtol: float = F(1e-5, "Relative tolerance; 1e-5 places the apogee of a model rocket within millimetres", gt=0, group="Integrator")
-    atol: float = F(1e-8, "Absolute tolerance scale", gt=0, group="Integrator")
+    atol: float = F(1e-6, "Absolute tolerance scale", gt=0, group="Integrator")
     dt: float = F(0.005, "Step for rk4, initial step for dopri5", unit="s", gt=0, group="Integrator")
     dt_max: float = F(0.1, "Largest step", unit="s", gt=0, group="Integrator")
     t_max: float = F(600.0, "Give up after this long", unit="s", gt=0)

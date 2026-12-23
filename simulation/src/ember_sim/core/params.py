@@ -38,14 +38,15 @@ class EpisodeParams:
         return cls(row.expand(batch, PARAM_DIM).clone())
 
     def __getattr__(self, name: str) -> Tensor:
-        # Views are cached: attribute access happens inside every dynamics evaluation.
+        # Views are cached: attribute access happens inside every dynamics evaluation. One that was
+        # made under ``no_grad`` is cut off from ``data``, so it must not serve a later gradient.
         views = object.__getattribute__(self, "_views")
-        if name in views:
-            return views[name]
+        v = views.get(name)
+        if v is not None and (v.grad_fn is not None or not (self.data.requires_grad and torch.is_grad_enabled())):
+            return v
         if name not in _SLICES:
             raise AttributeError(name)
-        v = self.data[:, _SLICES[name]]
-        views[name] = v
+        v = views[name] = self.data[:, _SLICES[name]]
         return v
 
     @property

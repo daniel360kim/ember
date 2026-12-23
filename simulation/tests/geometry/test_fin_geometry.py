@@ -104,6 +104,17 @@ def test_bands_cover_a_notched_outline():
     assert area == pytest.approx(abs(np.dot(x, np.roll(y, 1)) - np.dot(y, np.roll(x, 1))) / 2, rel=1e-12)
 
 
+@pytest.mark.parametrize("points", [None, [(0, 0), (0.03, 0.04), (0.07, 0.01), (0.08, 0)], [(0, 0), (0.03, 0.01), (0.05, 0.06), (0.08, 0)]], ids=["ellipse", "trailing edge", "leading edge"])
+def test_what_is_inside_a_flare_is_no_part_of_the_fin(points):
+    """Edges that run flatter than the body are under its surface. Their area above it is one integral along the root."""
+    flare = lambda z: 0.03 + 0.5 * (0.08 - np.asarray(z, float))  # noqa: E731
+    fin = fin_geometry(plate(count=1, shape="freeform" if points else "elliptical", points=points), "f", 0.0, flare)
+    x = np.linspace(0.0, 0.08, 400_001)
+    height = np.interp(x, *fin.outline[: fin.outline[:, 0].argmax() + 1].T) - 0.5 * x
+    assert height.min() < -0.004
+    assert fin_set_mass(fin, RHO, flare).mass == pytest.approx(RHO * 0.004 * np.trapezoid(np.maximum(height, 0.0), x), rel=2e-3)
+
+
 @pytest.mark.parametrize("section", SECTIONS)
 @pytest.mark.parametrize("kw, surface, z", [
     (dict(count=3, tip_chord=0.03, sweep=0.04), tube, 0.05),
