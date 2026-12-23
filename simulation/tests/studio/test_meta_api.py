@@ -1,0 +1,43 @@
+from ember_sim.core.param_defs import PARAMS
+from ember_sim.jobs import JOBS
+from ember_sim.sim.result import CHANNELS
+from ember_sim.studio import tools
+
+
+def test_meta(client, workspace):
+    meta = client.get("/api/meta").json()
+    assert meta["workspace"] == str(workspace.root) and meta["runs"] == str(workspace.root / "runs")
+    assert meta["torch"][0].isdigit() and meta["devices"][-1] == "cpu"
+    assert {"cad", "su2", "compiler", "onnx", "gymnasium"} <= set(meta["tools"])
+    assert all(isinstance(v, bool) for v in meta["tools"].values())
+
+
+def test_schemas_describe_every_document_with_its_defaults(client):
+    schemas = client.get("/api/schemas").json()
+    assert set(schemas) == {"vehicle", "mission", "training", "aero", "evaluate", "tune", "calibrate", "optimize"}
+    training = schemas["training"]["properties"]
+    assert training["num_envs"]["default"] == 512
+    assert training["algorithm"]["default"]["type"] == "shac"
+    assert "thrust_scale" in training["randomization"]["default"]["parameters"]  # computed by a function
+    length = schemas["vehicle"]["$defs"]["BodyTube"]["properties"]["length"]
+    assert length["unit"] == "m" and length["display_unit"] == "mm" and length["description"] == "Length"
+
+
+def test_registries(client):
+    assert list(client.get("/api/channels").json()) == list(CHANNELS)
+    assert client.get("/api/channels").json()["tilt"]["display_unit"] == "deg"
+    assert [p["name"] for p in client.get("/api/parameters").json()] == [p.name for p in PARAMS]
+    materials = client.get("/api/materials").json()
+    assert {"name": "pla", "density": 1240.0, "youngs_modulus": 3.3e9} in materials["materials"]
+    assert {"name": "mirror", "roughness": 0.0} in materials["finishes"]
+
+
+def test_every_job_has_a_document(client):
+    assert len(client.get("/api/schemas").json()) == len(JOBS) + 1
+
+
+def test_tools_are_looked_for(monkeypatch):
+    tool = tools.Tool("x", "", "", modules=("json", "no_such_module"))
+    assert not tool.found and tools.Tool("x", "", "", modules=("json",)).found
+    monkeypatch.setattr(tools.shutil, "which", lambda program: "/bin/b" if program == "b" else None)
+    assert tools.Tool("x", "", "", programs=("a", "b")).found and not tools.Tool("x", "", "", programs=("a",)).found
