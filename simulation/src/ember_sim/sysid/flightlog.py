@@ -39,6 +39,7 @@ _PUSH = 5.0                                 # m/s^2 above the reading at rest th
 _LAST_OF_THE_CLIMB = 3.0                    # s before the top in which a parachute may already open
 _COASTING = 5.0                             # m/s^2 that a rocket feels then at most, by its drag. A motor that lifts it pushes twice as hard
 _SUDDEN, _PULL = 0.2, 2.0                   # s and m/s^2: so near the top, drag does not change by so much in so little time
+_JUST_BEFORE = 1.0                          # s that show a climb rate
 _EQUATORIAL_RADIUS, _FLATTENING2 = 6378137.0, 6.69438e-3        # m, square of the eccentricity (WGS84)
 
 #: What an altimeter calls altitude: the difference of two heights in the standard atmosphere, or its
@@ -313,6 +314,19 @@ def opening_time(signals: Mapping[str, Signal]) -> float:
     late = force.between(top - _LAST_OF_THE_CLIMB, top).time
     pulled = late[(felt(late - _SUDDEN) < _COASTING) & (felt(late) - felt(late - _SUDDEN) > _PULL + 5.0 * noise_level(force))]
     return float(pulled[0]) - _SUDDEN if len(pulled) else math.inf
+
+
+def climb_left(signals: Mapping[str, Signal], time: float) -> float:
+    """How much higher a rocket gets that coasts from this instant on, by its climb rate just before it, m. Infinite if the record does not show heights then."""
+    height = _height(signals)
+    if height is None:
+        return math.inf
+    near = height.between(time - max(_JUST_BEFORE, 2.5 / height.rate), time)
+    if len(near.time) < 2:
+        return math.inf
+    since = near.time - time
+    climb_rate = np.polyfit(since, near.value + 0.5 * G0 * since**2, 1)[0]      # gravity slows it down in the meantime
+    return 0.5 * max(float(climb_rate), 0.0) ** 2 / G0
 
 
 def _force(signals: Mapping[str, Signal]) -> Signal | None:
