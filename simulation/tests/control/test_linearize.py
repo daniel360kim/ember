@@ -68,6 +68,15 @@ def test_trim_holds_the_nose_up_in_wind(windy):
     assert 3.0 < f.state[-1, 7] < 10.0, "the rocket drifts with the west wind"
 
 
+def test_a_linkage_that_is_off_is_trimmed_as_well(windy):
+    """The servos make up for what the vehicle file says about the linkage, so that the nozzle is where it always is."""
+    off, times = atlas(6.0, spec=atlas_spec(zero_deg=(0.5, -0.3), travel=(1.8, 0.4))), np.linspace(0.3, 3.3, 7)
+    f, plain = (vertical_flight(v, times) for v in (off, windy))
+    np.testing.assert_allclose(off.plant.servo.nozzle(f.command, f.ctx.ep), plain.command, atol=1e-5)
+    assert (f.command - plain.command).abs().max() > math.radians(0.5)
+    np.testing.assert_allclose(linearize(off.plant, f).authority(), linearize(windy.plant, plain).authority() * [0.4, 1.8], rtol=1e-5)
+
+
 def test_steered_window_leaves_out_ignition_and_burnout(calm):
     start, end = steered_window(calm)
     motor = calm.configurations[0].mounts[0].motor

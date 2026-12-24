@@ -107,6 +107,7 @@ export function checkOf({ policy }: FirmwareSpec): FirmwareCheck {
   return {
     launch: { time: 0.3, weakest_thrust: 0.5, problem: null },
     answers: sides.map(([toward, x, y], i) => ({ toward, lean_deg: 3, x_deg: 2.5 * x, y_deg: 2.5 * y, turn: -4.2 + (policy ? 0.12 * i : 0) })),
+    linkage: null,
   };
 }
 

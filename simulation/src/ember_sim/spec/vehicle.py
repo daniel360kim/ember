@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal, Optional, Union
 
-from pydantic import Field, ValidationInfo, field_validator, model_validator
+from pydantic import Field, PositiveFloat, ValidationInfo, field_validator, model_validator
 
 from .base import F, Spec
 from .materials import Finish, MaterialRef, resolve_material
@@ -372,6 +372,8 @@ class Gimbal(Spec):
     backlash_deg: float = F(0.0, "Peak-to-peak linkage free play", unit="deg", ge=0, group="Servo")
     resolution_deg: float = F(0.0, "Command quantization at the nozzle", unit="deg", ge=0, group="Servo", advanced=True)
     command_delay: float = F(0.0, "PWM frame plus servo transport delay", unit="s", ge=0, group="Servo")
+    zero_deg: tuple[float, float] = F((0.0, 0.0), "How far the thrust leans toward body x and y when the nozzle is told to stand in the middle; a calibration finds it", unit="deg", group="Linkage", advanced=True)
+    travel: tuple[PositiveFloat, PositiveFloat] = F((1.0, 1.0), "How far the nozzle turns toward body x and y for each degree that it is told to; a calibration finds it", group="Linkage", advanced=True)
     moving_mass: float = F(0.0, "Mount mass that swings with the motor", unit="kg", ge=0, group="Inertia")
     moving_cg: float = F(0.0, "CG of that mass above the pivot (negative is below)", unit="m", group="Inertia")
     moving_inertia: float = F(0.0, "Transverse inertia of that mass about its CG", unit="kg m^2", ge=0, group="Inertia", advanced=True)
@@ -503,6 +505,7 @@ class Structure(Spec):
 
 class AeroOptions(Spec):
     database: Optional[str] = F(None, "Aerodynamic database file (panel, CFD or wind tunnel) blended over the built-in model")
+    drag_factor: float = F(1.0, "Factor on the computed drag, for a rocket whose flights have shown another one; a calibration finds it", gt=0, advanced=True)
     strips: int = F(24, "Axial strips for distributed body loads", ge=4, le=200, advanced=True)
     cp_override: Optional[float] = F(None, "Force the static centre of pressure to this station (testing only)", unit="m", advanced=True)
     cd_override: Optional[float] = F(None, "Force the zero-lift drag coefficient (testing only)", ge=0, advanced=True)

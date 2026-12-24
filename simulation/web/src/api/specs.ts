@@ -3,6 +3,8 @@
 export interface AeroOptions {
   /** Aerodynamic database file (panel, CFD or wind tunnel) blended over the built-in model */
   database: string | null;
+  /** Factor on the computed drag, for a rocket whose flights have shown another one; a calibration finds it */
+  drag_factor: number;
   /** Axial strips for distributed body loads */
   strips: number;
   /** Force the static centre of pressure to this station (testing only) [m] */
@@ -471,6 +473,10 @@ export interface Gimbal {
   resolution_deg: number;
   /** PWM frame plus servo transport delay [s] */
   command_delay: number;
+  /** How far the thrust leans toward body x and y when the nozzle is told to stand in the middle; a calibration finds it [deg] */
+  zero_deg: [number, number];
+  /** How far the nozzle turns toward body x and y for each degree that it is told to; a calibration finds it */
+  travel: [number, number];
   /** Mount mass that swings with the motor [kg] */
   moving_mass: number;
   /** CG of that mass above the pivot (negative is below) [m] */

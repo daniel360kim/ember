@@ -70,6 +70,13 @@ def test_a_motor_that_lifts_off_at_once(atlas, tmp_path):
     assert min(answer["gimbal"]) > 0.03 and 0.5 < answer["min_gain"] < 2.0
 
 
+def test_a_nozzle_that_turns_less_far_than_it_is_told_needs_more_gain(atlas, tmp_path):
+    plain = steer(atlas, tmp_path)
+    atlas.stages[0].motors[0].gimbal.travel = (1.1, 0.8)
+    answer = steer(atlas, tmp_path)
+    assert answer["min_gain"] == pytest.approx(plain["min_gain"] / 0.8) and answer["max_incidence_deg"] == pytest.approx(0.8 * plain["max_incidence_deg"])
+
+
 def test_when_the_answer_is_no(atlas, tmp_path):
     stage = atlas.stages[0]
     stage.motors[0].gimbal.pivot = 0.6  # ahead of the CG: deflection now turns the rocket the wrong way

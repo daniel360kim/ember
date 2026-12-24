@@ -837,6 +837,8 @@ export interface FirmwareCheck {
   launch: LaunchDetection & { problem: string | null };
   /** To a lean to each side. */
   answers: SteeringAnswer[];
+  /** The line with which it makes up for what the vehicle file says about the linkage of the nozzle, null if that is nothing. */
+  linkage: { file: string; line: number; old: string; new: string } | null;
 }
 
 export interface SteeringAnswer {

@@ -101,8 +101,8 @@ def drag_breakdown(aero: AeroForces, mach, *, altitude=0.0, exhaust_area=0.0) ->
     """Zero-incidence drag coefficient per component and mechanism.
 
     Returns ``{component: {"friction": (M,), "pressure": (M,), "base": (M,)}}`` on the reference
-    area. The sum over everything is ``ca`` at zero incidence of the model without ``cd_override``
-    or a database.
+    area, times the ``drag_factor`` of the vehicle. The sum over everything is ``ca`` at zero incidence of
+    the model without ``cd_override`` or a database.
     """
     t, m = aero.tables, np.atleast_1d(np.asarray(mach, float))
     air = standard_air(altitude)
@@ -111,7 +111,7 @@ def drag_breakdown(aero: AeroForces, mach, *, altitude=0.0, exhaust_area=0.0) ->
     for p in t.parts:
         grid = np.broadcast_to(p.forward, (len(t.mach), len(t.log_re)))
         columns = np.stack([np.interp(m, t.mach, grid[:, j]) for j in range(grid.shape[1])], axis=1)
-        value = np.array([np.interp(x, t.log_re, row) for x, row in zip(log_re, columns)]) / t.ref_area
+        value = aero.drag_factor * np.array([np.interp(x, t.log_re, row) for x, row in zip(log_re, columns)]) / t.ref_area
         if p.kind == "base":
             value = value * max(0.0, 1.0 - exhaust_area / t.base_area)
         entry = out.setdefault(p.name, {k: np.zeros_like(m) for k in ("friction", "pressure", "base")})

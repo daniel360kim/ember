@@ -171,7 +171,7 @@ class Plant(nn.Module):
         # Mount deflection actually reached by the nozzle.
         if self.servo is not None:
             d_gim, d_rate = self.servo.rates(x[:, S.GIMBAL], x[:, S.GIMBAL_RATE], u[:, ControlLayout.GIMBAL], ep)
-            nozzle = x[:, S.GIMBAL] * ep.gimbal_gain + ep.gimbal_bias
+            nozzle = self.servo.nozzle(x[:, S.GIMBAL], ep)
         else:
             d_gim = d_rate = torch.zeros_like(x[:, S.GIMBAL])
             nozzle = d_gim
@@ -195,7 +195,8 @@ class Plant(nn.Module):
         h_rel, h_rel_dot = torch.zeros_like(pos), torch.zeros_like(pos)
         inertia_rate, cg_rate = ms.inertia_rate, ms.cg_rate
         if self.servo is not None and opt.gimbal_inertia:
-            sw = self._swing(ge, cg, ms.mass, nozzle, d_gim * ep.gimbal_gain, d_rate * ep.gimbal_gain)
+            gain = self.servo.gain(ep)
+            sw = self._swing(ge, cg, ms.mass, nozzle, d_gim * gain, d_rate * gain)
             h_rel, h_rel_dot, cg_rate = sw[0], sw[1], cg_rate + sw[3]
         # What the velocity state has over that of C, which is s / m, and over that of the airframe.
         stream = (prop.mdot.unsqueeze(-1) * arm).sum(1) if opt.mass_flow_forces else torch.zeros_like(pos)

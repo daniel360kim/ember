@@ -115,6 +115,22 @@ def test_a_relocated_vehicle_is_the_one_compiled_there(atlas):
             assert (a.plant.guide is None) == (b.plant.guide is None)
 
 
+def test_what_a_calibration_has_found_can_stand_in_the_vehicle_file(atlas):
+    """It flies like the plain vehicle with these parameters. Those of a flight come on top: factors are multiplied, the rest is added."""
+    plain = atlas.model_copy(deep=True, update={"structure": Structure(flexible=True)})
+    found = plain.model_copy(deep=True)
+    gimbal, found.aero.drag_factor = found.stages[0].motors[0].gimbal, 1.2
+    gimbal.zero_deg, gimbal.travel = (0.5, -0.3), (1.12, 0.94)
+    ours, theirs = (compile_vehicle(spec).plant for spec in (found, plain))
+    t, x, u, ctx = conditions(ours)
+    ep = ctx.ep.replace(gimbal_bias=[0.01, 0.02], gimbal_gain=[1.1, 0.9], ca_scale=0.95)
+    both = ctx.ep.replace(gimbal_bias=[0.01 + math.radians(0.5), 0.02 - math.radians(0.3)], gimbal_gain=[1.12 * 1.1, 0.94 * 0.9], ca_scale=1.2 * 0.95)
+    result = ours(t, x, u, ctx.replace(ep=ep))
+    torch.testing.assert_close(result, theirs(t, x, u, ctx.replace(ep=both)), rtol=1e-11, atol=1e-11)
+    assert not torch.allclose(result, theirs(t, x, u, ctx.replace(ep=ep)))
+    assert "travel" in found.to_yaml() and "travel" not in plain.to_yaml() and "drag_factor" not in plain.to_yaml()
+
+
 def conditions(plant, rows=8):
     """Rockets somewhere over the site, in all attitudes, some of them still on the rail if there is one."""
     generator = torch.Generator().manual_seed(1)

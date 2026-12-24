@@ -2,6 +2,7 @@
 
 import copy
 import math
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -103,6 +104,18 @@ def test_copies_know_nothing_of_the_weather(slow, controller):
     others.plant = MppiController.from_spec(MppiSpec(samples=8), stormy, dt=DT).rollouts.plant
     np.testing.assert_allclose(others(now, pushes), controller.rollouts(now, pushes), rtol=1e-9)
     assert stormy.plant.environment.gusts is not None and stormy.plant.guide is not None, "the vehicle itself must stay as it was"
+
+
+def test_a_zero_that_the_vehicle_file_knows_of_counts_once():
+    """The observer finds all of it, because its linear model has none, and the plant of the copies has it already."""
+    zero, travel = torch.deg2rad(torch.tensor([[0.5, -1.0]], dtype=F64)), torch.tensor([[1.1, 0.9]], dtype=F64)
+    plain, off = (MppiController.from_spec(MppiSpec(samples=8), atlas(spec=atlas_spec(**linkage)), dt=DT)
+                  for linkage in ({}, {"zero_deg": (0.5, -1.0), "travel": (1.1, 0.9)}))
+    now, arriving = situation(plain, *leaning(atlas(), [6.0])), torch.tensor([[0.02, -0.01]], dtype=F64)
+    there = now.x.clone()
+    there[:, S.GIMBAL] = zero
+    rate = off.rollouts.next_rate(replace(now, misaligned=zero / travel), arriving)
+    np.testing.assert_allclose(rate, plain.rollouts.next_rate(replace(now, x=there), zero + travel * arriving), rtol=1e-9)
 
 
 @pytest.mark.parametrize("delay, fine, coarse, shares", [

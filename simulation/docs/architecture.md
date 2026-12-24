@@ -76,6 +76,9 @@ disperses it, system identification differentiates with respect to it. How far o
 stands in one place, `sim.dispersion.usual_spreads`. It is what varies when nobody says more, and what a
 calibration expects before it has seen the log. How well the side force is known depends on the shape of the rocket.
 
+What a flight has shown to be true of a rocket belongs into its file: `aero.drag_factor`, and `zero_deg` and `travel`
+of a gimbal. The parameters of a flight come on top of them. Factors are multiplied, everything else is added.
+
 ## From a click to a picture
 
 Every long computation is a run: a directory (`runs.py`) and a process that works on it

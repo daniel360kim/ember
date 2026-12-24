@@ -243,7 +243,7 @@ steered, so parachutes open as the vehicle file says, whatever a contender of th
 | --- | --- |
 | `POST /api/deploy/export` | body `{run?, checkpoint?, target: "cpp"\|"onnx"\|"torchscript", class_name?}`; `{files: [{name, text or base64}], report}` |
 | `GET /api/deploy/firmware` | whether the flight computer's own code can fly here: `{source, compiler, problem}`; `problem` is null if it can |
-| `POST /api/deploy/check` | body `{vehicle, controller?}`, the controller of the type `firmware`; what the flight computer does on the nominal climb of that vehicle: `{launch: {time, weakest_thrust, problem}, answers: [{toward, lean_deg, x_deg, y_deg, turn}]}` |
+| `POST /api/deploy/check` | body `{vehicle, controller?}`, the controller of the type `firmware`; what the flight computer does on the nominal climb of that vehicle: `{launch: {time, weakest_thrust, problem}, answers: [{toward, lean_deg, x_deg, y_deg, turn}], linkage: {file, line, old, new} or null}`, the last being the line of the firmware that would make up for what the vehicle file says about the linkage |
 | `POST /api/deploy/rehearsal` | body `{mission, flight?}` or `{run, flight?}`; *binary*: that flight with the flight computer in charge, as from a run, and watched until some seconds after the touchdown |
 
 `checkpoint` is a file name among the checkpoints of `run`, by default the best one, or without a run a `.pt` file in the
