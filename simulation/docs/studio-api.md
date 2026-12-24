@@ -184,6 +184,7 @@ null if it always deflects it.
 What a flight would be while somebody is still at its settings. No run is made and nothing is written. `flights` and
 `dispersions` are ignored, and the numbers in `summary` are to the last digit those of a run of one flight. (In a batch
 the noise of the sensors is drawn for all flights together, so the nominal one there differs by as much as noise does.)
+Where a run could record more than 600 000 samples, `t_max` times `output_rate`, a preview takes fewer.
 The arrays are thinned to what a drawing needs: `time`, `position`, `speed` and `tilt` at up to a thousand instants and at
 every event.
 

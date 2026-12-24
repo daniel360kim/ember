@@ -31,6 +31,7 @@ if TYPE_CHECKING:
 
 CHANNELS = ("position", "speed", "tilt")
 SAMPLES = 1000  # more would not be seen
+RECORDED = 600_000  # samples at most on the way there; each takes 1.5 kB for a while, and the server has more to lose than a job
 PATIENCE = 10.0  # s of processor time after which a flight is given up; others may keep the computer busy
 
 
@@ -84,7 +85,11 @@ class Previews:
             controller = located(mission.controller, self._store)
         except FileNotFoundError as e:
             raise ConfigError.at("controller.checkpoint", str(e)) from None
-        nominal = mission.model_copy(update={"name": "", "flights": 1, "dispersions": DispersionSpec(enabled=False), "controller": controller})
+        s = mission.simulation
+        nominal = mission.model_copy(update={
+            "name": "", "flights": 1, "dispersions": DispersionSpec(enabled=False), "controller": controller,
+            "simulation": s.model_copy(update={"output_rate": min(s.output_rate, RECORDED / s.t_max)}),
+        })
         with buildable():
             key = f"{vehicle_key(mission.vehicle)} {nominal.model_dump_json(exclude={'vehicle'})}"
             compute = lambda: container.flight_message(_outline(self._fly(nominal, dropped)))  # noqa: E731

@@ -89,6 +89,12 @@ def test_long_flights_are_thinned_but_keep_their_events(client, mission, monkeyp
     assert {e["time"] for e in header["events"]} <= set(arrays["time"])
 
 
+def test_no_setting_can_fill_the_memory_of_the_server(client, mission, monkeypatch):
+    monkeypatch.setattr(preview, "RECORDED", 200)
+    arrays = fly(client, changed(mission, "simulation.output_rate", 1e4))[1]
+    assert 200 <= len(arrays["time"]) < 230, "of 4000 in a run"
+
+
 def test_only_what_depends_on_a_change_is_made_again(client, mission, parts):
     mission["simulation"]["t_max"] = 0.3
     first = fly(client, mission)[0]["summary"]
