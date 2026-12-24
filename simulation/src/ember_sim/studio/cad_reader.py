@@ -54,6 +54,7 @@ class CadReader:
         self._process: Any = None
         self._pipe: Connection | None = None
         self._used = -math.inf
+        self._closed = False
 
     def __call__(self, model: CadModel, folder: Path) -> "CadResult":
         """
@@ -90,13 +91,16 @@ class CadReader:
                 self._busy.release()
 
     def close(self) -> None:
-        """End the process, whatever it is doing."""
+        """End the process, whatever it is doing, and start no other for the files that wait."""
+        self._closed = True
         if process := self._process:
             process.kill()
 
     # -- internals ----------------------------------------------------------------------
 
     def _start(self) -> None:
+        if self._closed:
+            raise OSError("the server is shutting down")
         if self._process and self._process.is_alive():
             return
         self._end()

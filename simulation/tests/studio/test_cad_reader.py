@@ -102,20 +102,24 @@ def test_a_process_that_could_not_start_is_tried_again(monkeypatch):
         with pytest.raises(OSError, match="Cannot allocate memory"):
             read(reader, "fine.step")
         reader.retire(after=-1.0)
-        reader.close()
     assert read(reader, "fine.step")
     reader.close()
 
 
-def test_closing_does_not_wait_for_a_file(reader):
+def test_closing_waits_for_no_file():
+    """Neither for the one that is read nor for those whose turn would come then."""
+    reader = CadReader(toy_readers.read)
     process = read(reader, "fine.step")["pid"]
-    with ThreadPoolExecutor(1) as pool:
-        reading = pool.submit(read, reader, "slow.step")
+    with ThreadPoolExecutor(2) as pool:
+        reading = [pool.submit(read, reader, "slow.step") for _ in range(2)]
         time.sleep(0.2)
         reader.close()
-        with pytest.raises((OSError, ValueError)):
-            reading.result(timeout=10)
-    assert not alive(process)
+        for file in reading:
+            with pytest.raises(OSError, match="ended from outside|shutting down"):
+                file.result(timeout=10)
+    until(lambda: not alive(process))
+    reader.expect()
+    assert not reader._process.is_alive()
 
 
 def test_it_ends_with_the_server(tmp_path):
