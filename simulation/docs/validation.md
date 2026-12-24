@@ -430,8 +430,8 @@ means too much force, or a centre too far aft:
   right for 26 degrees and laminar flow, and up to twice too much otherwise. RocketPy has no such drag at all,
   and with it misses about half of the force on a body without fins.
 * The first row is not a test, because Ember's rule for the growth of a laminar wake was fitted to it, and its
-  level behind a turbulent layer is a mean that includes the three bodies of the fourth. The other rows were not
-  used.
+  level behind a turbulent layer is a mean that includes the three bodies of the fourth. No number in the model
+  comes from the other rows, but the Arcas with fins showed that the vortices of the body were missing.
 * The Cranfield body is the hard case. At a Reynolds number of 1.6e5 its open jet found the wake turbulent
   already, where other tunnels do so at 2 to 4e5. Between 1.5 and 3.5e5 the force of a body without fins is
   uncertain by a factor of 1.5, whoever computes it. A rocket of 76 mm is there between 30 and 70 m/s.
