@@ -6,7 +6,7 @@ So these are kept and used again:
     geometry, motors, masses, aerodynamics   as long as the vehicle and the files it refers to stay the same
     the plant and its native code            and the air, the launch and the physics do, too
 
-Whoever flies in the server does it with one of these, and they take turns. For one thing, simulators
+Previews and the trial flights of the Control page take turns with them. For one thing, simulators
 share their parts. For another, this keeps flights in passing to one core.
 """
 
