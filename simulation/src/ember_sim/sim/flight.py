@@ -1057,11 +1057,9 @@ def _channels(body: _Body, t: Tensor, x: Tensor, held: Tensor, ep: EpisodeParams
         command, reference, estimate, altitude, climb = heard
         if body.steered and plant.servo is not None:
             channels["gimbal_command"] = command
-        channels["attitude_error"], channels["nav_attitude_error"] = _angle_between(quat, reference), _angle_between(quat, estimate)
+        # A guidance says where the nose should point and leaves the roll angle alone. What a filter loses of that turns nothing.
+        missed, mistaken = quat_error(quat, reference), quat_error(quat, estimate)
+        channels["attitude_error"], channels["nav_tilt_error"] = tilt_angle(missed)[:, 0], tilt_angle(mistaken)[:, 0]
+        channels["nav_attitude_error"] = 2.0 * torch.atan2(mistaken[:, :3].norm(dim=-1), mistaken[:, 3])
         channels["nav_altitude"], channels["nav_vertical_speed"] = altitude[:, 0], climb[:, 0]
     return channels
-
-
-def _angle_between(a: Tensor, b: Tensor) -> Tensor:
-    e = quat_error(a, b)
-    return 2.0 * torch.atan2(e[:, :3].norm(dim=-1), e[:, 3])

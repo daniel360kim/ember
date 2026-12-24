@@ -19,6 +19,9 @@ const UNITS: Record<string, UnitMeta> = {
 };
 const SUFFIXES: [RegExp, UnitMeta][] = [[/_deg$|^eval_tilt_/, { unit: "deg" }], [/_deg_s$/, { unit: "deg/s" }], [/_(rate|fraction)$/, PERCENT], [/_seconds$/, { unit: "s" }]];
 
+/** What "Max tilt" is, wherever it is shown; `max_tilt` in ember_sim.sim.statistics. */
+export const MAX_TILT = "Largest angle between its long axis and the vertical, from leaving the rail, rod or pad to burnout";
+
 /** Names that the key does not spell out. */
 const LABELS: Record<string, string> = {
   ca: "Axial force", cn: "Normal force", cm: "Pitching moment", deployment_speed: "Opening speed", deployment_delay: "Opens after apogee", eval_tilt_mean: "Evaluation: mean of the largest tilts", eval_tilt_p95: "Evaluation: tilt of 19 in 20", eval_tilt_final: "Evaluation: tilt at the end",

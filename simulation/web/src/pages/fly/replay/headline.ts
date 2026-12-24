@@ -1,3 +1,4 @@
+import { MAX_TILT } from "../../../domain/figures";
 import { azimuthOf, compassPoint } from "../../../domain/weather";
 import { formatNumber } from "../../../lib/format";
 import { displayUnit, unitLabel, type UnitMeta } from "../../../lib/units";
@@ -24,13 +25,12 @@ const METRES: UnitMeta = { unit: "m" };
 const PLAIN: UnitMeta = {};
 
 /** The main numbers of a flight, those of a steered one with what the controller did. */
-export function headlineOf({ flight, mission }: Flown, facts: FlightFacts): Figure[] {
+export function headlineOf({ flight, mission }: Flown, { nozzle, steered, error, outcome }: FlightFacts): Figure[] {
   const s = flight.summary;
   const figure = (id: string, label: string, value: number | null | undefined, meta: UnitMeta, digits: number, more: Partial<Figure> = {}): Figure => {
     const { unit, scale } = displayUnit(meta);
     return { id, label, value: formatNumber(value == null ? null : value * scale, digits), unit: unitLabel(unit), ...more };
   };
-  const { nozzle, steered } = facts;
   const [east, north] = [s.landing_east, s.landing_north];
   return [
     figure("apogee", "Apogee", s.apogee, METRES, 3, { beside: s.apogee_time == null ? undefined : `at ${formatNumber(s.apogee_time, 3)} s`, hint: "Greatest height of the centre of gravity above the pad" }),
@@ -38,7 +38,8 @@ export function headlineOf({ flight, mission }: Flown, facts: FlightFacts): Figu
     ...(mission.launch.mode === "rail" ? [figure("rail_exit_speed", "Rail or rod", s.rail_exit_speed, SPEED, 2, { hint: "Speed when it leaves the rail or rod" })] : []),
     ...(steered
       ? [
-          figure("error", "Max tilt", facts.error, DEGREES, 2, { hint: `Largest angle to ${mission.guidance.type === "vertical" ? "vertical" : "the attitude asked for"} between leaving the ground and burnout` }),
+          figure("max_tilt", "Max tilt", s.max_tilt, DEGREES, 2, { hint: MAX_TILT }),
+          ...(error === null ? [] : [figure("attitude_error", "Attitude error", error, DEGREES, 2, { hint: "Largest angle between its nose and where the guidance wants it, from leaving the ground to burnout" })]),
           ...(nozzle ? [figure("nozzle", "Gimbal used", nozzle.largest, DEGREES, 2, { beside: `of ${formatNumber((nozzle.limit * 180) / Math.PI, 2)}°`, hint: "Largest deflection of one axis while the motor burned", status: nozzle.atLimit > 0.05 ? "warn" : undefined })] : []),
         ]
       : [
@@ -48,7 +49,7 @@ export function headlineOf({ flight, mission }: Flown, facts: FlightFacts): Figu
     ...(s.deployment_speed != null && s.deployment_speed > GENTLE && s.deployment_delay != null
       ? [figure("deployment_speed", "Opens at", s.deployment_speed, SPEED, 2, { beside: `${formatNumber(Math.abs(s.deployment_delay), 2)} s ${s.deployment_delay < 0 ? "early" : "late"}`, hint: `Speed when the first recovery device opens, and how far that is from the apogee. A thin canopy may tear from ${GENTLE} m/s on.`, status: "warn" })]
       : []),
-    figure("landing_speed", "Lands at", s.landing_speed, SPEED, 2, { hint: "Speed over the ground at touchdown, sideways motion included", status: facts.outcome === "ballistic" ? "danger" : undefined }),
+    figure("landing_speed", "Lands at", s.landing_speed, SPEED, 2, { hint: "Speed over the ground at touchdown, sideways motion included", status: outcome === "ballistic" ? "danger" : undefined }),
     figure("drift", "From the pad", s.drift, METRES, 3, { beside: east != null && north != null && (s.drift ?? 0) > 1 ? compassPoint(azimuthOf(east, north)) : undefined, hint: "Distance of the landing point" }),
   ];
 }

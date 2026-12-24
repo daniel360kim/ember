@@ -4,7 +4,7 @@ import type { BatchStatistics, RunInfo, Spread } from "../../../api/types";
 import { navigate, useRoute } from "../../../app/router";
 import { Histogram, LineChart, type LineSeries, type Marker } from "../../../charts";
 import { isSteered } from "../../../domain/controllers";
-import { figureOf } from "../../../domain/figures";
+import { figureOf, MAX_TILT } from "../../../domain/figures";
 import { RunProgress } from "../../../domain/RunProgress";
 import { formatNumber, plural, sentence } from "../../../lib/format";
 import { SERIES, theme } from "../../../lib/theme";
@@ -142,7 +142,7 @@ function Summary({ statistics, steered }: { statistics: BatchStatistics; steered
           </ul>
         </div>
         {middle("apogee", "Apogee")}
-        {steered && middle("max_tilt", "Max tilt", "Angle from vertical before burnout. ")}
+        {steered && middle("max_tilt", "Max tilt", `${MAX_TILT}. `)}
         {middle("deployment_speed", "Opens at", `Speed when the first recovery device opens. A thin canopy may tear from ${GENTLE} m/s on. `, (numbers.deployment_speed?.p95 ?? 0) > GENTLE ? "warn" : undefined)}
         {middle("landing_speed", "Lands at")}
         {numbers.drift && <Cell label="Field needed" value={formatNumber(numbers.drift.p95, 3)} unit="m" range="around the pad" hint="19 out of 20 flights come down within this distance of the pad." />}

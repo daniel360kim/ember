@@ -37,6 +37,14 @@ test("the headline does not call chance a victory", () => {
   expect(calmer.text).toBe("LQR holds 1 more flight, which could be chance. Where both hold, PID tilts 0.5° less.");
 });
 
+test("rockets that shall lean are compared by the error of their attitude, not by a tilt", () => {
+  const off = (name: string, value: number): Contender => ({ ...contender(name, 1, 0), numbers: { error_rms_deg: { p50: value } } });
+  const difference = { error_rms_deg: { mean: 1.1, interval: [0.9, 1.3] as [number, number], first_better: 0.1 } };
+  const leaning = { ...comparison([off("PID", 2.7), off("LQR", 1.6)], [{ ...pair("PID", "LQR", 0, 0, 1, [0, 0, 0]), differences: difference }]), measures: { error_rms_deg: { label: "RMS attitude error", unit: "deg", better: -1 as const } } };
+  expect(ranked(leaning).map((r) => r.contender.name)).toEqual(["LQR", "PID"]);
+  expect(headline(leaning)).toEqual({ sure: true, title: "LQR is the best", text: "It holds as many flights as PID, and is 1.1° closer to its reference where both hold." });
+});
+
 test("only a lead that can be seen is marked", () => {
   const measure = { label: "", unit: "deg", better: -1 as const };
   expect(bestIn(comparison([contender("a", 1, 2), contender("b", 1, 1.6)], []), "tilt_rms_deg", measure)).toEqual(new Set(["b"]));

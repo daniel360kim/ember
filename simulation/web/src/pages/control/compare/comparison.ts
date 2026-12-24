@@ -11,6 +11,7 @@ export type CompareConfig = EvaluationSpec & { vehicle: VehicleSpec };
 export interface Comparison {
   /** How many each contender has flown so far. */
   flights: number;
+  /** What is compared. Three are about the angle between the nose and where the guidance wants it, see {@link angleOf}. */
   measures: Record<string, Measure>;
   contenders: Contender[];
   pairs: Pair[];
@@ -39,12 +40,15 @@ export interface Contender {
   held: { count: number; rate: number; interval: [number, number] };
   outcomes: Partial<Record<FlightOutcome, number>>;
   numbers: Record<string, Partial<Record<Percentile | "mean" | "max", number>>>;
-  /** Percentiles of the tilt over the flights. */
-  tilt: Partial<Record<Percentile | "time", number[]>>;
+  /** Percentiles of that angle over the flights, under its name. */
+  tilt?: History;
+  error?: History;
   influences: Record<string, Influence[]>;
   /** Which parameter would have saved lost flights if it had been nominal. */
   causes: { examined: number[]; saved_by: { parameter: string; share: number }[] } | null;
 }
+
+type History = Partial<Record<Percentile | "time", number[]>>;
 
 /** Two contenders flight by flight. Differences are first minus second, over the flights that both held. */
 export interface Pair {
@@ -58,6 +62,12 @@ export interface Pair {
   p_value: number;
   differences: Record<string, { mean: number; interval: [number, number]; first_better: number }>;
 }
+
+/** The angle that a comparison is about: the tilt, or the error against an attitude that the guidance asks for instead of upright. Names of its measures begin like this. */
+export type Angle = "tilt" | "error";
+
+/** `named`: anything with measures by their names. */
+export const angleOf = (named: Record<string, unknown>): Angle => ("error_rms_deg" in named ? "error" : "tilt");
 
 const FILE = "comparison.json";
 

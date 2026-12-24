@@ -35,8 +35,8 @@ export interface FlightFacts {
   burnout: number | null;
   apogee: number | null;
   nozzle: NozzleUse | null;
-  /** Largest angle between the attitude and the one asked for under power; from vertical without a controller. rad */
-  error: number;
+  /** Largest angle between the nose and where the guidance wants it under power, rad. Null if that is up: this is the tilt, which is in the summary. */
+  error: number | null;
   /** When the air first met it from the side after burnout. */
   tumbles: number | null;
 }
@@ -132,7 +132,7 @@ export function factsOf(flown: Flown): FlightFacts {
   return {
     outcome: outcomeOf(flight.events),
     steered, released, burnout, apogee, nozzle,
-    error: released === null ? 0 : peakBetween(flight, steered ? "attitude_error" : "tilt", released, burnout ?? top),
+    error: steered && released !== null && mission.guidance.type !== "vertical" ? peakBetween(flight, "attitude_error", released, burnout ?? top) : null,
     tumbles: burnout === null ? null : firstSideways(flight, burnout, Math.min(top, opened)),
   };
 }

@@ -1,6 +1,6 @@
 import { formatNumber } from "../../../lib/format";
 import { SERIES } from "../../../lib/theme";
-import type { Comparison, Contender, Measure, Pair } from "./comparison";
+import { angleOf, type Angle, type Comparison, type Contender, type Measure, type Pair } from "./comparison";
 
 /** What a comparison says: who is best, by how much, and whether that could be chance. */
 
@@ -13,8 +13,10 @@ export interface Ranked {
 const median = (contender: Contender, measure: string): number => contender.numbers[measure]?.p50 ?? Infinity;
 
 /** Best first: whoever holds more flights, and of equals the one with less tilt. */
-export const ranked = ({ contenders }: Comparison): Ranked[] =>
-  contenders.map((contender, i) => ({ contender, color: SERIES[i % SERIES.length]! })).sort((a, b) => b.contender.held.rate - a.contender.held.rate || median(a.contender, "tilt_rms_deg") - median(b.contender, "tilt_rms_deg"));
+export function ranked({ contenders, measures }: Comparison): Ranked[] {
+  const angle = `${angleOf(measures)}_rms_deg`;
+  return contenders.map((contender, i) => ({ contender, color: SERIES[i % SERIES.length]! })).sort((a, b) => b.contender.held.rate - a.contender.held.rate || median(a.contender, angle) - median(b.contender, angle));
+}
 
 /** Names of the contenders with the best median of a measure, if there is a difference worth mentioning. */
 export function bestIn({ contenders }: Comparison, measure: string, { better }: Measure): Set<string> {
@@ -32,6 +34,7 @@ export interface Against {
   onlyOther: number;
   both: number;
   chance: number;
+  angle: Angle;
   /** This one minus the other, for a measure. */
   difference: (measure: string) => { mean: number; low: number; high: number; betterShare: number } | null;
 }
@@ -42,7 +45,7 @@ export function against(pairs: readonly Pair[], name: string): Against[] {
     const first = pair.first === name;
     return [
       {
-        other: first ? pair.second : pair.first, onlyThis: first ? pair.only_first : pair.only_second, onlyOther: first ? pair.only_second : pair.only_first, both: pair.both, chance: pair.p_value,
+        other: first ? pair.second : pair.first, onlyThis: first ? pair.only_first : pair.only_second, onlyOther: first ? pair.only_second : pair.only_first, both: pair.both, chance: pair.p_value, angle: angleOf(pair.differences),
         difference: (measure) => {
           const d = pair.differences[measure];
           if (!d) return null;
@@ -60,9 +63,12 @@ export const SURE = 0.05;
 /** Whether one is better than the other beyond chance: by the flights it holds, else by the tilt where both do. */
 export function judged(versus: Against): "better" | "worse" | "equal" {
   if (versus.chance < SURE) return versus.onlyThis > versus.onlyOther ? "better" : "worse";
-  const tilt = versus.difference("tilt_rms_deg");
-  return !tilt || (tilt.low <= 0 && tilt.high >= 0) ? "equal" : tilt.mean < 0 ? "better" : "worse";
+  const angle = versus.difference(`${versus.angle}_rms_deg`);
+  return !angle || (angle.low <= 0 && angle.high >= 0) ? "equal" : angle.mean < 0 ? "better" : "worse";
 }
+
+/** The angle in the middle of a sentence. */
+export const ANGLES: Record<Angle, string> = { tilt: "tilt", error: "attitude error" };
 
 export const percent = (share: number): string => `${formatNumber(100 * share, 3)} %`;
 const degrees = (value: number): string => `${formatNumber(Math.abs(value), 2)}°`;
@@ -75,18 +81,21 @@ export function headline(comparison: Comparison): { sure: boolean; title: string
   if (!second) return { sure: true, title: `${name} holds ${percent(held.rate)} of the flights`, text: `With ${comparison.flights} flights the true share is ${percent(held.interval[0])} or more.` };
   const other = second.contender.name;
   const versus = against(comparison.pairs, name).find((a) => a.other === other)!;
-  const tilt = versus.difference("tilt_rms_deg");
+  const calmer = () => {
+    const less = degrees(versus.difference(`${versus.angle}_rms_deg`)!.mean);
+    return versus.angle === "tilt" ? `tilts ${less} less` : `is ${less} closer to its reference`;
+  };
   const lead = versus.onlyThis - versus.onlyOther;
   const more = `${lead} more ${lead === 1 ? "flight" : "flights"}`;
   if (versus.chance < SURE) return { sure: true, title: `${name} is the best`, text: `It holds ${more} of ${comparison.flights} than ${other}. That is not chance.` };
   const [holds, both] = lead === 0 ? [`as many flights as ${other}`, "It holds as many flights as the other"] : [`${more} than ${other}, which could be chance`, `${name} holds ${more}, which could be chance`];
   switch (judged(versus)) {
     case "better":
-      return { sure: true, title: `${name} is the best`, text: `It holds ${holds}, and tilts ${degrees(tilt!.mean)} less where both hold.` };
+      return { sure: true, title: `${name} is the best`, text: `It holds ${holds}, and ${calmer()} where both hold.` };
     case "worse":
-      return { sure: true, title: `${other} is calmer than ${name}`, text: `${both}. Where both hold, ${other} tilts ${degrees(tilt!.mean)} less.` };
+      return { sure: true, title: `${other} is calmer than ${name}`, text: `${both}. Where both hold, ${other} ${calmer()}.` };
     case "equal":
-      return { sure: false, title: `${name} and ${other} are about equal`, text: `${name} holds ${holds}. The tilt does not tell them apart. More flights might.` };
+      return { sure: false, title: `${name} and ${other} are about equal`, text: `${name} holds ${holds}. The ${ANGLES[versus.angle]} does not tell them apart. More flights might.` };
   }
 }
 

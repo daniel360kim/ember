@@ -4,7 +4,7 @@ import { modelShape } from "../../../form/schema";
 import { formatNumber } from "../../../lib/format";
 import type { UnitMeta } from "../../../lib/units";
 import type { Range } from "../../../ui/number";
-import { judged, percent, SURE, type Against } from "../compare/ranking";
+import { ANGLES, judged, percent, SURE, type Against } from "../compare/ranking";
 import { environmentOf, launchOf, type Conditions } from "../conditions";
 import { designText } from "../design/kinds";
 import type { Design } from "../page";
@@ -138,6 +138,8 @@ const FLOWN: Kind[] = [
   { id: "success_rate", label: "Held until burnout", unit: PERCENT, better: 1, hint: "Share of the flights of the final test in which the rocket did not turn over" },
   { id: "tilt_rms_deg", label: "RMS tilt, usual flight", unit: DEGREES, better: -1, hint: "Half of the flights had less" },
   { id: "tilt_rms_p95_deg", label: "RMS tilt, bad flight", unit: DEGREES, better: -1, hint: "One flight in twenty had more" },
+  { id: "error_rms_deg", label: "RMS attitude error, usual flight", unit: DEGREES, better: -1, hint: "Of the angle between the nose and where the guidance wants it. Half of the flights had less" },
+  { id: "error_rms_p95_deg", label: "RMS attitude error, bad flight", unit: DEGREES, better: -1, hint: "One flight in twenty had more" },
   { id: "gimbal_speed_deg_s", label: "Work of the servos", unit: { unit: "deg/s" }, better: -1, hint: "Mean speed of the nozzle in the usual flight. Less saves battery and gears." },
 ];
 
@@ -160,7 +162,8 @@ export function comparisonRows({ contenders, margins }: TuneSummary, versus: Aga
       const verdict = Math.abs(change) <= (kind.id === "success_rate" ? 0 : SLIGHT * Math.abs(before ?? 0)) ? null : isChance(kind.id) ? "chance" : change > 0 ? "better" : "worse";
       return { ...kind, before, after, verdict };
     });
-  return { flown: contenders.before ? rows(FLOWN, contenders, (id) => versus !== null && byChance(versus, id)) : [], margins: rows(MARGINS, margins, () => false) };
+  const { before } = contenders;
+  return { flown: before ? rows(FLOWN.filter(({ id }) => id in before), contenders, (id) => versus !== null && byChance(versus, id)) : [], margins: rows(MARGINS, margins, () => false) };
 }
 
 /** Whether luck would do as an explanation: a test on the flights that only one held, or on those in which one was better than the other. */
@@ -176,8 +179,8 @@ export function outcomeText({ gains, contenders: { before, after }, margins }: T
   if (!before || !after || !versus) return { tone: "neutral", title: "New gains, not tested", text: "The search was stopped before it could compare its result with the old gains." };
   const [holds, held] = [after.success_rate ?? 0, before.success_rate ?? 0];
   const flights = holds === held ? `Both hold ${percent(holds)} of the flights.` : `The new gains hold ${percent(holds)} of the flights, the old ones ${percent(held)}${versus.chance < SURE ? "" : ", which could be chance"}.`;
-  const tilt = versus.difference("tilt_rms_deg");
-  const calm = !tilt ? "" : tilt.low <= 0 && tilt.high >= 0 ? " Where both hold, the tilt is about the same." : ` Where both hold, the new ones tilt ${formatNumber(Math.abs(tilt.mean), 2)}° ${tilt.mean < 0 ? "less" : "more"} on average.`;
+  const angle = versus.difference(`${versus.angle}_rms_deg`);
+  const calm = !angle ? "" : ` Where both hold, the ${ANGLES[versus.angle]} is ${angle.low <= 0 && angle.high >= 0 ? "about the same" : `${formatNumber(Math.abs(angle.mean), 2)}° ${angle.mean < 0 ? "less" : "more"} on average with the new ones`}.`;
   // The search looks at flights only. A loop that is unstable for a moment may well hold them all, but people should know.
   const [now, then] = [margins.after, margins.before].map((m) => 1 - (m.stable_share ?? 1)) as [number, number];
   const loop = now > then ? ` The loop of the nominal rocket is unstable for longer, though: ${percent(now)} of the burn instead of ${percent(then)}.` : "";

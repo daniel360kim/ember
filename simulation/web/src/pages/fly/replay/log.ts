@@ -155,17 +155,18 @@ function guideRemark({ time, speed }: FlightEvent, { flight }: Flown, { steered 
   return {};
 }
 
-function burnRemark({ time }: FlightEvent, { flight, mission }: Flown, { steered, error }: FlightFacts): Remark {
+function burnRemark({ time }: FlightEvent, { flight }: Flown, { steered, error }: FlightFacts): Remark {
+  const tilt = flight.summary.max_tilt ?? 0;
   if (!steered) {
     const margin = flight.summary.min_stability;
     if (margin != null && margin < 1) return { remark: `Its static margin went down to ${formatNumber(margin, 2)} calibres. One to two are usual.`, tone: margin < 0 ? "danger" : "warn" };
-    return error > LEANING ? { remark: `It leans ${degrees(error)} by now.`, tone: "neutral" } : {};
+    return tilt > LEANING ? { remark: `It leans ${degrees(tilt)} by now.`, tone: "neutral" } : {};
   }
-  const target = mission.guidance.type === "vertical" ? "vertical" : "its reference";
-  const held = error <= HELD ? `Never more than ${degrees(error)} off ${target} until here.` : `Up to ${degrees(error)} off ${target} on the way.`;
-  const astray = readAt(flight, "nav_attitude_error", time - 0.02);
+  const [off, target] = error === null ? [tilt, "vertical"] : [error, "its reference"];
+  const held = off <= HELD ? `Never more than ${degrees(off)} off ${target} until here.` : `Up to ${degrees(off)} off ${target} on the way.`;
+  const astray = readAt(flight, "nav_tilt_error", time - 0.02);
   const filter = astray > ASTRAY ? ` The attitude filter is ${degrees(astray)} off by now, and the rocket follows the filter.` : "";
-  return { remark: held + filter, tone: error <= HELD ? "ok" : error <= LEANING ? "neutral" : "warn" };
+  return { remark: held + filter, tone: off <= HELD ? "ok" : off <= LEANING ? "neutral" : "warn" };
 }
 
 function limitRemark({ nozzle, outcome }: FlightFacts): Remark {

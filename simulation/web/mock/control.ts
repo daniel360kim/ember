@@ -162,7 +162,7 @@ export const dropController = (id: string): boolean => saved.delete(id);
 // --- comparisons and searches --------------------------------------------------------------------------------------
 
 const MEASURES: Record<string, Measure> = {
-  tilt_rms_deg: { label: "RMS tilt", unit: "deg", better: -1 }, tilt_max_deg: { label: "Largest tilt", unit: "deg", better: -1 }, tilt_end_deg: { label: "Tilt at burnout", unit: "deg", better: -1 },
+  tilt_rms_deg: { label: "RMS tilt", unit: "deg", better: -1 }, tilt_max_deg: { label: "Max tilt", unit: "deg", better: -1 }, tilt_end_deg: { label: "Tilt at burnout", unit: "deg", better: -1 },
   gimbal_rms_deg: { label: "Nozzle angle", unit: "deg", better: -1 }, gimbal_speed_deg_s: { label: "Nozzle speed", unit: "deg/s", better: -1 }, apogee: { label: "Apogee", unit: "m", better: 1 },
 };
 

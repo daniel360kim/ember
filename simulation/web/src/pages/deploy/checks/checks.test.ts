@@ -28,8 +28,9 @@ function rehearsal({ nozzle = 2, top = 5.2 }: { nozzle?: number; top?: number } 
   const about = time.map((t) => [t >= 0.3 && t < 3 ? nozzle * RAD : 0, 0]);
   const flight = flightOf({
     time,
-    channels: { speed: time.map((t) => (t < 3 ? 10 * t : Math.abs(30 - 15 * (t - 3)))), gimbal: about, gimbal_command: about, attitude_error: time.map(() => [2 * RAD, 0]) },
+    channels: { speed: time.map((t) => (t < 3 ? 10 * t : Math.abs(30 - 15 * (t - 3)))), gimbal: about, gimbal_command: about },
     events: [["liftoff", 0.15], ["burnout", 3], ["apogee", 5], ["flight_computer", 0, "ARMED"], ["flight_computer", 0.3, "BOOST"], ["flight_computer", 3.15, "COAST"], ["flight_computer", top, "APOGEE"], ["release", top], ["deploy", top], ["landing", 10]],
+    summary: { max_tilt: 2 * RAD },
   });
   return { conditions: {} as Rehearsal["conditions"], flown: { flight, vehicle: VEHICLE, mission: { guidance: { type: "vertical" }, controller: { type: "firmware" } } as Rehearsal["flown"]["mission"] } };
 }

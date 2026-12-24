@@ -12,16 +12,16 @@ const vehicle = {
   name: "Atlas",
   stages: [{ name: "sustainer", body: [], parts: [{ type: "parachute", name: "main chute", diameter: 0.76 }], motors: [{ name: "main", gimbal: { limit_deg: 5 } }] }],
 } as unknown as VehicleSpec;
-const mission = (controller: string) => ({ controller: { type: controller }, guidance: { type: "vertical" }, launch: { mode: "rail" } }) as unknown as MissionSpec;
+const mission = (controller: string, guidance: string) => ({ controller: { type: controller }, guidance: { type: guidance }, launch: { mode: "rail" } }) as unknown as MissionSpec;
 
 /** Ten samples a second: a burn of 3 s, the top at 5 s, a landing at 10 s. */
-function flown({ controller = "pid", command = () => 0, alpha = () => 0, wind = 0, sink = 5, chute = true, margins = -2, stability = margins, lost = false, computer = [], opens = 5.5 }: {
+function flown({ controller = "pid", command = () => 0, alpha = () => 0, wind = 0, sink = 5, chute = true, margins = -2, stability = margins, lost = false, computer = [], opens = 5.5, guidance = "vertical", astray = 0.001 }: {
   controller?: string; command?: (t: number) => number; alpha?: (t: number) => number; wind?: number; sink?: number; chute?: boolean; margins?: number; stability?: number; lost?: boolean;
-  computer?: [string, number, string?][]; opens?: number;
+  computer?: [string, number, string?][]; opens?: number; guidance?: string; astray?: number;
 } = {}): Flown {
   const time = Array.from({ length: 101 }, (_, i) => i / 10);
   const speed = time.map((t) => (t <= 3 ? 10 * t : t <= 5 ? 30 - 13 * (t - 3) : sink));
-  const steering = { gimbal: time.map((t) => [0.9 * command(t), 0]), gimbal_command: time.map((t) => [command(t), 0]), attitude_error: time.map((t) => (t <= 3 ? 0.02 : 1)), nav_attitude_error: time.map(() => 0.001) };
+  const steering = { gimbal: time.map((t) => [0.9 * command(t), 0]), gimbal_command: time.map((t) => [command(t), 0]), attitude_error: time.map((t) => (t <= 3 ? 0.01 : 1)), nav_tilt_error: time.map(() => astray), nav_attitude_error: time.map(() => 0.05) };
   const flight = flightOf({
     time,
     channels: {
@@ -32,9 +32,9 @@ function flown({ controller = "pid", command = () => 0, alpha = () => 0, wind = 
       ...computer, ["ignition", 0, "main"], ["liftoff", 0.1], ["rail_exit", 0.8], ["max_q", 3], ["max_speed", 3], ...(lost ? ([["lost_control", 2]] as [string, number][]) : []), ["burnout", 3.01, "main"], ["apogee", 5],
       ...(chute ? ([["deploy", opens, "main chute"]] as [string, number, string][]) : []), ["landing", 10],
     ],
-    summary: { apogee: 60, apogee_time: 5, max_speed: 30, max_mach: 0.09, min_stability: margins, rail_exit_speed: 8, landing_speed: sink, landing_east: 40, landing_north: 0, drift: 40 },
+    summary: { apogee: 60, apogee_time: 5, max_speed: 30, max_mach: 0.09, max_tilt: 0.02, min_stability: margins, rail_exit_speed: 8, landing_speed: sink, landing_east: 40, landing_north: 0, drift: 40 },
   });
-  return { flight, vehicle, mission: mission(controller) };
+  return { flight, vehicle, mission: mission(controller, guidance) };
 }
 
 const read = (f: Flown) => logOf(f, factsOf(f));
@@ -44,6 +44,22 @@ test("tells a flight as it happened, with neighbouring events in one line", () =
   const log = read(flown());
   expect(log.map((e) => e.title)).toEqual(["Ignition", "Liftoff", "Leaves the rail or rod", "Burnout at top speed", "Apogee", "Main chute opens", "Lands"]);
   expect(log.map((e) => e.remark).filter(Boolean)).toEqual(["Never more than 1.1° off vertical until here.", "40 m E of the pad."]);
+});
+
+test("the largest tilt is the one that every other place shows, and what the nose missed has a name of its own", () => {
+  const upright = flown();
+  const figure = (f: Flown, id: string) => headlineOf(f, factsOf(f)).find((x) => x.id === id);
+  expect(figure(upright, "max_tilt")).toMatchObject({ label: "Max tilt", value: "1.1" });
+  expect(figure(upright, "attitude_error")).toBeUndefined();
+  const leaning = flown({ guidance: "launch_attitude" });
+  expect(figure(leaning, "max_tilt")).toMatchObject({ label: "Max tilt", value: "1.1" });
+  expect(figure(leaning, "attitude_error")).toMatchObject({ label: "Attitude error", value: "0.57" });
+  expect(entry(leaning, "Burnout")!.remark).toBe("Never more than 0.57° off its reference until here.");
+});
+
+test("a filter that has lost the heading steers no worse", () => {
+  expect(entry(flown(), "Burnout")!.remark).toBe("Never more than 1.1° off vertical until here."); // it is 2.9° off, but in roll
+  expect(entry(flown({ astray: 0.03 }), "Burnout")!.remark).toBe("Never more than 1.1° off vertical until here. The attitude filter is 1.7° off by now, and the rocket follows the filter.");
 });
 
 /** The states of the flight computer until it releases the parachute, which it does a millisecond after it believes to be at the top. */
@@ -130,7 +146,7 @@ test("outcomes are those of the server", () => {
 
 test("the headline of a steered flight is about steering, that of another about stability", () => {
   const ids = (f: Flown) => headlineOf(f, factsOf(f)).map((x) => x.id);
-  expect(ids(flown())).toEqual(["apogee", "max_speed", "rail_exit_speed", "error", "nozzle", "landing_speed", "drift"]);
+  expect(ids(flown())).toEqual(["apogee", "max_speed", "rail_exit_speed", "max_tilt", "nozzle", "landing_speed", "drift"]);
   expect(ids(flown({ controller: "none", margins: 2 }))).toContain("min_stability");
   const torn = flown();
   Object.assign(torn.flight.summary, { deployment_speed: 28, deployment_delay: -1.32 });

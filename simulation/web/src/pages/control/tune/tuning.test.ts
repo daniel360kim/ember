@@ -55,7 +55,7 @@ const summary = (after: Record<string, number>, stable = [0.96, 0.96]): TuneSumm
   margins: { before: { stable_share: stable[0]!, gain_margin_db: 1.3 }, after: { stable_share: stable[1]!, gain_margin_db: 3.6 } },
 });
 const versus = (chance: number, tilt: [number, number, number], betterShare = 0.5): Against => ({
-  other: "before", onlyThis: 6, onlyOther: 3, both: 190, chance, difference: () => ({ mean: tilt[0], low: tilt[1], high: tilt[2], betterShare }),
+  other: "before", onlyThis: 6, onlyOther: 3, both: 190, chance, angle: "tilt", difference: () => ({ mean: tilt[0], low: tilt[1], high: tilt[2], betterShare }),
 });
 
 test("a few more flights held may be luck", () => {

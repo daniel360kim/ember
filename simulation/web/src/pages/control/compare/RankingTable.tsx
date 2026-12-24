@@ -1,4 +1,5 @@
 import type { CSSProperties, KeyboardEvent } from "react";
+import { MAX_TILT } from "../../../domain/figures";
 import { cx } from "../../../lib/dom";
 import { decimalsFor, formatFixed, plural } from "../../../lib/format";
 import { unitLabel } from "../../../lib/units";
@@ -18,8 +19,11 @@ interface RankingTableProps {
 /** Medians shown in the table, with what the numbers mean. */
 const COLUMNS: { measure: string; header: string; hint: string }[] = [
   { measure: "tilt_rms_deg", header: "RMS tilt", hint: "Root mean square of the angle from upright, from leaving the pad to burnout" },
-  { measure: "tilt_max_deg", header: "Largest tilt", hint: "Largest angle from upright between leaving the pad and burnout" },
+  { measure: "tilt_max_deg", header: "Max tilt", hint: MAX_TILT },
   { measure: "tilt_end_deg", header: "At burnout", hint: "Tilt when the motor stops. From then on nothing can steer." },
+  { measure: "error_rms_deg", header: "RMS error", hint: "Root mean square of the angle between the nose and where the guidance wants it, from leaving the pad to burnout" },
+  { measure: "error_max_deg", header: "Max error", hint: "Largest angle between the nose and where the guidance wants it, from leaving the pad to burnout" },
+  { measure: "error_end_deg", header: "At burnout", hint: "Angle between the nose and where the guidance wants it when the motor stops. From then on nothing can steer." },
   { measure: "gimbal_rms_deg", header: "Nozzle angle", hint: "Root mean square of the nozzle angle: how much of the thrust goes into steering" },
   { measure: "gimbal_speed_deg_s", header: "Nozzle speed", hint: "Mean speed of the nozzle: how hard the servos work" },
   { measure: "apogee", header: "Apogee", hint: "A rocket that flies straighter gets higher" },

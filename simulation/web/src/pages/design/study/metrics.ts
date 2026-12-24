@@ -1,5 +1,6 @@
 import type { DesignConstraint, OptimizationSpec } from "../../../api/specs";
 import type { Analysis } from "../../../api/types";
+import { MAX_TILT } from "../../../domain/figures";
 import { formatQuantity } from "../../../lib/format";
 import type { UnitMeta } from "../../../lib/units";
 
@@ -26,7 +27,7 @@ export const METRICS: Record<Metric, MetricInfo> = {
   apogee: { label: "Apogee", meta: { unit: "m" }, step: 1, hint: "Above the pad, in the nominal flight" },
   drift: { label: "Drift", meta: { unit: "m" }, step: 10, hint: "From the pad to where it lands" },
   wind_limit: { label: "Wind it withstands", meta: { unit: "m/s" }, step: 1, hint: "The strongest steady wind, 2 m above the ground, in which it stays within 30° of the vertical until burnout. With gusts and everything else that varies it is less" },
-  max_tilt: { label: "Largest tilt", meta: { unit: "rad", display_unit: "deg", display_scale: 1 / RAD }, step: RAD, hint: "Until burnout, in the wind of this study" },
+  max_tilt: { label: "Max tilt", meta: { unit: "rad", display_unit: "deg", display_scale: 1 / RAD }, step: RAD, hint: `${MAX_TILT}, in the wind of this study` },
   nozzle_use: { label: "Nozzle travel used", meta: { display_unit: "%", display_scale: 100 }, step: 0.1, hint: "What the nozzle needs of its travel at most, in the wind of this study. The rest is there for gusts" },
   min_stability: { label: "Least stability", meta: { unit: "cal" }, step: 0.1, hint: "How far the CG lies ahead of the CP at least, in diameters, from leaving the rail or rod to burnout" },
   max_stability: { label: "Largest stability", meta: { unit: "cal" }, step: 0.1, hint: "How far the CG lies ahead of the CP at most, in diameters, from leaving the rail or rod to burnout" },

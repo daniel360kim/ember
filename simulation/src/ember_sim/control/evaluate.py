@@ -11,8 +11,8 @@ two controllers apart with far fewer flights than two averages would. (A simulat
 batch in one go. Once two contenders fly differently their rockets no longer get the same numbers. That
 typically moves the RMS tilt of a flight by 0.01 degrees, where flights differ from each other by a degree or two.)
 
-A flight counts as *held* if the nose stays within ``max_tilt_deg`` of where the guidance wants it while
-the flight computer steers, that is from leaving the pad or rail to burnout. All flights go on to
+A flight counts as *held* if the nose stays within ``max_tilt_deg`` of where the guidance wants it while the rocket
+is under power, that is from leaving the pad or rail to burnout. All flights go on to
 the top of the trajectory. Flight 0 is the nominal rocket, launched without extra tilt. Parachutes open as the
 vehicle file says for every contender, also for the firmware, whose own orders say nothing about its steering.
 
@@ -30,7 +30,7 @@ import functools
 import math
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, Iterator, Sequence
+from typing import TYPE_CHECKING, Any, Callable, Iterator, Literal, Mapping, Sequence
 
 import numpy as np
 import torch
@@ -65,16 +65,23 @@ class Measure:
     better: int     # 1 if more is better, -1 if less is
 
 
-#: "Tilt" is the angle between the nose and where the guidance wants it.
-MEASURES: dict[str, Measure] = {
-    "tilt_rms_deg": Measure("RMS tilt", "deg", -1),
-    "tilt_max_deg": Measure("Largest tilt", "deg", -1),
-    "tilt_end_deg": Measure("Tilt at burnout", "deg", -1),
-    "drift": Measure("Drift at burnout", "m", -1),
-    "gimbal_rms_deg": Measure("RMS nozzle command", "deg", -1),
-    "gimbal_speed_deg_s": Measure("Mean speed of the nozzle command", "deg/s", -1),
-    "apogee": Measure("Apogee", "m", 1),
-}
+#: The angle between the nose and where the guidance wants it: the tilt, if that is up. A rocket that shall lean can be tilted a lot
+#: and hardly be wrong, so there it has a name of its own.
+Angle = Literal["tilt", "error"]
+
+
+def measures(angle: Angle) -> dict[str, Measure]:
+    """What is compared. The first one, the RMS of the angle, decides between contenders that hold as many flights."""
+    name = {"tilt": "tilt", "error": "attitude error"}[angle]
+    return {
+        f"{angle}_rms_deg": Measure(f"RMS {name}", "deg", -1),
+        f"{angle}_max_deg": Measure(f"Max {name}", "deg", -1),
+        f"{angle}_end_deg": Measure(f"{name.capitalize()} at burnout", "deg", -1),
+        "drift": Measure("Drift at burnout", "m", -1),
+        "gimbal_rms_deg": Measure("RMS nozzle command", "deg", -1),
+        "gimbal_speed_deg_s": Measure("Mean speed of the nozzle command", "deg/s", -1),
+        "apogee": Measure("Apogee", "m", 1),
+    }
 
 
 # --- one flight -------------------------------------------------------------------------------------
@@ -86,41 +93,42 @@ class Judged:
 
     outcome: str                # "held", "lost", or why it never came to that: "no_liftoff", "failed"
     lost_at: float              # s since the launch command, NaN if held
-    numbers: dict[str, float]   # by the names in MEASURES, NaN where there is nothing to measure
-    tilt: np.ndarray            # (T,) float32, deg, every _FRAME seconds from the launch command to the end of the steering
+    numbers: dict[str, float]   # by the names of the ``measures``, NaN where there is nothing to measure
+    history: np.ndarray         # (T,) float32, deg, the :data:`Angle` every _FRAME seconds from the launch command to the end of the steering
 
 
-def judge(flight: "Flight", *, max_tilt: float, gimbal_limit: float, vertical: bool) -> Judged:
+def judge(flight: "Flight", *, max_tilt: float, gimbal_limit: float, angle: Angle) -> Judged:
     """Measure a flight that recorded a sample at every multiple of ``_FRAME``.
 
     Args:
-        max_tilt, gimbal_limit: rad.
-        vertical: whether the guidance wants the nose up. The tilt is then that of the rocket. Otherwise it is
-            the recorded attitude error, which also counts what the navigation has lost of the heading.
+        max_tilt: rad, that the angle may reach before the rocket counts as lost.
+        gimbal_limit: rad.
     """
-    nothing = dict.fromkeys(MEASURES, math.nan)
+    from ..sim.statistics import under_power
+
+    nothing = dict.fromkeys(measures(angle), math.nan)
     names = {e.name for e in flight.events}
     if len(flight.time) == 0 or "no_liftoff" in names:
         return Judged("failed" if "failed" in names else "no_liftoff", math.nan, nothing, np.zeros(0))
     time, data = flight.time, flight.data
-    steered = np.isfinite(data["attitude_error"])
-    tilt = np.degrees(data["tilt" if vertical else "attitude_error"])
-    released = max((e.time for e in flight.events if e.name in ("liftoff", "rail_exit")), default=0.0)
-    on = steered & (time >= released)
+    steered, off = np.isfinite(data["attitude_error"]), np.degrees(data["tilt" if angle == "tilt" else "attitude_error"])
+    boost = under_power(time, data, flight.events) & np.isfinite(off)
+    on = steered & boost
     if not on.any():
         return Judged("failed", math.nan, nothing, np.zeros(0))
 
-    off = np.flatnonzero(on & (tilt > math.degrees(max_tilt)))
+    lost = np.flatnonzero(boost & (off > math.degrees(max_tilt)))
     command = np.degrees(np.clip(data["gimbal_command"][on], -gimbal_limit, gimbal_limit))
     travelled = np.linalg.norm(np.diff(command, axis=0), axis=1).sum()
     numbers = {
-        "tilt_rms_deg": math.sqrt(np.mean(tilt[on] ** 2)), "tilt_max_deg": tilt[on].max(), "tilt_end_deg": tilt[on][-1],
-        "drift": np.linalg.norm(data["position"][on][-1, :2]), "gimbal_rms_deg": math.sqrt(np.mean((command**2).sum(axis=1))),
+        f"{angle}_rms_deg": math.sqrt(np.mean(off[boost] ** 2)), f"{angle}_end_deg": off[boost][-1],
+        f"{angle}_max_deg": math.degrees(flight.summary["max_tilt"]) if angle == "tilt" else off[boost].max(),
+        "drift": np.linalg.norm(data["position"][boost][-1, :2]), "gimbal_rms_deg": math.sqrt(np.mean((command**2).sum(axis=1))),
         "gimbal_speed_deg_s": travelled / max(np.ptp(time[on]), _FRAME), "apogee": flight.summary["apogee"],
     }
-    outcome = "failed" if "failed" in names else "lost" if len(off) else "held"
-    history = np.interp(np.arange(0.0, time[steered][-1], _FRAME), time[steered], tilt[steered])
-    return Judged(outcome, float(time[off[0]]) if len(off) else math.nan, {k: float(v) for k, v in numbers.items()}, history.astype(np.float32))
+    outcome = "failed" if "failed" in names else "lost" if len(lost) else "held"
+    history = np.interp(np.arange(0.0, time[steered][-1], _FRAME), time[steered], off[steered])
+    return Judged(outcome, float(time[lost[0]]) if len(lost) else math.nan, {k: float(v) for k, v in numbers.items()}, history.astype(np.float32))
 
 
 # --- all flights ------------------------------------------------------------------------------------------
@@ -164,6 +172,8 @@ class Comparison:
         self.spec = spec
         self.vehicle = compile_vehicle(design, spec.environment, spec.launch, base_dir=folder)
         self.gimbal_limit = math.radians(require_gimbal(self.vehicle).limit_deg)
+        self.angle: Angle = "tilt" if spec.guidance.type == "vertical" else "error"
+        self.measures, self.decisive = measures(self.angle), f"{self.angle}_rms_deg"
         self.parameters = starts(spec, spec.dispersions or usual_dispersions(self.vehicle.configurations[0].built.geometry, "recovery"))
         nominal, given = EpisodeParams.nominal(1, dtype=torch.float64).data, self.parameters.data
         self.varied = [p.name for p in PARAMS if bool((given[:, param_slice(p.name)] != nominal[:, param_slice(p.name)]).any())]
@@ -241,7 +251,7 @@ class Comparison:
         return total * len(self.entrants) + lost * len(self.varied)
 
     def _judge(self, flight: "Flight") -> Judged:
-        return judge(flight, max_tilt=math.radians(self.spec.max_tilt_deg), gimbal_limit=self.gimbal_limit, vertical=self.spec.guidance.type == "vertical")
+        return judge(flight, max_tilt=math.radians(self.spec.max_tilt_deg), gimbal_limit=self.gimbal_limit, angle=self.angle)
 
     def _mended(self, entrant: Entrant) -> EpisodeParams:
         """Some lost flights, each as often as there are parameters, and each time with another one back at its nominal value."""
@@ -271,14 +281,14 @@ class Comparison:
             ``flights``
                 How many each contender has flown.
             ``measures``
-                Label, unit and which way is better (1 more, -1 less) of the numbers below.
+                Label, unit and which way is better (1 more, -1 less) of the numbers below, see :func:`measures`.
             ``contenders``: a list in the order of the specification, each with
                 ``name``, ``controller``, ``estimator``;
                 ``held`` with ``count``, ``rate`` and the 95 % confidence ``interval`` (Wilson) of the rate;
                 ``outcomes``, how many flights ended how; ``numbers``, for every measure ``mean``, ``p5`` ...
                 ``p95`` and ``max``;
-                ``tilt``, percentiles over the flights against ``time``, deg;
-                ``influences`` of the episode parameters on being held and on the RMS tilt, see
+                ``tilt``, or ``error``, percentiles of the :data:`Angle` over the flights against ``time``, deg;
+                ``influences`` of the episode parameters on being held and on the RMS of the angle, see
                 ``sim.statistics.influences``;
                 ``causes``: some of the lost flights, ``examined``, were flown again with one parameter at a time
                 back at its nominal value. ``saved_by`` lists the ``parameter`` and the ``share`` of them it
@@ -295,11 +305,11 @@ class Comparison:
         usual = EpisodeParams.nominal(1, dtype=torch.float64).to_dict()
         given = (self.parameters.to_dict(row) for row in range(n))
         return {
-            "flights": n, "measures": {name: asdict(m) for name, m in MEASURES.items()},
+            "flights": n, "measures": {name: asdict(m) for name, m in self.measures.items()},
             "contenders": [self._standing(e, c) for e, c in zip(entrants, self.spec.contenders)] if n else [],
-            "pairs": [paired(a, b) for i, a in enumerate(entrants) for b in entrants[i + 1:]] if n else [],
+            "pairs": [paired(a, b, self.measures) for i, a in enumerate(entrants) for b in entrants[i + 1:]] if n else [],
             "results": {e.name: {"outcome": [j.outcome for j in e.judged], "lost_at": [j.lost_at for j in e.judged],
-                                 **{name: np.round(e.numbers(name), 4) for name in MEASURES}} for e in entrants},
+                                 **{name: np.round(e.numbers(name), 4) for name in self.measures}} for e in entrants},
             "parameters": [{k: v for k, v in row.items() if v != usual[k]} for row in given],
         }
 
@@ -311,9 +321,9 @@ class Comparison:
             "name": entrant.name, "controller": contender.controller.model_dump(mode="json"), "estimator": (contender.estimator or self.spec.estimator).type,
             "held": {"count": int(held.sum()), "rate": float(held.mean()), "interval": wilson_interval(int(held.sum()), n)},
             "outcomes": {name: outcomes.count(name) for name in dict.fromkeys(outcomes)},
-            "numbers": {name: _spread(entrant.numbers(name)) for name in MEASURES},
-            "tilt": _bands([j.tilt for j in entrant.judged]),
-            "influences": influences(self.parameters.data[:n].numpy(), {"held": held.astype(float), "tilt_rms_deg": entrant.numbers("tilt_rms_deg")}),
+            "numbers": {name: _spread(entrant.numbers(name)) for name in self.measures},
+            self.angle: _bands([j.history for j in entrant.judged]),
+            "influences": influences(self.parameters.data[:n].numpy(), {"held": held.astype(float), self.decisive: entrant.numbers(self.decisive)}),
             "causes": self.causes.get(entrant.name),
         }
 
@@ -321,7 +331,7 @@ class Comparison:
         """The table people look at first. Medians, because a lost rocket would dominate every mean.
 
         ``at_least`` is the lower end of the confidence interval of the success rate. ``best`` held the most flights, and
-        among equals had the smallest tilt.
+        among equals had the smallest RMS tilt, or attitude error.
         """
         if not self.flights:
             return {}
@@ -329,11 +339,12 @@ class Comparison:
         table = {
             c["name"]: {
                 "success_rate": c["held"]["rate"], "at_least": c["held"]["interval"][0],
-                **{name: c["numbers"][name].get("p50") for name in MEASURES}, "tilt_rms_p95_deg": c["numbers"]["tilt_rms_deg"].get("p95"),
+                **{name: c["numbers"][name].get("p50") for name in self.measures},
+                f"{self.angle}_rms_p95_deg": c["numbers"][self.decisive].get("p95"),
             }
             for c in report["contenders"]
         }
-        best = max(table, key=lambda name: (table[name]["success_rate"], -(table[name]["tilt_rms_deg"] or math.inf)))
+        best = max(table, key=lambda name: (table[name]["success_rate"], -(table[name][self.decisive] or math.inf)))
         return {"flights": report["flights"], "best": best, "contenders": table}
 
     def snapshot(self, k: int) -> Snapshot:
@@ -376,8 +387,8 @@ def starts(spec: EvaluationSpec, dispersions: DispersionSpec) -> EpisodeParams:
 # --- statistics -------------------------------------------------------------------------------------------
 
 
-def paired(first: Entrant, second: Entrant) -> dict[str, Any]:
-    """Two contenders, flight by flight.
+def paired(first: Entrant, second: Entrant, compared: Mapping[str, Measure]) -> dict[str, Any]:
+    """Two contenders, flight by flight, by the ``measures`` that are ``compared``.
 
     Returns:
         ``first``, ``second``: their names. ``both``, ``only_first``, ``only_second``, ``neither``: how many flights
@@ -397,7 +408,7 @@ def paired(first: Entrant, second: Entrant) -> dict[str, Any]:
     }
     n = int(both.sum())
     if n >= 2:
-        for name, measure in MEASURES.items():
+        for name, measure in compared.items():
             d = (first.numbers(name) - second.numbers(name))[both]
             half = float(t.ppf(0.975, n - 1)) * d.std(ddof=1) / math.sqrt(n)
             out["differences"][name] = {"mean": float(d.mean()), "interval": (float(d.mean() - half), float(d.mean() + half)),

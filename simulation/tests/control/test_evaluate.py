@@ -11,42 +11,46 @@ from control.hopper import CROOKED, GENTLE, eager, hopper  # noqa: F401
 
 from ember_sim import jobs
 from ember_sim.control import evaluate
-from ember_sim.control.evaluate import MEASURES, Entrant, Judged, compare, judge, paired, starts
+from ember_sim.control.evaluate import Entrant, Judged, compare, judge, measures, paired, starts
 from ember_sim.runs import RunStore, Snapshot
 from ember_sim.sim.mission import run_mission
 from ember_sim.sim.result import Flight, FlightEvent
+from ember_sim.sim.statistics import headline_numbers
 from ember_sim.spec import Contender, EstimatorSpec, EvaluationSpec, FirmwareSpec, LaunchSpec, LqrSpec, MissionSpec, NoController, PidSpec, PolicySpec, SimulationSpec
 
-LIMITS = dict(max_tilt=math.radians(45.0), gimbal_limit=math.radians(5.0), vertical=True)
+MEASURES = measures("tilt")
+LIMITS = dict(max_tilt=math.radians(45.0), gimbal_limit=math.radians(5.0), angle="tilt")
 
 
 # --- one flight ----------------------------------------------------------------------------------
 
 
-def flight(tilt_deg, *, command_deg=0.0, burnout: float = 2.0, end: float = 4.0, events=("liftoff",)) -> Flight:
-    """Leaves the pad at 0.2 s and is steered until ``burnout``; ``tilt_deg`` and ``command_deg`` are functions of time or numbers."""
+def flight(tilt_deg, *, error_deg=None, command_deg=0.0, burnout: float = 2.0, end: float = 4.0, events=("liftoff",)) -> Flight:
+    """Leaves the pad at 0.2 s and is steered until ``burnout``; ``tilt_deg`` and ``command_deg`` are functions of time or numbers, and so is
+    ``error_deg``, which is the tilt unless the guidance wants something else than the nose up."""
     time = np.arange(0.0, end + 1e-9, 0.01)
     of = lambda f: np.broadcast_to(f(time) if callable(f) else f, time.shape).astype(float)  # noqa: E731
     steered = time < burnout
     blank = np.where(steered, 0.0, np.nan)
     data = {
-        "tilt": np.radians(of(tilt_deg)), "attitude_error": np.radians(of(tilt_deg)) + 0.01 + blank,
+        "tilt": np.radians(of(tilt_deg)), "attitude_error": np.radians(of(tilt_deg if error_deg is None else error_deg)) + blank,
         "gimbal_command": np.radians(np.stack([of(command_deg), 0 * time], axis=1)) + blank[:, None],
-        "position": np.stack([3.0 * time, 4.0 * time, 10.0 * time], axis=1),
+        "position": np.stack([3.0 * time, 4.0 * time, 10.0 * time], axis=1), "altitude": 10.0 * time, "speed": 0 * time, "acceleration": np.zeros((len(time), 3)),
     }
-    return Flight(time, data, [FlightEvent(name, 0.2, 0.0, 0.0) for name in events], {"apogee": 40.0})
+    happened = [*(FlightEvent(name, 0.2, 0.0, 0.0) for name in events), FlightEvent("burnout", burnout, 0.0, 0.0)]
+    return Flight(time, data, happened, headline_numbers(time, data, happened))
 
 
 def test_numbers_of_a_flight_worked_by_hand():
     j = judge(flight(lambda t: np.where(t < 0.2, 9.0, 2.0 + t), command_deg=lambda t: 3.0 * np.sin(2 * np.pi * t)), **LIMITS)
-    assert j.outcome == "held" and math.isnan(j.lost_at)
-    t = np.arange(0.2, 1.995, 0.01)     # from leaving the pad to the end of the steering
+    assert j.outcome == "held" and math.isnan(j.lost_at) and j.numbers.keys() == MEASURES.keys()
+    t = np.arange(0.2, 2.005, 0.01)     # from leaving the pad to burnout
     assert j.numbers["tilt_rms_deg"] == pytest.approx(np.sqrt(np.mean((2 + t) ** 2)))
-    assert j.numbers["tilt_max_deg"] == j.numbers["tilt_end_deg"] == pytest.approx(3.99)
-    assert j.numbers["drift"] == pytest.approx(5 * 1.99) and j.numbers["apogee"] == 40.0
+    assert j.numbers["tilt_max_deg"] == pytest.approx(4.0) and j.numbers["tilt_end_deg"] == pytest.approx(4.0)
+    assert j.numbers["drift"] == pytest.approx(5 * 2.0) and j.numbers["apogee"] == 40.0
     assert j.numbers["gimbal_rms_deg"] == pytest.approx(3.0 / math.sqrt(2), rel=0.1)
     assert j.numbers["gimbal_speed_deg_s"] == pytest.approx(4 * 3.0, rel=0.05), "four times the amplitude in every period"
-    assert len(j.tilt) == 100 and j.tilt[0] == pytest.approx(9.0) and j.tilt[50] == pytest.approx(3.0)
+    assert len(j.history) == 100 and j.history[0] == pytest.approx(9.0) and j.history[50] == pytest.approx(3.0)
 
 
 def test_loss_of_control_is_the_first_time_beyond_the_limit_while_steered():
@@ -54,7 +58,15 @@ def test_loss_of_control_is_the_first_time_beyond_the_limit_while_steered():
     assert j.outcome == "lost" and j.lost_at == pytest.approx(0.91)
     assert judge(flight(lambda t: 170.0 * (t > 2.5)), **LIMITS).outcome == "held", "tumbling after burnout is nobody's fault"
     assert judge(flight(lambda t: 90.0 * (t < 0.1)), **LIMITS).outcome == "held", "nor is what happened on the pad"
-    assert judge(flight(44.8), **{**LIMITS, "vertical": False}).outcome == "lost", "with another guidance the attitude error counts"
+
+
+def test_with_another_guidance_the_attitude_error_counts_and_is_not_called_tilt():
+    """A rocket that leans by 50 degrees because it shall, and is 2 degrees off that."""
+    leaning = judge(flight(50.0, error_deg=2.0), **{**LIMITS, "angle": "error"})
+    assert leaning.outcome == "held" and leaning.numbers.keys() == measures("error").keys() and not any("tilt" in name for name in leaning.numbers)
+    assert (leaning.numbers["error_rms_deg"], leaning.numbers["error_max_deg"], leaning.numbers["error_end_deg"]) == pytest.approx((2.0, 2.0, 2.0))
+    assert judge(flight(0.0, error_deg=50.0), **{**LIMITS, "angle": "error"}).outcome == "lost"
+    assert [m.label for m in measures("error").values()][:3] == ["RMS attitude error", "Max attitude error", "Attitude error at burnout"]
 
 
 def test_commands_beyond_the_stops_count_as_full_deflection():
@@ -66,7 +78,7 @@ def test_flights_that_never_were():
     stayed = judge(flight(0.0, events=("no_liftoff",)), **LIMITS)
     broken = judge(Flight(np.zeros(0), {}, [FlightEvent("failed", 0.0, 0.0, 0.0)], {"apogee": math.nan}), **LIMITS)
     assert (stayed.outcome, broken.outcome) == ("no_liftoff", "failed")
-    assert all(math.isnan(v) for v in [*stayed.numbers.values(), *broken.numbers.values()]) and len(stayed.tilt) == 0
+    assert all(math.isnan(v) for v in [*stayed.numbers.values(), *broken.numbers.values()]) and len(stayed.history) == 0
 
 
 # --- two contenders ---------------------------------------------------------------------------------
@@ -81,10 +93,10 @@ def entrant(name: str, held: str, tilt) -> Entrant:
 def test_pairs_are_judged_by_the_flights_that_only_one_of_them_held():
     """Eight flights that only the second held and one the other way round: by the binomial distribution such a
     split or a worse one happens by chance in 2 (1 + 9) / 2^9 of all cases."""
-    p = paired(entrant("a", "xxxxxxxx.x..", 1.0), entrant("b", "........xx..", 1.0))
+    p = paired(entrant("a", "xxxxxxxx.x..", 1.0), entrant("b", "........xx..", 1.0), MEASURES)
     assert (p["both"], p["only_first"], p["only_second"], p["neither"]) == (2, 1, 8, 1)
     assert p["p_value"] == pytest.approx(20 / 512)
-    same = paired(entrant("a", "x...", 1.0), entrant("b", "x...", 1.0))
+    same = paired(entrant("a", "x...", 1.0), entrant("b", "x...", 1.0), MEASURES)
     assert same["p_value"] == 1.0 and same["differences"]["tilt_rms_deg"]["first_better"] == 0.0
 
 
@@ -93,7 +105,7 @@ def test_differences_count_only_flights_that_both_held():
     base = rng.normal(5.0, 3.0, 400)
     first, second = base + 0.3 + rng.normal(0, 0.5, 400), base.copy()
     first[7] = 1e6
-    d = paired(entrant("a", "......." + "x" + "." * 392, first), entrant("b", "." * 400, second))["differences"]
+    d = paired(entrant("a", "......." + "x" + "." * 392, first), entrant("b", "." * 400, second), MEASURES)["differences"]
     low, high = d["tilt_rms_deg"]["interval"]
     assert low < 0.3 < high and high - low == pytest.approx(2 * 1.96 * 0.5 / math.sqrt(399), rel=0.1), "far less than the scatter between flights"
     assert d["tilt_rms_deg"]["first_better"] == pytest.approx(0.274, abs=0.05) and d["apogee"]["first_better"] == pytest.approx(0.726, abs=0.05)
@@ -157,7 +169,7 @@ def test_agrees_with_a_mission_of_the_same_rockets(flown):
     rows = run_mission(MissionSpec(vehicle=hopper(), launch=LaunchSpec(mode="pad"), controller=GENTLE, estimator=EstimatorSpec(type="noisy"), dispersions=CROOKED, flights=6,
                                    seed=5, simulation=settings)).rows
     pid = flown[0].entrants[0]
-    np.testing.assert_allclose(pid.numbers("tilt_max_deg"), [math.degrees(r["max_tilt"]) for r in rows], rtol=0.01, atol=1e-6)
+    np.testing.assert_allclose(pid.numbers("tilt_max_deg"), [math.degrees(r["max_tilt"]) for r in rows], rtol=1e-6, atol=1e-6)
     np.testing.assert_allclose(pid.numbers("apogee"), [r["apogee"] for r in rows], rtol=1e-6)
 
 
@@ -215,7 +227,7 @@ def test_the_firmware_is_judged_by_its_steering(eager):  # noqa: F811
     contenders = [Contender(name="firmware", controller=FirmwareSpec()), Contender(name="pid", controller=PidSpec())]
     comparison = compare(EvaluationSpec(vehicle=atlas_spec(), contenders=contenders, flights=1, seed=1))
     firmware, pid = (e.judged[0] for e in comparison.entrants)
-    assert (firmware.outcome, pid.outcome) == ("held", "held") and len(firmware.tilt) == len(pid.tilt)
+    assert (firmware.outcome, pid.outcome) == ("held", "held") and len(firmware.history) == len(pid.history)
     assert max(e.numbers["tilt_max_deg"] for e in (firmware, pid)) < 0.5
     # They coast to within some metres: how soon the rocket turns over after burnout depends on a tenth of a degree.
     assert firmware.numbers["apogee"] == pytest.approx(pid.numbers["apogee"], rel=0.1)
