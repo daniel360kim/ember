@@ -16,15 +16,16 @@ const schema = (schemas as unknown as Record<string, JsonSchema>).mission!;
 const vehicle = { name: "Atlas", stages: [{ body: [], parts: [], motors: [{ name: "main", gimbal: { limit_deg: 5 } }] }] } as unknown as VehicleSpec;
 const usual = defaultMission(schema, vehicle, 0.95);
 
-/** ms that the server takes for a flight, whose apogee is 100 m per m/s of wind. */
+/** ms that the server takes for a flight, whose apogee is so many metres per m/s of wind. */
 let duration = 40;
+let lift = 100;
 const flights: { wind: number; taken_back: boolean }[] = [];
 
 function fly(mission: MissionSpec, signal?: AbortSignal): Promise<Container<FlightHeader>> {
   const wind = mission.environment.wind.speed;
   const flight = { wind, taken_back: false };
   flights.push(flight);
-  const header = { events: ["deploy", "landing"].map((name) => ({ name, time: 9, altitude: 0, speed: 5, detail: "" })), summary: { apogee: 100 * wind, max_tilt: Math.PI / 60 }, parameters: {}, warnings: [], channels: [], arrays: {} };
+  const header = { events: ["deploy", "landing"].map((name) => ({ name, time: 9, altitude: 0, speed: 5, detail: "" })), summary: { apogee: lift * wind, max_tilt: Math.PI / 60 }, parameters: {}, warnings: [], channels: [], arrays: {} };
   return new Promise((resolve, reject) => {
     signal?.addEventListener("abort", () => {
       flight.taken_back = true;
@@ -51,6 +52,7 @@ function Page({ ready = true }: { ready?: boolean }) {
 beforeEach(() => {
   vi.useFakeTimers();
   duration = 40;
+  lift = 100;
   flights.length = 0;
   seed++;
   vi.spyOn(api, "preview").mockImplementation(fly);
@@ -124,6 +126,23 @@ test("why there is no preview is said in its place", async () => {
   await wait(500);
   expect(text()).toContain("MPPI takes too long");
   expect(flights).toEqual([]);
+});
+
+test("a file that was edited in another window makes another flight, and so does one that has changed while another page was open", async () => {
+  const { text, rerender } = await render(<Page />);
+  await wait(200);
+  lift = 110; // new firmware, a better policy, another motor of the same name
+  await act(async () => window.dispatchEvent(new Event("focus")));
+  expect(text()).toContain("Apogee250m");
+  await wait(100);
+  expect(text()).toContain("Apogee275m");
+  await rerender(null);
+  lift = 120;
+  await rerender(<Page />);
+  expect(text()).toContain("Apogee275m");
+  await wait(100);
+  expect(text()).toContain("Apogee300m");
+  expect(flights.length).toBe(3);
 });
 
 test("a vehicle keeps its preview when it is saved", async () => {
