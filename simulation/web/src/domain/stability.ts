@@ -1,6 +1,6 @@
-import type { BurnFacts, ControllerSpec, LoopAnalysis, LoopSweep, PhaseBudget } from "../../../api/types";
-import { formatNumber } from "../../../lib/format";
-import type { Tone } from "../../../ui";
+import type { BurnFacts, ControllerSpec, LoopAnalysis, LoopSweep, PhaseBudget } from "../api/types";
+import { formatNumber } from "../lib/format";
+import type { Tone } from "../ui";
 import { decibels, factorOf, MARGIN_LIST, marginAt, MARGINS, steers, type MarginId } from "./margins";
 
 /** What an analysis means for the person who builds the rocket. */
@@ -14,6 +14,8 @@ export interface Verdict {
   tone: Tone;
   title: string;
   text: string;
+  /** What it leaves open. */
+  caveat?: string;
   /** A change of the gains that helps, ready to be made. */
   remedy?: Remedy;
 }
@@ -92,7 +94,7 @@ export function unstableSpans({ steers: steering, stable }: LoopSweep): [number,
 }
 
 /** A tilt that grows by less than this factor does no harm. */
-const HARMLESS = 2;
+export const HARMLESS = 2;
 
 function unstable({ sweep, burn, growth }: LoopAnalysis, spans: [number, number][], controller: ControllerSpec): Omit<Verdict, "remedy"> {
   const { time } = sweep;
@@ -110,7 +112,7 @@ function unstable({ sweep, burn, growth }: LoopAnalysis, spans: [number, number]
   const lost = spans.flatMap(([a, b]) => Array.from({ length: b - a + 1 }, (_, k) => a + k));
   const text = `${growthText(growth)} ${directionText(sweep, lost, "kp" in controller)}`;
   // A network answers larger tilts less than proportionally, so what grows at first may stay small.
-  if (controller.type === "policy") return { tone: "warn", title, text: `${text} That is about small tilts. The policy may still hold the rocket, with a nozzle that never rests; try it.` };
+  if (controller.type === "policy") return { tone: "warn", title, text, caveat: "That is about small tilts. The policy may still hold the rocket, with a nozzle that never rests; try it." };
   return { tone: growth < HARMLESS ? "warn" : "danger", title, text };
 }
 

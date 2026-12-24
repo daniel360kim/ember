@@ -17,7 +17,7 @@ terminal shows up live in the browser and nothing is lost when the server restar
             flights/<n>.npz   sim.result.Flight, 0 is the nominal one
             flights.json      {"flights": [summary, ...], "statistics": {...}}
             flow/<n>.npz      aero.solution.FlowSolution
-            flow.json         [one object per solution]
+            flow.json         [one object per condition, solved or not]
             database.json     aero.database.AeroDatabase
             output.txt        what a subprocess printed
         STOP            exists when someone asked the job to stop

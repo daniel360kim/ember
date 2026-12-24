@@ -38,6 +38,7 @@ export function simulateFlight(vehicle: Analysis, seed: number, stopAtBurnout = 
   const scale = seed === 0 ? 1 : 1 + 0.03 * noise.normal();
   const wind: Vec = seed === 0 ? [2.4, 0.8, 0] : [2.4 + 1.5 * noise.normal(), 0.8 + 1.5 * noise.normal(), 0];
   const disturbance = 0.04 * noise.normal();
+  const delay = seed === 0 ? 0.2 : Math.max(0.02, 0.4 + 0.25 * noise.normal());
   const rows: Record<string, number[]> = Object.fromEntries(Object.keys(channels).map((name) => [name, []]));
   const time: number[] = [];
   const events: FlightEvent[] = [{ name: "ignition", time: 0, altitude: 0, speed: 0, detail: "" }];
@@ -117,7 +118,7 @@ export function simulateFlight(vehicle: Analysis, seed: number, stopAtBurnout = 
     }
     if (velocity[2] < 0 && altitude > 5) event("apogee", t);
     const apogee = events.find((e) => e.name === "apogee");
-    if (apogee && t > apogee.time + 0.4 && !chute) {
+    if (apogee && t > apogee.time + delay && !chute) {
       chute = true;
       event("deploy", t, "Main parachute");
     }
@@ -127,7 +128,7 @@ export function simulateFlight(vehicle: Analysis, seed: number, stopAtBurnout = 
     }
   }
 
-  const apogee = events.find((e) => e.name === "apogee");
+  const [apogee, opened] = ["apogee", "deploy"].map((name) => events.find((e) => e.name === name));
   const data: MockFlight["data"] = {};
   for (const [name, values] of Object.entries(rows)) {
     if (values.length === 0) continue; // the flight computer here has no states
@@ -141,7 +142,7 @@ export function simulateFlight(vehicle: Analysis, seed: number, stopAtBurnout = 
     summary: {
       apogee: apogee?.altitude ?? Math.max(...rows.altitude!), apogee_time: apogee?.time ?? NaN, max_speed: maxSpeed, max_mach: maxSpeed / 340, max_acceleration: maxAcceleration,
       rail_exit_speed: railSpeed, max_tilt: Math.max(...rows.tilt!), flight_time: time.at(-1)!, landing_speed: Math.abs(velocity[2]), drift: Math.hypot(position[0], position[1]),
-      landing_east: position[0], landing_north: position[1], burnout_time: MOTOR.burn_time, min_stability: Math.min(...rows.stability!.slice(0, 50)),
+      landing_east: position[0], landing_north: position[1], burnout_time: MOTOR.burn_time, deployment_delay: opened && apogee ? opened.time - apogee.time : NaN, deployment_speed: opened?.speed ?? NaN, min_stability: Math.min(...rows.stability!.slice(0, 50)),
     },
     parameters: seed === 0 ? {} : { thrust_scale: scale, wind_offset: [wind[0] - 2.4, wind[1] - 0.8, 0] },
   };

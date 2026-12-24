@@ -16,8 +16,8 @@ def test_schemas_describe_every_document_with_its_defaults(client):
     schemas = client.get("/api/schemas").json()
     assert set(schemas) == {"vehicle", "mission", "training", "aero", "evaluate", "tune", "calibrate", "optimize"}
     training = schemas["training"]["properties"]
-    assert training["num_envs"]["default"] == 512
-    assert training["algorithm"]["default"]["type"] == "shac"
+    assert training["num_envs"]["default"] == 256
+    assert training["algorithm"]["default"]["type"] == "bptt"
     assert "thrust_scale" in training["randomization"]["default"]["parameters"]  # computed by a function
     length = schemas["vehicle"]["$defs"]["BodyTube"]["properties"]["length"]
     assert length["unit"] == "m" and length["display_unit"] == "mm" and length["description"] == "Length"

@@ -55,6 +55,20 @@ def test_stability_of_a_loop(client, atlas):
     assert parts["margin"] == pytest.approx(answer["sweep"]["phase_margin_deg"][i], abs=0.1)
 
 
+def test_a_policy_on_the_flight_computer_is_as_stable_as_the_policy(client, app, atlas):
+    """Its C++ code keeps its memory as bytes, which cannot be differentiated."""
+    from deploy.policies import steady_hand
+
+    from ember_sim.learn.policy import save_policy
+
+    run = app.state.runs.create("train", "steady hand", {})
+    save_policy(run.file("checkpoints", "best.pt"), steady_hand())
+    board = analyze(client, atlas, {"type": "firmware", "policy": run.id}).json()
+    assert board == analyze(client, atlas, {"type": "policy", "checkpoint": run.id}).json() != analyze(client, atlas, {"type": "firmware"}).json()
+    refused = analyze(client, atlas, {"type": "firmware", "policy": "nobody"})
+    assert refused.status_code == 422 and "neither a checkpoint file nor a run" in refused.json()["detail"]
+
+
 def test_everything_over_the_burn(client, atlas):
     answer = analyze(client, atlas, {"type": "pid"}).json()
     sweep, burn = answer["sweep"], answer["burn"]

@@ -36,7 +36,7 @@ if TYPE_CHECKING:
     from ..sim.vehicle import Vehicle
 
 _FINEST = 100.0             # Hz, samples of the record that are looked at; faster ones are averaged first
-_INTERVALS = 120            # of the common clock, over all that can be compared
+_INTERVALS = 80             # of the common clock, over all that can be compared
 _SHORTEST = 0.05            # s, of such an interval
 _MARGIN = 1.5               # s that a simulated rocket flies on, because its clock may be off
 _NOT_IN_THIS_FLIGHT = 1e4   # s

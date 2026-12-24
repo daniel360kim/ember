@@ -9,6 +9,7 @@ from pathlib import Path
 from deploy.policies import FIRMWARE
 
 from ember_sim.deploy.cpp import CppSource
+from ember_sim.deploy.firmware import activation
 
 
 def altered_firmware(folder: Path, **constants: float) -> Path:
@@ -25,16 +26,19 @@ def altered_firmware(folder: Path, **constants: float) -> Path:
 
 
 def firmware_with(policy: CppSource, folder: Path) -> Path:
-    """Let an exported policy steer, by the changes to main.cpp that its header describes."""
+    """Let an exported policy steer, by the changes to main.cpp that an export lists."""
     altered_firmware(folder)
     for name, text in policy.files.items():
         (folder / "src" / "control" / name).write_text(text)
-    change_main(folder, {
-        '#include "control/pid_controller.h"': f'#include "control/pid_controller.h"\n#include "control/{policy.stem}.h"',
-        "ctrl::PidController g_controller;": f"ctrl::PidController g_controller;\nctrl::{policy.class_name} g_policy;",
-        "g_controller.Reset();": "g_policy.Reset();",
-        "g_controller.Update(ci, dt)": "g_policy.Update(ci, dt)",
-    })
+    main = folder / "src" / "main.cpp"
+    lines = main.read_text().splitlines()
+    for edit in reversed(activation(folder, policy)):       # from the end, so that the other line numbers stay right
+        if edit.old is None:
+            lines.insert(edit.line, edit.new)
+        else:
+            assert lines[edit.line - 1] == edit.old
+            lines[edit.line - 1] = edit.new
+    main.write_text("\n".join(lines) + "\n")
     return folder
 
 

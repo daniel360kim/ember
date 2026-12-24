@@ -183,8 +183,8 @@ def _allow_for_errors(result: Fit, simulate: Simulate, record: np.ndarray, chann
     for look in range(1, _LOOKS + 1):
         shaped = [c.with_sensitivities(jacobian[rows]) for rows, c in zip(_places(channels), channels)]
         difference = record - simulated + jacobian @ at         # to the linearised simulation with the usual values
-        model = ErrorModel.usual(shaped, processes, dt, result.precision, model).learn(difference, jacobian)
-        mean, spread = model.judge(difference, jacobian)
+        model = ErrorModel.usual(shaped, processes, dt, result.precision, _edges(shaped, simulated), model).learn(difference, jacobian)
+        mean, spread = model.expect(difference, jacobian)
         if look == _LOOKS or (np.abs(np.clip(mean, low, high) - at) < _NEAR * np.sqrt(np.diag(spread))).all():
             break
         moved = np.clip(mean, low, high)
@@ -193,18 +193,21 @@ def _allow_for_errors(result: Fit, simulate: Simulate, record: np.ndarray, chann
         if not (all(np.isfinite(v).all() for v in seen) and improbable(moved, seen[0]) < improbable(at, simulated)):
             break       # the straight line has led astray
         at, (simulated, jacobian) = moved, seen
-    result.errors, result.mean, result.spread, result.jacobian = model, mean, spread, jacobian
+    result.errors, result.jacobian = model, jacobian
+    result.mean, result.spread = model.judge(difference, jacobian)
+
+
+def _edges(channels: Sequence[Channel], simulated: np.ndarray) -> list[np.ndarray]:
+    """(n,) for each channel: errors where something jumps. An acceleration that ends at a burnout is off by all of it if that comes a little early.
+
+    The three values around a jump count as independent, so all in all it is taken to be exact to half of ``timing``.
+    """
+    return [c.timing * maximum_filter1d(np.abs(np.gradient(simulated[rows])), 3) for rows, c in zip(_places(channels), channels)]
 
 
 def _doubts(channels: Sequence[Channel], simulated: np.ndarray) -> list[np.ndarray]:
-    """(n,) for each channel: errors to be expected at certain values. An acceleration that jumps is off by the whole
-    jump if that comes a little early, and a fit that insists on such values gets nowhere."""
-    out, first = [], 0
-    for c in channels:
-        slope = np.abs(np.gradient(simulated[first:first + len(c.value)]))
-        out.append(np.hypot(c.doubt, c.timing * maximum_filter1d(slope, 3)))
-        first += len(c.value)
-    return out
+    """(n,) for each channel: errors to be expected at certain values. A fit that insists on such values gets nowhere."""
+    return [np.hypot(c.doubt, edge) for c, edge in zip(channels, _edges(channels, simulated))]
 
 
 def _settled_weights(channels: Sequence[Channel], difference: np.ndarray, doubts: list[np.ndarray], jacobian: np.ndarray, z: np.ndarray,

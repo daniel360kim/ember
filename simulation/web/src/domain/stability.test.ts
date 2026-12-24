@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
-import type { BurnFacts, ControllerSpec, LoopAnalysis, LoopSweep, PhaseBudget } from "../../../api/types";
+import type { BurnFacts, ControllerSpec, LoopAnalysis, LoopSweep, PhaseBudget } from "../api/types";
 import { MARGINS, shortfall } from "./margins";
-import { unstableSpans, verdictOf } from "./verdict";
+import { unstableSpans, verdictOf } from "./stability";
 
 const PID = { type: "pid", kp: 0.8, ki: 0.1, kd: 0.15, integral_limit_deg: 2, schedule: "none" } as ControllerSpec;
 const N = 33;
@@ -62,9 +62,10 @@ test("a rocket that the air turns over is lost", () => {
 });
 
 test("a policy has no gains to change, and small tilts are not all there is to it", () => {
-  const { tone, text, remedy } = verdictOf(analysis(() => -3.7, () => 30, { growth: 3 }), { type: "policy", checkpoint: "some-run" });
+  const { tone, text, caveat, remedy } = verdictOf(analysis(() => -3.7, () => 30, { growth: 3 }), { type: "policy", checkpoint: "some-run" });
   expect([tone, remedy]).toEqual(["warn", undefined]);
-  expect(text).toMatch(/It answers a tilt too strongly: servo and delay allow 65 % of that\..*may still hold the rocket/);
+  expect(text).toMatch(/It answers a tilt too strongly: servo and delay allow 65 % of that\.$/);
+  expect(caveat).toMatch(/may still hold the rocket/);
 });
 
 test("instants without steering do not count", () => {

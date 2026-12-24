@@ -1,0 +1,315 @@
+.hint {
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+}
+
+/* --- what may change --------------------------------------------------------------------- */
+
+.setup {
+  display: grid;
+  align-content: start;
+  gap: var(--s4);
+  max-width: 720px;
+  padding: var(--s4);
+}
+
+.setup h2 {
+  margin-bottom: 4px;
+  font-size: var(--fs-lg);
+  font-weight: 600;
+}
+
+.dimensions {
+  width: 100%;
+  border-spacing: 0;
+  table-layout: fixed;
+}
+
+.dimensions th,
+.dimensions td {
+  height: 28px;
+  padding: 0 0 0 var(--s2);
+  font-weight: 400;
+  text-align: right;
+}
+
+.dimensions th:first-child {
+  padding-left: 0;
+  text-align: left;
+}
+
+.dimensions thead th {
+  height: 20px;
+}
+
+.dimensions thead th:not(:global(.section)) {
+  width: 20%;
+  color: var(--text-dim);
+  font-size: var(--fs-xs);
+}
+
+.dimensions td:nth-child(2) {
+  color: var(--text-dim);
+}
+
+.dimensions .owner {
+  height: 32px;
+  font-weight: 600;
+  vertical-align: bottom;
+}
+
+.owner svg {
+  margin-right: 6px;
+  color: var(--text-dim);
+  vertical-align: -2px;
+}
+
+.reset {
+  justify-self: start;
+  margin: calc(-1 * var(--s2)) 0 0 calc(-1 * var(--s2));
+}
+
+/* --- goal, limits and effort ----------------------------------------------------------------- */
+
+.form {
+  height: 100%;
+  overflow-y: auto;
+}
+
+.fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+
+.limit {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 92px;
+  align-items: center;
+  gap: var(--s2);
+  min-height: 30px;
+}
+
+.limit > :only-child {
+  grid-column: 1 / -1;
+}
+
+.flight {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+}
+
+.effort {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--s3);
+  margin-bottom: 6px;
+}
+
+.name {
+  margin-top: var(--s2);
+}
+
+/* The rows of the list bring their own margins. */
+.earlier {
+  margin: 0 calc(-1 * var(--s4));
+}
+
+/* --- a study ------------------------------------------------------------------------------------ */
+
+.run {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.outcome {
+  flex: none;
+  padding: 10px var(--s4) 12px;
+  border-top: 1px solid var(--border-soft);
+}
+
+.outcome strong {
+  font-size: var(--fs-lg);
+  font-weight: 600;
+  white-space: normal;
+}
+
+.outcome p {
+  max-width: 1000px;
+  margin-top: 2px;
+  color: var(--text-dim);
+  line-height: 1.45;
+}
+
+/* As wide as the page. */
+.remarks {
+  margin: 10px calc(-1 * var(--s4)) -12px;
+}
+
+.resultScroll {
+  container: study / inline-size;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  border-top: 1px solid var(--border-soft);
+}
+
+.result {
+  grid-template: minmax(300px, 1fr) minmax(150px, 190px) / minmax(0, 1fr) minmax(0, 1fr);
+  height: 100%;
+  min-height: 460px;
+}
+
+.chart {
+  padding: 4px 2px 2px 0;
+}
+
+.axis {
+  width: 236px;
+}
+
+.compared {
+  overflow-y: auto;
+}
+
+/* --- before and after ------------------------------------------------------------------------------- */
+
+.comparison {
+  width: 100%;
+  padding: 8px var(--s4) var(--s3);
+  border-spacing: 0;
+}
+
+.comparison th,
+.comparison td {
+  height: 24px;
+  padding: 0 var(--s3) 0 0;
+  font-weight: 400;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.comparison th:first-child {
+  overflow: hidden;
+  max-width: 0;
+  width: 34%;
+  text-align: left;
+  text-overflow: ellipsis;
+}
+
+.comparison th:global(.section) {
+  max-width: none;
+  font-weight: 600;
+}
+
+.comparison thead th:not(:global(.section)),
+.comparison tbody th.last {
+  color: var(--text-dim);
+  font-size: var(--fs-xs);
+}
+
+.comparison tbody + tbody tr:first-child th {
+  height: 34px;
+  vertical-align: bottom;
+}
+
+.comparison td:nth-child(2) {
+  color: var(--text-dim);
+}
+
+.picked {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 20px;
+  margin-right: -6px;
+  color: var(--text);
+}
+
+.comparison .last {
+  width: 34%;
+  padding: 0 0 0 var(--s2);
+  text-align: left;
+}
+
+.limitCell {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--s2);
+  padding: 3px 0;
+  font-size: var(--fs-sm);
+}
+
+.pickHint {
+  padding: 0 var(--s4) var(--s3);
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+}
+
+/* Where a dimension was and is now, in the range that was searched. */
+.track {
+  position: relative;
+  display: block;
+  height: 14px;
+  margin: 0 2px;
+}
+
+.track::before {
+  content: "";
+  position: absolute;
+  inset: 6px 0;
+  border-radius: 1px;
+  background: var(--border-strong);
+}
+
+.track > span {
+  position: absolute;
+  top: 2px;
+  left: clamp(0%, calc(100% * var(--at)), 100%);
+  width: 2px;
+  height: 10px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: var(--text-dim);
+}
+
+.track > span:last-child {
+  top: 0;
+  width: 4px;
+  height: 14px;
+  margin-left: -2px;
+  background: var(--series-1);
+}
+
+/* --- shapes --------------------------------------------------------------------------------------------- */
+
+.shape {
+  position: relative;
+  margin: 0;
+}
+
+.shape figcaption {
+  position: absolute;
+  top: 8px;
+  left: var(--s4);
+}
+
+@container study (max-width: 1240px) {
+  .comparison th:first-child {
+    width: 40%;
+  }
+
+  .comparison .last {
+    width: 27%;
+  }
+}
+
+@container study (max-width: 900px) {
+  .result {
+    grid-template: 320px auto 160px 160px / minmax(0, 1fr);
+    height: auto;
+  }
+}

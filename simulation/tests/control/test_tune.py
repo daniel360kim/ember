@@ -16,7 +16,7 @@ from ember_sim.control.tune import Descent, Range, Space, Trials, objective, tun
 from ember_sim.core.params import EpisodeParams
 from ember_sim.runs import RunStore
 from ember_sim.sim.loop import ActuatorChain
-from ember_sim.spec import ControllerSpec, EstimatorSpec, Gimbal, IndiSpec, LqrSpec, MppiSpec, NoController, PidSpec, PolicySpec, TuneSpec
+from ember_sim.spec import ControllerSpec, EstimatorSpec, FirmwareSpec, Gimbal, IndiSpec, LqrSpec, MppiSpec, NoController, PidSpec, PolicySpec, TuneSpec
 
 #: Hunts wildly on the small rocket
 HOT = PidSpec(kp=1.2, ki=0.0, kd=0.15)
@@ -63,6 +63,7 @@ def test_whole_numbers_stay_whole():
 @pytest.mark.parametrize("controller, bounds, message", [
     (NoController(), {}, "type 'none' has no gains to tune; choose one of pid"),
     (PolicySpec(checkpoint="x.pt"), {}, "train the policy further"),
+    (FirmwareSpec(policy="x.pt"), {}, "the policy on board steers"),
     (MppiSpec(), {}, "type 'mppi' has no gains"),
     (PidSpec(kp=0, ki=0, kd=0), {}, "kp, ki, kd are all zero"),
     (PidSpec(), {"kq": (0, 1)}, "'kq' is not a number of a 'pid' controller; it has kp, ki, kd, integral_limit_deg"),

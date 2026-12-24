@@ -1,11 +1,11 @@
 import type { CSSProperties } from "react";
 import type { PhaseBudget } from "../../../api/types";
+import { MARGINS, toneOf } from "../../../domain/margins";
+import { TAKERS } from "../../../domain/stability";
 import { formatNumber } from "../../../lib/format";
 import { cx } from "../../../lib/dom";
 import { tip } from "../../../ui";
 import styles from "../control.module.css";
-import { MARGINS, toneOf } from "./margins";
-import { TAKERS } from "./verdict";
 
 /** Who gains and who takes phase, as bars that start where the one before ends. */
 export function PhaseTable({ phase }: { phase: PhaseBudget }) {

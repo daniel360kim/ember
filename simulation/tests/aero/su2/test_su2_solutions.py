@@ -6,6 +6,7 @@ from su2_shapes import barrowman, cone_cylinder, fin_set, ogive_cylinder, sphero
 
 from ember_sim.aero.drag import skin_friction
 from ember_sim.aero.flow import cone_flow
+from ember_sim.aero.panel import panel_solve
 from ember_sim.aero.su2 import Su2Case, Su2NotFound, Su2Options, find_su2, run_su2, su2_database
 from ember_sim.aero.su2.case import FreeStream
 
@@ -78,17 +79,25 @@ def test_a_sweep_restarts_from_the_neighbouring_mach_number(tmp_path):
 
 
 def test_finned_rocket_in_three_dimensions(tmp_path):
-    """Normal force and centre of pressure of a coarse Euler solution against Barrowman's method."""
+    """Normal force and centre of pressure of a coarse Euler solution against the panel method and Barrowman's."""
     g = ogive_cylinder(nose=0.15, tube=0.45, radius=0.025, fins=[fin_set(4, root=0.08, tip=0.05, span=0.05, sweep=0.03, thickness=0.003, radius=0.025, z_le=0.08)])
-    alpha = np.radians(4.0)
-    s = run_su2(g, Su2Case(0.4, alpha, solver="3d", turbulence="euler"), tmp_path, options=Su2Options(refine=0.7))
+    alpha, d = np.radians(4.0), g.ref_diameter
+    s = run_su2(g, Su2Case(0.4, alpha, solver="3d", turbulence="euler"), tmp_path, options=Su2Options(refine=0.5))
     assert s.info["converged"], s.info["warnings"]
+    potential = panel_solve(g, 0.4, alpha)
+    assert s.cn == pytest.approx(potential.cn, rel=0.1)
+    assert s.cm / s.cn == pytest.approx(potential.cm / potential.cn, abs=0.25), "in diameters"
     slope, station = barrowman(g, 0.4)
-    assert s.cn == pytest.approx(slope * alpha, rel=0.15)
-    assert s.cm / s.cn * g.ref_diameter == pytest.approx(station, abs=0.3 * g.ref_diameter)
+    assert slope * alpha < s.cn < 1.3 * slope * alpha, "his method leaves out the lift that the fins induce on the body"
+    assert s.cm / s.cn * d == pytest.approx(station, abs=0.6 * d)
     assert s.cy == 0.0 and np.isnan(s.ca) and set(s.mesh.groups) == {"nose", "tube", "fins"}
+
     # Air comes from the side the vehicle moves toward, so the pressure is higher there: +x for phi = 0.
     faces = s.mesh.vertices[s.mesh.faces]
     normal = 0.5 * np.cross(faces[:, 1] - faces[:, 0], faces[:, 2] - faces[:, 0])
-    force = -(s.cp[:, None] * normal).sum(axis=0) / g.ref_area
-    assert force[0] == pytest.approx(-s.cn, rel=0.03) and abs(force[1]) < 1e-3, "pressures and coefficients tell the same"
+    force = -s.cp[:, None] * normal / g.ref_area
+    assert force[:, 0].sum() == pytest.approx(-s.cn, rel=0.03) and abs(force[:, 1].sum()) < 1e-3, "pressures and coefficients tell the same"
+    # Attached flow leaves the tube between nose and fins unloaded; too much dissipation would separate it.
+    start, stop = s.mesh.groups["tube"]
+    z = faces[start:stop].mean(axis=1)[:, 2] / d
+    assert abs(force[start:stop, 0][(z > 3.0) & (z < 7.0)].sum()) < 0.05

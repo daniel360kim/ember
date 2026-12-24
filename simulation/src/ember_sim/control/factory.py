@@ -40,15 +40,22 @@ def build_controller(spec: ControllerSpec, vehicle: "Vehicle", *, dt: float, bas
     elif spec.type == "policy":
         controller = _policy(spec, vehicle, dt, base_dir)
     else:
+        if spec.type == "firmware" and spec.policy:
+            spec = spec.model_copy(update={"policy": policy_source(spec.policy, base_dir)})
         controller = _load(*CONTROLLERS[spec.type]).from_spec(spec, vehicle, dt=dt)
     like = vehicle.plant.mass.air_mass
     return controller.to(like.device, like.dtype)
 
 
+def policy_source(name: str, base_dir: str | Path | None) -> str:
+    """The checkpoint file of this name as seen from ``base_dir``, or else the name itself, which is then that of a run."""
+    file = Path(base_dir or ".", name)
+    return str(file) if file.is_file() else name
+
+
 def _policy(spec: PolicySpec, vehicle: "Vehicle", dt: float, base_dir: str | Path | None) -> Controller:
     """A trained network, from a checkpoint file or from the run that trained it."""
-    file = Path(base_dir or ".", spec.checkpoint)
-    controller = _load("ember_sim.learn.policy", "load_policy")(file if file.is_file() else spec.checkpoint, vehicle)
+    controller = _load("ember_sim.learn.policy", "load_policy")(policy_source(spec.checkpoint, base_dir), vehicle)
     if abs(controller.dt - dt) > 1e-6:
         raise ValueError(f"the policy {spec.checkpoint} was trained at {1 / controller.dt:.4g} Hz, but the flight computer of "
                          f"{vehicle.spec.name!r} runs at {1 / dt:.4g} Hz; set avionics.control_rate to the rate it was trained at")

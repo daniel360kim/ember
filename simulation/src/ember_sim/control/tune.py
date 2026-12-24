@@ -42,7 +42,7 @@ import torch
 from torch import Tensor
 
 from ..runs import Run
-from ..spec.control import ControllerSpec, EstimatorSpec
+from ..spec.control import ControllerSpec, EstimatorSpec, FirmwareSpec
 from ..spec.jobs import Contender, EvaluationSpec, TuneSpec
 from ..spec.training import AscentTask, BpttSpec, TrainingSpec
 from .analysis import loop_analysis
@@ -104,6 +104,8 @@ class Space:
     """
 
     def __init__(self, controller: ControllerSpec, bounds: Mapping[str, tuple[float, float]]):
+        if isinstance(controller, FirmwareSpec) and controller.policy:
+            raise ValueError("the policy on board steers, not the gains of the firmware; leave out 'policy' to tune those, or train the policy further")
         self.controller = controller
         self.ranges = {name: self._checked(name, *limits) for name, limits in bounds.items()} or self._usual()
         self.names = list(self.ranges)

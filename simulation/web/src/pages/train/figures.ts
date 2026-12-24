@@ -1,8 +1,8 @@
 import type { RunInfo } from "../../api/types";
+import { percentText, resultOf } from "../../domain/training";
 import { formatDuration, formatNumber } from "../../lib/format";
 import type { Tone } from "../../ui";
-import { resultOf } from "./data";
-import { percentText, stepsParts } from "./words";
+import { stepsParts } from "./words";
 
 /** A number by which a training is judged, next to what the PID gets. */
 export interface Figure {

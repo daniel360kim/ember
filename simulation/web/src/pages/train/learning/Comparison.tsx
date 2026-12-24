@@ -1,11 +1,11 @@
 import type { JsonSchema, RunInfo } from "../../../api/types";
 import { changesBetween, changesText } from "../../../domain/changes";
+import { percentText, resultOf, type Training } from "../../../domain/training";
 import { cx } from "../../../lib/dom";
 import { formatDuration, formatNumber, NO_VALUE } from "../../../lib/format";
 import { CloseIcon, IconButton, tip } from "../../../ui";
-import { resultOf, type Training } from "../data";
 import styles from "../train.module.css";
-import { percentText, stepsText } from "../words";
+import { stepsText } from "../words";
 import { reached, type Drawn } from "./curves";
 
 /** A training among several, with everything that is known about it. */

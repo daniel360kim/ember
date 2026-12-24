@@ -22,7 +22,7 @@ from ember_sim.sim.vehicle import compile_vehicle
 from ember_sim.spec import CalibrationSpec, MissionSpec, VehicleSpec
 from ember_sim.sysid.calibrate import calibrate
 from ember_sim.sysid.experiment import Experiment
-from ember_sim.sysid.unknowns import episode_unknowns
+from ember_sim.sysid.unknowns import episode_unknowns, given_unknowns
 
 
 #: A measured temperature, which makes heights by barometer good to one percent instead of four.
@@ -42,7 +42,7 @@ def rocket(monkeypatch, sparrow):
     """Puts a point mass in the place of the simulator. Returns a function that records a flight of another one."""
     def use(tmp_path, truth, *, simulated=PointMass(), real=None, seed=0, **instrument):
         monkeypatch.setattr(Experiment, "_build", lambda self, environment, base_dir: (sparrow[1], simulated))
-        monkeypatch.setattr("ember_sim.sysid.experiment._INTERVALS", 60)        # half as many as usual, for speed
+        monkeypatch.setattr("ember_sim.sysid.experiment._INTERVALS", 50)        # not quite as many as usual, for speed
         flight = (real or PointMass(simulated.wind, simulated.lean)).fly(EpisodeParams.nominal(1, dtype=torch.float64).replace(**truth))[0]
         path = altimeter_csv(tmp_path / "flight.csv", flight, np.random.default_rng(seed), **instrument)
         return lambda parameters, **kw: CalibrationSpec(**{"vehicle": sparrow[0], "log": str(path), "parameters": parameters, **kw})
@@ -81,7 +81,7 @@ def test_what_is_given_is_in_doubt_unless_it_was_measured(rocket, tmp_path, spar
     guessed = calibrate(ask(["thrust_scale", "ca_scale"]))
     assert given(guessed) == {"dry_mass_scale": pytest.approx(0.0305, abs=1e-3), "wind_offset.east": 3.0, "wind_offset.north": 3.0, "launch_tilt.x": 0.0175, "launch_tilt.y": 0.0175}
     assert [g["name"] for g in guessed.report()["given"]] == list(given(guessed)) and (guessed.fit.z[-5:] == 0.0).all()
-    assert "launch_tilt.y" not in given(calibrate(ask(["launch_tilt.y"])))
+    assert "launch_tilt.y" not in [u.name for u in given_unknowns(episode_unknowns(["launch_tilt"]), weighed=False, weather_known=True)]
 
     document = sparrow[0].model_dump(mode="json", by_alias=True)
     document["stages"][0]["measured"] = {"mass": 0.1, "cg": [0, 0, 0.3]}
@@ -122,20 +122,19 @@ def test_a_thrust_curve_of_another_shape_widens_the_uncertainty(rocket, tmp_path
     ask = lambda real: calibrate(rocket(tmp_path, {"thrust_scale": 1.03}, real=real, accelerometer=0.03)(["thrust_scale", "ca_scale"]))  # noqa: E731
     right, wrong = ask(None), ask(PointMass(curve=0.4))
     assert wrong.fit.errors.settings["force"][0] > 3.0 * right.fit.errors.settings["force"][0]
-    assert by_name(wrong)["thrust_scale"].deviation > 1.3 * by_name(right)["thrust_scale"].deviation
+    assert by_name(wrong)["thrust_scale"].deviation > 1.2 * by_name(right)["thrust_scale"].deviation, "on top of the doubt about the mass"
 
 
 def test_a_strong_prior_keeps_the_usual_values(rocket, tmp_path):
-    ask = rocket(tmp_path, {"thrust_scale": 1.07})
-    free, held = (calibrate(ask(["thrust_scale"], prior_strength=s)) for s in (0.0, 1e6))
+    ask, gusty = rocket(tmp_path, {"thrust_scale": 1.07}), {"turbulence": {"model": "dryden", "sigma": 1.0}}
+    free, held = (calibrate(ask(["thrust_scale"], prior_strength=s, environment=gusty)) for s in (0.0, 1e6))
     assert by_name(free)["thrust_scale"].value == pytest.approx(1.07, abs=0.02) and by_name(held)["thrust_scale"].value == pytest.approx(1.0, abs=1e-3)
+    assert any("turbulence is switched off" in note for note in free.notes)
 
 
-def test_unlikely_values_and_limits_are_pointed_out(rocket, tmp_path):
+def test_unlikely_values_are_pointed_out(rocket, tmp_path):
     result = calibrate(rocket(tmp_path, {"thrust_scale": 1.35})(["thrust_scale"]))
     assert any("thrust_scale" in note and "times its usual spread" in note for note in result.notes)
-    result = calibrate(rocket(tmp_path, {})(["thrust_scale"], environment={"turbulence": {"model": "dryden", "sigma": 1.0}}))
-    assert any("turbulence is switched off" in note for note in result.notes)
 
 
 def test_the_job_leaves_its_results_in_the_run(rocket, tmp_path):

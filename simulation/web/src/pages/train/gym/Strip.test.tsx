@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { expect, test } from "vitest";
+import type { Evaluation } from "../../../domain/training";
 import { press, render } from "../../../test/render";
-import type { Evaluation } from "../data";
 import { Strip } from "./Strip";
 
 const evaluation = (iteration: number, success_rate: number) => ({ iteration, success_rate }) as Evaluation;

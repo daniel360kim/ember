@@ -11,7 +11,7 @@ const solved = (n: number, mach: number, alpha: number, phi = 0, rest: Partial<A
   ({ n, mach, alpha: alpha / DEG, phi: phi / DEG, converged: true, warnings: [], ...rest }) as AeroSolution;
 
 const solutions = [solved(0, 0.3, 0), solved(1, 0.3, 8, 0, { converged: false }), solved(2, 0.6, 0, 0, { warnings: ["coarse"] }), solved(3, 0.3, 8, 45)];
-const runOf = (found: Partial<AeroRun>): FlowRun => ({ info: {} as RunInfo, found: found as AeroRun });
+const runOf = (found: Partial<AeroRun>): FlowRun => ({ info: {} as RunInfo, found: { failures: [], ...found } as AeroRun });
 const run = runOf({ machs: [0.3, 0.6], alphas_deg: [0, 4, 8], phis_deg: [0, 45], solutions });
 
 function Table({ of = run }: { of?: FlowRun }) {
@@ -47,6 +47,14 @@ test("another roll angle keeps the condition if it was solved there", async () =
   const { get, container } = await render(<Table />);
   await click(get('[data-n="1"]'));
   await click([...container.querySelectorAll("button")].find((b) => b.textContent === "45°")!);
-  expect(container.querySelectorAll("[data-n]")).toHaveLength(1);
+  expect(container.querySelectorAll("[data-n]")).toHaveLength(3); // and straight flight at both speeds, which has no roll angle
   expect(current()).toBe("Mach 0.3, 8°");
+  await press(get('[data-n="3"]'), "ArrowLeft");
+  expect(current()).toBe("Mach 0.3, 0°");
+  expect(container.querySelector('[data-n="3"]')).not.toBeNull(); // still the table for 45°
+});
+
+test("what could not be solved is named with the reason", async () => {
+  const { container } = await render(<Table of={runOf({ machs: [0.3], alphas_deg: [0, 4], phis_deg: [0], solutions: [solved(0, 0.3, 0)], failures: [{ mach: 0.3, alpha: 4 / DEG, phi: 0, error: "the solution diverged" }] })} />);
+  expect(container.textContent).toContain("Mach 0.3, 4° could not be solved. The solution diverged");
 });

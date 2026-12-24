@@ -94,6 +94,8 @@ class FirmwareSpec(Spec):
     kp: float = F(0.8, "CMD_PID_SET proportional gain", ge=0)
     ki: float = F(0.1, "CMD_PID_SET integral gain", unit="1/s", ge=0)
     kd: float = F(0.15, "CMD_PID_SET derivative gain", unit="s", ge=0)
+    policy: Optional[str] = F(None, "Trained policy on board, which steers in place of the PID: a run id, or path to a .pt checkpoint. "
+                                    "It flies as the C++ code that an export writes")
     opens_parachute: bool = F(True, "The state machine opens the recovery devices that the vehicle opens at the apogee; "
                                     "otherwise they open as the vehicle file says, and the flight computer is followed until burnout")
 

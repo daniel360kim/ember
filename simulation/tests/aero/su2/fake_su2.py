@@ -7,6 +7,7 @@ The behaviour is chosen by the environment variable FAKE_SU2:
   diverges    fails, unless the configuration asks for careful time steps
   breaks      always fails
   crawls      converges, but takes a while per iteration, so that it can be interrupted
+  floors      the force approaches a limit, but the residual gets stuck after 1.7 decades, and SU2 would go on for ever
 """
 
 import os
@@ -51,13 +52,13 @@ def main() -> int:
         for k in range(int(e["ITER"])):
             n = done + k
             force = 0.4 + 0.3 * np.exp(-0.05 * n) + (0.05 * np.sin(n) if behaviour == "oscillates" else 0.0)
-            f.write(f"0, 0, {k}, {max(-3.0 - 0.1 * n, -14.0)}, {force}, 0.02, {2 * force}, 0.01, {5 * force}\n")
+            residual = max(-3.0 - 0.1 * n, -4.7) + 0.05 * np.sin(n) if behaviour == "floors" else max(-3.0 - 0.1 * n, -14.0)
+            f.write(f"0, 0, {k}, {residual}, {force}, 0.02, {2 * force}, 0.01, {5 * force}\n")
             f.flush()
-            if behaviour == "crawls":
-                time.sleep(0.01)
+            time.sleep({"crawls": 0.01, "floors": 0.001}.get(behaviour, 0.0))
             if stop:
                 break
-            if behaviour != "oscillates" and n > 160:
+            if behaviour not in ("oscillates", "floors") and n > 160:
                 print("All convergence criteria satisfied.")
                 break
     p = points_of(Path(sys.argv[1]).parent / e["MESH_FILENAME"])

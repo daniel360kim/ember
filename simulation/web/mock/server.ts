@@ -1,10 +1,12 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocketServer, type WebSocket } from "ws";
-import type { EnvironmentSpec, GrainMotor, MotorMount, VehicleSpec } from "../src/api/specs";
-import type { ControllerSpec, LiveEvent, MetricsRow, RunInfo } from "../src/api/types";
+import type { CalibrationSpec, EnvironmentSpec, FirmwareSpec, GrainMotor, MissionSpec, MotorMount, OptimizationSpec, VehicleSpec } from "../src/api/specs";
+import type { ControllerSpec, HowToRead, LiveEvent, MetricsRow, RunInfo } from "../src/api/types";
 import { databases, describe, flow, iterate, keep, sweep } from "./aero";
+import { calibrationOf, calibrationRow, calibrationSummary, dropLog, exampleOf, findLog, keepLog, listLogs, readLog } from "./calibrate";
 import { analyzeLoop, dropController, evaluationOf, findController, keepController, listControllers, scheduleOf, searchOf } from "./control";
+import { checkOf, exported, firmware, watched } from "./deploy";
 import { encodeEmb1 } from "./emb1";
 import channels from "./fixtures/channels.json";
 import materials from "./fixtures/materials.json";
@@ -14,6 +16,7 @@ import { simulateFlight, simulateSnapshot } from "./flight";
 import { batchOf, dropMission, ensembleOf, findMission, flightsOf, flownMission, keepMission, listMissions, profile } from "./fly";
 import { findMotor, fire, MOTORS } from "./motors";
 import { addRun, runs, say, type MockRun } from "./runs";
+import { studyOf, studyRow, studySummary } from "./study";
 import { checkTraining, dropTraining, findTraining, keepTraining, listTrainings, policyMessage, skillAt, summaryOf, trainedOn, trainingRow } from "./training";
 import { analyze, completeVehicle, meshOf, VEHICLES } from "./vehicles";
 
@@ -36,7 +39,7 @@ type Body = {
   motor?: MotorMount["motor"];
   spec?: object; id?: string; name?: string; kind?: RunInfo["kind"]; config?: Record<string, unknown>;
   machs?: number[]; alphas_deg?: number[]; altitude?: number; power_on?: boolean; run?: string; environment?: EnvironmentSpec;
-  vehicle?: string | VehicleSpec; controller?: ControllerSpec; time?: number;
+  vehicle?: string | VehicleSpec; controller?: ControllerSpec; time?: number; checkpoint?: string; mission?: MissionSpec; flight?: number;
 };
 type Handler = (args: string[], query: URLSearchParams, body: Body) => unknown;
 
@@ -97,9 +100,18 @@ function training(id: string) {
 /** The configuration of a training run. */
 const learned = (config: Record<string, unknown>) => config as unknown as ReturnType<typeof trainedOn>;
 
+const policyFile = ({ config, info: { summary }, snapshots }: MockRun, checkpoint = "best.pt") =>
+  policyMessage(learned(config), checkpoint, checkpoint === "best.pt" ? (summary.best as { iteration: number }).iteration : snapshots.at(-1)!);
+
 function controller(id: string) {
   const found = findController(id);
   if (!found) throw new HttpError(404, `There is no controller ${id}`);
+  return found;
+}
+
+function log(id: string) {
+  const found = findLog(id);
+  if (!found) throw new HttpError(404, `There is no log ${id}`);
   return found;
 }
 
@@ -179,9 +191,7 @@ const routes: [string, string, Handler][] = [
     return known;
   }],
   ["GET", "runs/*/policy", ([id], query) => {
-    const { config, info: { summary }, snapshots } = run(id!);
-    const checkpoint = query.get("checkpoint") ?? "best.pt";
-    const { header, arrays } = policyMessage(learned(config), checkpoint, checkpoint === "best.pt" ? (summary.best as { iteration: number }).iteration : snapshots.at(-1)!);
+    const { header, arrays } = policyFile(run(id!), query.get("checkpoint") ?? undefined);
     return encodeEmb1(header, arrays);
   }],
   ["POST", "runs/*/resume", ([id]) => change(run(id!), { status: "running", started: new Date().toISOString(), ended: undefined, error: undefined })],
@@ -205,6 +215,25 @@ const routes: [string, string, Handler][] = [
     const { time, data, ...header } = simulateFlight(analyze(typeof body.vehicle === "string" ? vehicle(body.vehicle) : body.vehicle!), 0, true);
     return encodeEmb1({ ...header, warnings: [], channels: Object.keys(data) }, { time, ...data });
   }],
+
+  ["GET", "deploy/firmware", () => firmware],
+  ["POST", "deploy/export", (_, __, body) => {
+    const { header } = policyFile(run(body.run!), body.checkpoint);
+    return header.obstacle && (body as { target?: string }).target === "cpp" ? missing(`run: ${String(header.obstacle)}`) : exported(learned(run(body.run!).config), header, { ...body, run: body.run! });
+  }],
+  ["POST", "deploy/check", (_, __, body) => checkOf(body.controller as FirmwareSpec)],
+  ["POST", "deploy/rehearsal", (_, __, { mission: job, flight = 0 }) => {
+    const { time, data, ...header } = watched(simulateFlight(analyze(typeof job!.vehicle === "string" ? vehicle(job!.vehicle) : job!.vehicle), flight), 8);
+    const moments = header.events.filter((e) => e.name === "flight_computer").map(({ detail: state, ...e }) => ({ state, time: e.time, altitude: e.altitude, speed: e.speed }));
+    return encodeEmb1({ ...header, warnings: [], channels: Object.keys(data), moments, problems: [] }, { time, ...data });
+  }],
+
+  // Whatever the file, it is the log of the same flight.
+  ["GET", "logs", () => listLogs()],
+  ["POST", "logs", () => readLog(keepLog(`flight ${listLogs().length}.csv`))],
+  ["POST", "logs/example", (_, __, body) => readLog(exampleOf(body.vehicle!))],
+  ["POST", "logs/*", ([id], _, body) => readLog(log(id!), body as Partial<HowToRead>)],
+  ["DELETE", "logs/*", ([id]) => (dropLog(log(id!).id), { id })],
 
   ["GET", "aero/runs", () => [...runs.values()].filter((r) => r.info.kind === "aero").map(describe)],
   ["GET", "aero/databases", () => [...databases.values()]],
@@ -239,7 +268,10 @@ const routes: [string, string, Handler][] = [
     return encodeEmb1(header, arrays);
   }],
   ["GET", "runs/*/flights/*", ([id, n]) => {
-    const { time, data, ...header } = simulateFlight(analyze(run(id!).config.vehicle as VehicleSpec), Number(n));
+    // A calibration and a design study fly without naming a controller.
+    const { vehicle: flownOn, controller: steering } = run(id!).config as unknown as Partial<MissionSpec> & { vehicle: VehicleSpec };
+    const flight = simulateFlight(analyze(flownOn), Number(n));
+    const { time, data, ...header } = steering?.type === "firmware" ? watched(flight) : flight;
     return encodeEmb1({ ...header, warnings: [], channels: Object.keys(data) }, { time, ...data });
   }],
   ["GET", "runs/*/snapshots/*", ([id, iteration]) => {
@@ -367,6 +399,23 @@ function search(r: MockRun): void {
   advance(r, { row: row(i, total), total, text: `iteration ${i + 1} of ${total}`, summary });
 }
 
+/** A fit takes six rounds, and has its result after the last one. */
+function calibrate(r: MockRun): void {
+  const i = r.metrics.length;
+  const result = calibrationOf(r.config as unknown as CalibrationSpec);
+  if (i === 5) r.artifacts["calibration.json"] = JSON.stringify(result);
+  advance(r, { row: calibrationRow(result, i), total: 6, text: `iteration ${i + 1}`, summary: calibrationSummary(result) });
+}
+
+/** What a study has found so far is there after every round. */
+function study(r: MockRun): void {
+  const config = r.config as unknown as OptimizationSpec;
+  const i = r.metrics.length;
+  const found = studyOf(config, i + 1);
+  r.artifacts["designs.json"] = JSON.stringify(found);
+  advance(r, { row: studyRow(found, i), total: config.iterations, text: `iteration ${i + 1} of up to ${config.iterations}, ${found.designs.length} designs`, summary: studySummary(found) });
+}
+
 /** Moves every running job on by one step. */
 function tick(): void {
   for (const r of runs.values()) {
@@ -391,6 +440,10 @@ function tick(): void {
     }
     if (r.info.kind === "train") {
       learn(r);
+      continue;
+    }
+    if (r.info.kind === "calibrate" || r.info.kind === "optimize") {
+      (r.info.kind === "calibrate" ? calibrate : study)(r);
       continue;
     }
     const i = r.metrics.length;

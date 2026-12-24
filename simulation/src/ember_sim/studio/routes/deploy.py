@@ -6,15 +6,19 @@ import base64
 from contextlib import contextmanager
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any, Iterator, Literal
+from typing import Any, Iterator, Literal, Union
 
 from fastapi import APIRouter, HTTPException
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from ...runs import Run, RunStore, json_safe
-from ...spec import MissionSpec
-from ..configs import ConfigError
+from ...spec import FirmwareSpec, LaunchSpec, MissionSpec, VehicleSpec
+from ...spec.base import F, Spec
+from .. import container
+from ..configs import ConfigError, buildable
 from ..deps import StoreDep, WorkspaceDep
+from ..loops import located
 from ..workspace import Workspace
 
 router = APIRouter(prefix="/deploy")
@@ -27,8 +31,18 @@ class ExportRequest(BaseModel):
     class_name: str = Field("PolicyController", pattern=r"^[A-Z][A-Za-z0-9]*$", max_length=60)
 
 
+class OnBoard(Spec):
+    """A flight computer in its rocket."""
+
+    vehicle: Union[str, VehicleSpec] = F(..., "Vehicle file or an inline definition")
+    controller: FirmwareSpec = F(doc="What steers: the PID of the firmware with these gains, or a policy", default_factory=FirmwareSpec)
+
+
 class RehearsalRequest(BaseModel):
-    run: str
+    """A mission, or a run that has flown one."""
+
+    mission: dict[str, Any] | None = None
+    run: str | None = None
     flight: int = Field(0, ge=0)
 
 
@@ -49,23 +63,36 @@ def export(body: ExportRequest, workspace: WorkspaceDep, store: StoreDep) -> dic
     return json_safe({"files": [_file(name, data) for name, data in result.files.items()], "report": result.report})
 
 
-@router.post("/rehearsal")
-def rehearsal(body: RehearsalRequest, store: StoreDep) -> dict[str, Any]:
-    from ...deploy.rehearsal import rehearse
-    from ...sim.result import COMPUTER_EVENTS
+@router.post("/check")
+def check(body: dict[str, Any], workspace: WorkspaceDep, store: StoreDep) -> dict[str, Any]:
+    """What a flight computer does about the launch and about a lean, on the nominal climb of its rocket."""
+    from ...deploy.firmware import FirmwareController, check_launch, check_steering
+    from ...sim.vehicle import compile_vehicle
 
-    run = _run(body.run, store)
-    if run.info["kind"] != "flight":
-        raise ConfigError.at("run", f"{run.id} is not a flight but of the kind {run.info['kind']!r}")
-    mission = MissionSpec.model_validate(run.config)
+    spec = workspace.complete(OnBoard, body)
+    with buildable():
+        controller = located(spec.controller, store)
+        vehicle = compile_vehicle(spec.vehicle, launch=LaunchSpec(mode="pad"))
+    with _answered("controller"):
+        computer = FirmwareController.from_spec(controller, vehicle, dt=1.0 / spec.vehicle.avionics.control_rate)
+        launch, answers = check_launch(vehicle, computer.library), check_steering(vehicle, computer)
+    return json_safe({"launch": {**asdict(launch), "problem": launch.problem}, "answers": [asdict(a) for a in answers]})
+
+
+@router.post("/rehearsal")
+def rehearsal(body: RehearsalRequest, workspace: WorkspaceDep, store: StoreDep) -> Response:
+    """The flight, as from a run, and what a flier should know about it."""
+    from ...deploy.rehearsal import rehearse
+
+    mission = _mission(body, workspace, store)
     if body.flight >= mission.flights:
-        raise ConfigError.at("flight", f"{run.id} has {mission.flights} flights, numbered from 0")
-    with _answered("run"):
+        raise ConfigError.at("flight", f"there are {mission.flights} flights, numbered from 0")
+    with buildable():
+        mission = mission.model_copy(update={"controller": located(mission.controller, store)})
+    with _answered("controller"):
         result = rehearse(mission, number=body.flight, store=store)
-    return json_safe({
-        "moments": [asdict(m) for m in result.moments], "problems": result.problems,
-        "events": [asdict(e) for e in result.flight.events if e.name not in COMPUTER_EVENTS], "summary": result.flight.summary,
-    })
+    message = container.flight_message(result.flight, moments=[asdict(m) for m in result.moments], problems=result.problems)
+    return Response(message, media_type=container.MEDIA_TYPE)
 
 
 @contextmanager
@@ -86,6 +113,17 @@ def _run(run_id: str, store: RunStore) -> Run:
         return store.get(run_id)
     except KeyError as e:
         raise HTTPException(404, e.args[0]) from None
+
+
+def _mission(body: RehearsalRequest, workspace: Workspace, store: RunStore) -> MissionSpec:
+    if body.mission is not None:
+        return workspace.complete(MissionSpec, body.mission)
+    if body.run is None:
+        raise ConfigError.at("mission", "send a mission or name the run of a flight")
+    run = _run(body.run, store)
+    if run.info["kind"] != "flight":
+        raise ConfigError.at("run", f"{run.id} is not a flight but of the kind {run.info['kind']!r}")
+    return MissionSpec.model_validate(run.config)
 
 
 def _checkpoint(body: ExportRequest, workspace: Workspace, store: RunStore) -> Path:

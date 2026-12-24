@@ -6,8 +6,10 @@ import torch
 from cfd_shapes import box, joined, sphere
 
 from ember_sim.aero.cfd import CfdCase, run_cfd
-from ember_sim.aero.cfd.lbm import GHOST, STEPS, WEIGHTS, Box, NestedFlow, Walls
-from ember_sim.aero.cfd.voxel import Grid
+from ember_sim.aero.cfd.lbm import GHOST, STEPS, WEIGHTS, Box, NestedFlow, Walls, _edge_on
+from ember_sim.aero.cfd.voxel import Grid, immerse
+from ember_sim.aero.lifting_surface import subsonic
+from ember_sim.geometry.model import TriMesh
 
 F64 = torch.float64
 INNER = (slice(GHOST, -GHOST),) * 3
@@ -108,6 +110,42 @@ def test_pieces_of_wall_add_up_to_the_surface():
     walls = Walls(sphere(), Grid.uniform(np.array([-0.77, -0.78, -0.79]), h, (19, 19, 19)), slip=False)
     assert np.linalg.norm(walls.area, axis=1).sum() * h**2 == pytest.approx(np.pi, rel=0.02)
     np.testing.assert_allclose(walls.area.sum(0) * h**2, 0.0, atol=0.02)
+
+
+def turned(mesh: TriMesh, angle: float) -> TriMesh:
+    c, s = np.cos(angle), np.sin(angle)
+    return TriMesh(mesh.vertices @ np.array([[c, s, 0.0], [-s, c, 0.0], [0.0, 0.0, 1.0]]), mesh.faces)
+
+
+@pytest.mark.parametrize("angle", [0.0, np.pi / 6, np.pi / 4])
+@pytest.mark.parametrize("offset", [0.0, 0.5])
+def test_edges_of_thin_plates_are_told_from_their_faces(angle, offset):
+    """However the plate lies between the cells: some have their centre in it, others are only parted by it."""
+    h = 0.1
+    grid = Grid.uniform(np.full(3, (offset - 8.0) * h), h, (16, 16, 24))
+    solid, links = immerse(turned(box([-0.03, -0.5, 0.0], [0.03, 0.5, 1.0]), angle), grid, STEPS[(STEPS != 0).any(1)])
+    i = np.flatnonzero((STEPS != 0).any(1))[links.direction]
+    edge, across = _edge_on(solid, links, i), np.abs(links.normal @ [np.cos(angle), np.sin(angle), 0.0]) > 0.9
+    assert edge[~across].mean() > 0.95 and np.count_nonzero(~across) > 100
+    inner = across & (links.point[:, 2] > 2 * h) & (links.point[:, 2] < 1.0 - 2 * h) & (np.hypot(*links.point[:, :2].T) < 0.5 - 2 * h)
+    assert not edge[inner].any() and np.count_nonzero(inner) > 500
+
+
+def test_thick_bodies_have_no_edges():
+    grid = Grid.uniform(np.full(3, -0.65), 0.1, (13, 13, 13))
+    for body in (sphere(), box([-0.38] * 3, [0.42] * 3)):
+        solid, links = immerse(body, grid, STEPS[(STEPS != 0).any(1)])
+        assert not _edge_on(solid, links, np.flatnonzero((STEPS != 0).any(1))[links.direction]).any()
+
+
+def test_a_wing_thinner_than_a_cell_lifts_as_theory_says():
+    """A rectangular plate of aspect ratio 2, a third of a cell thick, against lifting-surface theory. Edges that stop the air
+    like a wall across the whole cell cost a third of the lift and push its centre to the leading edge."""
+    theory = subsonic(np.array([[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]), 0.17, 0.0)
+    case = CfdCase(0.17, np.radians(4.0), cells_per_diameter=8, solver="lbm", reference_diameter=1.0, reynolds=3e5, far=6.0)
+    s = run_cfd(box([-0.02, -1.0, 0.0], [0.02, 1.0, 1.0]), case)
+    assert s.cn * 0.125 * np.pi / np.sin(s.alpha) == pytest.approx(theory.area, rel=0.1)
+    assert 1.0 - s.cm / s.cn == pytest.approx(theory.x, abs=0.08)
 
 
 def test_nested_grids_carry_a_vortex_across_their_borders():

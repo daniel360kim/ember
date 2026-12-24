@@ -29,8 +29,6 @@ export interface AeroRunSpec {
   phis_deg: number[];
   /** Altitude, sets the Reynolds number [m] */
   altitude: number;
-  /** Exhaust fills the nozzle area of the base */
-  power_on: boolean;
   /** Built-in CFD resolution across the body */
   cells_per_diameter: number;
   /** Iteration limit; blank uses the solver's default */
@@ -38,7 +36,7 @@ export interface AeroRunSpec {
   /** Panel-method surface resolution */
   panels: number;
   /** SU2 model */
-  turbulence: "sa" | "sst" | "euler";
+  turbulence: "sst" | "sa" | "euler";
   /** SU2 MPI ranks */
   ranks: number;
   /** torch device for the built-in solvers; blank picks cuda when present */
@@ -443,6 +441,8 @@ export interface FirmwareSpec {
   ki: number;
   /** CMD_PID_SET derivative gain [s] */
   kd: number;
+  /** Trained policy on board, which steers in place of the PID: a run id, or path to a .pt checkpoint. It flies as the C++ code that an export writes */
+  policy: string | null;
   /** The state machine opens the recovery devices that the vehicle opens at the apogee; otherwise they open as the vehicle file says, and the flight computer is followed until burnout */
   opens_parachute: boolean;
 }
@@ -891,7 +891,7 @@ export interface NoseCone {
   type: "nose_cone";
   /** Profile family */
   shape: "conical" | "ogive" | "elliptical" | "power" | "parabolic" | "haack";
-  /** Ogive: 1 tangent, <1 secant. Power: exponent. Parabolic: K'. Haack: C (0 von Karman, 0.333 LV-Haack). Blank uses 1, 0.5, 1, 0 */
+  /** Ogive: 1 tangent, <1 secant. Power: exponent, from 0.1. Parabolic: K'. Haack: C (0 von Karman, 0.333 LV-Haack). Blank uses 1, 0.5, 1, 0 */
   shape_param: number | null;
   /** Exposed length [m] */
   length: number;

@@ -17,7 +17,9 @@ from typing import TYPE_CHECKING, Any, Optional, Union
 import numpy as np
 
 from ..runs import RunStore, json_safe
-from ..spec import ControllerSpec, EnvironmentSpec, EstimatorSpec, GuidanceSpec, MissionSpec, MppiSpec, Turbulence, VehicleSpec
+from ..spec import (
+    ControllerSpec, EnvironmentSpec, EstimatorSpec, FirmwareSpec, GuidanceSpec, MissionSpec, MppiSpec, PolicySpec, Turbulence, VehicleSpec,
+)
 from ..spec.base import F, Spec
 from .configs import ConfigError
 from .memo import Memo
@@ -140,6 +142,9 @@ def _controller(spec: LoopSpec, rocket: _Rocket, store: RunStore) -> tuple[str, 
     from ..control.factory import build_controller
 
     wanted, version = located(spec.controller, store), ""
+    if isinstance(wanted, FirmwareSpec) and wanted.policy:
+        # On board its memory is a heap of bytes, which has no slope. The network that was trained does the same.
+        wanted = PolicySpec(checkpoint=wanted.policy)
     if isinstance(wanted, MppiSpec):
         # In ordinary flight its samples change nothing: the regulator inside steers alone. So a few of them do for small motions.
         wanted = wanted.model_copy(update={"samples": 8})
@@ -152,11 +157,11 @@ def _controller(spec: LoopSpec, rocket: _Rocket, store: RunStore) -> tuple[str, 
 
 def located(controller: ControllerSpec, store: RunStore) -> ControllerSpec:
     """A policy named by its run gets the path of its checkpoint, because only the server knows its folder of runs."""
-    if controller.type != "policy":
-        return controller
     from ..learn.policy import checkpoint_path
 
-    return controller.model_copy(update={"checkpoint": str(checkpoint_path(controller.checkpoint, store))})
+    field = {"policy": "checkpoint", "firmware": "policy"}.get(controller.type)
+    name = field and getattr(controller, field)
+    return controller.model_copy(update={field: str(checkpoint_path(name, store))}) if name else controller
 
 
 # --- answers ---------------------------------------------------------------------------------------------

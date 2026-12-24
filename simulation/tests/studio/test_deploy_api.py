@@ -1,15 +1,17 @@
 import base64
+from types import SimpleNamespace
 
+import numpy as np
 import pytest
 from studio_support import HOSTILE
 
 from ember_sim.deploy import export, firmware, rehearsal
 from ember_sim.deploy.cpp import NotExportable
 from ember_sim.deploy.export import Export, ExportError
-from ember_sim.deploy.firmware import FirmwareStatus
+from ember_sim.deploy.firmware import Answer, FirmwareStatus, LaunchCheck
 from ember_sim.deploy.rehearsal import Moment, Rehearsal
-from ember_sim.runs import json_safe
 from ember_sim.sim.result import Flight, FlightEvent
+from ember_sim.studio import container
 
 
 @pytest.fixture
@@ -85,27 +87,60 @@ def test_firmware_availability(client, monkeypatch):
     assert client.get("/api/deploy/firmware").json() == {"source": "/home/me/firmware", "compiler": None, "problem": "there is no C++ compiler"}
 
 
-def test_rehearsal_of_a_flight(client, app, vehicle, run, monkeypatch):
+@pytest.fixture
+def rehearsed(monkeypatch):
+    """The rehearsal says what it was asked for, and gives back a made-up flight."""
     asked = []
 
     def fake(mission, number, store):
-        asked.append((mission.vehicle.name, number))
-        events = [FlightEvent("flight_computer", 3.6, 60.0, 30.0, "APOGEE"), FlightEvent("release", 3.6, 60.0, 30.0), FlightEvent("apogee", 5.0, 90.0, 2.0)]
-        flight = Flight(None, {}, events, {"apogee": 90.0, "landing_speed": float("nan")})
+        asked.append((mission.vehicle.name, mission.controller, number))
+        events = [FlightEvent("flight_computer", 3.6, 60.0, 30.0, "APOGEE"), FlightEvent("apogee", 5.0, 90.0, 2.0)]
+        flight = Flight(np.array([0.0, 5.0]), {"altitude": np.array([0.0, 90.0])}, events, {"apogee": 90.0, "landing_speed": float("nan")})
         return Rehearsal(flight, [Moment("ARMED", 0.0, 0.4, 0.0)], ["The flight computer did not notice the launch"])
 
     monkeypatch.setattr(rehearsal, "rehearse", fake)
-    flight = app.state.runs.create("flight", "hop", {"vehicle": vehicle, "flights": 3})
-    answer = client.post("/api/deploy/rehearsal", json={"run": flight.id, "flight": 2}).json()
-    assert asked == [("Test Rocket", 2)] and answer["problems"] == ["The flight computer did not notice the launch"]
-    assert answer["moments"] == [{"state": "ARMED", "time": 0.0, "altitude": 0.4, "speed": 0.0}]
-    assert [e["name"] for e in answer["events"]] == ["apogee"], "what really happened; the beliefs of the flight computer are its moments"
-    assert answer["summary"] == {"apogee": 90.0, "landing_speed": None}
+    return asked
+
+
+def test_rehearsal_of_a_flight(client, app, vehicle, run, rehearsed, monkeypatch):
+    mission = {"vehicle": vehicle, "flights": 3, "controller": {"type": "firmware", "kp": 0.7}}
+    flight = app.state.runs.create("flight", "hop", mission)
+    for body in ({"run": flight.id}, {"mission": mission}):
+        header, arrays = container.decode(client.post("/api/deploy/rehearsal", json={**body, "flight": 2}).content)
+        assert header["problems"] == ["The flight computer did not notice the launch"]
+        assert header["moments"] == [{"state": "ARMED", "time": 0.0, "altitude": 0.4, "speed": 0.0}]
+        assert [e["name"] for e in header["events"]] == ["flight_computer", "apogee"] and header["summary"] == {"apogee": 90.0, "landing_speed": None}
+        assert arrays["altitude"].tolist() == [0.0, 90.0]
+    assert [(name, controller.kp, number) for name, controller, number in rehearsed] == [("Test Rocket", 0.7, 2)] * 2
 
     post = lambda **body: client.post("/api/deploy/rehearsal", json=body)  # noqa: E731
     assert post(run=flight.id, flight=3).json()["errors"][0]["path"] == "flight"
     assert post(run=run.id).status_code == 422 and "not a flight" in post(run=run.id).json()["detail"]
-    assert post(run="nope").status_code == 404
+    assert post(run="nope").status_code == 404 and post().status_code == 422
+    assert post(mission={**mission, "flights": 0}).json()["errors"][0]["path"] == "flights"
     monkeypatch.undo()
-    assert "does not run on the flight computer" in post(run=flight.id).json()["detail"]
-    assert json_safe(answer) == answer
+    lqr = post(mission={**mission, "controller": {"type": "lqr"}}).json()
+    assert "does not run on the flight computer" in lqr["detail"] and lqr["errors"][0]["path"] == "controller"
+
+
+def test_a_policy_goes_on_board_by_the_id_of_its_run(client, vehicle, run, rehearsed):
+    """The library that looks it up knows nothing of the folder of runs of this server."""
+    post = lambda controller: client.post("/api/deploy/rehearsal", json={"mission": {"vehicle": vehicle, "controller": controller}})  # noqa: E731
+    best = str(run.path / "checkpoints" / "best.pt")
+    assert post({"type": "firmware", "policy": run.id}).status_code == post({"type": "policy", "checkpoint": run.id}).status_code == 200
+    assert (rehearsed[0][1].policy, rehearsed[1][1].checkpoint) == (best, best)
+    nobody = post({"type": "firmware", "policy": "nobody"})
+    assert nobody.status_code == 422 and "neither a checkpoint file nor a run" in nobody.json()["detail"]
+
+
+def test_what_the_flight_computer_does_on_the_nominal_climb(client, vehicle, monkeypatch):
+    monkeypatch.setattr(firmware, "check_launch", lambda vehicle, library: LaunchCheck(None, 1.04))
+    monkeypatch.setattr(firmware, "check_steering", lambda vehicle, computer: [Answer("+x", 3.0, -2.4, 0.0, -4.0)])
+    monkeypatch.setattr(firmware.FirmwareController, "from_spec", classmethod(lambda cls, spec, vehicle, dt: SimpleNamespace(library=None)))
+    answer = client.post("/api/deploy/check", json={"vehicle": vehicle}).json()
+    assert answer["answers"] == [{"toward": "+x", "lean_deg": 3.0, "x_deg": -2.4, "y_deg": 0.0, "turn": -4.0}]
+    assert answer["launch"]["weakest_thrust"] == 1.04 and answer["launch"]["time"] is None and "does not notice the launch" in answer["launch"]["problem"]
+    monkeypatch.undo()
+    refused = client.post("/api/deploy/check", json={"vehicle": vehicle})
+    assert refused.status_code == 422 and "gimbal" in refused.json()["detail"], "nothing steers the test rocket"
+    assert client.post("/api/deploy/check", json={"vehicle": vehicle, "controller": {"type": "pid"}}).status_code == 422

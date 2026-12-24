@@ -17,7 +17,8 @@ from ember_sim.deploy.export import ExportError, Trained, export_policy, install
 from ember_sim.deploy.parity import flight_recording, random_recording
 from ember_sim.learn.policy import save_policy
 from ember_sim.runs import RunStore, json_safe
-from ember_sim.spec import AscentTask, AttitudeKnot, EstimatorSpec, GuidanceSpec, PidSpec, PolicyNetSpec, TrainingSpec
+from ember_sim.sim.vehicle import compile_vehicle
+from ember_sim.spec import AscentTask, AttitudeKnot, EstimatorSpec, GuidanceSpec, LaunchSpec, PidSpec, PolicyNetSpec, TrainingSpec
 
 
 @pytest.fixture
@@ -66,6 +67,7 @@ def test_a_run_becomes_code_with_its_history_on_top(store, quick):
     report = json.loads(json.dumps(result.report, allow_nan=False))
     assert report["policy"]["run"] == run.id and report["rate"] == pytest.approx(100.0) and report["target"] == "cpp"
     assert report["parity"]["flights"]["states"] == 48 and 0 < report["parity"]["flights"]["largest_deg"] < 1e-3
+    assert report["parity"]["flights"]["sequences"] == 4 and report["parity"]["random"]["sequences"] == 32
     assert 0.1 < report["launch"]["time"] < 1.0 or report["launch"]["time"] is None
     assert any("trained on the estimator 'noisy'" in note for note in report["notes"]) and any("gyro as it comes" in note for note in report["notes"])
 
@@ -110,6 +112,31 @@ def test_a_residual_policy_gets_its_base_from_the_run(store):
     trained = load_trained(run.id, store=store)
     assert trained.policy.interface.actions.base.kp.item() == 0.7 and trained.about()["commands"] == "correction to the pid controller"
     assert trained.run.id == run.id and trained.vehicle.spec.name == "Atlas"
+
+
+def test_the_report_says_where_the_files_go(tmp_path, quick, firmware, monkeypatch):
+    monkeypatch.setattr(export, "find_compiler", lambda: None)
+    result = export_policy(known(steady_hand(), tmp_path), firmware=firmware)
+    told = result.report["install"]
+    assert told["folder"] == str(firmware / "src" / "control") and told["existing"] == []
+    assert [edit["new"].strip() for edit in told["edits"]][:2] == ['#include "control/policy_controller.h"', "ctrl::PolicyController g_policy;"]
+    (firmware / "src" / "control" / "policy_controller.h").write_bytes(result.files["policy_controller.h"])
+    assert export_policy(known(steady_hand(), tmp_path), firmware=firmware).report["install"]["existing"] == ["policy_controller.h"]
+    change_main(firmware, {"g_controller.Update(ci, dt)": "Steer(ci, dt)"})
+    assert export_policy(known(steady_hand(), tmp_path), firmware=firmware).report["install"]["edits"] is None
+
+
+@needs_compiler
+def test_a_policy_on_board_is_the_exported_code(store, quick, firmware):
+    """Without the words on top, and for the rocket it flies on, not the one of its training."""
+    run = training_run(store, policy_of(PolicyNetSpec(observations=["attitude_error", "altitude", "time"])))
+    code = export.code_on_board(run.id, atlas(), firmware, store=store)
+    told = export_policy(run.id, store=store, firmware=firmware, class_name=code.class_name).cpp
+    assert code.source == told.source and code.numbers == told.numbers and run.id not in code.header
+    longer = atlas_spec()
+    longer.stages[0].body[1].length += 0.3
+    assert "kPadAltitude = 0.385" in code.source
+    assert "kPadAltitude = 0.385" not in export.code_on_board(run.id, compile_vehicle(longer, launch=LaunchSpec(mode="pad")), firmware, store=store).source
 
 
 @needs_compiler

@@ -74,13 +74,13 @@ def _f4(values: Any) -> np.ndarray:
     return np.asarray(values, np.float32)
 
 
-def flight_message(flight: "Flight", channels: Iterable[str] | None = None) -> bytes:
+def flight_message(flight: "Flight", channels: Iterable[str] | None = None, **more: Any) -> bytes:
     """Arrays ``time`` and one per channel. ``channels`` in the header names everything recorded,
-    whether or not it was asked for; names that were not recorded are left out."""
+    whether or not it was asked for; names that were not recorded are left out. The header also gets what else there is to say."""
     wanted = flight.data if channels is None else [c for c in channels if c in flight.data]
     header = {
         "events": [vars(e) for e in flight.events], "summary": flight.summary, "parameters": flight.parameters,
-        "warnings": flight.warnings, "channels": list(flight.data),
+        "warnings": flight.warnings, "channels": list(flight.data), **more,
     }
     return encode(header, {"time": np.asarray(flight.time, np.float64), **{c: _f4(flight.data[c]) for c in wanted}})
 

@@ -123,7 +123,8 @@ algorithms.make_algorithm(spec, env, actor, *, iterations, generator) -> Algorit
 
 # deploy
 export_policy(source, target, *, vehicle, store, ...) -> Export         # C++ for the firmware, ONNX, TorchScript; checked against torch
-FirmwareController.from_spec(FirmwareSpec, vehicle, dt=...)             # controller type "firmware"
+FirmwareController.from_spec(FirmwareSpec, vehicle, dt=...)             # controller type "firmware", with its own PID or a policy on board
+check_launch(vehicle, library) / check_steering(vehicle, computer)      # when it notices the launch, and which way it answers a lean
 rehearse(mission, number=0, ...) -> Rehearsal                           # one flight, a policy on board if wanted, and what went wrong
 
 # validation
@@ -158,7 +159,9 @@ the parachute the trigger `never`.
 The firmware in the loop is compiled from the repository's own sources, including the sensor and
 control blocks cut out of `main.cpp`, so an edit there flies in the simulator without any copying.
 If `main.cpp` changes beyond what `deploy/flight_computer.cpp` can stand in for, building it fails
-with the reason.
+with the reason. `FirmwareSpec.policy` puts a trained policy on board: the C++ that an export writes flies
+in place of the PID. `firmware.activation` names the lines of `main.cpp` that this takes on the real
+board, and the tests compile a firmware with exactly these changes and compare the two.
 
 Sensors draw noise only from the `generator` they are given; `None` means noise-free. Filters
 align on `SensorSuite.at_rest(...)`, never on a measurement taken under thrust.
@@ -172,9 +175,11 @@ measured airframe mass: the mass model takes it out of the airframe and lets it 
 | --- | --- | --- | --- |
 | 0 | `aero/` engineering model | instant | Drag build-up, distributed normal force, any angle of attack, rate damping |
 | 1 | `aero/panel` | seconds | Subsonic normal force and centre of pressure of the actual shape |
-| 2 | `aero/cfd` | half a minute per condition | Flow from Mach 0.1 to 5 around any closed shape, no meshing. Without friction at flight speed, so friction, base drag and separation from smooth sides still come from level 0 |
-| 3 | `aero/su2` | hours | RANS drag with an external, validated solver |
+| 2 | `aero/cfd` | minutes per condition | Flow up to Mach 5 around any closed shape, no meshing. Without friction at flight speed, so friction, base drag and separation from smooth sides still come from level 0 |
+| 3 | `aero/su2` | minutes for a body flying straight, hours in three dimensions | RANS drag with an external, validated solver |
 
 The flight model always evaluates level 0, because it supplies rate damping and covers every
 flow angle. Higher levels are stored as an `AeroDatabase` and enter as a correction (database
 minus level 0 at the same condition) that fades out away from the sampled conditions.
+[flow-solvers.md](flow-solvers.md) says which solver to use when, and when a correction makes things
+worse. `aero/run.py` is the job behind the Aero page and `ember aero`.
