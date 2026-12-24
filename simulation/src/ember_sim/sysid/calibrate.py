@@ -21,7 +21,6 @@ from pathlib import Path
 from typing import Any, Callable
 
 import numpy as np
-from scipy.special import gammaincc
 
 from ..core.notes import Note
 from ..core.param_defs import PARAM_INDEX
@@ -37,6 +36,8 @@ from .quantities import ACCELEROMETER, QUANTITIES
 from .unknowns import Unknown
 
 _DRAWS = 100                # flights that show what is still possible after the fit
+_DAYS = 50                  # flights of the rocket as its file says, with all else as uncertain as it is
+_AT_BEST = 0.01             # of the height, by which a simulation is off with all inputs right; see "The same drag in two simulators" in docs/validation.md
 _EXPECTED = 8               # iterations, for the progress bar
 _SURPRISING = 3.0           # times the usual spread
 _CONTRADICTION = 0.3        # of the force on the rocket; thrust and drag of a rocket that is as described are known better than that
@@ -68,16 +69,8 @@ class Calibration:
     after: np.ndarray                   # with calibrated ones
     possible: np.ndarray                # (S, N) what they may have shown, given all that is still uncertain
     bend: float                         # how far the simulation departs from a straight line within the uncertainty, as a fraction of the change
+    chance: float | None                # see :func:`_chance`
     notes: list[Note] = field(default_factory=list)
-
-    @property
-    def chance(self) -> float:
-        """How likely a record like this one would be, at most, if everything that was asked for had its usual value: a chi-square test
-        that allows for the errors of instruments and simulation. A flight can leave no doubt that something is different without
-        telling what, because parameters can take each other's place, and that of a wind that nobody knows of."""
-        n = len(self.estimates)
-        mean, spread = self.fit.mean[:n], self.fit.spread[:n, :n]
-        return float(gammaincc(0.5 * n, 0.5 * mean @ np.linalg.solve(spread, mean)))
 
     @property
     def dispersions(self) -> DispersionSpec:
@@ -115,8 +108,8 @@ class Calibration:
         ``inseparable``
             ``[{names, text}]``: parameters, or groups of them, about which the record says too little.
         ``chance``
-            How likely such a record is at most if all parameters have their usual values. If that is next to nothing, the flight differs
-            from the simulation, even if no single parameter is surely different.
+            How likely a height as far from the simulated one as the recorded one is, if all parameters have their usual values. If that is
+            next to nothing, the flight differs from the vehicle file, even if no single parameter is surely different. Null without a height.
         ``channels``
             For every quantity ``time`` (s since liftoff), ``recorded``, ``before``, ``after``, the band ``low`` to ``high`` that
             holds 90 percent of what is still possible, ``weight`` of each value in the fit (below 1 for outliers,
@@ -171,15 +164,18 @@ class Calibration:
 
     def apogee(self) -> dict[str, float] | None:
         """Highest value of the channel that shows the height, if the record goes on until then."""
-        e, first = self.experiment, 0
-        for s in e.sampled:
-            rows = slice(first, first + len(s.value))
-            first = rows.stop
-            if s.name in ("altitude", "position.up") and e.vehicle.gimbal is None:
-                low, expected, high = np.percentile(self.possible[:, rows].max(axis=1), [5, 50, 95])
-                return {"recorded": float(s.value.max()), "before": float(self.before[rows].max()), "after": float(self.after[rows].max()),
-                        "low": float(low), "expected": float(expected), "high": float(high)}
-        return None
+        rows = _height(self.experiment)
+        if rows is None or self.experiment.vehicle.gimbal is not None:
+            return None
+        low, expected, high = np.percentile(self.possible[:, rows].max(axis=1), [5, 50, 95])
+        return {"recorded": float(self.experiment.record[rows].max()), "before": float(self.before[rows].max()), "after": float(self.after[rows].max()),
+                "low": float(low), "expected": float(expected), "high": float(high)}
+
+
+def _height(e: Experiment) -> slice | None:
+    """The rows of the record that show the height, if any do."""
+    names, starts = [s.name for s in e.sampled], np.cumsum([0, *(len(s.value) for s in e.sampled)])
+    return next((slice(starts[k], starts[k + 1]) for k, name in enumerate(names) if name in ("altitude", "position.up")), None)
 
 
 def _row(e: Estimate) -> dict[str, Any]:
@@ -215,8 +211,11 @@ def _judge(e: Experiment, result: Fit, low: np.ndarray, high: np.ndarray) -> Cal
     draws = np.clip(rng.multivariate_normal(result.mean, result.spread, _DRAWS, method="eigh"), low, high)
     mirrored = np.repeat(result.z[None], n, axis=0)
     mirrored[np.diag_indices(n)] *= -1.0
-    shown = e.show(np.vstack([np.zeros_like(result.z), result.z, np.clip(mirrored, low, high), draws]))
-    before, after, reflections, possible = shown[0], shown[1], shown[2:2 + n], shown[2 + n:]
+    days = np.clip(rng.standard_normal((_DAYS, len(low))), low, high)
+    days[:, :n] = 0.0
+    shown = e.show(np.vstack([np.zeros_like(result.z), result.z, np.clip(mirrored, low, high), days, draws]))
+    before, after, reflections, usual, possible = np.split(shown, np.cumsum([1, 1, n, _DAYS]))
+    before, after = before[0], after[0]
 
     record, inside = e.record[e.fitted], e.fitted
     good = np.isfinite(possible).all(axis=1)
@@ -230,13 +229,29 @@ def _judge(e: Experiment, result: Fit, low: np.ndarray, high: np.ndarray) -> Cal
         possible[:, a:b] += sum(path @ courses[name] for name, path in paths.items()).T
 
     estimates = [_estimate(u, result, k) for k, u in enumerate(e.unknowns)]
-    out = Calibration(e, result, estimates[:n], estimates[n:n + len(e.instruments)], _inseparable(e, result), before, after, possible, bend, list(e.notes))
+    out = Calibration(e, result, estimates[:n], estimates[n:n + len(e.instruments)], _inseparable(e, result), before, after, possible, bend, _chance(e, usual), list(e.notes))
     best, mirrored_costs = float(result.costs(result.z, record - after[inside])), result.costs(mirrored, record - reflections[:, inside])
     ambiguous = [u.name for k, u in enumerate(e.episode) if abs(result.z[k]) > 1.0 and mirrored_costs[k] < best + 2.0]
     if ambiguous:
         out.notes.append(Note("opposite", f"the opposite value explains the record as well: {', '.join(ambiguous)}. The quantities in it do not show the direction"))
     out.notes += _remarks(out)
     return out
+
+
+def _chance(e: Experiment, usual: np.ndarray) -> float | None:
+    """How likely a height as far off as the recorded one is, if the rocket is as its file says. ``usual`` is what the instruments show of it on
+    days whose wind, mass, lean and instruments differ from what was given by as much as nobody knows.
+
+    A flight can leave no doubt that something is different without telling what, because parameters can take each other's place.
+    """
+    rows = _height(e)
+    if rows is None:
+        return None
+    tops = usual[np.isfinite(usual).all(axis=1)][:, rows].max(axis=1)
+    if len(tops) == 0:
+        return None
+    middle = float(np.median(tops))
+    return math.erfc(abs(float(e.record[rows].max()) - middle) / (math.sqrt(2.0) * math.hypot(tops.std(), _AT_BEST * middle)))
 
 
 def _estimate(u: Unknown, result: Fit, k: int) -> Estimate:

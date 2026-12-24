@@ -21,7 +21,7 @@ from ember_sim.sim.dispersion import sample_dispersions
 from ember_sim.sim.result import Flight
 from ember_sim.sim.vehicle import compile_vehicle
 from ember_sim.spec import CalibrationSpec, MissionSpec, VehicleSpec
-from ember_sim.sysid.calibrate import _remarks, calibrate
+from ember_sim.sysid.calibrate import _chance, _remarks, calibrate
 from ember_sim.sysid.experiment import Experiment
 from ember_sim.sysid.unknowns import episode_unknowns, given_unknowns
 
@@ -133,12 +133,17 @@ def test_a_strong_prior_keeps_the_usual_values(rocket, tmp_path):
     assert "turbulence" in [note.key for note in free.notes]
 
 
-def test_a_flight_can_differ_without_telling_in_what(rocket, tmp_path):
-    """The air may be denser or the drag larger. Each of the two may be as usual, but not both of them."""
-    ask = lambda **truth: calibrate(rocket(tmp_path, truth, accelerometer=0.03)(["ca_scale", "density_scale"], environment=WEATHER))  # noqa: E731
-    usual, other = ask(), ask(ca_scale=1.12)
-    assert all(e.interval[0] < 1.0 < e.interval[1] for e in other.estimates)
-    assert usual.chance > 0.1 > 1e-4 > other.chance == other.report()["chance"]
+def test_how_likely_a_height_is():
+    """Five percent more than expected is nothing for a rocket that the days make differ by four, and a lot for one that they make differ by one."""
+    record = np.array([0.0, 50.0, 105.0, 7.0])
+    experiment = SimpleNamespace(record=record, sampled=[SimpleNamespace(name="altitude", value=record[:3]), SimpleNamespace(name="speed", value=record[3:])])
+    days = lambda spread: np.outer(1.0 + spread * np.linspace(-3**0.5, 3**0.5, 50), [0.0, 60.0, 100.0, 9.0])  # noqa: E731
+    assert _chance(experiment, days(0.04)) == pytest.approx(0.22, abs=0.02) and _chance(experiment, days(0.01)) < 1e-3
+    failed = days(0.04)
+    failed[::2] = np.nan
+    assert _chance(experiment, failed) > 0.1 and _chance(experiment, np.full((50, 4), np.nan)) is None
+    experiment.sampled.pop(0)
+    assert _chance(experiment, days(0.04)) is None, "nothing in the record shows the height"
 
 
 def test_forces_that_nothing_explains(rocket, tmp_path):
@@ -172,7 +177,7 @@ def test_the_job_leaves_its_results_in_the_run(rocket, tmp_path):
     channel, = report["channels"]
     n = len(channel["time"])
     assert channel["name"] == "altitude" and all(len(channel[k]) == n for k in ("recorded", "before", "after", "low", "high", "weight"))
-    assert channel["misfit"]["fitted"].keys() == {"before", "after"} and report["apogee"]["recorded"] > 100.0
+    assert channel["misfit"]["fitted"].keys() == {"before", "after"} and report["apogee"]["recorded"] > 100.0 and 0.0 < report["chance"] <= 1.0
 
     dispersions = yaml.safe_load((run.path / "artifacts" / "dispersions.yaml").read_text())
     mission = MissionSpec(vehicle="sparrow", flights=3, dispersions=dispersions)

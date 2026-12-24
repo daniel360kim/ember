@@ -163,7 +163,7 @@ export function saying(estimate: Estimate): string {
 
 /** Share of the force on the rocket that is too much for errors of the usual kind; mirrors _CONTRADICTION in ember_sim/sysid/calibrate.py. */
 const CONTRADICTION = 0.3;
-/** Chance of a flight under which nobody believes that all is as usual. */
+/** Chance of a height under which nobody believes that all is as usual. */
 const UNLIKELY = 0.05;
 
 export interface Headline {
@@ -174,7 +174,7 @@ export interface Headline {
 }
 
 /** What the flight says about the rocket as a whole: what is most unusual, or that all is as expected. The wind of that day is not the point. */
-export function headline({ parameters, errors, converged, chance = 1, channels }: Pick<Calibration, "parameters" | "errors" | "converged" | "chance" | "channels">): Headline {
+export function headline({ parameters, errors, converged, chance, apogee, channels }: Pick<Calibration, "parameters" | "errors" | "converged" | "chance" | "apogee" | "channels">): Headline {
   const different = parameters.filter((e) => verdictOf(e) === "different").sort((a, b) => Number(a.of_the_day) - Number(b.of_the_day) || Math.abs(distance(b)) - Math.abs(distance(a)));
   if ((errors.force?.strength ?? 0) > CONTRADICTION) {
     return { tone: "warn", title: `These parameters do not explain ${hasForces(channels) ? "the flight" : "the climb that the altimeter shows"}`, others: different };
@@ -182,7 +182,10 @@ export function headline({ parameters, errors, converged, chance = 1, channels }
   if (!converged) return { tone: "warn", title: "The fit ended before it was done", others: different };
   const [first, ...others] = different;
   if (first) return { tone: different.some(isSurprising) ? "warn" : "accent", title: sentence(clauseOf(first)), others };
-  return chance < UNLIKELY ? { tone: "accent", title: "This flight differs from the simulation, but the log does not tell in what", others } : { tone: "ok", title: "The vehicle file fits this flight", others };
+  if ((chance ?? 1) >= UNLIKELY) return { tone: "ok", title: "The vehicle file fits this flight", others };
+  const change = apogee ? apogee.recorded / apogee.before - 1 : 0;
+  const what = change ? `flew ${formatNumber(100 * Math.abs(change), 2)} % ${change > 0 ? "higher" : "lower"} than` : "did not climb as";
+  return { tone: "accent", title: `The rocket ${what} its file says, and the log does not tell why`, others };
 }
 
 // --- simulated flights ----------------------------------------------------------------------------------

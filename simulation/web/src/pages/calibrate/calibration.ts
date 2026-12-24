@@ -65,8 +65,8 @@ export interface Calibration {
   /** Between the parameters, given the record. */
   correlations: number[][];
   inseparable: { names: string[]; text: string }[];
-  /** How likely such a record is at most if all parameters have their usual values; results of older versions lack it. */
-  chance?: number;
+  /** How likely a height as far off as the recorded one is, if all parameters have their usual values. Null without a height; results of older versions lack it. */
+  chance?: number | null;
   channels: CalibratedChannel[];
   /** What the parameters cannot explain: `strength` of every kind of error, "force" as a fraction of the force on the rocket. */
   errors: Record<string, { strength: number; time: number }>;

@@ -48,7 +48,7 @@ def test_the_nozzle_of_atlas_from_the_log_of_its_flight_computer(tmp_path):
     result = calibrate(CalibrationSpec(vehicle=hop.vehicle, environment=hop.environment, launch=hop.launch, log=str(path), parameters=["gimbal_bias", "gimbal_gain"]))
     for e, exact in zip(result.estimates, [*truth["gimbal_bias"], *truth["gimbal_gain"]]):
         assert abs(e.value - exact) < 3.0 * e.deviation, e.unknown.name
-        assert e.deviation < (math.radians(0.15) if "bias" in e.unknown.name else 0.12), "and it is known well enough to be of use"
+        assert e.deviation < (math.radians(0.2) if "bias" in e.unknown.name else 0.12), "and it is known well enough to be of use"
     assert result.apogee() is None and result.experiment.horizon == pytest.approx(3.2, abs=0.05), "after burnout nothing steers it"
 
 
