@@ -90,7 +90,8 @@ that somebody waits for should start with it:
 - `studio/preview.py` flies the nominal flight in the server while the settings change.
   `studio/simulators.py` keeps the compiled vehicles for it and for the trial flights of the
   Control page, which take turns. What a new model of the plant needs to know about the vehicle
-  must therefore come from its specification or from the files that it names.
+  must therefore come from its specification or from the files that it names. An edit of the
+  Python code flies in the next run, but in previews only after a restart of the Studio.
 - `studio/live.py` looks at young runs 25 times a second.
 - `studio/cad_reader.py` keeps a process for CAD files, which can crash or fill the one that reads them. It
   starts when somebody opens the import dialog, because it takes a second to load the geometry kernel. The

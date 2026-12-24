@@ -1,7 +1,6 @@
 """The process that reads CAD files for the server, with readers that misbehave; see toy_readers.py. What it does with real files is in test_vehicle_api.py."""
 
 import os
-import signal
 import subprocess
 import sys
 import time
@@ -55,7 +54,7 @@ def test_a_missing_kernel_is_not(reader):
 
 @pytest.mark.parametrize("name, limits, said", [
     ("slow.step", {"PATIENCE": 0.3}, "slow.step takes more than 0 minutes to read"), ("greedy.step", {"MEMORY": 0.4e9}, "greedy.step takes more than 0 GB of memory to read"),
-    ("crash.step", {}, "crashed on it .signal 11, Segmentation fault."),
+    ("crash.step", {}, "crashed on it .(signal 11, Segmentation fault|exit code 11)."),     # Windows knows no signals, only exit codes
 ])
 def test_a_file_can_take_down_nothing_but_the_process(reader, monkeypatch, name, limits, said):
     before = read(reader, "fine.step")["pid"]
@@ -93,7 +92,7 @@ def test_closing_does_not_wait_for_a_file(reader):
         reading = pool.submit(read, reader, "slow.step")
         time.sleep(0.2)
         reader.close()
-        with pytest.raises(ValueError, match="signal 9"):
+        with pytest.raises(ValueError, match="crashed on it"):
             reading.result(timeout=10)
     assert not alive(process)
 
@@ -115,7 +114,7 @@ if __name__ == "__main__":
     server = subprocess.Popen([sys.executable, str(tmp_path / "server.py")], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     waiting = int(server.stdout.readline())
     assert alive(waiting)
-    os.kill(server.pid, signal.SIGKILL)
+    server.kill()
     server.communicate()
     until(lambda: not alive(waiting))
 

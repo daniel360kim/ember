@@ -19,6 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, NamedTuple
 
+from ..files import read_file
 from ..runs import FINAL, Run, RunStore
 
 TICK = 0.25                # s between looks at runs that are unfinished or open in a browser
@@ -34,6 +35,14 @@ _FIELDS = {"id", "kind", "name", "status", "created", "progress"}
 class Entry(NamedTuple):
     version: tuple[int, int, int]
     info: dict[str, Any]
+
+
+def _age(info: dict[str, Any]) -> float:
+    """Seconds since a run was created, infinite if its file does not say so in a way that can be understood."""
+    try:
+        return abs((datetime.now(timezone.utc) - datetime.fromisoformat(info["created"])).total_seconds())
+    except (TypeError, ValueError):
+        return math.inf
 
 
 class RunIndex:
@@ -53,7 +62,7 @@ class RunIndex:
             names = []
         with self._lock:
             self._entries = {name: entry for name in names if (entry := self._read(name))}
-            return self._entries
+            return dict(self._entries)      # new runs are added to ours while others go through theirs
 
     def look(self, run_id: str) -> Entry | None:
         """One run, without a scan."""
@@ -74,6 +83,11 @@ class RunIndex:
         for tell in list(self._listeners):
             tell()
 
+    @property
+    def watched(self) -> bool:
+        """Whether somebody has a page of the Studio open."""
+        return bool(self._listeners)
+
     @contextmanager
     def listening(self, tell: Callable[[], None]) -> Iterator[None]:
         """``tell`` is called for every announcement, in whichever thread makes it."""
@@ -91,7 +105,7 @@ class RunIndex:
             known = self._entries.get(run_id)
             if known and known.version == version:
                 return known
-            info = json.loads(path.read_bytes())
+            info = json.loads(read_file(path))
         except (OSError, ValueError):
             return None  # not a run, deleted a moment ago, or damaged
         return Entry(version, info) if isinstance(info, dict) and _FIELDS <= info.keys() else None
@@ -202,9 +216,7 @@ class Feed:
 
     def pause(self) -> float:
         """How long nothing is likely to be missed, s."""
-        now = datetime.now(timezone.utc)
-        young = (abs((now - datetime.fromisoformat(info["created"])).total_seconds()) < YOUNG for info in self._index.unfinished().values())
-        return QUICK_TICK if any(young) else TICK
+        return QUICK_TICK if any(_age(info) < YOUNG for info in self._index.unfinished().values()) else TICK
 
     def _run_changes(self) -> list[dict[str, Any]]:
         now = time.monotonic()

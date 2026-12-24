@@ -20,8 +20,8 @@ router = APIRouter()
 @router.post("/preview")
 async def preview(request: Request, body: dict[str, Any], workspace: WorkspaceDep, previews: PreviewsDep, jobs: JobsDep) -> Response:
     """The nominal flight of a mission. Clients that want another one meanwhile hang up."""
-    jobs.expect()  # whoever looks at previews will want to fly
     workspace.use_motors()  # the folder may have come or gone since the server started
+    jobs.expect()  # whoever looks at previews will want to fly
     mission, hung_up = await asyncio.to_thread(workspace.complete, MissionSpec, body), threading.Event()
     flight = asyncio.wrap_future(previews.fly(mission, hung_up.is_set))
     end = asyncio.create_task(_hanging_up(request))

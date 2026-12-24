@@ -45,6 +45,8 @@ from typing import Any, Iterator, Literal, Mapping
 import numpy as np
 import yaml
 
+from .files import read_file, replace_file
+
 Status = Literal["queued", "running", "stopping", "done", "stopped", "failed"]
 FINAL = ("done", "stopped", "failed")
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$")
@@ -77,7 +79,7 @@ def _write_atomic(path: Path, text: str) -> None:
     """Readers (the Studio) never see a half-written file."""
     tmp = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")
     tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
+    replace_file(tmp, path)
 
 
 @contextlib.contextmanager
@@ -89,15 +91,19 @@ def _locked(path: Path, patience: float = 5.0) -> Iterator[None]:
     removed when it is ``patience`` seconds old, far longer than anyone holds it.
     """
     lock = path.with_name(f".{path.name}.lock")
+    begun = time.monotonic()
     while True:
         try:
             os.close(os.open(lock, os.O_CREAT | os.O_EXCL))
             break
         except FileExistsError:
-            with contextlib.suppress(FileNotFoundError):    # released in the meantime
+            with contextlib.suppress(OSError):              # released in the meantime
                 if time.time() - lock.stat().st_mtime > patience:
                     lock.unlink()
-            time.sleep(0.005)
+        except PermissionError:     # what Windows says of a lock that is just being released, but also of a folder that cannot be written
+            if os.name != "nt" or time.monotonic() - begun > patience:
+                raise
+        time.sleep(0.005)
     try:
         yield
     finally:
@@ -139,7 +145,7 @@ class Run:
 
     @property
     def info(self) -> dict[str, Any]:
-        return json.loads((self.path / "run.json").read_text(encoding="utf-8"))
+        return json.loads(read_file(self.path / "run.json"))
 
     def update(self, **fields: Any) -> dict[str, Any]:
         with _locked(self.path / "run.json"):

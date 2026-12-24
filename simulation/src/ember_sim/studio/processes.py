@@ -64,7 +64,7 @@ def runs_here(info: Mapping[str, Any]) -> bool:
     if pid is None or info.get("host", platform.node()) != platform.node():
         return False
     if os.name == "nt":
-        return True  # os.kill would end the process there instead of probing it
+        return _runs_on_windows(pid)
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -72,6 +72,21 @@ def runs_here(info: Mapping[str, Any]) -> bool:
     except PermissionError:
         pass  # alive, under another user
     return True
+
+
+def _runs_on_windows(pid: int) -> bool:
+    """``os.kill`` would end the process there instead of probing it."""
+    import ctypes
+
+    system = ctypes.WinDLL("kernel32", use_last_error=True)
+    system.OpenProcess.restype = ctypes.c_void_p
+    process = system.OpenProcess(0x1000, False, pid)        # PROCESS_QUERY_LIMITED_INFORMATION
+    if not process:
+        return ctypes.get_last_error() == 5     # it is there, but belongs to somebody else
+    code = ctypes.c_ulong()
+    known = system.GetExitCodeProcess(ctypes.c_void_p(process), ctypes.byref(code))
+    system.CloseHandle(ctypes.c_void_p(process))
+    return bool(known) and code.value == 259        # STILL_ACTIVE
 
 
 def abandoned(info: Mapping[str, Any]) -> bool:
@@ -219,7 +234,8 @@ class JobRunner:
         if process is None:
             with open(output, "wb") as file:
                 process = subprocess.Popen([*recipe.command, str(run.path)], stdin=subprocess.DEVNULL, stdout=file, **recipe.options)
-        threading.Thread(target=self._replace, args=(run.id,), daemon=True).start()
+        if not heavy:
+            threading.Thread(target=self._replace, args=(run.id,), daemon=True).start()
         return process
 
     def _replace(self, run_id: str) -> None:

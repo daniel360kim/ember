@@ -33,8 +33,22 @@ export function usePaced<T>(value: T, delay: number): T {
     if (!waiting) return;
     const timer = setTimeout(() => setPaced(latest.current), delay);
     return () => clearTimeout(timer);
-  }, [waiting, delay, latest]);
+  }, [waiting, paced, delay, latest]); // `paced`, because the next change may come before the last one has been drawn
   return paced;
+}
+
+/** Whether something has been so for `delay` ms without a break. */
+export function useEnduring(condition: boolean, delay: number): boolean {
+  const [enduring, setEnduring] = useState(false);
+  useEffect(() => {
+    if (!condition) return;
+    const timer = setTimeout(() => setEnduring(true), delay);
+    return () => {
+      clearTimeout(timer);
+      setEnduring(false);
+    };
+  }, [condition, delay]);
+  return condition && enduring;
 }
 
 /** Size of an element in CSS pixels, null until it is laid out. */

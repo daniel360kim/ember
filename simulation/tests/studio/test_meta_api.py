@@ -1,4 +1,6 @@
+import os
 import sys
+from pathlib import Path
 
 from ember_sim.core.param_defs import PARAMS
 from ember_sim.jobs import JOBS
@@ -47,7 +49,7 @@ def test_the_compiler_is_the_one_that_flights_are_compiled_with(monkeypatch, tmp
     monkeypatch.setenv("PATH", str(tmp_path))
     monkeypatch.setenv("CXX", "")
     assert not compiler.found
-    monkeypatch.setenv("CXX", f"{sys.executable} --some-option")
+    monkeypatch.setenv("CXX", f'"{Path(sys.executable).as_posix()}" --some-option')
     assert compiler.found
 
 
@@ -55,7 +57,7 @@ def test_su2_is_found_where_a_run_would_find_it(monkeypatch, tmp_path):
     su2 = next(t for t in tools.TOOLS if t.name == "su2")
     monkeypatch.setenv("EMBER_SU2", str(tmp_path))
     assert not su2.found
-    program = tmp_path / "bin" / "SU2_CFD"
+    program = tmp_path / "bin" / ("SU2_CFD.exe" if os.name == "nt" else "SU2_CFD")
     program.parent.mkdir()
     program.touch(mode=0o755)
     assert su2.found

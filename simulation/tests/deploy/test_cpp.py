@@ -1,5 +1,6 @@
 """The C++ of a policy: it compiles without a warning, and does what the policy does."""
 
+import os
 import re
 import shutil
 import subprocess
@@ -98,7 +99,7 @@ def test_code_is_clean_under_the_sanitizers(kind, tmp_path):
     assert commands.shape == (480, 2) and np.isfinite(commands).all() and np.abs(commands).max() <= 5.0
 
 
-@pytest.mark.skipif(CLANG_FORMAT is None, reason="needs clang-format")
+@pytest.mark.skipif(CLANG_FORMAT is None or os.name == "nt", reason="needs clang-format, and line ends as in the repository")
 def test_code_is_formatted_like_the_firmware(tmp_path):
     files = []
     for k, kind in enumerate(KINDS):

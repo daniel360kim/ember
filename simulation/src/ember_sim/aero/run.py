@@ -17,13 +17,13 @@ from __future__ import annotations
 
 import json
 import math
-import os
 import time
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
+from ..files import replace_file
 from ..geometry import build_geometry
 from ..geometry.model import VehicleGeometry
 from ..runs import Run, json_safe
@@ -277,4 +277,4 @@ class _Results:
         path = self._run.file("artifacts", name)
         draft = path.with_suffix(".tmp")
         write(draft)
-        os.replace(draft, path)
+        replace_file(draft, path)

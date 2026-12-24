@@ -70,6 +70,12 @@ export function setMission(setup: Setup, mission: Mission): void {
   usePage.setState((s) => ({ setups: { ...s.setups, [currentKey()]: { ...setup, mission } }, refused: [] }));
 }
 
+/** A name is for one run. Whatever has been changed since that one was started stays. */
+export function forgetName(name: string): void {
+  const setup = usePage.getState().setups[currentKey()];
+  if (setup?.mission.name === name) setMission(setup, { ...setup.mission, name: "" });
+}
+
 /** Starts over from other settings; null for the usual ones. */
 export function startFrom(origin: Origin | null): void {
   usePage.setState((s) => {

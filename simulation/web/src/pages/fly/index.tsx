@@ -14,7 +14,7 @@ import { hasPage } from "../registry";
 import { isBatch, refText, untilFlown, type FlightRef } from "./data";
 import { FlightList } from "./FlightList";
 import styles from "./fly.module.css";
-import { setMission, usePage, useSetup, type Setup } from "./page";
+import { forgetName, usePage, useSetup, type Setup } from "./page";
 import { RunView } from "./RunView";
 import { LaunchPreview } from "./setup/LaunchPreview";
 import { forVehicle, problemsOf, suggestedName } from "./setup/mission";
@@ -155,7 +155,7 @@ function useFly(setup: Setup, vehicle: VehicleSpec, suggestion: string, open: Fl
     const config = { ...forVehicle(mission, vehicle), name: mission.name.trim() || suggestion, vehicle };
     try {
       const { id } = await api.runs.create("flight", config);
-      if (mission.name) setMission(setup, { ...mission, name: "" });
+      if (mission.name) forgetName(mission.name);
       usePage.setState((s) => ({ fresh: id, before: open ? { ...s.before, [id]: refText(open) } : s.before }));
       if (mission.flights === 1) await untilFlown(id, left);
       if (!left.aborted) navigate("fly", [id], { with: query.with });

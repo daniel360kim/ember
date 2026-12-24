@@ -19,7 +19,8 @@ dependencies = [
 
 [project.optional-dependencies]
 studio = ["fastapi>=0.110", "uvicorn[standard]>=0.29", "python-multipart>=0.0.9"]
-cad = ["cadquery-ocp>=7.7", "trimesh>=5.0", "manifold3d>=4.0", "scikit-image>=0.22"]
+# Version 8 of the CAD kernel has other names for its collections.
+cad = ["cadquery-ocp>=7.7,<8", "trimesh>=5.0", "manifold3d>=4.0", "scikit-image>=0.22"]
 gym = ["gymnasium>=1.0"]
 cfd = ["gmsh>=4.11"]
 deploy = ["onnx>=1.15", "onnxruntime>=1.17"]

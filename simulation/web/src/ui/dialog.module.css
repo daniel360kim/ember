@@ -30,8 +30,10 @@
   font-weight: 600;
 }
 
+/* As high as its content, and less if the window is lower. "flex: 1" would mean a height of nothing to begin with, and Safari,
+   unlike other browsers, leaves it at that where the dialog has no height of its own. */
 .body {
-  flex: 1;
+  flex: 1 1 auto;
   min-height: 0;
   padding: var(--s4);
   overflow-y: auto;

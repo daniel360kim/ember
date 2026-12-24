@@ -1,5 +1,6 @@
 """Starting, watching, stopping, resuming and judging runs, against a stand-in for SU2 with known behaviour."""
 
+import os
 import dataclasses
 import json
 import sys
@@ -21,6 +22,8 @@ CASE = Su2Case(0.5)
 @pytest.fixture
 def su2(monkeypatch, tmp_path):
     """Installs the stand-in; call it with the behaviour wanted."""
+    if os.name == "nt":
+        pytest.skip("the stand-in is a shell script")
     program = tmp_path / "bin" / "SU2_CFD"
     program.parent.mkdir()
     program.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{Path(__file__).parent / "fake_su2.py"}" "$@"\n')

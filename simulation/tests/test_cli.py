@@ -3,7 +3,6 @@ import math
 import os
 import platform
 import re
-import shutil
 import signal
 import subprocess
 import sys
@@ -296,10 +295,10 @@ def test_vehicle_import_and_export(ember, folder):
 
 def test_doctor(ember, monkeypatch, tmp_path):
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
-    monkeypatch.setenv("CXX", shutil.which("false"))
+    monkeypatch.setenv("CXX", f'"{Path(sys.executable).as_posix()}" --no-such-option')
     code, out, _ = ember("doctor")
     assert code == 0 and sys.executable in out and "torch" in out and "gymnasium" in out and "flights and trainings many times faster" in out
-    assert "compiled   does not work: " in out and "false failed" in out, "a compiler that does not compile"
+    assert "compiled   does not work: " in out and " failed: " in out, "a compiler that does not compile"
     monkeypatch.setenv("CXX", "")
     monkeypatch.setenv("PATH", str(tmp_path))
     out = ember("doctor")[1]

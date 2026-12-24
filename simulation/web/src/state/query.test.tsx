@@ -80,6 +80,41 @@ test("asks for one thing at a time and then for the newest, leaving out what cam
   expect(view.text()).toBe("<4>|-|false");
 });
 
+test("an earlier answer never passes for the present one, not even for a moment", async () => {
+  const drawn: string[] = [];
+  const load = (id: string) => async () => `<${id}>`;
+  function Ask({ id }: { id: string }) {
+    const { data, stale } = useInStep(`moment/${id}`, load(id), "me");
+    drawn.push(`${id} ${data} ${stale}`);
+    return null;
+  }
+  const view = await render(<Ask id="1" />);
+  await view.rerender(<Ask id="2" />);
+  expect(drawn.at(-1)).toBe("2 <2> false");
+  expect(drawn).not.toContain("2 <1> false");
+  expect(drawn).not.toContain("1 null false");
+});
+
+test("nor does it for a question that was taken back and is asked again", async () => {
+  const drawn: string[] = [];
+  const load = (id: string) => (signal: AbortSignal) =>
+    new Promise<string>((resolve, reject) => {
+      if (id !== "slow") resolve(`<${id}>`);
+      signal.addEventListener("abort", () => reject(new DOMException("", "AbortError")));
+    });
+  function Ask({ id }: { id: string }) {
+    const { data, stale } = useInStep(`again/${id}`, load(id), "me", 0);
+    drawn.push(`${id} ${data} ${stale}`);
+    return null;
+  }
+  const view = await render(<Ask id="slow" />);
+  await view.rerender(<Ask id="quick" />);
+  await vi.waitFor(() => expect(drawn.at(-1)).toBe("quick <quick> false"));
+  await view.rerender(<Ask id="slow" />);
+  expect(drawn.at(-1)).toBe("slow <quick> true");
+  expect(drawn).not.toContain("slow <quick> false");
+});
+
 test("goes on after a question that could not be answered", async () => {
   const { asked, Follow, answer, fail } = slowServer();
   const view = await render(<Follow id="a" />);
@@ -103,4 +138,13 @@ test("never shows the answer of one owner under the name of another", async () =
   expect(view.text()).toBe("<y>|-|false");
   await view.rerender(<Follow id={null} owner="MPPI" />);
   expect(view.text().startsWith("-|-")).toBe(true);
+});
+
+test("an answer to the very question is right for every owner", async () => {
+  const load = vi.fn(async () => "the same");
+  const Ask = ({ owner }: { owner: string }) => <p>{useInStep("step/same", load, owner).data ?? "-"}</p>;
+  const view = await render(<Ask owner="not saved yet" />);
+  await view.rerender(<Ask owner="saved" />);
+  expect(view.text()).toBe("the same");
+  expect(load).toHaveBeenCalledTimes(1);
 });

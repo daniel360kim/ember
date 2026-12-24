@@ -116,7 +116,7 @@ def test_mistakes(client, atlas, vehicle):
 
     refused(analyze(client, atlas, {"type": "pid", "kp": -1.0}), "controller.kp", "greater")
     refused(analyze(client, atlas, {"type": "none"}), "controller", "nothing moves the nozzle")
-    refused(analyze(client, atlas, {"type": "policy", "checkpoint": "nobody-trained-it"}), "", "nobody-trained-it")
+    refused(analyze(client, atlas, {"type": "policy", "checkpoint": "nobody-trained-it"}), "controller.checkpoint", "nobody-trained-it")
     refused(analyze(client, "nowhere", {"type": "pid"}), "vehicle", "nowhere")
     refused(analyze(client, vehicle, {"type": "pid"}), "", "gimbal")      # it stands on fins
     refused(client.post("/api/control/try", json={"vehicle": atlas, "flights": 2}), "flights", "one flight")
