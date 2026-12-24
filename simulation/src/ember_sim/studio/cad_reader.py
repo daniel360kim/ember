@@ -127,7 +127,7 @@ class CadReader:
                 if late or large:
                     self._end()
                     error, limit = (TimeoutError, f"{PATIENCE / 60:.0f} minutes") if late else (ValueError, f"{room / 1e9:.0f} GB of memory")
-                    return error(f"{file} takes more than {limit} to read, so that was given up. Export only the parts that matter for shape and weight, or a coarser mesh")
+                    return error(f"{file} takes more than {limit} to read, so that was given up. If it is not damaged, export only the parts that matter for shape and weight, or a coarser mesh")
             return self._pipe.recv()
         except (EOFError, OSError):
             self._process.join()

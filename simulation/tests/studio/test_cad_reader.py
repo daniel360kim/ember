@@ -55,7 +55,7 @@ def test_a_missing_kernel_is_not(reader):
 
 
 @pytest.mark.parametrize("name, limits, error, said", [
-    ("slow.step", {"PATIENCE": 0.3}, TimeoutError, "slow.step takes more than 0 minutes to read"),
+    ("slow.step", {"PATIENCE": 0.3}, TimeoutError, "slow.step takes more than 0 minutes to read, .* If it is not damaged,"),
     ("greedy.step", {"MEMORY": 0.4e9}, ValueError, "greedy.step takes more than 0 GB of memory to read"),
     ("crash.step", {}, ValueError, "crashed on it .(signal 11, Segmentation fault|exit code 11)."),     # Windows knows no signals, only exit codes
     pytest.param("killed.step", {}, OSError, "killed.step was not read: .* ran out of memory", marks=pytest.mark.skipif(os.name == "nt", reason="there is no such signal")),
