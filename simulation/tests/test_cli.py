@@ -217,11 +217,12 @@ def store(folder):
 
 def test_runs_list_and_show(ember, store):
     assert "no runs in" in ember("runs", "list")[1]
-    hop, policy = store.create("flight", "Hop", {}), store.create("train", "Policy", {})
+    hop, policy = store.create("flight", "Hop", {"vehicle": {"name": "Atlas"}}), store.create("train", "Policy", {})
     hop.message("off we go")
     hop.finish({"apogee": 120.5})
     out = ember("runs", "list")[1].splitlines()
-    assert len(out) == 3 and out[0].split() == ["id", "kind", "name", "status", "progress", "created"]
+    assert len(out) == 3 and out[0].split() == ["id", "kind", "name", "vehicle", "status", "progress", "created"]
+    assert out[2].split()[1:5] == ["flight", "Hop", "Atlas", "done"]
     assert ember("runs", "list", "--kind", "train")[1].count("\n") == 2 and ember("runs", "list", "-n", "1")[1].count("\n") == 2
 
     code, out, _ = ember("runs", "show", hop.id[-4:])  # the random end of an id is enough

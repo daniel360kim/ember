@@ -35,6 +35,12 @@ def test_lifecycle_and_config_round_trip(store):
     assert [r.id for r in store] == [run.id]
 
 
+@pytest.mark.parametrize("vehicle, name", [("../vehicles/atlas.yaml", "atlas"), ({"name": "Atlas II", "stages": []}, "Atlas II"), (None, None)])
+def test_a_run_knows_the_name_of_its_vehicle(store, vehicle, name):
+    assert store.create("flight", "x", {"vehicle": vehicle}).info["vehicle"] == name
+    assert store.create("flight", "x", {}).info["vehicle"] is None
+
+
 @pytest.mark.parametrize("name", ["Hüpfer \U0001f680 #1: 5 m/s", "yes", "1e3", "- 'quoted' \"twice\"", " two\nlines\t"])
 def test_configurations_are_ordinary_yaml(store, name):
     """Other programs read them, too, with parsers other than ours."""

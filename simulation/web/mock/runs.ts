@@ -23,6 +23,9 @@ export const runs = new Map<string, MockRun>();
 const HOUR = 3600_000;
 const iso = (time: number) => new Date(time).toISOString().replace(/\.\d+Z$/, "+00:00");
 
+/** Of the vehicle in a configuration, which is there in full or by its id. */
+const vehicleName = ({ vehicle }: Record<string, unknown>): string | null => (typeof vehicle === "string" ? (VEHICLES[vehicle]?.name ?? vehicle) : ((vehicle as { name: string } | undefined)?.name ?? null));
+
 let serial = 0;
 
 export function addRun(kind: RunKind, name: string, config: Record<string, unknown>, fields: Partial<RunInfo> = {}, age = 0): MockRun {
@@ -31,7 +34,7 @@ export function addRun(kind: RunKind, name: string, config: Record<string, unkno
   const id = `${stamp}-${name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${(0xa000 + ++serial).toString(16)}`;
   const run: MockRun = {
     info: {
-      id, kind, name, status: "done", created: iso(created), started: iso(created + 1000), progress: 1, summary: {},
+      id, kind, name, vehicle: vehicleName(config), status: "done", created: iso(created), started: iso(created + 1000), progress: 1, summary: {},
       git: { commit: "ade3cef0b7", branch: "main", dirty: false }, versions: { python: "3.12.8", torch: "2.6.0", platform: "Linux" }, ...fields,
     },
     config, metrics: [], log: [], snapshots: [], checkpoints: [], artifacts: {},

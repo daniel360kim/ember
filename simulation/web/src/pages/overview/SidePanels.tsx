@@ -1,6 +1,6 @@
 import { href } from "../../app/router";
 import type { Tool } from "../../api/types";
-import { runKind, RunStatusLabel } from "../../domain/run";
+import { ofSeveralVehicles, runKind, RunStatusLabel } from "../../domain/run";
 import { formatAgo } from "../../lib/format";
 import { useMeta } from "../../state/catalog";
 import { useRuns } from "../../state/runs";
@@ -36,6 +36,7 @@ const RECENT = 8;
 
 export function RecentRuns() {
   const runs = useRuns();
+  const several = ofSeveralVehicles(runs.slice(0, RECENT));
   return (
     <Panel title="Recent runs" flush actions={runs.length > 0 && <a href={href("runs")}>All {runs.length}</a>}>
       {runs.slice(0, RECENT).map((run) => {
@@ -43,7 +44,10 @@ export function RecentRuns() {
         return (
           <a key={run.id} href={href("runs", [run.id])} className={styles.run}>
             <IconShape size={14} />
-            <span className="truncate">{run.name}</span>
+            <span className="truncate">
+              {run.name}
+              {several && <span className="dim"> {run.vehicle}</span>}
+            </span>
             {run.status === "running" ? (
               <span className={styles.runProgress}>
                 <Progress value={run.progress} label={`Progress of ${run.name}`} />

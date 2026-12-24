@@ -7,7 +7,7 @@ terminal shows up live in the browser and nothing is lost when the server restar
 ::
 
     runs/<id>/
-        run.json        status, kind, name, times, pid, progress, summary, versions
+        run.json        status, kind, name, name of the vehicle, times, pid, progress, summary, versions
         config.yaml     the resolved spec that reproduces the run
         metrics.jsonl   one JSON object per iteration
         log.jsonl       {"time", "level", "text"}
@@ -102,6 +102,12 @@ def _locked(path: Path, patience: float = 5.0) -> Iterator[None]:
         yield
     finally:
         lock.unlink(missing_ok=True)
+
+
+def _vehicle_name(config: Mapping[str, Any]) -> str | None:
+    """Of the vehicle in a configuration, which is either there in full or the name of a file."""
+    vehicle = config.get("vehicle")
+    return vehicle.get("name") if isinstance(vehicle, Mapping) else vehicle and Path(vehicle).stem
 
 
 def _git_info(folder: Path = Path(__file__).parent) -> dict[str, Any]:
@@ -232,7 +238,7 @@ class RunStore:
         plain = config.model_dump(mode="json", by_alias=True) if hasattr(config, "model_dump") else json_safe(config)
         (path / "config.yaml").write_text(yaml.dump(plain, Dumper=_YAML_DUMPER, sort_keys=False, allow_unicode=True), encoding="utf-8")
         info = {
-            "id": run_id, "kind": kind, "name": name, "status": "queued", "created": _now(), "progress": 0.0,
+            "id": run_id, "kind": kind, "name": name, "vehicle": _vehicle_name(plain), "status": "queued", "created": _now(), "progress": 0.0,
             "summary": json_safe(dict(summary or {})), "git": _git_info(),
             "versions": {"python": platform.python_version(), "torch": _torch_version(), "platform": platform.platform()},
         }

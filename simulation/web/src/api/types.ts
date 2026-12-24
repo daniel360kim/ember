@@ -478,6 +478,8 @@ export interface RunInfo {
   id: string;
   kind: RunKind;
   name: string;
+  /** Name of the vehicle that it is about. Runs of older versions do not say. */
+  vehicle?: string | null;
   status: RunStatus;
   created: string;
   started?: string;

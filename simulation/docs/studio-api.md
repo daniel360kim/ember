@@ -146,7 +146,7 @@ Every long computation is a run (see `runs.py`).
 
 | Method, path | Returns |
 | --- | --- |
-| `GET /api/runs?kind=` | run infos, newest first |
+| `GET /api/runs?kind=` | run infos, newest first: what is in their `run.json`. `vehicle` is the name of the vehicle, which older runs do not say |
 | `POST /api/runs` | body `{kind, config}`; validates, creates, starts it in a process of its own. The stored configuration holds the vehicle inline and absolute file paths |
 | `GET /api/runs/{id}` | `{info, config, checkpoints, snapshots, artifacts}` |
 | `PATCH /api/runs/{id}` | body `{name}` |

@@ -24,6 +24,9 @@ export const RUN_KINDS: Record<RunKind, KindInfo> = {
 /** Kind of a run. The folder may hold runs of another version of Ember, with kinds this one does not know. */
 export const runKind = (run: Pick<RunInfo, "kind">): KindInfo => RUN_KINDS[run.kind] ?? { label: humanize(run.kind), icon: RunsIcon, page: null };
 
+/** Whether a list of runs has to say which vehicle each is about. */
+export const ofSeveralVehicles = (runs: readonly Pick<RunInfo, "vehicle">[]): boolean => new Set(runs.flatMap((run) => run.vehicle ?? [])).size > 1;
+
 const STATUS: Record<RunStatus, { label: string; tone: Tone }> = {
   queued: { label: "Queued", tone: "neutral" },
   running: { label: "Running", tone: "accent" },
