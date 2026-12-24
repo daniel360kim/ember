@@ -141,6 +141,10 @@ not write another conversion.
 - For anything else, `useQuery(key, load)` caches by key and shares requests; `invalidate(prefix)` refetches. When the
   key follows what somebody types, `useSettled(value, ms)` waits for a pause and `useLasting(query, owner)` keeps the
   last answer on screen until the next one is there.
+- For answers that should follow while a slider is still moving, `usePaced(value, ms)` lets a change through now and then and
+  the last one always, and `useInStep(key, load, owner, patience)` asks for the newest key only, one at a time. The preview
+  under the settings of the Fly page works like that: `api.preview(mission, signal)` returns the nominal flight, and an
+  aborted request stops it on the server.
 
 Failed calls throw an `ApiError`; validation failures are in `error.errors` by path, ready for `SchemaForm`.
 Elsewhere, `placeName(document, path)` turns such a path into "Airframe: wall thickness", and `sentence(message)`

@@ -1,6 +1,8 @@
-import { locate } from "../../../lib/sample";
+import { interpolate, locate } from "../../../lib/sample";
 import type { Vec3 } from "../../../scene";
 import type { Flight } from "../../../state/flights";
+
+export const positionAt = (flight: Flight, time: number): Vec3 => interpolate(flight.channel("position")!.data, 3, locate(flight.time, time)) as Vec3;
 
 /** Extent of the flown path and the pad, m. */
 export function extentOf(flight: Flight): { min: Vec3; max: Vec3 } {

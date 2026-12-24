@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { isAbort } from "../api/client";
 
 /**
  * Data fetched from the server once and shared by every component that asks for the same
@@ -37,7 +38,7 @@ function start(entry: Entry): Promise<unknown> {
     (error: Error) => {
       if (entry.promise === promise) {
         entry.promise = null;
-        set(entry, { data: entry.state.data, error, loading: false });
+        set(entry, { data: entry.state.data, error: isAbort(error) ? null : error, loading: false });
       }
       throw error;
     },
@@ -102,14 +103,24 @@ export function useLasting<T, Q extends Query<T>>(query: Q & Query<T>, owner: st
 /**
  * For a key that changes faster than the server can answer, as while somebody drags a slider. Asks for one thing at a
  * time, always for the newest, and keeps the last answer of the same `owner` meanwhile. `stale`: it answers an earlier key.
+ *
+ * With `patience`, a request for an earlier key is taken back when there is no answer within so many ms. That takes a `load`
+ * that hands on the signal, and a server that minds it: any other would work on both.
  */
-export function useInStep<T>(key: string | null, load: () => Promise<T>, owner: string): Query<T> & { stale: boolean; reload: () => void } {
-  const [asked, ask] = useState({ key, load });
-  const query = useQuery(asked.key, asked.load);
+export function useInStep<T>(key: string | null, load: (signal: AbortSignal) => Promise<T>, owner: string, patience = Infinity): Query<T> & { stale: boolean; reload: () => void } {
+  const [asked, ask] = useState(() => ({ key, load, request: new AbortController() }));
+  const query = useQuery(asked.key, () => asked.load(asked.request.signal));
   const { loading } = query;
   useEffect(() => {
-    if (key !== asked.key && !loading) ask({ key, load });
-  }, [key, asked, loading]);
+    if (key === asked.key || (loading && patience === Infinity)) return;
+    const next = () => ask({ key, load, request: new AbortController() });
+    if (!loading) return next();
+    const timer = setTimeout(() => {
+      asked.request.abort();
+      next();
+    }, patience);
+    return () => clearTimeout(timer);
+  }, [key, asked, loading, patience]);
   const { data, ...rest } = useLasting(query, owner);
   return { ...rest, data: key === null ? null : data, stale: key !== asked.key || loading };
 }

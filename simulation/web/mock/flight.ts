@@ -33,10 +33,11 @@ export interface MockFlight {
   parameters: Record<string, number | number[]>;
 }
 
-export function simulateFlight(vehicle: Analysis, seed: number, stopAtBurnout = false): MockFlight {
+/** Flight 0 is nominal, any other one is dispersed. `breeze`: the nominal wind, m/s east and north. */
+export function simulateFlight(vehicle: Analysis, seed: number, stopAtBurnout = false, breeze: readonly [number, number] = [2.4, 0.8]): MockFlight {
   const noise = random(seed + 1);
   const scale = seed === 0 ? 1 : 1 + 0.03 * noise.normal();
-  const wind: Vec = seed === 0 ? [2.4, 0.8, 0] : [2.4 + 1.5 * noise.normal(), 0.8 + 1.5 * noise.normal(), 0];
+  const wind: Vec = seed === 0 ? [...breeze, 0] : [breeze[0] + 1.5 * noise.normal(), breeze[1] + 1.5 * noise.normal(), 0];
   const disturbance = 0.04 * noise.normal();
   const rows: Record<string, number[]> = Object.fromEntries(Object.keys(channels).map((name) => [name, []]));
   const time: number[] = [];

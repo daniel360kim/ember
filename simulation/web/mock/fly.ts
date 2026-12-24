@@ -52,6 +52,14 @@ export function profile({ site, wind, turbulence, atmosphere }: EnvironmentSpec)
   };
 }
 
+/** The nominal flight of a mission. Of all its settings only the wind makes a difference here. */
+export function previewOf(mission: Record<string, unknown>): MockFlight {
+  const { vehicle, environment } = flownMission(mission);
+  const { altitude, wind_east, wind_north } = profile(environment);
+  const aloft = altitude.indexOf(50);
+  return simulateFlight(analyze(vehicle), 0, false, [wind_east[aloft]!, wind_north[aloft]!]);
+}
+
 // --- batches -----------------------------------------------------------------------------------------
 
 const batches = new Map<string, MockFlight[]>();

@@ -23,6 +23,9 @@ export interface Setup {
 /** Where the replay is watched from. */
 export type CameraMode = "follow" | "pad" | "onboard" | "free";
 
+/** What is looked at before the launch: the rocket on the pad, or the path it will take. */
+export type PadView = "rocket" | "path";
+
 /** Choices on this page that are kept between visits. */
 interface Kept {
   /** By vehicle, so that going back and forth between two rockets loses nothing. */
@@ -32,6 +35,7 @@ interface Kept {
   /** Channels with a chart, for steered flights and for others. */
   charts: { steered: string[]; passive: string[] };
   camera: CameraMode;
+  padView: PadView;
   /** Channel that colours the path. */
   colour: string;
 }
@@ -52,8 +56,8 @@ interface PageState extends Kept {
 
 export const usePage = create<PageState>()(
   persist(
-    (): PageState => ({ setups: {}, open: {}, charts: FIRST_CHARTS, camera: "follow", colour: "speed", pane: "setup", paneShown: null, span: null, refused: [], fresh: null, before: {} }),
-    { name: "ember-studio.fly", version: 1, partialize: ({ setups, open, charts, camera, colour }): Kept => ({ setups, open, charts, camera, colour }) },
+    (): PageState => ({ setups: {}, open: {}, charts: FIRST_CHARTS, camera: "follow", padView: "rocket", colour: "speed", pane: "setup", paneShown: null, span: null, refused: [], fresh: null, before: {} }),
+    { name: "ember-studio.fly", version: 1, partialize: ({ setups, open, charts, camera, padView, colour }): Kept => ({ setups, open, charts, camera, padView, colour }) },
   ),
 );
 

@@ -79,6 +79,24 @@ function applyRemoved(id: string): void {
   });
 }
 
+/** Resolves as soon as a run has ended, to true, or after `patience` ms to false. */
+export function hasEnded(id: string, patience: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const look = () => {
+      const run = useRunsStore.getState().runs.find((r) => r.id === id);
+      if (run && !isActive(run)) answer(true);
+    };
+    const stop = useRunsStore.subscribe(look);
+    const timer = setTimeout(() => answer(false), patience);
+    const answer = (over: boolean) => {
+      stop();
+      clearTimeout(timer);
+      resolve(over);
+    };
+    look();
+  });
+}
+
 // --- streams ----------------------------------------------------------------------------
 
 /**

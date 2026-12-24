@@ -10,7 +10,7 @@ import materials from "./fixtures/materials.json";
 import parameters from "./fixtures/parameters.json";
 import schemas from "./fixtures/schemas.json";
 import { simulateFlight, simulateSnapshot } from "./flight";
-import { batchOf, dropMission, ensembleOf, findMission, flightsOf, flownMission, keepMission, listMissions, profile } from "./fly";
+import { batchOf, dropMission, ensembleOf, findMission, flightsOf, flownMission, keepMission, listMissions, previewOf, profile } from "./fly";
 import { findMotor, fire, MOTORS } from "./motors";
 import { random } from "./random";
 import { addRun, runs, say, trainingRow, type MockRun } from "./runs";
@@ -146,6 +146,10 @@ const routes: [string, string, Handler][] = [
   ["PUT", "missions/*", ([id], _, body) => keepMission(mission(id!).id, body.spec!)],
   ["DELETE", "missions/*", ([id]) => (dropMission(mission(id!).id), null)],
   ["POST", "environment/profile", (_, __, body) => profile(body.environment!)],
+  ["POST", "preview", (_, __, body) => {
+    const { time, data: { position, speed, tilt }, ...header } = previewOf(body);
+    return encodeEmb1({ ...header, warnings: [], channels: ["position", "speed", "tilt"] }, { time, position: position!, speed: speed!, tilt: tilt! });
+  }],
 
   ["GET", "aero/runs", () => [...runs.values()].filter((r) => r.info.kind === "aero").map(describe)],
   ["GET", "aero/databases", () => [...databases.values()]],

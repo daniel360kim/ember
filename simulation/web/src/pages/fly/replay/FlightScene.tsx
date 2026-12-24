@@ -3,7 +3,6 @@ import { Mesh, MeshBasicMaterial, SphereGeometry } from "three";
 import type { Analysis } from "../../../api/types";
 import { fitScale, type ColorScale } from "../../../lib/color";
 import { formatNumber } from "../../../lib/format";
-import { interpolate, locate } from "../../../lib/sample";
 import { theme } from "../../../lib/theme";
 import type { Playback } from "../../../playback";
 import { Arrow, CameraMount, LaunchSite, meshBox, poseAt, RocketModel, SceneLabel, Trajectory, useSceneFrame, useSceneObject, Viewer, type Vec3 } from "../../../scene";
@@ -16,7 +15,7 @@ import { magnitudes, type Drawn } from "./charts";
 import { readAt, type FlightFacts, type Flown } from "./facts";
 import { WindSpeed } from "./Instruments";
 import type { LogEntry } from "./log";
-import { extentOf, sideOf, windOnTheWay } from "./path";
+import { extentOf, positionAt, sideOf, windOnTheWay } from "./path";
 import { PathLabels, type PathLabel } from "./PathLabels";
 import { canopiesOf, stacksOf } from "./stacks";
 
@@ -94,8 +93,6 @@ function StepBack({ subject }: { subject: () => Subject | null }) {
   }, "camera");
   return null;
 }
-
-const positionAt = (flight: Flight, time: number): Vec3 => interpolate(flight.channel("position")!.data, 3, locate(flight.time, time)) as Vec3;
 
 const pathLabels = (flight: Flight, log: readonly LogEntry[]): PathLabel[] =>
   log.filter((entry) => entry.marked).map((entry) => ({ id: entry.id, at: positionAt(flight, entry.time), text: entry.title === "Apogee" ? `Apogee ${formatNumber(entry.altitude, 3)} m` : entry.title }));

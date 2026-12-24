@@ -2,7 +2,7 @@ import { api } from "../api/client";
 import type { Container, EmberArray } from "../api/emb1";
 import type { FlightEvent, FlightHeader } from "../api/types";
 import { column } from "../lib/sample";
-import { useQuery, type Query } from "./query";
+import { fetchQuery, useQuery, type Query } from "./query";
 
 /** One simulated flight. Channel names and units are those of GET /api/channels. */
 export class Flight {
@@ -92,11 +92,16 @@ export class Snapshot {
 
 type Loaded<T> = Query<T> & { reload: () => void };
 
+const flightKey = (run: string, n: number, channels?: string[]): string => `flight:${run}/${n}?${channels?.join() ?? ""}`;
+const loadFlight = async (run: string, n: number, channels?: string[]): Promise<Flight> => new Flight(await api.runs.flight(run, n, channels));
+
 /** Flight `n` of a run; the first one is always the nominal flight. */
 export function useFlight(run: string | null, n = 0, channels?: string[]): Loaded<Flight> {
-  const key = run && `flight:${run}/${n}?${channels?.join() ?? ""}`;
-  return useQuery(key, async () => new Flight(await api.runs.flight(run!, n, channels)));
+  return useQuery(run && flightKey(run, n, channels), () => loadFlight(run!, n, channels));
 }
+
+/** The same outside a component, for what is about to be shown. */
+export const fetchFlight = (run: string, n = 0): Promise<Flight> => fetchQuery(flightKey(run, n), () => loadFlight(run, n));
 
 export function useSnapshot(run: string | null, iteration: number | null): Loaded<Snapshot> {
   const key = run && iteration !== null ? `snapshot:${run}/${iteration}` : null;

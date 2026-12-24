@@ -208,6 +208,9 @@ export const api = {
     artifactText: async (run: string, path: string) => (await request(artifact(run, path))).text(),
   },
 
+  /** The nominal flight of a mission, computed in passing: a few channels, and the numbers it would have as a run. */
+  preview: (mission: MissionSpec, signal?: AbortSignal) => binary<FlightHeader>("preview", { method: "POST", body: mission, signal }),
+
   controllers: files<ControllerSummary, SavedController>("controllers"),
   control: {
     analyze: (body: LoopRequest) => json<LoopAnalysis>("control/analyze", { method: "POST", body }),

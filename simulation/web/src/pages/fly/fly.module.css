@@ -199,6 +199,34 @@
   border: 1.5px solid var(--text);
 }
 
+/* What the settings lead to, always in sight below them. */
+.preview {
+  flex: none;
+  padding: var(--s2) var(--s4) 10px;
+  border-top: 1px solid var(--border-soft);
+}
+
+.preview header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 20px;
+  font-size: var(--fs-sm);
+}
+
+.preview h3 {
+  color: var(--text-dim);
+  font-size: inherit;
+  font-weight: 400;
+}
+
+.previewNumbers {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--s2);
+  margin-top: 4px;
+}
+
 /* --- a run ---------------------------------------------------------------------------------------- */
 
 .run {
