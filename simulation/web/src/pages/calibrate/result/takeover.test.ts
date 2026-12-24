@@ -58,6 +58,7 @@ test("a vehicle takes over what was found, once", () => {
   expect(missingIn(next, changes)).toEqual([changes[2]]);
   expect(relativeTo(vehicle, changes, drag)).toBe(drag);
   expect(relativeTo(next, changes, drag)).toMatchObject({ value: 1, deviation: expect.closeTo(0.05, 9) as number });
+  expect(corrections([relativeTo(next, changes, drag)], parameters)).toEqual({});
   expect(relativeTo(next, changes, estimates[1]!)).toBe(estimates[1]);
   expect(withChanges({ ...vehicle, stages: [] }, changes)).toBeNull();
 });

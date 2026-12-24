@@ -19,9 +19,9 @@ function components(estimates: readonly ParameterEstimate[], { name, size }: Par
   return size === 1 ? values[0]! : values;
 }
 
-/** Every flight is corrected by what was found, also the first one. */
+/** Every flight is corrected by what was found, also the first one. What is as usual needs no correction, and may vary in a batch. */
 export function corrections(estimates: readonly ParameterEstimate[], parameters: readonly ParameterInfo[]): Record<string, Dispersion> {
-  const kept = lasting(estimates);
+  const kept = lasting(estimates).filter(({ value, usual }) => value !== usual);
   return Object.fromEntries(parameters.filter((p) => kept.some((e) => e.parameter === p.name)).map((p): [string, Dispersion] => [p.name, { distribution: "fixed", low: components(kept, p, (e) => e.value, p.nominal), high: null }]));
 }
 
