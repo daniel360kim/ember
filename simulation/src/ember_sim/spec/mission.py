@@ -20,7 +20,7 @@ class Dispersion(Spec):
     distribution: Literal["uniform", "normal", "fixed"] = "uniform"
     low: Union[float, list[float]] = F(..., "Lower bound, one value or one per component")
     high: Optional[Union[float, list[float]]] = F(None, "Upper bound; ignored for 'fixed'")
-    nominal: Optional[Union[float, list[float]]] = F(None, "Value in the nominal flight; blank leaves that as the vehicle and the weather say")
+    nominal: Optional[Union[float, list[float]]] = F(None, "Value in the nominal flight, ignored for 'fixed'; blank leaves that as the vehicle and the weather say")
 
 
 class DispersionSpec(Spec):
