@@ -143,7 +143,7 @@ def main(setup: Path, pictures: Path) -> int:
         time.sleep(15)
         call("vehicles", {"spec": {**ask("vehicles/sparrow")["spec"], "name": "Mine"}})
         close()
-        wait(lambda: not left_over(), 60)
+        wait(lambda: not left_over(), 400, 5.0)      # its compiler makes its own libraries when it starts for the first time, and goes on with that
         (APP / "python" / "left.py").touch()
 
     @step("install without an administrator")

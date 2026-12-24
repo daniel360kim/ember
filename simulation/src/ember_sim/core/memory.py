@@ -63,9 +63,10 @@ def _status() -> _Status:
 
 
 def _committed(pid: int) -> float:
-    kernel, counters = ctypes.WinDLL("kernel32"), _Counters(ctypes.sizeof(_Counters))
+    kernel, counters, code = ctypes.WinDLL("kernel32"), _Counters(ctypes.sizeof(_Counters)), ctypes.c_uint32()
     kernel.OpenProcess.restype = ctypes.c_void_p
     process = ctypes.c_void_p(kernel.OpenProcess(0x1000, False, pid))       # to ask about it, and for nothing else
     kernel.K32GetProcessMemoryInfo(process, ctypes.byref(counters), counters.size)
+    kernel.GetExitCodeProcess(process, ctypes.byref(code))
     kernel.CloseHandle(process)
-    return float(counters.committed)
+    return float(counters.committed) if code.value == 259 else 0.0      # still active. One that has ended goes on telling what it took
