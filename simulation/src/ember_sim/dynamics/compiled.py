@@ -157,6 +157,7 @@ class _Program:
         self.widths: list[int] = []             # numbers per rocket in each input
         self.outputs: list[np.ndarray] = []     # of cells
         self.shown: int | None = None           # how many outputs are for the caller, if not all; the others are for the gradient
+        self.products: dict[int, tuple[Sequence[_Cell], _Table]] = {}       # by variable, the row and the table that it is the product of
         self._known: dict[tuple, _Var] = {}
 
     def add(self, kind: str, text: str, *operands: _Cell) -> _Var:
@@ -402,6 +403,7 @@ def _gradient_of(view: Callable[..., np.ndarray]) -> Callable[..., np.ndarray]:
 
 _LARGE = 256        # a matrix product with a table of more elements becomes a loop
 _WHOLE = 4096       # a table of more elements can only be looked up
+_VECTORS = 16       # a loop over the terms of a sum takes this many at a time in single precision, half in double
 
 
 class _Table:
@@ -422,6 +424,10 @@ class _Table:
             raise _Unsupported(f"calculating with all {self.places.size} numbers of a table; look up what is needed")
         text = f"{'splat' if self.kind == _REAL else 'whole'}(d{self.slot}[{{:d}}])"
         return _array(np.frompyfunc(lambda k: self.program.add(self.kind, text, int(k)), 1, 1)(self.places))
+
+    def pointer(self) -> str:
+        """Where the first number is, in C++."""
+        return f"d{self.slot} + {self.places.flat[0]}"
 
     def stride(self, dim: int) -> int:
         """Distance between neighbours along a dimension, which has to be the same everywhere."""
@@ -466,14 +472,84 @@ def _matmul(a: Any, b: Any) -> np.ndarray:
     if b.places.ndim != 2:
         raise _Unsupported("products with a stack of large tables")
     n, m = b.places.shape
-    text = f"product<{m}>({_blanks(n)}, d{b.slot} + {{:d}}, {{:d}}, {{:d}})"
-    rows = [b.program.add(_MANY, text, *(_convert(c, _REAL) for c in row), int(b.places[0, 0]), b.stride(0), b.stride(1)) for row in a.reshape(-1, n)]
-    return _array([b.program.add(_REAL, "{}[{:d}]", row, k) for row in rows for k in range(m)]).reshape(*a.shape[:-1], m)
+    rows = [[_convert(c, _REAL) for c in row] for row in a.reshape(-1, n)]
+    if n % _VECTORS == 0:
+        with contextlib.suppress(_NotAlike):
+            sums = _Terms(b.program, n).sums(rows, b)
+            return _array([b.program.add(_REAL, "{}[{:d}]", sums, k) for k in range(len(rows) * m)]).reshape(*a.shape[:-1], m)
+    text = f"product<{m}>({_blanks(n)}, {b.pointer()}, {{:d}}, {{:d}})"
+    products = [b.program.add(_MANY, text, *row, b.stride(0), b.stride(1)) for row in rows]
+    b.program.products.update((product.index, (row, b)) for product, row in zip(products, rows))
+    return _array([b.program.add(_REAL, "{}[{:d}]", product, k) for product in products for k in range(m)]).reshape(*a.shape[:-1], m)
 
 
 def _blanks(count: int) -> str:
     """Placeholders for the elements of an array in C++."""
     return "{{" + ", ".join(["{}"] * count) + "}}"
+
+
+class _NotAlike(Exception):
+    """The cells of a row are not one expression with an index in it."""
+
+
+class _Terms:
+    """A loop over the terms of a matrix product, where these are all the same expression and differ only in the
+    places of the tables they read.
+
+    That is so for the waves of turbulence and for the neurons of a layer. Written out, each of hundreds of
+    terms would be statements of its own.
+    """
+
+    def __init__(self, program: _Program, count: int):
+        self.program, self.count = program, count
+        self.given: list[_Cell] = []            # what the terms have in common, x[k] in C++
+        self.lines: list[str] = []
+        self._names: dict[tuple[int, ...], str] = {}
+
+    def sums(self, rows: Sequence[Sequence[_Cell]], table: _Table) -> _Var:
+        """The product of these rows with the table, one after the other in one array."""
+        values = ", ".join([self._name(row) for row in rows])
+        body = f"{' '.join(self.lines)} return std::array<V, {len(rows)}>{{{values}}};".replace("{", "{{").replace("}", "}}")
+        text = f"terms<{table.places.shape[1]}, {self.count}>({_blanks(len(self.given))}, {table.pointer()}, {{:d}}, {{:d}}, [&](const V* x, int n) {{{{ {body} }}}})"
+        return self.program.add(_MANY, text, *self.given, table.stride(0), table.stride(1))
+
+    def _name(self, cells: Sequence[_Cell]) -> str:
+        """The C++ variable that holds cell ``n`` and those after it."""
+        if all(c is cells[0] for c in cells):
+            if not any(c is cells[0] for c in self.given):
+                self.given.append(cells[0])
+            return f"x[{next(k for k, c in enumerate(self.given) if c is cells[0])}]"
+        if not all(isinstance(c, _Var) for c in cells):
+            raise _NotAlike
+        key = tuple(c.index for c in cells)
+        if key not in self._names:
+            expression = self._expression([self.program.statements[i] for i in key])
+            self._names[key] = f"t{len(self.lines)}"
+            self.lines.append(f"const V t{len(self.lines)} = {expression};")
+        return self._names[key]
+
+    def _expression(self, statements: Sequence[tuple[str, str, tuple[_Cell, ...]]]) -> str:
+        kind, text, first = statements[0]
+        if kind != _REAL or any(s[:2] != (kind, text) for s in statements):
+            raise _NotAlike
+        columns = list(zip(*(operands for _, _, operands in statements)))
+        if text == "{}[{:d}]":
+            if any(c is not first[0] for c in columns[0]) or first[0].index not in self.program.products or columns[1] != tuple(range(self.count)):
+                raise _NotAlike
+            row, table = self.program.products[first[0].index]
+            return " + ".join(f"{self._name([c] * self.count)} * {self._read(table.slot, places)}" for c, places in zip(row, table.places))
+        if found := re.fullmatch(r"splat\(d(\d+)\[\{:d\}\]\)", text):
+            return self._read(int(found[1]), np.array(columns[0]))
+        if "{:d}" in text:
+            raise _NotAlike
+        return text.format(*map(self._name, columns))
+
+    @staticmethod
+    def _read(slot: int, places: np.ndarray) -> str:
+        steps = np.diff(places)
+        if np.any(steps != steps[0]):
+            raise _NotAlike
+        return f"every(d{slot} + {places[0]} + n * {steps[0]}, {steps[0]})"
 
 
 def _chosen(cells: Sequence[_Cell], i: _Var) -> _Cell:
@@ -870,6 +946,7 @@ _TEMPLATE = r"""
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstring>
 #include <type_traits>
 #define __FAST_MATH__ 1     // the condition under which glibc offers its vector functions
 #include <cmath>
@@ -896,8 +973,30 @@ static inline V abs(V a) { return a < 0 ? -a : a; }
 static inline V sign(V a) { return real_part((a < 0) - (a > 0)); }
 static inline I remainder(I a, I b) { I r = a % b; return r < 0 ? r + b : r; }
 
+// Sine and cosine in plain arithmetic, which every compiler can do for all lanes at once. Reducing the angle to |r| <= pi/2
+// takes away a whole number of half turns. Adding HALVES leaves that number in the last bits, and an odd one turns the sign.
+constexpr bool FINE = sizeof(real) == 8;
+constexpr real HALVES = FINE ? 6755399441055744.0 : 12582912.0f, PI_HIGH = FINE ? 3.141592653589793116 : 3.1415927410125732f,
+               PI_LOW = FINE ? 1.2246467991473532e-16 : -8.7422776573475858e-8f;
+static inline V half_turns(V a) { return a * (real)0.31830988618379067154 + HALVES; }
+static inline V reduced(V a, V turns) { const V n = turns - HALVES; return a - n * PI_HIGH - n * PI_LOW; }
+static inline V signed_by(V turns, V a) { return (V)((I)a ^ ((I)turns << (8 * sizeof(real) - 1))); }
+template <size_t N> static inline V polynomial(V z, const double (&c)[N]) { V p = splat(c[N - 1]); for (int k = N - 2; k >= 0; --k) p = p * z + (real)c[k]; return p; }
+static inline V sin(V a) {
+  const V turns = half_turns(a), r = reduced(a, turns), z = r * r;
+  if (FINE) return signed_by(turns, r + r * z * polynomial(z, {-0.16666666666666186, 0.008333333333285542, -0.00019841269825056424, 2.7557316600575163e-06,
+                                                               -2.505188027532206e-08, 1.6048095450149664e-10, -7.373345070625189e-13}));
+  return signed_by(turns, r + r * z * polynomial(z, {-0.16666659550397264, 0.008333066245654719, -0.00019809602878231882, 2.6057805903714665e-06}));
+}
+static inline V cos(V a) {
+  const V turns = half_turns(a), r = reduced(a, turns), z = r * r;
+  if (FINE) return signed_by(turns, polynomial(z, {1.0, -0.49999999999999983, 0.04166666666666437, -0.0013888888888785643, 2.4801587279147688e-05,
+                                                   -2.755731652512416e-07, 2.0876567736515364e-09, -1.1463039266282336e-11, 4.6102931965648095e-14}));
+  return signed_by(turns, polynomial(z, {1.0, -0.49999999549527463, 0.04166664072713093, -0.0013888403498198579, 2.4761885801489348e-05, -2.6077098310074524e-07}));
+}
+
 // Lane by lane, in a form the compiler can turn into calls of vector functions. Not inline, because it would then check
-// every load in the program against the arrays of every call. With the 256 waves of turbulence that takes ten times as long.
+// every load in the program against the arrays of every call, and take ten times as long over a program with many of them.
 #define ALONE static __attribute__((noinline, const))
 #define FUNCTION(f) \
   ALONE V f(V a) { alignas(64) real x[W], y[W]; V r; EACH x[l] = a[l]; _Pragma("omp simd") EACH y[l] = std::f(x[l]); EACH r[l] = y[l]; return r; }
@@ -930,13 +1029,44 @@ template <bool RIGHT> static inline I search(const real* sorted, int n, V v) {  
   return r;
 }
 
+template <int M, size_t N> static inline void sums(const V (&x)[N], const real* table, int down, int across, V* y) {
+  V sum[M] = {};
+  for (size_t n = 0; n < N; ++n) for (int m = 0; m < M; ++m) sum[m] += x[n] * table[n * down + m * across];
+  for (int m = 0; m < M; ++m) y[m] = sum[m];
+}
 template <int M, size_t N> static std::array<V, M> product(const V (&x)[N], const real* table, int down, int across) {
-  std::array<V, M> y{};
-  for (int first = 0; first < M; first += 8) {              // as many sums as fit the registers
-    const int m = std::min(8, M - first);
-    V sum[8] = {};
-    for (size_t n = 0; n < N; ++n) for (int k = 0; k < m; ++k) sum[k] += x[n] * table[n * down + (first + k) * across];
-    for (int k = 0; k < m; ++k) y[first + k] = sum[k];
+  std::array<V, M> y;
+  int m = 0;
+  for (; m + 8 <= M; m += 8) sums<8>(x, table + m * across, down, across, &y[m]);       // as many as fit the registers
+  if constexpr (M % 8) sums<M % 8>(x, table + m * across, down, across, &y[m]);
+  return y;
+}
+
+// The product of a table with rows whose elements term(x, n) are so many and so much alike that it pays to fill the lanes with them
+// instead of with rockets. A rocket that flies alone, and is therefore in every lane, then needs to be dealt with only once.
+static inline V every(const real* table, int step) { V r; if (step == 1) memcpy(&r, table, sizeof r); else EACH r[l] = table[l * step]; return r; }
+template <int M, int N, size_t K, class Term> static auto terms(const V (&given)[K], const real* table, int down, int across, Term term) {
+  constexpr int R = std::tuple_size<decltype(term(given, 0))>::value;
+  std::array<V, R * M> y;
+  I differs{};
+  for (size_t k = 0; k < K; ++k) differs |= given[k] != splat(given[k][0]);
+  int alone = 1;
+  EACH alone &= !differs[l];
+  for (int l = 0; l < (alone ? 1 : W); ++l) {
+    V x[K], sum[R * M] = {};
+    for (size_t k = 0; k < K; ++k) x[k] = splat(given[k][l]);
+    for (int n = 0; n < N; n += W) {
+      const auto row = term(x, n);
+      for (int m = 0; m < M; ++m) {
+        const V weight = every(table + n * down + m * across, down);
+        for (int r = 0; r < R; ++r) sum[r * M + m] += row[r] * weight;
+      }
+    }
+    for (int k = 0; k < R * M; ++k) {
+      real total = 0;
+      for (int i = 0; i < W; ++i) total += sum[k][i];
+      if (alone) y[k] = splat(total); else y[k][l] = total;
+    }
   }
   return y;
 }
@@ -990,7 +1120,8 @@ def _source(program: _Program, data: Sequence[Tensor]) -> str:
         kind = "real" if data[k].is_floating_point() else "int64_t"
         pointers.append(f"  const {kind}* const d{k} = (const {kind}*)data[{k}];")
     parts = {
-        "REAL": "double" if program.dtype == torch.float64 else "float", "FUNCTIONS": " ".join(f"FUNCTION({name})" for name in _SMOOTH),
+        "REAL": "double" if program.dtype == torch.float64 else "float",
+        "FUNCTIONS": " ".join(f"FUNCTION({name})" for name in _SMOOTH if name not in ("sin", "cos")),
         "CODE": "\n".join([*pointers, code]), "INPUTS": len(program.widths), "OUTPUTS": len(widths), "SHOWN": program.shown or len(widths),
         "WIDTHS_IN": ", ".join(map(str, program.widths)), "WIDTHS_OUT": ", ".join(map(str, widths)), "TOTAL_IN": sum(program.widths), "TOTAL_OUT": sum(widths),
     }

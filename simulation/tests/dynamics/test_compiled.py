@@ -32,6 +32,7 @@ from ember_sim.dynamics.compiled import CompiledPlant
 from ember_sim.dynamics.interfaces import NEVER, EpisodeContext, ModuleOutput, PlantModule
 from ember_sim.dynamics.mass import MassModel
 from ember_sim.dynamics.plant import LaunchGuide, Plant
+from ember_sim.environment import build_environment
 from ember_sim.io.v1_yaml import load_vehicle
 from ember_sim.sim.adaptive import Event, integrate
 from ember_sim.sim.vehicle import compile_vehicle
@@ -48,11 +49,11 @@ pytestmark = pytest.mark.skipif(not (shutil.which("g++") or shutil.which("clang+
 # --- helpers ------------------------------------------------------------------------------------------
 
 
-def rod(friction=0.0, modules=(), **motor):
+def rod(friction=0.0, modules=(), environment=None, **motor):
     """A small rocket on a rail, whose code builds in a second."""
     engine = CylinderMotor(**{"thrust": 30.0, "gimbaled": True, **motor})
     guide = LaunchGuide((0.0, 0.1, 1.0), 2.0, friction=friction)
-    return Plant(UniformEnvironment(g=9.81, rho=1.2), engine, MassModel(rod_airframe(), engine, pivot=0.05), servo=GimbalServo(Gimbal(pivot=0.05)),
+    return Plant(environment or UniformEnvironment(g=9.81, rho=1.2), engine, MassModel(rod_airframe(), engine, pivot=0.05), servo=GimbalServo(Gimbal(pivot=0.05)),
                  guide=guide, modules=modules)
 
 
@@ -209,7 +210,61 @@ def test_a_diverged_row_does_not_disturb_the_others(atlas):
     assert not torch.isfinite(out[4]).all()
 
 
+class Layer(PlantModule):
+    """A push that is a wide sum over neurons, of which some may be of another kind than the others."""
+
+    def __init__(self, unlike=0):
+        super().__init__()
+        rng = np.random.default_rng(3)
+        self.unlike = unlike
+        for name, shape in (("into", (128, 6)), ("offset", (128,)), ("out", (3, 128))):
+            self.register_buffer(name, torch.as_tensor(rng.normal(size=shape)))
+
+    def contribute(self, k, ctx):
+        reach = torch.nn.functional.linear(k.x[:, 7:13], 0.1 * self.into, self.offset)
+        neurons = torch.cat([torch.tanh(reach[:, self.unlike:]), torch.cos(reach[:, :self.unlike])], dim=-1)
+        push = torch.nn.functional.linear(neurons, self.out)
+        return ModuleOutput(Loads(push, torch.zeros_like(push)))
+
+
+def turbulent():
+    return build_environment(EnvironmentSpec(turbulence=Turbulence(model="dryden", sigma=2.0)))
+
+
+@pytest.mark.parametrize("part, loops", [(lambda: dict(modules=(Layer(),)), 1), (lambda: dict(modules=(Layer(unlike=1),)), 0),
+                                         (lambda: dict(environment=turbulent()), 1)], ids=["neurons", "two kinds of neurons", "waves"])
+def test_wide_sums(cache, monkeypatch, part, loops):
+    """Many terms that are alike become a loop, in which a rocket comes out the same whoever flies next to it."""
+    sources, compile_ = [], compiled._compile
+    monkeypatch.setattr(compiled, "_compile", lambda source, library: (sources.append(source), compile_(source, library)))
+    plant = rod(**part())
+    fast, given = CompiledPlant(plant, background=False, cache_dir=cache), conditions(plant, 21)
+    together = native(fast, lambda: fast(*given))
+    assert_same({"xdot": together}, {"xdot": plant(*given)})
+    assert [len(re.findall("= terms<", source)) for source in sources] == [loops]
+    t, x, u, ctx = given
+    alone = [fast(t[i:i + 1], x[i:i + 1], u[i:i + 1], EpisodeContext(ctx.ep.index([i]), *(getattr(ctx, k)[i:i + 1] for k in ("t_ignite", "on_rail", "t_deploy", "fill_time")))) for i in range(21)]
+    torch.testing.assert_close(torch.cat(alone), together, rtol=0, atol=0)
+
+
 # --- functions of the derivative -----------------------------------------------------------------------------
+
+
+def circle(f, t, x):
+    """Has nothing to do with the plant."""
+    return torch.sin(t), torch.cos(t)
+
+
+@pytest.mark.parametrize("dtype", [F64, F32])
+def test_sine_and_cosine(cache, dtype):
+    """They are written out in the template, for compilers that have none for vectors. They are as good as the angle is known."""
+    plant = rod().to(dtype)
+    fast = CompiledPlant(plant, background=False, cache_dir=cache)
+    t = torch.as_tensor(np.concatenate([np.linspace(-20.0, 20.0, 4001), np.pi * np.arange(-9, 9) / 2, np.geomspace(1e-9, 1e5, 4000)]), dtype=dtype)[:, None]
+    _, x, u, ctx = conditions(plant, len(t), dtype=dtype)
+    ours, angle = native(fast, lambda: fast.run(circle, (t, x), u, ctx)), t[:, 0].double().numpy()
+    for mine, exact in zip(ours, (np.sin(angle), np.cos(angle))):
+        assert (np.abs(mine[:, 0].double().numpy() - exact) <= torch.finfo(dtype).eps * (4.0 + np.abs(angle))).all()
 
 
 def two_stages(f, t, x, dt, *, share):

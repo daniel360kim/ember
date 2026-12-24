@@ -22,8 +22,7 @@ the right statistics while each flight is still an individual draw.
 *Height.* Scale length and intensity follow MIL-F-8785C, so ``a_n`` changes with height, and
 differently for the horizontal and vertical components. That (height x wave) matrix is
 smooth: its first few singular vectors reproduce the gusts to 1.5 % of sigma. The factors
-belonging to height are columns of the environment's altitude table, those belonging to
-waves are folded into one matrix product.
+belonging to height are columns of the environment's altitude table.
 
 *Drift.* Taylor's hypothesis: the pattern moves with the mean wind. One speed is used for
 all heights, because carrying each height at its own wind would shear the pattern further
@@ -125,7 +124,7 @@ class FrozenTurbulence(nn.Module):
     row comes back in as the first argument of ``forward``.
     """
 
-    columns = 3 * _RANK
+    columns = 2 * _RANK
 
     def __init__(self, spec: EnvironmentSpec):
         super().__init__()
@@ -140,26 +139,26 @@ class FrozenTurbulence(nn.Module):
         amplitude = 2 * np.sqrt(_wave_energy(self.model, k, dk, lengths[:, None]))
         left, singular, right = np.linalg.svd(amplitude, full_matrices=False)
         self._by_length = CubicSpline(np.log(lengths), left[:, :_RANK] * singular[:_RANK])
-        mix = right[:_RANK, :, None] * polarization         # (rank, wave, xyz)
         # One rigid motion per realisation: three rows of rotation, one of displacement.
         rotation = Rotation.from_quat(rng.normal(size=(_REALISATIONS, 4))).as_matrix()
         shift = rng.uniform(-_SHIFT, _SHIFT, (_REALISATIONS, 1, 3))
 
         buffer = lambda a: torch.as_tensor(a, dtype=torch.float64)  # noqa: E731
-        self.register_buffer("wave", buffer(k[:, None] * np.column_stack([direction, sweep])))
+        # Everything about the waves is stored wave by wave along the last dimension, which is how processors like to read it.
+        self.register_buffer("wave", buffer(k * np.vstack([direction.T, sweep])))
         self.register_buffer("phase", buffer(rng.uniform(0, 2 * np.pi, _WAVES)))
-        self.register_buffer("mix", buffer(mix.transpose(0, 2, 1).reshape(3 * _RANK, _WAVES)))
+        self.register_buffer("modes", buffer(right[:_RANK]))
+        self.register_buffer("polarization", buffer(polarization.T))
         self.register_buffer("motion", buffer(np.concatenate([rotation, shift], axis=1)))
         self.register_buffer("wind_reference", buffer(mean_wind(spec, self.reference_height)))
         self.register_buffer("wind_drift", buffer(mean_wind(spec, _DRIFT_HEIGHT)))
 
     def height_factors(self, height: np.ndarray) -> np.ndarray:
-        """(N, columns): how strongly each singular vector enters the east, north and up gusts."""
-        horizontal, vertical = [
+        """(N, columns): how strongly each singular vector enters the horizontal gusts, then the vertical ones."""
+        return np.column_stack([
             sigma[:, None] * self._by_length(np.log(length))
             for sigma, length in zip(relative_intensity(height, self.reference_height), scale_lengths(self.model, height))
-        ]
-        return np.stack([horizontal, horizontal, vertical], axis=-1).reshape(len(height), -1)
+        ])
 
     def sigma(self, ep: EpisodeParams) -> Tensor:
         """Standard deviation of the horizontal gusts at the reference height, (B, 1) m/s.
@@ -182,9 +181,10 @@ class FrozenTurbulence(nn.Module):
         # Row vectors: x @ R is the position seen from the turned pattern, u @ R^T turns back.
         # The random sweeping of the waves enters as a fourth coordinate, sigma t.
         local = torch.baddbmm(shift, (pos_w - drift * t).unsqueeze(1), rotation).squeeze(1)
-        phase = linear(torch.cat([local, sigma * t], dim=-1), self.wave, self.phase)
-        fields = torch.bmm(linear(phase.cos(), self.mix).view(-1, _RANK, 3), rotation.mT)
-        return sigma * (factors.view(-1, _RANK, 3) * fields).sum(1)
+        phase = torch.addmm(self.phase, torch.cat([local, sigma * t], dim=-1), self.wave)
+        waves = factors.view(-1, 2, _RANK) @ self.modes * phase.cos().unsqueeze(1)
+        horizontal, vertical = (linear(waves, self.polarization) @ rotation.mT).unbind(1)
+        return sigma * torch.cat([horizontal[:, :2], vertical[:, 2:]], dim=-1)
 
 
 def _wave_energy(model: str, k: np.ndarray, dk: np.ndarray, lengths: np.ndarray) -> np.ndarray:
