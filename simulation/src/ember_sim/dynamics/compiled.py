@@ -1418,11 +1418,12 @@ def _compile(source: str, library: Path) -> None:
     native = ["-mcpu=native"] if platform.machine() in ("arm64", "aarch64") else ["-march=native", "-mprefer-vector-width=512"]
     if os.name == "nt" and Path(compiler[0]).stem not in ("zig", "clang++"):
         native = []     # GCC does not align the stack of 64-bit Windows for wide vectors (its bug 54412), and the program crashes
-    # Loops over exp and its like become calls of the vector functions of the system's library. gcc knows them, clang has to be told.
-    vectors = ["-fopenmp-simd", "-fveclib=Darwin_libsystem_m" if platform.system() == "Darwin" else "-fveclib=libmvec"]
+    # Loops over exp and its like become calls of the vector functions of the system's library, which Windows has not got.
+    # gcc knows them, clang has to be told.
+    vectors = {"Darwin": ["-fveclib=Darwin_libsystem_m"], "Windows": []}.get(platform.system(), ["-fveclib=libmvec"])
     file = library.with_suffix(".cpp")
     file.write_text(source)
-    for wishes in ([*native, *vectors], [*native, vectors[0]], native, []):         # not every compiler has all of it or knows the processor
+    for wishes in ([*native, "-fopenmp-simd", *vectors], [*native, "-fopenmp-simd"], native, []):   # not every compiler has all of it or knows the processor
         command = [*compiler, *_FLAGS, *wishes, str(file), "-o", str(library), "-lm", *self_contained(compiler)]
         run = subprocess.run(command, capture_output=True, text=True, check=False, timeout=600)
         if run.returncode == 0:
