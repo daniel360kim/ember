@@ -18,7 +18,6 @@ _NOT_IN_A_RECORD = {
     "sensor_noise_scale": "the noise of the record is always estimated",
 }
 _FARTHEST = 8.0             # times the usual spread; nothing real lies beyond
-_LONGEST_DELAY = 0.05       # s, sim.loop.MAX_EXTRA_DELAY
 _WEIGHED = 0.01             # doubt of a mass that comes from a scale, as a fraction
 _FORECAST = 1.5             # m/s, of a wind that comes from weather data; docs/validation.md takes the same
 
@@ -98,5 +97,5 @@ def _unknown(p: ParamDef, spread: tuple[float, float], name: str, component: int
     if p.unit == "x" and low > 0.0:
         return Unknown(name, "x", p.nominal, max(abs(math.log(low)), abs(math.log(high))), True, (0.0, math.inf), p.name, component)
     # Delays, free play and wind factors cannot be negative.
-    limits = (0.0 if low == 0.0 else -math.inf, _LONGEST_DELAY if p.name == "control_delay" else math.inf)
+    limits = (0.0 if low == 0.0 else -math.inf, math.inf if p.largest is None else p.largest)
     return Unknown(name, p.unit, p.nominal, max(high - p.nominal, p.nominal - low), False, limits, p.name, component)

@@ -10,15 +10,15 @@ const DEG = 180 / Math.PI;
 export const gainNeeded = ({ aero, gimbal }: Steering): (number | null)[] => aero.map((a, i) => (gimbal[i]! > 0 ? Math.max(0, a / gimbal[i]!) : null));
 
 /** Largest angle of attack that full deflection balances at every airspeed, deg; null where it balances any. */
-export const angleHeld = (steering: Steering, limitDeg: number): (number | null)[] =>
-  gainNeeded(steering).map((gain) => (gain !== null && gain > limitDeg / 90 ? limitDeg / gain : null));
+export const angleHeld = (steering: Steering): (number | null)[] =>
+  gainNeeded(steering).map((gain) => (gain !== null && gain > steering.reach_deg / 90 ? steering.reach_deg / gain : null));
 
 /** Angle of attack in a side wind, deg. */
 export const windAngle = (speed: readonly number[], wind: number): number[] => speed.map((v) => Math.atan2(wind, v) * DEG);
 
 /** Airspeed above which a side wind tilts the flow more than the gimbal can hold; null when it never does in the range shown. */
-export function windLimit(steering: Steering, limitDeg: number, wind: number): number | null {
-  const held = angleHeld(steering, limitDeg);
+export function windLimit(steering: Steering, wind: number): number | null {
+  const held = angleHeld(steering);
   const angle = windAngle(steering.speed, wind);
   const spare = held.map((h, i) => (h ?? 90) - angle[i]!);
   for (let i = 1; i < spare.length; i++) {

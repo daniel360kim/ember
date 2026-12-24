@@ -189,10 +189,12 @@ def test_a_flight_is_the_same_in_a_process_that_waited(tmp_path, root, monkeypat
     """To the last bit, although it has flown something else before."""
     from ember_sim import jobs
     from ember_sim.studio.configs import load_job
+    from ember_sim.studio.loops import fly
 
     monkeypatch.delenv("EMBER_RUNS", raising=False)
     runner = JobRunner(RunStore(tmp_path / "runs"), cwd=tmp_path)
     spec = load_job("flight", root / "configs" / "missions" / "atlas-hop.yaml", ["simulation.stop=apogee"])
+    fly(spec, runner.store)     # its native code would otherwise come in the middle of the first flight
     flights = []
     try:
         for waits in (False, True):

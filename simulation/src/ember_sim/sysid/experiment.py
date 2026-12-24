@@ -174,7 +174,7 @@ class Experiment:
         unknowns: the episode parameters that are asked for, then the errors of the instruments, last what is ``given`` with some doubt.
         window: seconds after liftoff that are fitted.
         horizon: until when the record can be compared with a simulation, s after liftoff.
-        unseen: how much higher the rocket climbs after that, m; infinite if the record does not show heights.
+        unseen: how much higher the rocket climbs after that, m; infinite if the record does not show its height.
         dt: interval of the clock on which record and simulation are compared, s.
         sampled: the recorded quantities, and ``record`` (N,) the values of all of them in a row.
         fitted: (N,) whether a value lies in the window. The others serve to judge the result.
@@ -285,7 +285,7 @@ class Experiment:
             horizon = min(last, top, opening)
             if opening < top:
                 self.notes.append(Note("parachute", f"something pulls at the rocket {top - opening:.1f} s before its highest point, most likely its parachute, so the comparison ends there"))
-        self.unseen = climb_left(self.log.signals, begin + horizon)
+        self.unseen = 0.5 * G0 * max(top - horizon, 0.0) ** 2 + climb_left(self.log.signals)
         start, end = max(self.spec.window[0], 0.0), min(self.spec.window[1], horizon)
         if end - start < 0.5:       # half a second of a flight says nothing
             raise ValueError(f"the record can be compared from liftoff to {horizon:.1f} s after it, of which the window {self.spec.window} leaves {max(end - start, 0.0):.2f} s; "

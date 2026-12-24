@@ -12,7 +12,7 @@ from ember_sim.sysid.flightlog import read_log
 
 CONFIGS = Path(__file__).resolve().parents[1] / "configs"
 COMMAND = re.compile(r"^# +ember (\w+) configs/(\S+)$", re.M)
-VARIABLES = {"sparrow-fins": ["fins span", "fins root chord", "fins sweep"], "atlas-wind": ["airframe length", "battery placement offset"]}
+VARIABLES = {"sparrow-fins": ["fins span", "fins root chord", "fins sweep"], "atlas-wind": ["nose length", "airframe length"]}
 
 
 @pytest.mark.parametrize("path", sorted((CONFIGS / "studies").glob("*.yaml")), ids=lambda path: path.stem)

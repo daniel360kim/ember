@@ -32,6 +32,7 @@ from ember_sim.dynamics.compiled import CompiledPlant
 from ember_sim.dynamics.interfaces import NEVER, EpisodeContext, ModuleOutput, PlantModule
 from ember_sim.dynamics.mass import MassModel
 from ember_sim.dynamics.plant import LaunchGuide, Plant
+from ember_sim.environment import build_environment
 from ember_sim.io.v1_yaml import load_vehicle
 from ember_sim.sim.adaptive import Event, integrate
 from ember_sim.sim.vehicle import compile_vehicle
@@ -48,12 +49,12 @@ pytestmark = pytest.mark.skipif(not (shutil.which("g++") or shutil.which("clang+
 # --- helpers ------------------------------------------------------------------------------------------
 
 
-def rod(friction=0.0, modules=(), **motor):
+def rod(friction=0.0, modules=(), environment=None, **motor):
     """A small rocket on a rail, whose code builds in a second."""
     engine = CylinderMotor(**{"thrust": 30.0, "gimbaled": True, **motor})
     guide = LaunchGuide((0.0, 0.1, 1.0), 2.0, friction=friction)
-    return Plant(UniformEnvironment(g=9.81, rho=1.2), engine, MassModel(rod_airframe(), engine, pivot=0.05), servo=GimbalServo(Gimbal(pivot=0.05)),
-                 guide=guide, modules=modules)
+    return Plant(environment or UniformEnvironment(g=9.81, rho=1.2), engine, MassModel(rod_airframe(), engine, pivot=0.05),
+                 servo=GimbalServo(Gimbal(pivot=0.05)), guide=guide, modules=modules)
 
 
 def shipped(name, **launch):
@@ -75,6 +76,11 @@ def conditions(plant, rows, seed=0, dtype=F64):
     ctx = ctx.replace(on_rail=ctx.on_rail * tensor(rng.random(rows) < 0.3), fill_time=tensor(0.2 + opened),
                       t_ignite=torch.where(tensor(lit) < 0.7, tensor(lit) * t, NEVER), t_deploy=torch.where(tensor(opened) < 0.5, tensor(opened) * t, NEVER))
     return t, x, tensor(0.1 * rng.normal(size=(rows, plant.controls.dim))), ctx
+
+
+def some_of(conditions, rows):
+    *tensors, ctx = conditions
+    return *(v[rows] for v in tensors), EpisodeContext(EpisodeParams(ctx.ep.data[rows]), *(getattr(ctx, k)[rows] for k in ("t_ignite", "on_rail", "t_deploy", "fill_time")))
 
 
 def tensors(value, path=""):
@@ -157,6 +163,15 @@ def differentiate(function, plant, rows):
     return dict(zip(("t", "x", "u", "parameters", "t_ignite", "t_deploy", "fill_time"), gradients))
 
 
+def test_the_attitude_on_the_pad(atlas):
+    """Where the state derivative is needed to balance the rocket, it comes from native code."""
+    plant, fast = atlas
+    ctx = conditions(plant, 5)[3]
+    with without_the_eager_plant(fast):
+        ours = fast.launch_state(ctx, 0.3)
+    assert_same({"x": ours}, {"x": plant.launch_state(ctx, 0.3)})
+
+
 def test_gradients_are_those_of_autograd(small):
     plant, fast = small
     ours, eager = native(fast, lambda: differentiate(fast.evaluate, plant, 40)), differentiate(plant.evaluate, plant, 40)
@@ -209,7 +224,60 @@ def test_a_diverged_row_does_not_disturb_the_others(atlas):
     assert not torch.isfinite(out[4]).all()
 
 
+class Layer(PlantModule):
+    """A push that is a wide sum over neurons, of which some may be of another kind than the others."""
+
+    def __init__(self, unlike=0):
+        super().__init__()
+        rng = np.random.default_rng(3)
+        self.unlike = unlike
+        for name, shape in (("into", (128, 6)), ("offset", (128,)), ("out", (3, 128))):
+            self.register_buffer(name, torch.as_tensor(rng.normal(size=shape)))
+
+    def contribute(self, k, ctx):
+        reach = torch.nn.functional.linear(k.x[:, 7:13], 0.1 * self.into, self.offset)
+        neurons = torch.cat([torch.tanh(reach[:, self.unlike:]), torch.cos(reach[:, :self.unlike])], dim=-1)
+        push = torch.nn.functional.linear(neurons, self.out)
+        return ModuleOutput(Loads(push, torch.zeros_like(push)))
+
+
+def turbulent():
+    return build_environment(EnvironmentSpec(turbulence=Turbulence(model="dryden", sigma=2.0)))
+
+
+@pytest.mark.parametrize("part, loops", [(lambda: dict(modules=(Layer(),)), 1), (lambda: dict(modules=(Layer(unlike=1),)), 0),
+                                         (lambda: dict(environment=turbulent()), 1)], ids=["neurons", "two kinds of neurons", "waves"])
+def test_wide_sums(cache, monkeypatch, part, loops):
+    """Many terms that are alike become a loop, in which a rocket comes out the same whoever flies next to it."""
+    sources, compile_ = [], compiled._compile
+    monkeypatch.setattr(compiled, "_compile", lambda source, library: (sources.append(source), compile_(source, library)))
+    plant = rod(**part())
+    fast, given = CompiledPlant(plant, background=False, cache_dir=cache), conditions(plant, 21)
+    together = native(fast, lambda: fast(*given))
+    assert_same({"xdot": together}, {"xdot": plant(*given)})
+    assert [len(re.findall("= terms<", source)) for source in sources] == [loops]
+    alone = [fast(*some_of(given, slice(i, i + 1))) for i in range(21)]
+    torch.testing.assert_close(torch.cat(alone), together, rtol=0, atol=0)
+
+
 # --- functions of the derivative -----------------------------------------------------------------------------
+
+
+def circle(f, t, x):
+    """Has nothing to do with the plant."""
+    return torch.sin(t), torch.cos(t)
+
+
+@pytest.mark.parametrize("dtype", [F64, F32])
+def test_sine_and_cosine(cache, dtype):
+    """They are written out in the template, for compilers that have none for vectors. They are as good as the angle is known."""
+    plant = rod().to(dtype)
+    fast = CompiledPlant(plant, background=False, cache_dir=cache)
+    t = torch.as_tensor(np.concatenate([np.linspace(-20.0, 20.0, 4001), np.pi * np.arange(-9, 9) / 2, np.geomspace(1e-9, 1e5, 4000)]), dtype=dtype)[:, None]
+    _, x, u, ctx = conditions(plant, len(t), dtype=dtype)
+    ours, angle = native(fast, lambda: fast.run(circle, (t, x), u, ctx)), t[:, 0].double().numpy()
+    for mine, exact in zip(ours, (np.sin(angle), np.cos(angle))):
+        assert (np.abs(mine[:, 0].double().numpy() - exact) <= torch.finfo(dtype).eps * (4.0 + np.abs(angle))).all()
 
 
 def two_stages(f, t, x, dt, *, share):
@@ -540,7 +608,7 @@ def test_a_call_that_does_not_fit_is_left_to_the_eager_plant(small, cache):
     with pytest.warns(RuntimeWarning, match=r"shape \(1, 1\)"):
         torch.testing.assert_close(fast(t, x, u, same), plant(t, x, u, same), rtol=0, atol=0)
     native(fast, lambda: fast(t, x, u, ctx))
-    assert fast(t[:0], x[:0], u[:0], EpisodeContext(EpisodeParams(ctx.ep.data[:0]), *(getattr(ctx, k)[:0] for k in ("t_ignite", "on_rail", "t_deploy", "fill_time")))).shape == (0, 17)
+    assert fast(*some_of((t, x, u, ctx), slice(0))).shape == (0, 17)
 
 
 @pytest.mark.filterwarnings("ignore:the plant runs without native code")
@@ -626,10 +694,10 @@ print(any(library.loaded for library in fast._libraries.values()))
 
 @pytest.mark.slow
 def test_the_benchmark_shows_a_table_and_the_same_flight_twice():
-    tool = [sys.executable, str(SIMULATION / "tools" / "benchmark.py"), "--batches", "2", "--seconds", "0.01", "--threads", "1"]
+    tool = [sys.executable, str(SIMULATION / "tools" / "benchmark.py"), "--batches", "2", "--seconds", "0.01", "--threads", "1", "--flights", "3"]
     shown = subprocess.run(tool, capture_output=True, text=True, check=True).stdout
     assert "cannot be used" not in shown
     speed_ups = [int(n) for n in re.findall(r"/s +(\d+)x$", shown, re.MULTILINE)]
     assert len(speed_ups) == 4 and min(speed_ups) > 3
     apogees = [float(h) for h in re.findall(r"apogee ([\d.]+) m", shown)]
-    assert len(apogees) == 2 and abs(apogees[0] - apogees[1]) < 0.01
+    assert len(apogees) == 2 and abs(apogees[0] - apogees[1]) < 0.01 and "3 dispersed flights" in shown

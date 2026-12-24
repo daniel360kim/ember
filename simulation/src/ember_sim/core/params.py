@@ -11,6 +11,7 @@ is an exact no-op on every model.
 
 from __future__ import annotations
 
+from itertools import compress
 from typing import Iterable, Mapping
 
 import torch
@@ -77,6 +78,17 @@ class EpisodeParams:
         for p in PARAMS:
             v = self.data[row, _SLICES[p.name]].tolist()
             out[p.name] = v[0] if p.size == 1 else v
+        return out
+
+    def differing(self) -> list[dict[str, float | list[float]]]:
+        """For every row the parameters that are not nominal."""
+        data, nominal = self.data.cpu(), EpisodeParams.nominal(1, dtype=self.data.dtype).data
+        out: list[dict[str, float | list[float]]] = [{} for _ in range(self.batch)]
+        for p in PARAMS:
+            values = data[:, _SLICES[p.name]]
+            differs = (values != nominal[:, _SLICES[p.name]]).any(-1).tolist()
+            for entry, value in compress(zip(out, values.tolist()), differs):
+                entry[p.name] = value if p.size > 1 else value[0]
         return out
 
     @classmethod

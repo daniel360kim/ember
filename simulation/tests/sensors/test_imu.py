@@ -155,7 +155,7 @@ def test_allan_deviation():
 
     The curve of a Gauss-Markov process is the textbook one (IEEE Std 952, annex C).
     """
-    imu, dt, tc = Imu(rate=6660), 2.0, DRIFT_TIME
+    imu, dt, tc = Imu(rate=6660, bandwidth=200.0), 2.0, DRIFT_TIME
     seen = noise_only(imu, nominal(250), 1350, dt=dt)[150:]
     rate = torch.stack([m.gyro_mean for m in seen]).flatten(1).numpy()
     for m in (1, 3, 10, 30, 95, 250):

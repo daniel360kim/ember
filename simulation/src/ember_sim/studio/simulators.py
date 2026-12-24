@@ -49,17 +49,17 @@ def _build(mission: MissionSpec) -> "FlightSimulator":
     import torch
 
     from ..dynamics.compiled import CompiledPlant
-    from ..sim.mission import build_simulator, simulator_for
+    from ..sim.mission import build_simulator, needs_computer, simulator_for
     from ..sim.vehicle import compile_vehicle, relocate
 
     s = mission.simulation
     if s.device not in (None, "cpu"):
         return build_simulator(mission)
-    precision = getattr(torch, s.dtype)
-    name = f"{vehicle_key(mission.vehicle)} {s.dtype}"
+    precision, computer = getattr(torch, s.dtype), needs_computer(mission)
+    name = f"{vehicle_key(mission.vehicle)} {s.dtype} {computer}"
 
     def plant() -> tuple["Vehicle", Callable[["Plant"], "CompiledPlant"]]:
-        vehicle = _vehicles.get(name, lambda: compile_vehicle(mission.vehicle).to(dtype=precision))
+        vehicle = _vehicles.get(name, lambda: compile_vehicle(mission.vehicle, computer=computer).to(dtype=precision))
         moved = relocate(vehicle, mission.environment, mission.launch, physics=s.physics).to(dtype=precision)
         return moved, lru_cache(maxsize=None)(partial(CompiledPlant, background=False))     # each of its plants is translated once
 

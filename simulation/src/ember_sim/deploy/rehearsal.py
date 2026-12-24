@@ -62,8 +62,8 @@ def rehearse(mission: MissionSpec, *, number: int = 0, store: "RunStore | None" 
         mission: with a controller that runs on the flight computer: 'firmware', its own PID or a policy
             on board, or a trained 'policy', which goes on board for this. Estimator and guidance do not
             count, because the firmware brings its own.
-        number: which flight of a Monte Carlo batch; 0 is the nominal one. It has the rocket and the weather of that
-            flight but other sensor noise, because the flights of a batch draw theirs together.
+        number: which flight of a Monte Carlo batch; 0 is the nominal one. It has the rocket, the weather and the sensor
+            noise of that flight.
         store: where run ids are looked up; the default run folder when omitted.
         base_dir: folder that file names in the mission start from.
     """
@@ -76,7 +76,7 @@ def rehearse(mission: MissionSpec, *, number: int = 0, store: "RunStore | None" 
     simulator = FlightSimulator(vehicle, settings, mission.launch, loop, rhs=CompiledPlant, ground_time=_ON_THE_GROUND)
     ep = sample_dispersions(dispersions_of(mission, vehicle), number + 1, mission.seed).index(slice(number, None))
 
-    flight = simulator.fly(ep, seed=mission.seed + number)[0]
+    flight = simulator.fly(ep, seed=mission.seed, numbers=[number])[0]
     moments = [Moment(e.detail, e.time, e.altitude, e.speed) for e in flight.events if e.name == "flight_computer"]
     problems = _problems(flight, moments, flight.event("release"), simulator.timeline.waiting_devices)
     if (weak := check_launch(vehicle, computer.library).problem) and len(moments) > 1:

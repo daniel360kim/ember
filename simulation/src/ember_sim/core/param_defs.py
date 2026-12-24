@@ -18,6 +18,8 @@ class ParamDef:
     doc: str
     #: usual limits (low, high); of what depends on the shape, those of a rocket of 76 mm with fins on a tube (see ``sim.dispersion.usual_spreads``)
     spread: tuple[float, float]
+    #: the most that the simulator has room for, if there is such a limit
+    largest: float | None = None
 
 
 PARAMS: tuple[ParamDef, ...] = (
@@ -34,7 +36,7 @@ PARAMS: tuple[ParamDef, ...] = (
     ParamDef("gimbal_tau_scale", 1, 1.0, "x", "gimbal", "Multiplies the actuator time constant", (0.7, 1.4)),
     ParamDef("gimbal_rate_scale", 1, 1.0, "x", "gimbal", "Multiplies the actuator rate limit", (0.6, 1.1)),
     ParamDef("gimbal_backlash", 1, 0.0, "rad", "gimbal", "Extra peak-to-peak free play in the linkage", (0.0, 0.0052)),
-    ParamDef("control_delay", 1, 0.0, "s", "gimbal", "Extra transport delay from command to servo", (0.0, 0.02)),
+    ParamDef("control_delay", 1, 0.0, "s", "gimbal", "Extra transport delay from command to servo; a longer one belongs into command_delay of the gimbal", (0.0, 0.02), largest=0.05),
     # --- mass
     ParamDef("dry_mass_scale", 1, 1.0, "x", "mass", "Multiplies airframe mass (inertia scales with it)", (0.97, 1.03)),
     ParamDef("cg_offset", 3, 0.0, "m", "mass", "Airframe CG shift in body axes", (-0.003, 0.003)),

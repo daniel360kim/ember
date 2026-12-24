@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
-from typing import Any, Literal, Mapping, get_args, get_origin
+from typing import Any, Iterable, Literal, Mapping, get_args, get_origin
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_serializer
@@ -85,12 +85,23 @@ class Spec(BaseModel):
         """A copy with other values in some places, such as ``{"stages.0.parts.2.span": 0.06}``, checked like a file."""
         document = self.model_dump(mode="json", by_alias=True)
         for path, value in values.items():
-            *way, last = [int(key) if key.isdigit() else key for key in path.split(".")]
-            node = document
-            for key in way:
-                node = node[key]
-            node[last] = value
+            *way, last = _keys(path)
+            _at(document, way)[last] = value
         return type(self).model_validate(document)
+
+    def value_at(self, path: str) -> Any:
+        """What stands at such a place, ready for JSON."""
+        return _at(self.model_dump(mode="json", by_alias=True), _keys(path))
+
+
+def _keys(path: str) -> list[int | str]:
+    return [int(key) if key.isdigit() else key for key in path.split(".")]
+
+
+def _at(document: Any, way: Iterable[int | str]) -> Any:
+    for key in way:
+        document = document[key]
+    return document
 
 
 _DISPLAY = {"m": ("mm", 1e3), "kg": ("g", 1e3)}

@@ -41,7 +41,7 @@ from torch import Tensor, nn
 from ..core.constants import P_SL
 from ..core.math3d import cross, inv3, matvec, quat_deriv, quat_exp, quat_from_two_vectors, quat_mul, quat_rotate, quat_to_matrix
 from ..core.state import S, StateLayout
-from ..core.types import Loads, PlantOutput
+from ..core.types import AirState, Loads, PlantOutput, PropulsionState
 from ..spec.simulation import PhysicsOptions
 from .interfaces import NEVER, EpisodeContext, Kinematics, PlantModule
 from .mass import MassModel, rotate_by
@@ -203,15 +203,7 @@ class Plant(nn.Module):
         over_cg = stream / ms.mass
         over_airframe = over_cg + cg_rate
         v_air_b = matvec(rot_t, vel - air.wind_w) - over_airframe
-        if self.aero is not None and opt.aerodynamics:
-            exhaust = (prop.burning * p.exit_radius**2).sum(1, keepdim=True) * torch.pi
-            if not opt.power_on_base_drag:
-                exhaust = torch.zeros_like(exhaust)
-            fins = x[:, self.layout["fins"]] if "fins" in self.layout else None
-            brake = x[:, self.layout["airbrake"]] if "airbrake" in self.layout else None
-            aero = self.aero.loads(air, v_air_b, omega, cg, ep, exhaust_area=exhaust, fin_deflection=fins, airbrake=brake)
-        else:
-            aero = Loads(torch.zeros_like(pos), torch.zeros_like(pos))
+        aero = self.airloads(x, omega, air, v_air_b, prop, cg, ep)
 
         force, moment = thrust.force_b + aero.force_b, thrust.moment_b + aero.moment_b
         extra_dot: dict[str, Tensor] = {}
@@ -258,6 +250,17 @@ class Plant(nn.Module):
             xdot=torch.cat(parts, dim=-1), air=air, mass=ms, propulsion=prop, aero=aero, thrust=thrust,
             accel_w=accel, omega_dot=omega_dot, specific_force_b=specific, aux={"v_air_b": v_air_b, **aux},
         )
+
+    def airloads(self, x: Tensor, omega: Tensor, air: AirState, v_air_b: Tensor, prop: PropulsionState, cg: Tensor, ep) -> Loads:
+        """Aerodynamic loads in the state ``x``, but at the body rates ``omega``, which may be others."""
+        if self.aero is None or not self.options.aerodynamics:
+            return Loads(torch.zeros_like(omega), torch.zeros_like(omega))
+        exhaust = (prop.burning * self.propulsion.exit_radius**2).sum(1, keepdim=True) * torch.pi
+        if not self.options.power_on_base_drag:
+            exhaust = torch.zeros_like(exhaust)
+        fins = x[:, self.layout["fins"]] if "fins" in self.layout else None
+        brake = x[:, self.layout["airbrake"]] if "airbrake" in self.layout else None
+        return self.aero.loads(air, v_air_b, omega, cg, ep, exhaust_area=exhaust, fin_deflection=fins, airbrake=brake)
 
     @staticmethod
     def _swing(ge: dict, cg: Tensor, mass: Tensor, nozzle: Tensor, rate: Tensor, accel: Tensor):

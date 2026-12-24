@@ -8,7 +8,7 @@ import pytest
 
 from ember_sim.core.constants import G0
 from ember_sim.sysid.flightlog import Liftoff, Signal, apogee_time, climb_left, find_liftoff, noise_level, opening_time, read_log, standard_altitude, thin
-from ember_sim.validation.dataset import DATA, altimeter_reading, load_case
+from ember_sim.validation.dataset import altimeter_reading, load_case
 
 ROCKETPY = Path("/home/user/rocketpy-team/rocketpy/data/rockets")
 
@@ -72,6 +72,24 @@ def test_the_top_is_not_the_spike_of_the_ejection_charge(tmp_path):
     assert apogee_time(log.signals) == pytest.approx(top, abs=0.1) and log.liftoff.time == pytest.approx(0.0, abs=0.2)
 
 
+@pytest.mark.parametrize("rate, noise", [(200.0, 0.5), (10.0, 0.3), (1.0, 0.0)])
+@pytest.mark.parametrize("end", [4.0, 10.0, 12.23, 16.0])
+def test_how_much_higher_the_rocket_climbs_after_the_end_of_the_record(rate, noise, end):
+    """Without drag it is what the books say, and nothing for a record that goes on to the top or beyond."""
+    t = np.arange(0.0, end + 1e-9, 1 / rate)
+    height, _ = climb(t)
+    left = climb(np.array([12.23]))[0][0] - height[-1] if t[-1] < 12.23 else 0.0
+    found = climb_left({"altitude": Signal(t, height + noise * np.random.default_rng(0).standard_normal(len(t)), "a")})
+    assert found == pytest.approx(left, rel=0.05, abs=0.05)
+    assert climb_left({"load_factor": Signal(t, height, "f")}) == math.inf, "nobody knows without a height"
+
+
+def test_a_record_that_falls_silent_on_the_ground_climbs_no_more():
+    """Some write a last line long after the others."""
+    t = np.append(np.arange(0.0, 24.0, 0.1), 60.0)
+    assert climb_left({"altitude": Signal(t, climb(t)[0], "a")}) == 0.0
+
+
 @pytest.mark.parametrize("name", ["specific_force.z", "acceleration.up"])
 def test_a_pull_shortly_before_the_top_is_noticed(tmp_path, name):
     """And a motor that burns out, drag that fades, noise, and a pull while the rocket falls are not taken for one."""
@@ -85,27 +103,20 @@ def test_a_pull_shortly_before_the_top_is_noticed(tmp_path, name):
     assert seen(-20.0 * (np.abs(t - top + 1.0) < 0.1)) == pytest.approx(top - 1.2, abs=0.13)
 
 
-@pytest.mark.parametrize("rate, noise", [(50.0, 0.5), (1.0, 0.0)])
-def test_how_much_higher_a_rocket_gets(rate, noise):
-    """Whether or not the record goes on. One that ends with the burn does not show the top, though its last height is the largest."""
-    t = np.arange(-2.0, 16.0, 1.0 / rate)
-    height, _ = climb(t)
-    height += noise * np.random.default_rng(0).standard_normal(len(t))
-    top = climb(np.linspace(0.0, 14.0, 10_000))[0].max()
-    left = lambda time, shown: climb_left({"altitude": Signal(t[t <= shown], height[t <= shown], "")}, time)  # noqa: E731
-    for time in (7.0, 11.0, 12.0):
-        exact = top - climb(np.array([time]))[0][0]
-        assert left(time, shown=time) == pytest.approx(exact, rel=0.02, abs=0.2)
-        assert left(time, shown=16.0) == pytest.approx(exact, rel=0.2, abs=0.5 + 3.0 / rate), "as well as the samples show when it was at the top"
-    assert left(2.0, shown=2.0) > 0.5 * height[t <= 2.0].max()
-    assert left(13.0, shown=16.0) == 0.0
-    assert climb_left({"specific_force.z": Signal(t, height, "")}, 7.0) == math.inf
-
-
-def test_the_charge_at_the_top_makes_no_climb():
-    """It blows into the barometer of Juno III just when the rocket is there."""
-    signals = read_log(DATA / "juno3" / "record.csv").signals
-    assert climb_left(signals, apogee_time(signals)) == 0.0
+@pytest.mark.parametrize("name", ["specific_force.z", "load_factor", "acceleration.up"])
+@pytest.mark.parametrize("dying", [0.05, 1.0])
+def test_a_burnout_shortly_before_the_top_is_not_taken_for_a_pull(name, dying):
+    """A light, thick rocket on a small motor coasts for two seconds and a half. What it feels passes through zero while the thrust
+    gives way to the drag, by which it then slows down as in the books: ``v = u tan(g s / u)``, ``s`` seconds before the top."""
+    burn, coast, fastest = 1.9, 2.5, 30.0       # s, s, and m/s at which it would fall
+    t = np.arange(0.0, burn + coast + 1.0, 0.02)
+    turn = G0 * np.clip(burn + coast - t, 0.0, coast) / fastest
+    drag, speed = G0 * np.tan(turn) ** 2, fastest * np.tan(turn[0])
+    push = speed / burn + G0
+    height = np.where(t < burn, 0.5 * speed / burn * t**2, 0.5 * speed * burn + fastest**2 / G0 * np.log(np.cos(turn) / np.cos(turn[0])))
+    force = np.interp(t, [burn - dying, burn], [push, -drag[0]]) * (t < burn) - drag * (t >= burn) + 0.05 * np.random.default_rng(0).standard_normal(len(t))
+    felt = {"specific_force.z": force, "load_factor": np.abs(force), "acceleration.up": force - G0}[name]
+    assert opening_time({"altitude": Signal(t, height, "a"), name: Signal(t, felt, "f")}) == math.inf
 
 
 def test_satellite_positions(tmp_path):

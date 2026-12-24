@@ -42,7 +42,8 @@ _TRIGGER: _Fields = {"delay": ("deploy_delay", operator.add)}
 @dataclass(frozen=True)
 class Change:
     path: str                       # in the vehicle file, such as "stages.0.motors.0.gimbal.travel"
-    value: Any                      # that belongs there, ready for JSON
+    before: Any                     # what stands there, ready for JSON
+    value: Any                      # that belongs there, likewise
     parameters: tuple[str, ...]     # of the calibration that this takes care of
 
 
@@ -52,30 +53,38 @@ def vehicle_changes(vehicle: "Vehicle", found: Mapping[str, Sequence[float]]) ->
     Args:
         found: parameters by name, each with all of its components.
     """
-    yield from _changes("aero", vehicle.spec.aero, _AERO, found)
+    for path, value, parameters in _places(vehicle, found):
+        yield Change(path, vehicle.spec.value_at(path), value, parameters)
+
+
+_Place = tuple[str, Any, tuple[str, ...]]       # path, value and parameters of a change
+
+
+def _places(vehicle: "Vehicle", found: Mapping[str, Sequence[float]]) -> Iterator[_Place]:
+    yield from _numbers("aero", vehicle.spec.aero, _AERO, found)
     installed = iter(vehicle.configurations[0].mounts)
     for s, stage in enumerate(vehicle.spec.stages):
         for m, mount in enumerate(stage.motors):
             place, motor = f"stages.{s}.motors.{m}", next(installed).motor
             if concerned := tuple(name for name in _MOTOR if name in found):
-                yield Change(f"{place}.motor", _as_flown(motor, *(found.get(name, [1.0])[0] for name in _MOTOR)), concerned)
+                yield f"{place}.motor", _as_flown(motor, *(found.get(name, [1.0])[0] for name in _MOTOR)), concerned
             if mount.gimbal is not None:
-                yield from _changes(f"{place}.gimbal", mount.gimbal, _GIMBAL, found)
+                yield from _numbers(f"{place}.gimbal", mount.gimbal, _GIMBAL, found)
         for p, part in enumerate(stage.parts):
             if part.type in ("parachute", "streamer"):
                 known = part if part.cd is not None else part.model_copy(update={"cd": streamer_cd(part.length, part.mass / (part.length * part.width))})
-                yield from _changes(f"stages.{s}.parts.{p}", known, _CANOPY, found)
-                yield from _changes(f"stages.{s}.parts.{p}.trigger", part.trigger, _TRIGGER, found)
+                yield from _numbers(f"stages.{s}.parts.{p}", known, _CANOPY, found)
+                yield from _numbers(f"stages.{s}.parts.{p}.trigger", part.trigger, _TRIGGER, found)
 
 
-def _changes(place: str, owner: Any, fields: _Fields, found: Mapping[str, Sequence[float]]) -> Iterator[Change]:
+def _numbers(place: str, owner: Any, fields: _Fields, found: Mapping[str, Sequence[float]]) -> Iterator[_Place]:
     for name, (parameter, combined) in fields.items():
         old = getattr(owner, name)
         if parameter not in found or old is None:       # a servo without a limit has none that could be another one
             continue
         both = isinstance(old, tuple)
         new = [_rounded(combined(a, b)) for a, b in zip(old if both else (old,), found[parameter])]
-        yield Change(f"{place}.{name}", new if both else new[0], (parameter,))
+        yield f"{place}.{name}", new if both else new[0], (parameter,)
 
 
 def _as_flown(motor: MotorData, thrust: float, burn: float, propellant: float) -> dict[str, Any]:

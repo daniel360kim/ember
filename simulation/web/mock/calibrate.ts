@@ -1,5 +1,6 @@
 import type { CalibrationSpec, ThrustCurve, VehicleSpec } from "../src/api/specs";
 import type { HowToRead, LogFile, LogReading, LogSignal, MetricsRow, MotorCurve, ParameterInfo } from "../src/api/types";
+import { getIn } from "../src/lib/path";
 import type { Calibration, CalibratedChannel, ParameterEstimate, VehicleChange } from "../src/pages/calibrate/calibration";
 import parameters from "./fixtures/parameters.json";
 import { findMotor } from "./motors";
@@ -88,11 +89,12 @@ const componentsOf = (names: readonly string[]): string[] =>
   });
 
 /** What has to stand in the vehicle file: thrust, drag, and the linkage of the nozzle. */
-function changesOf({ aero, stages }: VehicleSpec, estimates: readonly ParameterEstimate[]): VehicleChange[] {
+function changesOf(vehicle: VehicleSpec, estimates: readonly ParameterEstimate[]): VehicleChange[] {
+  const { aero, stages } = vehicle;
   const found = (parameter: string, i = 0) => estimates.find((e) => e.parameter === parameter && e.component === i)?.value;
   const change = (parameters: string[], path: string, value: unknown): VehicleChange[] => {
     const known = parameters.filter((name) => estimates.some((e) => e.parameter === name));
-    return known.length === 0 ? [] : [{ path, value, parameters: known }];
+    return known.length === 0 ? [] : [{ path, before: getIn(vehicle, path.split(".")), value, parameters: known }];
   };
   const mounts = stages.flatMap(({ motors }, s) => motors.map((mount, m) => ({ ...mount, path: `stages.${s}.motors.${m}` })));
   return [

@@ -20,14 +20,17 @@ from torch import Tensor
 from ..control.base import NavState
 
 
+def ctrl_fields(nav: NavState, altitude: Tensor) -> Tensor:
+    """(B, 12), the fields of ``ctrl::CtrlInput`` in their order."""
+    return torch.cat([nav.quat[:, 3:], nav.quat[:, :3], nav.omega, nav.accel, altitude, nav.velocity[:, 2:]], dim=-1)
+
+
 def ctrl_input(nav: NavState, pad_altitude: float | None = None) -> np.ndarray:
-    """(B, 12) float32, the fields of ``ctrl::CtrlInput``.
+    """The same as the flight computer has them, in single precision.
 
     ``pad_altitude`` (m) is the altitude the simulator gives a rocket that stands on its pad.
     """
-    altitude = nav.altitude - (pad_altitude or 0.0)
-    fields = torch.cat([nav.quat[:, 3:], nav.quat[:, :3], nav.omega, nav.accel, altitude, nav.velocity[:, 2:]], dim=-1)
-    return np.ascontiguousarray(fields.detach().cpu().numpy(), np.float32)
+    return np.ascontiguousarray(ctrl_fields(nav, nav.altitude - (pad_altitude or 0.0)).detach().cpu().numpy(), np.float32)
 
 
 def nozzle_command(gimbal_deg: Tensor, channels: int = 2) -> Tensor:

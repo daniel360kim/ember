@@ -29,9 +29,9 @@ class TickMeasurement(Measurement):
 class AvionicsSensors(SensorSuite):
     """IMU and barometer as described by :class:`~ember_sim.spec.vehicle.Avionics`.
 
-    Constant errors (bias, scale, mounting) come from the episode parameters. Noise and bias drift
-    are drawn from the ``generator`` and from nowhere else: without one the sensors are noise-free,
-    but still filtered, sampled, limited and rounded.
+    Constant errors (bias, scale, mounting) come from the episode parameters. White noise and bias
+    drift are made of the ``noise`` given: without it the sensors are noise-free, but still filtered,
+    sampled, limited and rounded.
     """
 
     def __init__(self, avionics: Avionics, *, dt: float, station: float | None = None):
@@ -44,6 +44,7 @@ class AvionicsSensors(SensorSuite):
         self.imu = InertialSensor(avionics.imu, dt=dt, station=station, offset_xy=avionics.offset_xy)
         self.barometer = PressureSensor(avionics.barometer, dt=dt)
         self.memory_size = self.imu.memory_size + self.barometer.memory_size
+        self.draws = self.imu.draws + self.barometer.draws
 
     def initial_memory(self, out: PlantOutput, x: Tensor, ep: EpisodeParams) -> Tensor:
         return torch.cat([self.imu.initial_memory(out, x, ep), self.barometer.initial_memory(out, x, ep)], dim=-1)
@@ -55,12 +56,10 @@ class AvionicsSensors(SensorSuite):
         return TickMeasurement(ep.gyro_bias, accel, out.air.pressure, torch.ones_like(t), ep.gyro_bias, accel, out.air.temperature)
 
     def forward(self, t: Tensor, out: PlantOutput, x: Tensor, ep: EpisodeParams, memory: Tensor,
-                generator: torch.Generator | None = None) -> tuple[TickMeasurement, Tensor]:
-        imu_noise = baro_noise = None
-        if generator is not None:
-            draws = [self.imu.draws, self.barometer.draws]
-            noise = torch.randn(x.shape[0], sum(draws), generator=generator, device=x.device, dtype=x.dtype)
-            imu_noise, baro_noise = noise.split(draws, dim=-1)
+                noise: Tensor | torch.Generator | None = None) -> tuple[TickMeasurement, Tensor]:
+        if isinstance(noise, torch.Generator):
+            noise = torch.randn(x.shape[0], self.draws, generator=noise, device=x.device, dtype=x.dtype)
+        imu_noise, baro_noise = noise.split([self.imu.draws, self.barometer.draws], dim=-1) if noise is not None else (None, None)
         imu_memory, baro_memory = memory.split([self.imu.memory_size, self.barometer.memory_size], dim=-1)
         latest, mean, imu_memory = self.imu(out, x, ep, imu_memory, imu_noise)
         pressure, new, baro_memory = self.barometer(out, ep, baro_memory, baro_noise)

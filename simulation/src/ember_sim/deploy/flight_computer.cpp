@@ -314,6 +314,7 @@ struct Seen {
   float time_s;
   ctrl::CtrlInput input;
 };
+constexpr int kSeen = 13;  // floats in it
 
 // How many periods of a clock are over at the end of tick `k`, for `per_tick` of them in a tick.
 int64_t Passed(int64_t k, double per_tick) {
@@ -409,25 +410,34 @@ const char* flight_computer_layout() {
   return layout.c_str();
 }
 
-// Advances `rows` flight computers by one tick of the simulator. A memory of zeros is one that has
-// not been switched on yet. `gimbal_deg` gets where the firmware sends its nozzle, x and y.
-void flight_computer_tick(
-    int rows, const Settings* settings, const Seen* seen, double* memory, float* gimbal_deg) {
-  for (int row = 0; row < rows; ++row, ++seen, gimbal_deg += 2) {
+// Advances `rows` flight computers by one tick of the simulator. Each has a row of `in`, which holds
+// what is Seen and then its memory. A memory of zeros is one that has not been switched on yet. Its
+// row of `out` gets where the firmware sends the nozzle, x and y in degrees, and the new memory.
+void flight_computer_tick(int rows, const Settings* settings, const double* in, double* out) {
+  static_assert(sizeof(Seen) == kSeen * sizeof(float));
+  for (int row = 0; row < rows; ++row) {
+    float fields[kSeen];
+    std::copy_n(in, kSeen, fields);
+    Seen seen;
+    std::memcpy(&seen, fields, sizeof seen);
+    const double* const memory = in + kSeen;
+
     SwitchOn(*settings);
     if (memory[0] > 0.5) {
       Load(memory);
-      Advance(*settings, *seen);
+      Advance(*settings, seen);
     } else {
-      log_.now = seen->time_s;
-      Arm(*settings, *seen);
+      log_.now = seen.time_s;
+      Arm(*settings, seen);
     }
     ++link_.ticks;
-    std::copy_n(seen->input.gyro_rps, 3, link_.gyro_rps);
-    std::copy_n(seen->input.accel_mps2, 3, link_.accel_mps2);
-    memory = Save(memory);
-    gimbal_deg[0] = g_gimbal.slew_x_.current();
-    gimbal_deg[1] = g_gimbal.slew_y_.current();
+    std::copy_n(seen.input.gyro_rps, 3, link_.gyro_rps);
+    std::copy_n(seen.input.accel_mps2, 3, link_.accel_mps2);
+    out[0] = g_gimbal.slew_x_.current();
+    out[1] = g_gimbal.slew_y_.current();
+    double* const end = Save(out + 2);
+    in = memory + (end - out - 2);
+    out = end;
   }
 }
 

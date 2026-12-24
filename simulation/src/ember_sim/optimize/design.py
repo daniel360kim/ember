@@ -27,7 +27,7 @@ The metrics that can be a goal or a limit, in SI units, besides those of :func:`
     mass, length, thrust_to_weight  those of the design page: with motors, on the pad
     wind_limit                      m/s, 2 m above the ground, of a steady wind over open land in which the nose stays within
                                     30 degrees of the vertical until burnout, with everything else as planned
-    nozzle_use                      largest share of its travel that the nozzle needs on the nominal flight
+    nozzle_use                      largest share of the way to its stops that the nozzle needs on the nominal flight
 
 The command line and the Studio go through :func:`run_job`, which leaves in the run directory
 
@@ -194,8 +194,9 @@ class Bench:
         except (ValueError, ArithmeticError, RuntimeError) as e:
             return {}, str(e)
         metrics.update({name: value for name, value in flight.summary.items() if math.isfinite(value)})
-        if vehicle.gimbal is not None:
-            metrics["nozzle_use"] = float(np.abs(flight.data["gimbal"]).max() / math.radians(vehicle.gimbal.limit_deg))
+        if (gimbal := vehicle.gimbal) is not None:
+            servos = (np.degrees(flight.data["gimbal"]) - gimbal.zero_deg) / gimbal.travel      # which the stops hold, not the thrust
+            metrics["nozzle_use"] = float(np.abs(servos).max() / gimbal.limit_deg)
         missing = sorted(self.asked - metrics.keys())
         return metrics, f"{', '.join(missing)} cannot be told, the flight ended with {outcome(flight.events)!r}" if missing else ""
 
@@ -238,10 +239,11 @@ class Bench:
         return FlightSimulator(vehicle, SimulationSpec(stop=stop), self.launch, _autopilot(vehicle), rhs=lambda plant: CompiledPlant(plant, background=False))
 
     def built(self, vehicle: VehicleSpec) -> Vehicle:
-        return compile_vehicle(vehicle, self.environment, self.launch, base_dir=self.folder)
+        steered = any(m.gimbal for stage in vehicle.stages for m in stage.motors)
+        return compile_vehicle(vehicle, self.environment, self.launch, base_dir=self.folder, computer=steered)
 
     def remarks(self) -> list[Note]:
-        """What in the vehicle may keep a study from seeing the effect of a change."""
+        """What a study cannot see, for reasons that lie in the vehicle or in what may change."""
         notes = []
         if self.original.aero.database:
             notes.append(Note("fixed", f"the aerodynamic coefficients come from {self.original.aero.database} and do not follow changes of the shape; "
@@ -251,6 +253,8 @@ class Bench:
                 notes.append(Note("fixed", f"the mass of {stage.name!r} is the measured one and does not follow changes of its parts; remove 'measured' to have it computed"))
         if any(m.gimbal for stage in self.original.stages for m in stage.motors):
             notes.append(Note("autopilot", "an ideal autopilot steers every design; fly the result with the real controller"))
+        if any(".placement." in v.path for v in self.variables):
+            notes.append(Note("collisions", "nobody looks whether a part that moves runs into another one; see where it has ended before you build it"))
         return notes
 
 

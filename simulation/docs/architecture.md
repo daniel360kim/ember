@@ -44,18 +44,37 @@ Imports point downward only. `spec` imports neither torch nor a geometry kernel.
 optional packages (OpenCASCADE, gmsh, FastAPI, gymnasium, onnx) are imported inside the
 functions that need them, with an error message naming the extra to install.
 
-### Native dynamics
+### Native code
 
-`dynamics/compiled.py` runs the plant's own torch code once on symbolic tensors, turns the
+`dynamics/compiled.py` runs the project's own torch code once on symbolic tensors, turns the
 recorded operators into one C++ function and compiles it with the local compiler (cached per
-user, checked against the eager plant when loaded). A flight takes about half a second instead
-of ten, and there is still only one copy of the physics. Without a compiler everything works,
-just slowly. What this asks of physics code:
+user, checked against torch when loaded). There is still only one copy of the physics.
 
-- numbers of the vehicle are floats or tensors on modules, never literals chosen by a branch;
+Flights go further. `sim/native.py` records the steps of the integrator, the event functions, the
+control tick (sensors, estimator, guidance, controller, actuators) and the channels of a flight as
+well. A driver in C++, `sim/native.cpp`, calls them and contains no equation itself. It flies every
+rocket on a clock of its own, on as many threads as torch may use, until Python has to deal with
+something: a motor lights, a canopy opens, the leg is over. The nominal flight of the Atlas takes
+30 ms of processor time and one of a batch in gusts 7 ms, a thirtieth and an eighth of what it takes
+if Python goes from step to step. `sim/adaptive.py` still does that where there is no native code:
+without a compiler, on other devices, for gradients, and in the first seconds of a new kind of
+vehicle. The tests use it as the reference, with which events agree to a microsecond.
+
+Once its code is there, a flight is the same to the last bit, whatever the number of threads and
+whoever else is in the batch. With `CompiledPlant(plant, background=False)` a simulator waits for it.
+
+What this asks of physics and of controllers:
+
+- numbers are floats or tensors on modules, never literals chosen by a branch;
 - no Python branching on the state: use `torch.where`;
 - a torch operator nobody has used before may need a line in `_RULES`; until then the plant
-  runs eagerly and the warning names the operator.
+  runs eagerly and the warning names the operator;
+- software that is not made of torch, like the firmware, is a C function without a state of its
+  own and is called through `compiled.call_rows`.
+
+A controller that cannot keep to that, because it searches for a plan like `mpc` and `mppi`, flies as
+well: its ticks stay in Python, only the steps between them are native. Its simulator knows why, in
+`bodies[0].legs.ticks.failure`.
 
 ## From a file to a flight
 
@@ -140,6 +159,7 @@ compile_vehicle(spec, environment=None, launch=None, ...) -> Vehicle    # one Co
 relocate(vehicle, environment=None, launch=None, ...) -> Vehicle        # the same in other air or on another rail, sharing all else
 usual_spreads(geometry) -> dict[str, tuple[float, float]]               # limits of every episode parameter for a rocket of this shape
 adaptive.integrate(f, t0, x0, ctx, *, t_end, events, stops, ...)        # every row has its own clock and events
+FlightSimulator(vehicle, settings, launch, loop, rhs=CompiledPlant).fly(ep, seed=0, numbers=None, ...) -> list[Flight]
 build_loop(vehicle, *, estimator, guidance, controller, dt=None) -> ClosedLoop
 
 # control
@@ -198,7 +218,10 @@ with the reason. `FirmwareSpec.policy` puts a trained policy on board: the C++ t
 in place of the PID. `firmware.activation` names the lines of `main.cpp` that this takes on the real
 board, and the tests compile a firmware with exactly these changes and compare the two.
 
-Sensors draw noise only from the `generator` they are given; `None` means noise-free. Filters
+Sensors make noise only of the `noise` they are given, standard normal numbers or a generator to draw
+them from; `None` means noise-free. In a simulated flight these numbers follow from the seed, the
+number of the flight and that of the control tick (`sensors/noise.py`), so any flight of a batch can be
+flown again alone: `FlightSimulator.fly(ep, seed=seed, numbers=[17])`. Filters
 align on `SensorSuite.at_rest(...)`, never on a measurement taken under thrust.
 
 The moving mass of a gimbal (`Gimbal.moving_mass`) must also be a part, or be inside the
