@@ -85,7 +85,8 @@ that somebody waits for should start with it:
   waits to be told its run. Whatever a flight loads late or works out once per process belongs
   into `sim.mission.prepare`. A process is only used if neither the code nor the environment
   has changed since it was started. It is for flights and has one core (`studio/threads.py`);
-  batches and other heavy jobs start a process of their own with all of them.
+  batches and other heavy jobs start a process of their own with all of them. Its successor is
+  started when the flight is on screen, because loading torch would compete with both.
 - `studio/preview.py` flies the nominal flight in the server while the settings change.
   `studio/simulators.py` keeps the compiled vehicles for it and for the trial flights of the
   Control page, which take turns. What a new model of the plant needs to know about the vehicle

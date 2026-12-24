@@ -38,6 +38,22 @@ def test_a_waiting_process_takes_the_next_job_and_is_replaced(runner, store):  #
     assert len(set(pids)) == 3, "every job has a process of its own"
 
 
+@pytest.mark.parametrize("patience, meanwhile", [(60.0, False), (0.0, True)])
+def test_the_next_process_does_not_compete_with_a_flight(runner, store, monkeypatch, patience, meanwhile):  # noqa: F811
+    """It comes after the flight, but does not wait for the end of one that takes long."""
+    monkeypatch.setattr(processes, "FLYING", patience)
+    monkeypatch.setattr(processes, "DRAWING", 0.0)
+    wait_for_spare(runner)
+    run = new_run(store, "wait")
+    runner.submit(run)
+    until(lambda: run.info["progress"])  # which takes longer than to start another process
+    if meanwhile:
+        until(lambda: runner.spare.pid)
+    assert bool(runner.spare.pid) == meanwhile
+    runner.stop(run)
+    until(lambda: runner.spare.pid)
+
+
 def test_a_job_finds_the_same_surroundings_in_it(runner, store, monkeypatch):  # noqa: F811
     monkeypatch.setenv("TOY_GREETING", "loading")
     monkeypatch.setenv("ODD VALUE", "a=b\nc\udcff")

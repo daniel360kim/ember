@@ -22,6 +22,7 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
@@ -38,6 +39,7 @@ OUTPUT = "output.txt"  # in artifacts/
 MAX_LIGHT = 4          # every process that has loaded torch takes about half a gigabyte
 GRACE = 5.0            # s between terminating a process and killing it
 IDLE = 600.0           # s without a flight after which no process is kept ahead any more
+FLYING, DRAWING = 5.0, 1.0  # s that the next process waits, at most for a flight to end and then for the browser to show it
 
 
 class JobConflict(Exception):
@@ -217,8 +219,15 @@ class JobRunner:
         if process is None:
             with open(output, "wb") as file:
                 process = subprocess.Popen([*recipe.command, str(run.path)], stdin=subprocess.DEVNULL, stdout=file, **recipe.options)
-        self.expect()  # who flies once flies again
+        threading.Thread(target=self._replace, args=(run.id,), daemon=True).start()
         return process
+
+    def _replace(self, run_id: str) -> None:
+        """Who flies once flies again, so have the next process ready. But loading it takes a core, which this flight and its picture need first."""
+        with self._changed:
+            self._changed.wait_for(lambda: run_id not in self._jobs, FLYING)
+        time.sleep(DRAWING)
+        self.spare.prepare(self._recipe(heavy=False))
 
     def _watch(self, job: _Job, process: subprocess.Popen) -> None:
         code = process.wait()
