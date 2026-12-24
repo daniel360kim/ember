@@ -89,6 +89,9 @@ def test_what_is_known_of_the_rocket_counts_in_its_preview(client, mission):
     assert header["summary"]["apogee"] == run_mission(MissionSpec.model_validate({**corrected, "flights": 1})).nominal.summary["apogee"]
     assert header["summary"]["apogee"] > 1.1 * fly(client, mission)[0]["summary"]["apogee"]
     assert header["parameters"] == {"thrust_scale": 1.1}
+    # Nor does the spread around a value count, but the value does.
+    around = {**mission, "dispersions": {"parameters": {"thrust_scale": {"low": 1.05, "high": 1.15, "nominal": 1.1}}}}
+    assert fly(client, {**around, "flights": 20})[0]["summary"] == header["summary"]
 
 
 def test_long_flights_are_thinned_but_keep_their_events(client, mission, monkeypatch):

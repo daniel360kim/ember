@@ -39,14 +39,15 @@ def usual_dispersions(geometry: VehicleGeometry, *idle: str) -> DispersionSpec:
 
 
 def sample_dispersions(spec: DispersionSpec, flights: int, seed: int = 0, *, dtype=torch.float64, device=None) -> EpisodeParams:
-    """Episode parameters of ``flights`` flights. The first one is nominal.
+    """Episode parameters of ``flights`` flights. The first one is the nominal flight: all is as the vehicle and the weather say, unless a
+    dispersion brings a ``nominal`` value of its own, because a calibration has found another one and the flights vary around that.
 
     Every parameter draws from its own random stream, set by the seed and the parameter's name, and
     flight ``n`` gets its ``n``-th row. A flight therefore stays the same when more flights are
     added, when the batch is split, and when another parameter is dispersed as well.
 
-    A parameter with the distribution 'fixed' is not a dispersion but a correction, for example
-    the result of a calibration. It holds for every flight, the first one included.
+    A parameter with the distribution 'fixed' is not a dispersion but a correction. It holds for every
+    flight, the first one included.
     """
     ep = EpisodeParams.nominal(flights, dtype=torch.float64)
     if spec.enabled and spec.parameters:
@@ -69,7 +70,7 @@ def _draw(p: ParamDef, d: Dispersion, flights: int, seed: int) -> np.ndarray:
         values = low + (high - low) * rng.random((flights, p.size))
     else:  # normal, with low and high two standard deviations from the mean
         values = 0.5 * (low + high) + 0.25 * (high - low) * rng.standard_normal((flights, p.size))
-    values[0] = p.nominal
+    values[0] = p.nominal if d.nominal is None else _bounds(p, "nominal", d.nominal)
     return values
 
 

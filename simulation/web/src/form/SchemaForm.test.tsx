@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { act, useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Schemas } from "../api/types";
+import { between } from "../domain/parameters";
 import { click, render, type } from "../test/render";
 import { emptyValue, modelShape } from "./schema";
 import { SchemaForm } from "./SchemaForm";
@@ -185,5 +186,5 @@ test("dispersions are switched on with their usual spread", async () => {
   await act(async () => {}); // the parameter list has arrived
   await click([...form.container.querySelectorAll("button")].find((b) => b.textContent?.startsWith("Motor"))!);
   await click(form.container.querySelector('input[aria-label="Thrust"]')!);
-  expect(form.value().parameters).toEqual({ thrust_scale: { distribution: "uniform", low: 0.95, high: 1.05 } });
+  expect(form.value().parameters).toEqual({ thrust_scale: between(0.95, 1.05) });
 });

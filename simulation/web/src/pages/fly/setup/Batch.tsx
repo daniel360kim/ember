@@ -1,5 +1,5 @@
 import type { FieldError, JsonSchema } from "../../../api/types";
-import { correctionText, usualDispersions, useVehicleParameters } from "../../../domain/parameters";
+import { correctionText, correctionsIn, typicalDispersion, usualDispersions, useVehicleParameters } from "../../../domain/parameters";
 import { Spreads } from "../../../form";
 import { plural } from "../../../lib/format";
 import { useVehicle } from "../../../state/vehicle";
@@ -29,8 +29,11 @@ export function Batch({ schema, mission, errors, onChange, suggestion }: BatchPr
   const many = mission.flights > 1;
   const change = (flights: number) => onChange(withFlights(mission, flights));
   const chosen = mission.dispersions?.parameters ?? {};
-  const fixed = parameters.filter((p) => chosen[p.name]?.distribution === "fixed");
-  const release = () => onChange({ ...mission, dispersions: { enabled: true, parameters: Object.fromEntries(Object.entries(chosen).filter(([, d]) => d.distribution !== "fixed")) } });
+  const { parameters: values } = correctionsIn(mission.dispersions);
+  const found = parameters.filter((p) => values[p.name]);
+  const [every, middle] = [found.filter((p) => !many || chosen[p.name]!.distribution === "fixed"), found.filter((p) => many && chosen[p.name]!.distribution !== "fixed")];
+  const texts = (some: typeof found) => some.map((p) => correctionText(p, values[p.name]!.low)).join("; ");
+  const release = () => onChange({ ...mission, dispersions: { enabled: true, parameters: { ...chosen, ...Object.fromEntries(found.map((p) => [p.name, typicalDispersion(p)])) } } });
   return (
     <div className={styles.fields}>
       <Segmented label="One flight or many" size="sm" className={styles.wide} options={KINDS} value={many ? "many" : "one"} onChange={(kind) => change(kind === "many" ? FLIGHTS : 1)} />
@@ -42,10 +45,11 @@ export function Batch({ schema, mission, errors, onChange, suggestion }: BatchPr
           </Spreads>
         </>
       )}
-      {fixed.length > 0 && (
+      {found.length > 0 && (
         <div className={styles.corrections}>
           <p>
-            Corrected in every flight, as after a calibration: {fixed.map((p) => correctionText(p, chosen[p.name]!)).join("; ")}.
+            {every.length > 0 && `Corrected in every flight, as after a calibration: ${texts(every)}. `}
+            {middle.length > 0 && `The flights vary around what a calibration has found, and the nominal one has just that: ${texts(middle)}.`}
           </p>
           <Button size="sm" onClick={release}>
             Take out

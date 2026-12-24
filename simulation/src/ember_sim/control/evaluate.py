@@ -175,8 +175,8 @@ class Comparison:
         self.angle: Angle = "tilt" if spec.guidance.type == "vertical" else "error"
         self.measures, self.decisive = measures(self.angle), f"{self.angle}_rms_deg"
         self.parameters = starts(spec, spec.dispersions or usual_dispersions(self.vehicle.configurations[0].built.geometry, "recovery"))
-        nominal, given = EpisodeParams.nominal(1, dtype=torch.float64).data, self.parameters.data
-        self.varied = [p.name for p in PARAMS if bool((given[:, param_slice(p.name)] != nominal[:, param_slice(p.name)]).any())]
+        given = self.parameters.data
+        self.varied = [p.name for p in PARAMS if bool((given[:, param_slice(p.name)] != given[:1, param_slice(p.name)]).any())]
         self.entrants = [Entrant(c.name, simulator, [], []) for c, simulator in zip(spec.contenders, self._simulators(base_dir))]
         self.causes: dict[str, dict[str, Any]] = {}
 
@@ -255,8 +255,7 @@ class Comparison:
 
     def _mended(self, entrant: Entrant) -> EpisodeParams:
         """Some lost flights, each as often as there are parameters, and each time with another one back at its nominal value."""
-        again = self.parameters.data[torch.as_tensor(entrant.examined())].repeat_interleave(len(self.varied), dim=0)
-        nominal = EpisodeParams.nominal(1, dtype=torch.float64).data
+        again, nominal = self.parameters.data[torch.as_tensor(entrant.examined())].repeat_interleave(len(self.varied), dim=0), self.parameters.data[:1]
         for k, name in enumerate(self.varied):
             again[k :: len(self.varied), param_slice(name)] = nominal[:, param_slice(name)]
         return EpisodeParams(again)

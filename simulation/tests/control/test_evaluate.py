@@ -155,6 +155,17 @@ def test_the_cause_of_the_losses_is_found(flown):
     }
 
 
+def test_a_correction_is_no_cause_because_every_flight_has_it(eager):  # noqa: F811
+    """The nominal flight is the one of the rocket that a calibration has found. What varies around that is put back to it, not to the vehicle file."""
+    found = {"thrust_scale": {"distribution": "fixed", "low": 0.98}, "dry_mass_scale": {"low": 1.0, "high": 1.04, "nominal": 1.02}}
+    spec = specification(Contender(name="none", controller=NoController()), flights=3, dispersions={"parameters": {**CROOKED.model_dump()["parameters"], **found}})
+    comparison = evaluate.Comparison(spec)
+    assert comparison.varied == ["thrust_misalign", "dry_mass_scale"]
+    comparison.entrants[0].judged = [Judged("lost", 1.0, {}, np.zeros(1))] * 3
+    mended = comparison._mended(comparison.entrants[0])
+    assert (mended.thrust_scale == 0.98).all() and (mended.dry_mass_scale[1::2] == 1.02).all() and (mended.thrust_misalign[::2] == 0.0).all()
+
+
 def test_looking_into_the_lost_flights_is_part_of_the_work(flown):
     """Seven of twelve flights were lost, and flown again with each of the two parameters mended. So this is 14 of 26 flights."""
     fractions, texts = zip(*flown[2])

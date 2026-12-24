@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import type { Dispersion } from "../../../api/specs";
 import type { FlightRow, ParameterInfo } from "../../../api/types";
+import { between, fixed } from "../../../domain/parameters";
 import { bandsOf, deviationsOf, ellipseOutline, failuresFirst, parameterName, questionsOf, ringsFor } from "./batch";
 
 const row = (outcome: FlightRow["outcome"]): FlightRow => ({ outcome, parameters: {} });
@@ -50,10 +51,7 @@ test("parameters and their components have names", () => {
 test("the most unusual parameters of a flight come first, by how close to its limit each was", () => {
   const info = (name: string, unit = ""): ParameterInfo => ({ name, unit, size: 1, doc: "", nominal: 1, group: "", spread: [0, 0] });
   const spread: Record<string, Dispersion> = {
-    thrust_scale: { distribution: "uniform", low: 0.9, high: 1.1 },
-    wind_offset: { distribution: "uniform", low: [-2, -2, 0], high: [2, 2, 0] },
-    ca_scale: { distribution: "fixed", low: 1, high: null },
-    gust_seed: { distribution: "uniform", low: 0, high: 1000 },
+    thrust_scale: between(0.9, 1.1), wind_offset: between([-2, -2, 0], [2, 2, 0]), ca_scale: fixed(1), gust_seed: between(0, 1000),
   };
   const found = deviationsOf({ thrust_scale: 1.05, wind_offset: [0.2, -1.9, 0], ca_scale: 1, gust_seed: 990 }, [info("thrust_scale"), info("wind_offset", "m/s"), info("ca_scale"), info("gust_seed")], spread);
   expect(found.map((d) => d.name)).toEqual(["Extra wind, north", "Thrust"]);

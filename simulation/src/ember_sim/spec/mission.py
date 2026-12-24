@@ -20,6 +20,7 @@ class Dispersion(Spec):
     distribution: Literal["uniform", "normal", "fixed"] = "uniform"
     low: Union[float, list[float]] = F(..., "Lower bound, one value or one per component")
     high: Optional[Union[float, list[float]]] = F(None, "Upper bound; ignored for 'fixed'")
+    nominal: Optional[Union[float, list[float]]] = F(None, "Value in the nominal flight; blank leaves that as the vehicle and the weather say")
 
 
 class DispersionSpec(Spec):
@@ -38,8 +39,9 @@ class DispersionSpec(Spec):
 
     @property
     def corrections(self) -> "DispersionSpec":
-        """What holds for every flight, the nominal one included."""
-        return DispersionSpec(parameters={name: d for name, d in self.parameters.items() if self.enabled and d.distribution == "fixed"})
+        """What sets the nominal flight apart from what the vehicle and the weather say: values that hold for every flight, and those around which others vary."""
+        values = {name: d.low if d.distribution == "fixed" else d.nominal for name, d in self.parameters.items() if self.enabled}
+        return DispersionSpec(parameters={name: Dispersion(distribution="fixed", low=value) for name, value in values.items() if value is not None})
 
 
 class MissionSpec(Spec):

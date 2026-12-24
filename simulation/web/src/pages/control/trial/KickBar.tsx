@@ -36,7 +36,7 @@ const FROM_THE_FILE = "";
 
 /** What makes the rocket of a calibration different, as a sentence. */
 function differences(corrections: Record<string, Dispersion>, parameters: readonly ParameterInfo[]): string {
-  const texts = parameters.filter((p) => corrections[p.name]).map((p) => correctionText(p, corrections[p.name]!));
+  const texts = parameters.filter((p) => corrections[p.name]).map((p) => correctionText(p, corrections[p.name]!.low));
   return texts.length > 0 ? `${texts.join("; ")}, as this calibration has found.` : "The file has all that this calibration has found.";
 }
 

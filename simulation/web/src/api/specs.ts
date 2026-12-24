@@ -298,6 +298,8 @@ export interface Dispersion {
   low: number | number[];
   /** Upper bound; ignored for 'fixed' */
   high: number | number[] | null;
+  /** Value in the nominal flight; blank leaves that as the vehicle and the weather say */
+  nominal: number | number[] | null;
 }
 
 /** What varies between flights. Keys are the names in ``core.param_defs.PARAMS``. */

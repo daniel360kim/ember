@@ -36,18 +36,30 @@ export const parameterLabel = (name: string): string => LABELS[name] ?? humanize
 const AXES: Record<string, readonly string[]> = { wind_offset: ["east", "north", "up"] };
 const BODY_AXES = ["x", "y", "z"];
 
-/** What holds for every flight, the nominal one included. Without a word about dispersions, everything varies as usual, and nothing holds for all. */
-export const correctionsIn = (dispersions: DispersionSpec | null): DispersionSpec => ({
-  enabled: true, parameters: Object.fromEntries(Object.entries(dispersions?.enabled ? dispersions.parameters : {}).filter(([, { distribution }]) => distribution === "fixed")),
-});
+type Value = Dispersion["low"];
 
-/** What a value that holds for every flight changes: "Thrust -3.5 %", "Gimbal zero x +0.32°, y -0.11°". */
-export function correctionText(parameter: ParameterInfo, { low }: Dispersion): string {
+/** A parameter that varies evenly between two limits, around what the vehicle or the weather say. */
+export const between = (low: Value, high: Value): Dispersion => ({ distribution: "uniform", low, high, nominal: null });
+
+/** A parameter that has the same value in every flight. */
+export const fixed = (value: Value): Dispersion => ({ distribution: "fixed", low: value, high: null, nominal: null });
+
+/**
+ * What sets the nominal flight apart from what the vehicle and the weather say: values that hold for every flight, and those around which others vary;
+ * mirrors DispersionSpec.corrections. Without a word about dispersions, everything varies as usual around that.
+ */
+export function correctionsIn(dispersions: DispersionSpec | null): DispersionSpec {
+  const values = Object.entries(dispersions?.enabled ? dispersions.parameters : {}).map(([name, d]) => [name, d.distribution === "fixed" ? d.low : d.nominal] as const);
+  return { enabled: true, parameters: Object.fromEntries(values.flatMap(([name, value]) => (value == null ? [] : [[name, fixed(value)]]))) }; // older settings know no nominal values
+}
+
+/** What a value of a parameter changes: "Thrust -3.5 %", "Gimbal zero x +0.32°, y -0.11°". */
+export function correctionText(parameter: ParameterInfo, value: Value): string {
   const { name, size, unit, nominal } = parameter;
   const factor = unit === "x";
   const meta = factor ? { display_unit: "%", display_scale: 100 / nominal } : parameterUnit(parameter);
-  const values = Array.isArray(low) ? low : Array.from({ length: size }, () => low);
-  const changes = values.map((value, i) => ({ axis: size > 1 ? `${(AXES[name] ?? BODY_AXES)[i]} ` : "", change: value - nominal })).filter(({ change }) => Math.abs(change) > 1e-9);
+  const values = Array.isArray(value) ? value : Array.from({ length: size }, () => value);
+  const changes = values.map((v, i) => ({ axis: size > 1 ? `${(AXES[name] ?? BODY_AXES)[i]} ` : "", change: v - nominal })).filter(({ change }) => Math.abs(change) > 1e-9);
   const text = changes.map(({ axis, change }) => `${axis}${change > 0 ? "+" : ""}${formatQuantity(change, meta, 2)}`).join(", ");
   return `${parameterLabel(name)} ${text || "as usual"}`;
 }
@@ -76,7 +88,7 @@ export function typicalDispersion(parameter: ParameterInfo): Dispersion {
   const { name, spread } = parameter;
   const { display_scale: scale = 1 } = parameterUnit(parameter);
   const [low, high] = spread.map((limit) => (scale === 1 ? limit : Number((limit * scale).toPrecision(2)) / scale)) as [number, number];
-  return name === "wind_offset" ? { distribution: "uniform", low: [low, low, 0], high: [high, high, 0] } : { distribution: "uniform", low, high };
+  return name === "wind_offset" ? between([low, low, 0], [high, high, 0]) : between(low, high);
 }
 
 /** Every parameter varied over its usual spread. */
