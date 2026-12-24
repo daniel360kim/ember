@@ -39,6 +39,7 @@ _PUSH = 5.0                                 # m/s^2 above the reading at rest th
 _LAST_OF_THE_CLIMB = 3.0                    # s before the top in which a parachute may already open
 _COASTING = 5.0                             # m/s^2 that a rocket feels then at most, by its drag. A motor that lifts it pushes twice as hard
 _SUDDEN, _PULL = 0.2, 2.0                   # s and m/s^2: so near the top, drag does not change by so much in so little time
+_PATIENCE = 1.5                             # s in which nothing higher comes after the top
 _JUST_BEFORE = 1.0                          # s that show a climb rate
 _EQUATORIAL_RADIUS, _FLATTENING2 = 6378137.0, 6.69438e-3        # m, square of the eccentricity (WGS84)
 
@@ -295,7 +296,7 @@ def _top(height: Signal) -> int:
     if not len(records):
         return int(np.argmax(h))
     pause = np.append(np.diff(t[records]), math.inf)
-    patience = np.maximum(1.5, 2.5 * np.gradient(t)[records]) if len(t) > 1 else 1.5
+    patience = np.maximum(_PATIENCE, 2.5 * np.gradient(t)[records]) if len(t) > 1 else _PATIENCE
     return int(records[np.argmax(pause > patience)])
 
 
@@ -317,10 +318,16 @@ def opening_time(signals: Mapping[str, Signal]) -> float:
 
 
 def climb_left(signals: Mapping[str, Signal], time: float) -> float:
-    """How much higher a rocket gets that coasts from this instant on, by its climb rate just before it, m. Infinite if the record does not show heights then."""
-    height = _height(signals)
+    """How much higher a rocket gets that coasts from this instant on, m. Infinite if the record does not show heights then.
+
+    If the record goes on after the top, the time until then tells it. If not, its last value may be the highest of all and yet
+    not the top, so the climb rate has to.
+    """
+    height, top = _height(signals), apogee_time(signals)
     if height is None:
         return math.inf
+    if height.time[-1] - top > _PATIENCE:
+        return 0.5 * G0 * max(top - time, 0.0) ** 2
     near = height.between(time - max(_JUST_BEFORE, 2.5 / height.rate), time)
     if len(near.time) < 2:
         return math.inf

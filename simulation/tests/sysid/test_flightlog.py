@@ -8,7 +8,7 @@ import pytest
 
 from ember_sim.core.constants import G0
 from ember_sim.sysid.flightlog import Liftoff, Signal, apogee_time, climb_left, find_liftoff, noise_level, opening_time, read_log, standard_altitude, thin
-from ember_sim.validation.dataset import altimeter_reading, load_case
+from ember_sim.validation.dataset import DATA, altimeter_reading, load_case
 
 ROCKETPY = Path("/home/user/rocketpy-team/rocketpy/data/rockets")
 
@@ -88,17 +88,24 @@ def test_a_pull_shortly_before_the_top_is_noticed(tmp_path, name):
 @pytest.mark.parametrize("rate, noise", [(50.0, 0.5), (1.0, 0.0)])
 def test_how_much_higher_a_rocket_gets(rate, noise):
     """Whether or not the record goes on. One that ends with the burn does not show the top, though its last height is the largest."""
-    t = np.arange(-2.0, 14.0, 1.0 / rate)
+    t = np.arange(-2.0, 16.0, 1.0 / rate)
     height, _ = climb(t)
     height += noise * np.random.default_rng(0).standard_normal(len(t))
     top = climb(np.linspace(0.0, 14.0, 10_000))[0].max()
     left = lambda time, shown: climb_left({"altitude": Signal(t[t <= shown], height[t <= shown], "")}, time)  # noqa: E731
     for time in (7.0, 11.0, 12.0):
         exact = top - climb(np.array([time]))[0][0]
-        assert left(time, shown=time) == left(time, shown=14.0) == pytest.approx(exact, rel=0.02, abs=0.2)
+        assert left(time, shown=time) == pytest.approx(exact, rel=0.02, abs=0.2)
+        assert left(time, shown=16.0) == pytest.approx(exact, rel=0.2, abs=0.5 + 3.0 / rate), "as well as the samples show when it was at the top"
     assert left(2.0, shown=2.0) > 0.5 * height[t <= 2.0].max()
-    assert left(13.0, shown=14.0) == 0.0
+    assert left(13.0, shown=16.0) == 0.0
     assert climb_left({"specific_force.z": Signal(t, height, "")}, 7.0) == math.inf
+
+
+def test_the_charge_at_the_top_makes_no_climb():
+    """It blows into the barometer of Juno III just when the rocket is there."""
+    signals = read_log(DATA / "juno3" / "record.csv").signals
+    assert climb_left(signals, apogee_time(signals)) == 0.0
 
 
 def test_satellite_positions(tmp_path):
