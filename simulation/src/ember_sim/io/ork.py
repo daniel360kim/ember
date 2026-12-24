@@ -30,11 +30,11 @@ import xml.etree.ElementTree as ET
 import zipfile
 import zlib
 from collections import Counter, defaultdict
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
-from typing import Callable, Iterator, NoReturn
+from typing import Any, Callable, Iterator, NoReturn
 from xml.parsers import expat
 
 import numpy as np
@@ -245,8 +245,32 @@ def _thrust_curve(rse: ET.Element) -> ThrustCurve:
     # In OpenRocket's motor database black powder, which burns from the nozzle end, delivers 30 to
     # 90 s of specific impulse, and nearly everything else more than 120 s.
     burn = "end" if impulse < 120.0 * G0 * propellant else "core"
-    return ThrustCurve(name=engine.get("code", ""), manufacturer=engine.get("mfg", ""), time=list(curve), thrust=list(curve.values()),
-                       propellant_mass=propellant, total_mass=loaded, diameter=diameter, length=length, burn=burn)
+    return ThrustCurve(name=engine.get("code", ""), manufacturer=engine.get("mfg", ""), time=list(curve), thrust=list(curve.values()), propellant_mass=propellant,
+                       total_mass=loaded, diameter=diameter, length=length, **{"burn": burn, **_balance(engine, loaded, propellant, length)})
+
+
+def _balance(engine: ET.Element, loaded: float, propellant: float, length: float) -> dict[str, Any]:
+    """Where case and grain have their centres and how the grain burns, if the motor does not balance in its middle.
+
+    The file has mass and CG of the whole motor for every instant, in grams and in millimetres from the front end. The last
+    ones are those of the case, so the rest is propellant.
+    """
+    samples = []
+    with suppress(OrkError):    # not every file has them
+        samples = [(1e-3 * _quantity(p, "m"), length - 1e-3 * _quantity(p, "cg")) for p in engine.iter("eng-data") if engine.get("auto-calc-cg") == "0"]
+    if propellant <= 0.0 or all(abs(z - 0.5 * length) < 1e-3 for _, z in samples):     # the file is rounded to millimetres
+        return {}
+    case, case_cg = loaded - propellant, min(max(samples[-1][1], 0.0), length)
+
+    def grain_cg(left: float) -> float:
+        """When about this much propellant is left."""
+        mass, z = min(samples, key=lambda sample: abs(sample[0] - case - left))
+        return case_cg + (z - case_cg) * mass / max(mass - case, 0.1 * propellant)
+
+    centre = round(min(max(grain_cg(propellant), 0.1 * length), 0.9 * length), 6)     # the grain has to fit in
+    # What burns from the nozzle on has its centre a quarter of its length further ahead when half of it is gone.
+    burn = "end" if grain_cg(0.5 * propellant) - centre > 0.1 * length else "core"
+    return {"case_cg": round(case_cg, 6), "propellant_offset": centre, "propellant_length": round(2.0 * min(centre, length - centre), 9), "burn": burn}
 
 
 def _quantity(el: ET.Element, key: str) -> float:

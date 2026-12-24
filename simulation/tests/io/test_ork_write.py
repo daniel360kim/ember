@@ -208,6 +208,7 @@ def test_a_motor_brings_its_thrust_curve_along(motor, root, tmp_path):
     assert theirs.designation == ours.designation.replace("\x07", "") and theirs.manufacturer == ours.manufacturer
     assert (theirs.total_impulse, theirs.burn_time) == pytest.approx((ours.total_impulse, ours.burn_time), rel=2e-3)
     assert (theirs.propellant_mass, theirs.total_mass) == pytest.approx((ours.propellant_mass, ours.total_mass), abs=1e-7)
+    assert (theirs.case_cg, theirs.prop_cg[0]) == pytest.approx((ours.case_cg, ours.prop_cg[0]), abs=2e-3)
     assert mount.nozzle_exit_diameter == pytest.approx(ours.exit_diameter), "as Ember flies it, also where that is an estimate"
 
 
