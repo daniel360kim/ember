@@ -61,7 +61,7 @@ A vehicle id is the file stem in `<workspace>/configs/vehicles`.
 | `POST /api/vehicles/cad` | `{spec, stage}` | how the CAD model of a stage was understood: `{findings: [{topic, text, confidence}], parts: [{name, inside, mass, cg, material, volume, external, color}], transform, warnings}` |
 | `POST /api/vehicles/aero` | `{spec, machs, alphas_deg, altitude, power_on, database?}` | `{mach, alpha_deg, series: {ca, cn, cm, cp, cn_alpha, ca_friction, ca_pressure, ca_base}, air: {density, pressure, temperature, sound_speed, viscosity}, warnings}`, each series `[mach][alpha]`, `air` the standard atmosphere at the altitude; `database` is a file name in `configs/aero` or the id of an aero run, in place of the one the vehicle names |
 
-`Analysis = {length, diameter, ref_area, mass: {total, dry, propellant}, cg: {loaded, empty}, cp, stability: {loaded, empty}, inertia: {loaded, empty}, thrust_to_weight, motors: [{mount, name, count, impulse, average_thrust, burn_time, class, diameter, length, mass}], items: [{name, kind, mass, cg, computed}], stations: {name: [aft, fore]}, steering, geometry, aero_database, warnings: [..]}`
+`Analysis = {length, diameter, ref_area, mass: {total, dry, propellant}, cg: {loaded, empty}, cp, stability: {loaded, empty, doubt}, inertia: {loaded, empty}, thrust_to_weight, motors: [{mount, name, count, impulse, average_thrust, burn_time, class, diameter, length, mass}], items: [{name, kind, mass, cg, computed}], stations: {name: [aft, fore]}, steering, geometry, aero_database, warnings: [..]}`
 
 `computed` is the mass of a weighed component by its size and material, else null. `steering` is null without a
 gimbal, else what the gimbal has to overcome (`studio/steering.py` has the theory): `{mount, pivot, speed, aero, gimbal,

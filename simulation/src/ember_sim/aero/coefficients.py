@@ -7,6 +7,8 @@ import torch
 
 from ..core.params import EpisodeParams
 from ..core.types import AirState
+from ..geometry.model import FinGeometry, VehicleGeometry
+from .body import body_profile
 from .database import AeroPoint
 from .flow import standard_air
 from .model import AeroForces
@@ -130,3 +132,28 @@ def stability_breakdown(aero: AeroForces, mach) -> dict[str, dict[str, np.ndarra
         s, k = np.interp(m, t.mach, slope), np.interp(m, t.mach, moment)
         out[name] = {"cn_alpha": s / t.ref_area, "z_cp": k / np.where(np.abs(s) < 1e-15, np.nan, s)}
     return out
+
+
+def centre_doubt(g: VehicleGeometry) -> float:
+    """How far off the model's centre of pressure may be at small incidence below Mach 1: one standard deviation, in calibres.
+
+    It is what wind tunnels say about rockets of the same kind (``tests/aero/test_model_validation.py`` has the readings):
+
+    * 0.15 for fins on a tube;
+    * 0.35 for fins that stand on a boat-tail or end less than a diameter ahead of one, and then nearly always to the
+      unsafe side. Only the Arcas Robin was measured, with two bodies: at Mach 0.8 and 0.9 its centre lies 0.2 to 0.6
+      calibres ahead of the computed one. Potential flow does not explain it: the panel method gives even more lift to
+      fins on or ahead of a boat-tail. The boundary layer must take it, by an amount that nobody has measured on another shape. The model
+      therefore only withholds from the body the lift that would fall on dead air (``build._attached_behind``);
+    * 0.4 without fins, where the body has little lift and a small part of it far aft counts.
+    """
+    if not g.fins:
+        return 0.4
+    p = body_profile(g)
+
+    def by_a_boattail(fin: FinGeometry) -> bool:
+        front = p.length - fin.z_root_le
+        radius = np.interp(np.linspace(front, front + fin.root_chord + p.diameter, 100), p.x, p.r)
+        return bool(radius.min() < 0.98 * radius[0])
+
+    return 0.35 if any(map(by_a_boattail, g.fins)) else 0.15

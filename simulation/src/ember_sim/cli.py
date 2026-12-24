@@ -377,7 +377,8 @@ def _vehicle_info(args: argparse.Namespace) -> int:
         ["mass", f"{a['mass']['total']:.4g} kg, {a['mass']['propellant']:.4g} kg of it propellant"],
         ["centre of gravity", f"{a['cg']['loaded']:.4g} m from the tail, {a['cg']['empty']:.4g} m after burnout"],
         ["centre of pressure", f"{a['cp']:.4g} m from the tail"],
-        ["static margin", f"{a['stability']['loaded']:.3g} calibres, {a['stability']['empty']:.3g} after burnout"],
+        ["static margin", f"{a['stability']['loaded']:.3g} calibres, {a['stability']['empty']:.3g} after burnout"
+                          + (f"; uncertain by about {a['stability']['doubt']:.2g}" if a["stability"]["doubt"] else "")],
         ["thrust to weight", "no motor is lit at launch" if a["thrust_to_weight"] is None else f"{a['thrust_to_weight']:.3g}"],
     ])
     if a["motors"]:
