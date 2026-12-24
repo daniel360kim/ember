@@ -483,6 +483,8 @@ export interface RunInfo {
   id: string;
   kind: RunKind;
   name: string;
+  /** Name of the vehicle that it is about. Runs of older versions do not say. */
+  vehicle?: string | null;
   status: RunStatus;
   created: string;
   started?: string;
@@ -601,6 +603,12 @@ export interface FlightHeader {
 
 // --- flight logs -----------------------------------------------------------------------
 
+/** A remark of the server about a result. The key says what it is about, the text is a sentence without a full stop. */
+export interface Note {
+  key: string;
+  text: string;
+}
+
 /** What is different about the rocket and the day of a simulated flight, by episode parameter. */
 export interface SimulatedFlight {
   /** Name of the vehicle. */
@@ -659,14 +667,15 @@ export interface LogReading {
   preview: string[][];
   guesses: Record<string, string>;
   scales: Record<string, number>;
-  /** By quantity. */
+  /** By quantity. Without a liftoff they are as the instruments show them, not counted from the pad. */
   signals: Record<string, LogSignal>;
   liftoff: { time: number; uncertainty: number; method: string } | null;
   /** Time of the highest point. */
   apogee: number | null;
-  notes: string[];
-  /** Why there are no signals. */
-  problem: string | null;
+  /** What was assumed on the way. */
+  notes: Note[];
+  /** Why it cannot be calibrated with yet. "launch": there are signals, but no launch in them. "columns": the titles do not say what is what. */
+  problem: Note | null;
   /** What a column can be. */
   quantities: Record<string, { label: string; unit: string; group: string }>;
   simulated: SimulatedFlight | null;

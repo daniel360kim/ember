@@ -147,7 +147,7 @@ def _rocket(rocketpy: Any, vehicle: VehicleSpec, built: BuiltGeometry, motor: Mo
         power_off_drag=_linear(drag[0]), power_on_drag=_linear(drag[1]), center_of_mass_without_motor=float(m.cg[2]), coordinate_system_orientation="tail_to_nose",
     )
     out.add_motor(_motor(rocketpy, motor, altitude_thrust), position=station)
-    _add_surfaces(out, stage, built)
+    add_surfaces(out, stage, built)
     opening = sorted((i for i in built.recovery if i.trigger.event != "never"), key=lambda i: (i.trigger.event == "altitude", -i.trigger.altitude))
     for item, area in zip(opening, np.cumsum([i.cd_area for i in opening])):    # an open parachute takes the place of the one before it
         on = item.trigger
@@ -169,7 +169,8 @@ def _motor(rocketpy: Any, motor: MotorData, altitude_thrust: bool) -> Any:
     )
 
 
-def _add_surfaces(rocket: Any, stage: Stage, built: BuiltGeometry) -> None:
+def add_surfaces(rocket: Any, stage: Stage, built: BuiltGeometry) -> None:
+    """Give a ``rocketpy.Rocket`` the nose, the transitions, the fins and the rail buttons of a stage."""
     for c in stage.body:
         aft, fore = built.stations[c.name]
         if c.type == "nose_cone":

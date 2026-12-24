@@ -9,7 +9,7 @@ const study = (changes: Partial<Study> = {}): Study => ({
   variables: [{ path: "stages.0.parts.0.span", label: "fins span", unit: "m", display_unit: "mm", display_scale: 1000, low: 0.03, high: 0.09 }],
   limits: [{ metric: "rail_exit_speed", low: 14, price: 0 }, { metric: "min_stability", low: 1.5, price: 45 }],
   designs: [design(0, 0.06, 607, 1.6), design(1, 0.05, 640, 1.55), design(1, 0.03, 700, 0.9), design(2, 0.045, 661, 1.501), design(2, 0.08, 560, 2.2), design(2, 0.02, 0, 0, { metrics: {}, problem: "fins break", usable: false })],
-  best: 3, slopes: {}, finished: "nothing better is to be found", notes: [], ...changes,
+  best: 3, slopes: {}, finished: "settled", notes: [], ...changes,
 });
 
 test("what a study has come to, and what stops it", () => {
@@ -18,7 +18,7 @@ test("what a study has come to, and what stops it", () => {
   expect(text).toBe("What stops it is the limit on least stability: 0.1 cal less would take it 4.5 m higher. 6 designs were tried, until nothing better was to be found.");
   expect(outcomeOf(study(), true).title).toBe("Apogee 661 m so far");
   expect(outcomeOf(study({ best: 0 }), false)).toMatchObject({ tone: "neutral", title: "The rocket as it is was the best" });
-  expect(outcomeOf(study({ limits: [], finished: "all iterations are done" }), false).text).toBe("6 designs were tried. More rounds may find a better one.");
+  expect(outcomeOf(study({ limits: [], finished: "iterations" }), false).text).toBe("6 designs were tried. More rounds may find a better one.");
 });
 
 test("a result that is none is not sold as one", () => {
@@ -65,9 +65,12 @@ test("axes start with what matters most, and leave out what does not differ", ()
 
 test("remarks about the best design", () => {
   expect(remarksOf(study())).toBeNull();
-  const edge = study({ best: 2, notes: ["an ideal autopilot steers every design; fly the result with the real controller", "fins span ended at the lower end of its range, 30 mm; with more room the design may get better", "no design keeps all limits. In the closest one min_stability is 0.9"] });
+  const edge = study({ best: 2, notes: [
+    { key: "autopilot", text: "an ideal autopilot steers every design; fly the result with the real controller" }, { key: "edge", text: "fins span ended at the lower end of its range, 30 mm" }, { key: "limits", text: "no design keeps all limits" },
+  ] });
   expect(remarksOf(edge)).toEqual({ pressing: true, text: "Fins span ended at the end of the range. With more room there the design may get better. An ideal autopilot steers every design; fly the result with the real controller." });
   expect(remarksOf({ ...edge, best: 3 })!.pressing).toBe(false);
+  expect(remarksOf(study({ notes: [{ key: "fixed", text: "the mass is the measured one" }] }))).toEqual({ pressing: true, text: "The mass is the measured one." });
   // Three fins are at the end of 3 to 6, and there is nothing to be said about that.
   const [span] = study().variables;
   expect(remarksOf(study({ variables: [{ ...span!, unit: "", low: 3, high: 6 }], designs: [design(0, 3, 1, 2)], best: 0 }))).toBeNull();

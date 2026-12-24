@@ -2,18 +2,20 @@ import { useState, type ReactNode } from "react";
 import type { VehicleSpec } from "../../../api/specs";
 import type { RunInfo } from "../../../api/types";
 import { href, navigate } from "../../../app/router";
+import { isSteered } from "../../../domain/controllers";
 import { useVehicleParameters } from "../../../domain/parameters";
 import { sentence } from "../../../lib/format";
 import { useRun } from "../../../state/runs";
 import { useVehicle, vehicle } from "../../../state/vehicle";
 import { Button, Checkbox, CheckIcon, Dialog, tip, toast, useCommands } from "../../../ui";
+import { usePage as useControl } from "../../control/page";
 import { setMission, startFrom, useSetup as useFlight } from "../../fly/page";
 import styles from "../calibrate.module.css";
 import { useCalibration, type Calibration, type CalibrationConfig, type ParameterEstimate } from "../calibration";
 import { groupsOf, isIn, unknownLabel } from "../unknowns";
 import { listed, namedDifference } from "../words";
 import { corrections, lasting, missionWith, remainders, withoutCorrections } from "./takeover";
-import { missingIn, relativeTo, withChanges } from "./vehicle";
+import { asSeenFrom, isLeft, missingIn, withChanges } from "./vehicle";
 
 /** Takes what was found over into flights, or into the vehicle. */
 export function UseResult({ run }: { run: RunInfo }) {
@@ -49,8 +51,8 @@ function Ways({ run, result, onClose }: { run: RunInfo; result: Calibration; onC
   const flight = useFlight();
   const changes = result.vehicle ?? []; // older results do not say
   const found = lasting(result.parameters);
-  const kept = found.map((e) => relativeTo(draft, changes, e));
-  const open = kept.filter((e) => e.value !== e.usual);
+  const kept = asSeenFrom(draft, result);
+  const open = kept.filter(isLeft);
   const homeless = [...new Set(open.map((e) => e.parameter).filter((name) => !changes.some((change) => change.parameters.includes(name))))];
   const ready = flight !== null && parameters !== null;
   const fly = (batch: boolean) => {
@@ -67,6 +69,11 @@ function Ways({ run, result, onClose }: { run: RunInfo; result: Calibration; onC
         <Way title="See what is still uncertain" action={<Button disabled={!ready} onClick={() => fly(true)}>Vary around them</Button>}>
           A batch of flights that vary around these values by as much as this log leaves open, and by the usual spreads in everything else.
         </Way>
+        {isSteered(draft) && open.length > 0 && (
+          <Way title="Try a controller on it" action={<Button onClick={() => (useControl.setState({ calibration: run.id }), navigate("control", [], { view: "try" }))}>Open the quick flights</Button>}>
+            The quick flights of the Control page are corrected in the same way. The gains there were made for the rocket in the file, and here you see what they do to this one.
+          </Way>
+        )}
         {missingIn(draft, changes).length > 0 && <IntoVehicle draft={draft} result={result} found={found} onDone={onClose} />}
       </div>
       {homeless.length > 0 && (

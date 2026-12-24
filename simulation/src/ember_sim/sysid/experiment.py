@@ -20,6 +20,7 @@ import torch
 from scipy.ndimage import maximum_filter1d
 
 from ..core.constants import G0
+from ..core.notes import Note
 from ..core.params import EpisodeParams, param_slice
 from ..environment.gravity import normal_gravity
 from ..sim.dispersion import usual_spreads
@@ -228,7 +229,7 @@ class Experiment:
     def _still_air(self, environment: EnvironmentSpec) -> EnvironmentSpec:
         if environment.turbulence.model == "none":
             return environment
-        self.notes.append("turbulence is switched off: the gusts of the simulation are not those of the day")
+        self.notes.append(Note("turbulence", "turbulence is switched off: the gusts of the simulation are not those of the day"))
         return environment.model_copy(update={"turbulence": Turbulence()})
 
     def _build(self, environment: EnvironmentSpec, base_dir: str | Path | None):
@@ -252,7 +253,8 @@ class Experiment:
             controller = FollowRecord.from_log(self.log, vehicle, dt=dt)
         else:
             controller = build_controller(LqrSpec(), vehicle, dt=dt)
-            self.notes.append("the log lacks attitude, rates or nozzle commands, so an ideal autopilot keeps the simulated rocket upright, and nothing can be said about the gimbal")
+            self.notes.append(Note("autopilot", "the log lacks attitude, rates or nozzle commands, so an ideal autopilot keeps the simulated rocket upright, "
+                                                "and nothing can be said about the gimbal"))
         return build_loop(vehicle, estimator=EstimatorSpec(type="truth"), guidance=GuidanceSpec(), controller=controller, dt=dt)
 
     def _quantities(self) -> list[str]:
@@ -283,7 +285,7 @@ class Experiment:
         else:       # no simulated parachute opens at the same instant as a real one
             horizon = min(last, top, opening)
             if opening < top:
-                self.notes.append(f"something pulls at the rocket {top - opening:.1f} s before its highest point, most likely its parachute, so the comparison ends there")
+                self.notes.append(Note("parachute", f"something pulls at the rocket {top - opening:.1f} s before its highest point, most likely its parachute, so the comparison ends there"))
         self.unseen = 0.5 * G0 * max(top - horizon, 0.0) ** 2 if top < last else math.inf
         start, end = max(self.spec.window[0], 0.0), min(self.spec.window[1], horizon)
         if end - start < 0.5:       # half a second of a flight says nothing

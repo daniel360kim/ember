@@ -105,7 +105,7 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("-o", "--output", type=Path, metavar="FILE", help="default: the same name with .yaml, in this folder")
     p = command("export", "write a vehicle in another format", _vehicle_export, vehicle)
     p.add_argument("file", type=Path)
-    p.add_argument("output", type=Path, help="its suffix selects the format: .yaml, .step (every component) or .stl (outer skin)")
+    p.add_argument("output", type=Path, help="its suffix selects the format: .yaml, .ork (OpenRocket design), .step (every component) or .stl (outer skin)")
 
     p = command("export", "write a trained policy as C++ for the flight computer, as ONNX or as TorchScript", _export, parents=[store])
     p.add_argument("id", metavar="policy", help="run id, any part of it that no other run has, or a checkpoint file")
@@ -314,11 +314,11 @@ def _runs_list(args: argparse.Namespace) -> int:
     store = _store(args)
     infos = [entry.info for entry in RunIndex(store).scan().values()]
     rows = [
-        [i["id"], i["kind"], i["name"], i["status"], f"{i['progress']:.0%}", _age(i["created"])]
+        [i["id"], i["kind"], i["name"], i.get("vehicle") or "", i["status"], f"{i['progress']:.0%}", _age(i["created"])]     # older runs lack the vehicle
         for i in infos if args.kind in (None, i["kind"])
     ][: args.n]
     if rows:
-        _print_table(["id", "kind", "name", "status", "progress", "created"], rows)
+        _print_table(["id", "kind", "name", "vehicle", "status", "progress", "created"], rows)
     else:
         print(f"no runs in {store.root}")
     return 0
@@ -493,16 +493,20 @@ def _export(args: argparse.Namespace) -> int:
 
 
 def _doctor(args: argparse.Namespace) -> int:
-    from .studio.tools import TOOLS, torch_info
+    from .studio.tools import TOOLS, native_code, torch_info
 
+    found = {tool.name: tool.found for tool in TOOLS}
     print(f"python     {sys.version.split()[0]}  {sys.executable}")
     try:
         torch = torch_info()
         print(f"torch      {torch['version']}  devices: {', '.join(torch['devices'])}")
+        if found["compiler"]:
+            print("compiled   ", end="", flush=True)      # which takes a while the first time
+            print(native_code())
     except ImportError as e:
         print(f"torch      cannot be loaded: {e}")
     print()
-    _print_table(["optional", "for", ""], [[t.name, t.purpose, "found" if t.found else f"missing; {t.hint}"] for t in TOOLS])
+    _print_table(["optional", "for", ""], [[t.name, t.purpose, "found" if found[t.name] else f"missing; {t.hint}"] for t in TOOLS])
     return 0
 
 

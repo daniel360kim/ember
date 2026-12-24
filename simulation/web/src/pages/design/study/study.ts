@@ -1,6 +1,7 @@
 import { api } from "../../../api/client";
 import type { DesignConstraint, OptimizationSpec, VehicleSpec } from "../../../api/specs";
-import type { RunInfo } from "../../../api/types";
+import type { Note, RunInfo } from "../../../api/types";
+import { notesFrom } from "../../../domain/notes";
 import { decimalsFor, formatFixed, plural, sentence } from "../../../lib/format";
 import { displayUnit, unitLabel, type UnitMeta } from "../../../lib/units";
 import type { Query } from "../../../state/query";
@@ -50,9 +51,9 @@ export interface Study {
   best: number;
   /** Change of every metric with each variable at the best design, SI; empty while the search goes on. */
   slopes: Partial<Record<Metric, (number | null)[]>>;
-  /** Why the search ended; empty while it goes on. */
+  /** Why the search ended, one of ENDS; empty while it goes on. */
   finished: string;
-  notes: string[];
+  notes: Note[];
 }
 
 const FILE = "designs.json";
@@ -61,7 +62,9 @@ const FILE = "designs.json";
 export const useStudy = (run: RunInfo): Query<Study | null> =>
   useGrowing(`study:${run.id}`, run, async () => {
     const { artifacts } = await api.runs.get(run.id); // to ask for a file that is not there yet would count as an error
-    return artifacts.includes(FILE) ? (JSON.parse(await api.runs.artifactText(run.id, FILE)) as Study) : null;
+    if (!artifacts.includes(FILE)) return null;
+    const study = JSON.parse(await api.runs.artifactText(run.id, FILE)) as Study;
+    return { ...study, notes: notesFrom(study.notes) };
   });
 
 /** A design of a study as a vehicle, with a name that tells it from the one it was made of. */
@@ -117,11 +120,11 @@ export function alike(values: readonly (number | null | undefined)[], meta: Unit
   return shown.map((v) => (v === null ? formatFixed(v, 0) : `${formatFixed(v, decimals)}${label && label !== "°" ? " " : ""}${label}`));
 }
 
-/** Why a search ended, after "165 designs were tried"; see `finished` in ember_sim/optimize/design.py. */
+/** Why a search ended, after "165 designs were tried", by the keys of ENDS in ember_sim/optimize/design.py. */
 const ENDS: Record<string, string> = {
-  "nothing better is to be found": ", until nothing better was to be found.",
-  "the target is met": ", until one met the target.",
-  "all iterations are done": ". More rounds may find a better one.",
+  settled: ", until nothing better was to be found.",
+  target: ", until one met the target.",
+  iterations: ". More rounds may find a better one.",
   stopped: " before the search was stopped.",
 };
 
@@ -167,6 +170,9 @@ export function outcomeOf(study: Study, active: boolean): Outcome {
 /** Fraction of its range that counts as the end of it. */
 const EDGE = 0.002;
 
+/** Keys of remarks of the server that are said here or in the headline, in other words. */
+const SAID_ELSEWHERE = new Set(["edge", "limits"]);
+
 /** What should be known about the best design besides its numbers. `pressing`: it asks for something to be done. */
 export function remarksOf({ variables, designs, best, notes }: Study): { text: string; pressing: boolean } | null {
   const edges = variables.filter(({ low, high, unit }, i) => {
@@ -175,10 +181,9 @@ export function remarksOf({ variables, designs, best, notes }: Study): { text: s
   });
   const names = edges.map((v) => v.label);
   const edge = names.length > 0 ? `${upper(names.join(" and "))} ended at the end of ${names.length > 1 ? "their ranges" : "the range"}. With more room there the design may get better.` : "";
-  // The first two are said here and in the headline, in other words.
-  const others = notes.filter((note) => !/ of its range,|^no design keeps all limits/.test(note)).map((note) => `${sentence(note)}.`);
-  const texts = [edge, ...others].filter(Boolean);
-  return texts.length > 0 ? { text: texts.join(" "), pressing: edge !== "" || others.some((note) => note.includes("not follow")) } : null;
+  const others = notes.filter(({ key }) => !SAID_ELSEWHERE.has(key));
+  const texts = [edge, ...others.map(({ text }) => `${sentence(text)}.`)].filter(Boolean);
+  return texts.length > 0 ? { text: texts.join(" "), pressing: edge !== "" || others.some(({ key }) => key === "fixed") } : null;
 }
 
 // --- comparing designs -----------------------------------------------------------------------------------------

@@ -27,7 +27,6 @@ and :meth:`Comparison.summary` as its summary.
 from __future__ import annotations
 
 import functools
-import json
 import math
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -37,8 +36,7 @@ import numpy as np
 import torch
 
 from ..core.params import PARAMS, EpisodeParams, param_slice
-from ..files import replace_file
-from ..runs import Run, Snapshot, json_safe
+from ..runs import Run, Snapshot
 from ..spec.control import FirmwareSpec
 from ..spec.jobs import Contender, EvaluationSpec
 from ..spec.mission import DispersionSpec
@@ -140,6 +138,10 @@ class Entrant:
     def held(self) -> np.ndarray:
         return np.array([j.outcome == "held" for j in self.judged], dtype=bool)
 
+    def examined(self) -> np.ndarray:
+        """Numbers of the lost flights that are flown again to find out why."""
+        return np.flatnonzero(~self.held())[:_EXAMINED]
+
     def numbers(self, name: str) -> np.ndarray:
         return np.array([j.numbers[name] for j in self.judged])
 
@@ -163,6 +165,8 @@ class Comparison:
         self.vehicle = compile_vehicle(design, spec.environment, spec.launch, base_dir=folder)
         self.gimbal_limit = math.radians(require_gimbal(self.vehicle).limit_deg)
         self.parameters = starts(spec, spec.dispersions or usual_dispersions(self.vehicle.configurations[0].built.geometry, "recovery"))
+        nominal, given = EpisodeParams.nominal(1, dtype=torch.float64).data, self.parameters.data
+        self.varied = [p.name for p in PARAMS if bool((given[:, param_slice(p.name)] != nominal[:, param_slice(p.name)]).any())]
         self.entrants = [Entrant(c.name, simulator, [], []) for c, simulator in zip(spec.contenders, self._simulators(base_dir))]
         self.causes: dict[str, dict[str, Any]] = {}
 
@@ -202,49 +206,61 @@ class Comparison:
         """
         from ..sim.flight import FlightStopped
 
-        total, count = self.spec.flights, len(self.entrants)
+        total, done = self.spec.flights, 0
         tell = progress or (lambda fraction, text: None)
+
+        def fly(entrant: Entrant, parameters: EpisodeParams, seed: int, text: str) -> list["Flight"]:
+            nonlocal done
+
+            def report(fraction: float, _: str) -> None:
+                tell((done + fraction * parameters.batch) / self._work(), f"{entrant.name}, {text}")
+
+            flights = entrant.simulator.fly(parameters, seed=seed, progress=report, should_stop=should_stop)
+            done += parameters.batch
+            return flights
+
         try:
             for first in range(0, total, _BATCH):
                 last = min(first + _BATCH, total)
-                for k, entrant in enumerate(self.entrants):
-
-                    def report(fraction: float, text: str) -> None:
-                        share = (first + (k + fraction) / count * (last - first)) / total                   # noqa: B023
-                        tell(0.9 * share, f"{entrant.name}, flights {first + 1} to {last} of {total}")      # noqa: B023
-
-                    flights = entrant.simulator.fly(self.parameters.index(slice(first, last)), seed=self.spec.seed + first, progress=report, should_stop=should_stop)
+                for entrant in self.entrants:
+                    flights = fly(entrant, self.parameters.index(slice(first, last)), self.spec.seed + first, f"flights {first + 1} to {last} of {total}")
                     entrant.judged += map(self._judge, flights)
                     entrant.shown += flights[: _SHOWN - len(entrant.shown)]
                 if after_batch is not None:
                     after_batch()
-            for k, entrant in enumerate(self.entrants):
-                tell(0.9 + 0.1 * k / count, f"{entrant.name}, looking into the flights that were lost")
-                self._find_causes(entrant, should_stop)
+            for entrant in self.entrants:
+                if len(entrant.examined()) and self.varied:
+                    self.causes[entrant.name] = self._causes(entrant, fly(entrant, self._mended(entrant), self.spec.seed, "looking into the flights that were lost"))
         except FlightStopped:
             pass
+
+    def _work(self) -> int:
+        """Flights of all contenders, and those that are flown again because they were lost: as many as there can be until a contender is through."""
+        total = self.spec.flights
+        lost = sum(len(e.examined()) if len(e.judged) == total else min(total, _EXAMINED) for e in self.entrants)
+        return total * len(self.entrants) + lost * len(self.varied)
 
     def _judge(self, flight: "Flight") -> Judged:
         return judge(flight, max_tilt=math.radians(self.spec.max_tilt_deg), gimbal_limit=self.gimbal_limit, vertical=self.spec.guidance.type == "vertical")
 
-    def _find_causes(self, entrant: Entrant, should_stop: Callable[[], bool] | None) -> None:
-        """Fly some lost flights again, each time with another parameter back at its nominal value.
+    def _mended(self, entrant: Entrant) -> EpisodeParams:
+        """Some lost flights, each as often as there are parameters, and each time with another one back at its nominal value."""
+        again = self.parameters.data[torch.as_tensor(entrant.examined())].repeat_interleave(len(self.varied), dim=0)
+        nominal = EpisodeParams.nominal(1, dtype=torch.float64).data
+        for k, name in enumerate(self.varied):
+            again[k :: len(self.varied), param_slice(name)] = nominal[:, param_slice(name)]
+        return EpisodeParams(again)
 
-        If the rocket is held then, it needed that parameter to be lost. Often it takes several bad ones
-        together, and each of them is named. A rocket that a single parameter does not save has no cause here.
+    def _causes(self, entrant: Entrant, mended: Sequence["Flight"]) -> dict[str, Any]:
+        """What the flights of :meth:`_mended` say.
+
+        If the rocket is held with one parameter at its nominal value, it needed that parameter to be lost. Often it takes several
+        bad ones together, and each of them is named. A rocket that a single parameter does not save has no cause here.
         """
-        nominal, given = EpisodeParams.nominal(1, dtype=torch.float64).data, self.parameters.data
-        varied = [p.name for p in PARAMS if bool((given[:, param_slice(p.name)] != nominal[:, param_slice(p.name)]).any())]
-        lost = np.flatnonzero(~entrant.held())[:_EXAMINED]
-        if not len(lost) or not varied:
-            return
-        again = given[torch.as_tensor(lost)].repeat_interleave(len(varied), dim=0)
-        for k, name in enumerate(varied):
-            again[k :: len(varied), param_slice(name)] = nominal[:, param_slice(name)]
-        judged = map(self._judge, entrant.simulator.fly(EpisodeParams(again), seed=self.spec.seed, should_stop=should_stop))
-        saved = np.array([j.outcome == "held" for j in judged]).reshape(len(lost), len(varied)).mean(axis=0)
+        lost = entrant.examined()
+        saved = np.array([self._judge(flight).outcome == "held" for flight in mended]).reshape(len(lost), len(self.varied)).mean(axis=0)
         found = [i for i in np.argsort(-saved, kind="stable") if saved[i] > 0][:_NAMED]
-        self.causes[entrant.name] = {"examined": lost.tolist(), "saved_by": [{"parameter": varied[i], "share": float(saved[i])} for i in found]}
+        return {"examined": lost.tolist(), "saved_by": [{"parameter": self.varied[i], "share": float(saved[i])} for i in found]}
 
     # -- results --------------------------------------------------------------------------------------------
 
@@ -428,19 +444,11 @@ def record(run: Run, comparison: Comparison, progress: "Progress") -> None:
     def keep_up() -> None:
         nonlocal written
         if comparison.flights >= 1.1 * written:     # not after each of hundreds of batches, because the file grows
-            _write(run, comparison)
+            run.save_json("comparison.json", comparison.report())
             written = comparison.flights
 
     comparison.fly(progress, run.should_stop, after_batch=keep_up)
     if comparison.flights:
-        _write(run, comparison)
+        run.save_json("comparison.json", comparison.report())
         for k in range(len(comparison.entrants)):
             comparison.snapshot(k).save(run.file("rollouts", f"{k}.npz"))
-
-
-def _write(run: Run, comparison: Comparison) -> None:
-    """In one step, because the Studio may be reading."""
-    path = run.file("artifacts", "comparison.json")
-    draft = path.with_suffix(".tmp")
-    draft.write_text(json.dumps(json_safe(comparison.report())), encoding="utf-8")
-    replace_file(draft, path)

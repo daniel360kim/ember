@@ -1,16 +1,17 @@
 import { sentence } from "../../../lib/format";
 import { useParameters } from "../../../state/catalog";
 import styles from "../calibrate.module.css";
-import { doubtsOf, givensOf } from "../advice";
-import type { Calibration } from "../calibration";
+import { doubtsOf, givensOf, knownOf } from "../advice";
+import type { Calibration, CalibrationConfig } from "../calibration";
 import { spreadText, unknownLabel } from "../unknowns";
 import { listed } from "../words";
 
 /** What this log cannot tell, and what would. */
-export function OpenQuestions({ result }: { result: Calibration }) {
+export function OpenQuestions({ result, config }: { result: Calibration; config: CalibrationConfig }) {
   const { data: parameters } = useParameters();
-  const doubts = doubtsOf(result);
-  const { names, remedies } = givensOf(result);
+  const known = knownOf(result, config);
+  const doubts = doubtsOf(result, known);
+  const { names, remedies } = givensOf(result, known);
   const given = [...new Set(names.map((name) => name.split(".")[0]!))].map((name) => {
     const usual = parameters?.find((p) => p.name === name);
     const [first] = result.given.filter((g) => g.name.startsWith(name));

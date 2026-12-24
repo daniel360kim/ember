@@ -14,7 +14,6 @@ from scipy.integrate import solve_ivp
 
 from ember_sim.environment import build_environment, profile_table
 from ember_sim.geometry.build import build_geometry
-from ember_sim.io.ork import load_ork
 from ember_sim.propulsion import resolve_motor
 from ember_sim.sim.result import Flight, FlightEvent
 from ember_sim.spec import PhysicsOptions
@@ -176,18 +175,6 @@ def test_surfaces_enclose_the_assumed_one(genesis):
 
 
 # --- the same rocket in OpenRocket ----------------------------------------------------------
-
-
-@pytest.mark.parametrize("key", ["genesis", "defiance"])
-def test_a_design_brings_its_motor_along(key, tmp_path):
-    case, path = load_case(key), tmp_path / "x.ork"
-    lost = campaign.write_design(case, path)
-    assert not any("thrust curve" in sentence for sentence in lost)
-    mount = load_ork(path).stages[0].motors[0]
-    ours, theirs = resolve_motor(case.vehicle.stages[0].motors[0].motor), resolve_motor(mount.motor)
-    assert theirs.total_impulse == pytest.approx(ours.total_impulse, rel=2e-3)
-    assert (theirs.propellant_mass, theirs.total_mass) == pytest.approx((ours.propellant_mass, ours.total_mass), abs=1e-3)
-    assert mount.nozzle_exit_diameter == pytest.approx(ours.exit_diameter)
 
 
 @pytest.fixture(scope="module")

@@ -4,7 +4,11 @@ The tests that ask OpenRocket need EMBER_OPENROCKET_JAR.
 """
 
 import copy
+import hashlib
 import math
+import struct
+import xml.etree.ElementTree as ET
+import zipfile
 
 import numpy as np
 import pytest
@@ -169,6 +173,50 @@ def test_deployment_events(given, expected, root, tmp_path):
     assert {k: getattr(trigger, k) for k in expected} == expected
 
 
+# --- thrust curves ------------------------------------------------------------------------
+
+
+#: Its samples fall between whole milliseconds, and its mass between tenths of a gram.
+HOME_MADE = {"kind": "curve", "name": "sugar & rust <3>\x07", "time": [0.0, 0.0104, 0.0107, 0.51237, 0.9], "thrust": [0.0, 8.12345, 11.0, 14.7, 0.0], "propellant_mass": 0.012344,
+             "total_mass": 0.0312345, "diameter": 0.018, "length": 0.0705, "case_cg": 0.03, "exit_diameter": 0.004}
+
+
+def engines(path) -> dict[str, ET.Element]:
+    """What the design has in its folder for thrust curves, by name."""
+    with zipfile.ZipFile(path) as z:
+        return {name.removeprefix("thrustcurves/"): ET.fromstring(z.read(name)) for name in z.namelist() if name.startswith("thrustcurves/")}
+
+
+def checksum(engine: ET.Element) -> str:
+    """As OpenRocket works it out from the file it reads (core/motor/MotorDigest.java)."""
+    rows, digest = list(engine.iter("eng-data")), hashlib.md5()
+    for kind, name, scale in ((0, "t", 1000), (2, "m", 10), (4, "cg", 1), (5, "f", 1000)):
+        digest.update(struct.pack(f">{len(rows) + 2}i", kind, len(rows), *(round(float(row.get(name)) * scale) for row in rows)))
+    return digest.hexdigest()
+
+
+@pytest.mark.parametrize("motor", ["Estes F15", HOME_MADE], ids=["library", "own"])
+def test_a_motor_brings_its_thrust_curve_along(motor, root, tmp_path):
+    spec = VehicleSpec.model_validate(sparrow(root, motors=[{"name": "main", "motor": motor}]))
+    path, lost = written(spec, tmp_path)
+    (name, engine), = engines(path).items()
+    assert name == checksum(engine) + ".rse"
+    assert ["before 26.11" in sentence for sentence in lost] == ([] if motor == "Estes F15" else [True]), "older releases know the motors of the library by name"
+
+    mount = load_ork(path).stages[0].motors[0]
+    ours, theirs = resolve_motor(spec.stages[0].motors[0].motor), resolve_motor(mount.motor)
+    assert theirs.designation == ours.designation.replace("\x07", "") and theirs.manufacturer == ours.manufacturer
+    assert (theirs.total_impulse, theirs.burn_time) == pytest.approx((ours.total_impulse, ours.burn_time), rel=2e-3)
+    assert (theirs.propellant_mass, theirs.total_mass) == pytest.approx((ours.propellant_mass, ours.total_mass), abs=1e-7)
+    assert (theirs.case_cg, theirs.prop_cg[0]) == pytest.approx((ours.case_cg, ours.prop_cg[0]), abs=2e-3)
+    assert mount.nozzle_exit_diameter == pytest.approx(ours.exit_diameter), "as Ember flies it, also where that is an estimate"
+
+
+def test_motors_of_a_kind_share_a_file(tmp_path):
+    path, _ = written(two_stages(), tmp_path)
+    assert len(engines(path)) == 1 and [m.motor.name for stage in load_ork(path).stages for m in stage.motors] == ["F15"] * 4
+
+
 # --- read by OpenRocket -------------------------------------------------------------------
 
 
@@ -241,8 +289,9 @@ def test_openrocket_mounts_the_same_motors(designs, name):
     for motor, place in wanted:
         theirs = min(mounted, key=lambda m: np.linalg.norm(m.aft_positions[0] - place))
         np.testing.assert_allclose(theirs.aft_positions[0], place, atol=1e-6)
-        assert theirs.manufacturer.startswith(motor.manufacturer.split()[0]) and motor.common_name in theirs.designation
-        assert theirs.total_impulse == pytest.approx(motor.total_impulse, rel=0.02)     # from its own database, as are the masses
+        assert theirs.manufacturer.startswith(motor.manufacturer.split()[0]) and theirs.designation == motor.designation
+        assert theirs.total_impulse == pytest.approx(motor.total_impulse, rel=1e-3)
+        assert (theirs.launch_mass, theirs.burnout_mass) == pytest.approx((motor.total_mass, motor.case_mass), abs=5e-5)
 
 
 def test_openrocket_lights_the_motors_at_the_same_events(designs):

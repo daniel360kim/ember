@@ -12,7 +12,9 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from ..geometry.build import cad_read_by
 from ..runs import RunStore
+from .cad_reader import CadReader
 from .configs import ConfigError
 from .frontend import add_front_end
 from .live import RunIndex
@@ -43,9 +45,11 @@ def create_app(
     index = RunIndex(store)
     jobs = JobRunner(store, cwd=workspace.root, max_heavy=max_jobs)
     previews = Previews(store)
+    cad_reader = CadReader()
 
     def sweep() -> None:
         jobs.sweep({run_id: entry.info for run_id, entry in index.scan().items()})
+        cad_reader.retire()
 
     async def keep_sweeping() -> None:
         while True:
@@ -57,13 +61,16 @@ def create_app(
         # The physics takes seconds to import. It loads while the browser opens, not when the user first needs it.
         previews.get_ready()
         sweeping = asyncio.create_task(keep_sweeping())
-        yield
+        with cad_read_by(cad_reader):
+            yield
         sweeping.cancel()
+        cad_reader.close()
         await asyncio.gather(asyncio.to_thread(jobs.close), asyncio.to_thread(previews.close))
 
     # The interactive documentation pages load scripts from the internet, so they stay off.
     app = FastAPI(title="Ember Studio", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.workspace, app.state.runs, app.state.index, app.state.jobs, app.state.previews = workspace, store, index, jobs, previews
+    app.state.cad_reader = cad_reader
     app.add_middleware(BodyLimit)
     app.add_middleware(Guard, token=token)
     app.add_exception_handler(ConfigError, _config_error)

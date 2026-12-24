@@ -32,7 +32,6 @@ from .firmware import FirmwareController, check_launch
 
 if TYPE_CHECKING:
     from ..runs import RunStore
-    from ..sim.vehicle import Vehicle
 
 _ON_THE_GROUND = 12.0       # s for which the flight computer is watched after touchdown. It takes 5 to be sure of it, and may start over once
 _LATE = 0.25                # s, difference between two events that is worth a remark

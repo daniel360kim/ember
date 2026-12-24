@@ -19,6 +19,9 @@ const GROUPS: Record<string, string> = { motor: "Motor", gimbal: "Gimbal", mass:
 
 export const parameterGroup = (group: string): string => GROUPS[group] ?? humanize(group);
 
+/** Whether a parameter says something about one launch, not about the rocket; mirrors _OF_THE_DAY in ember_sim/sysid/calibrate.py. */
+export const isOfTheDay = ({ group }: Pick<ParameterInfo, "group">): boolean => group === "air" || group === "launch";
+
 /** What a parameter is about. The names in the registry also say how it is applied: "scale" multiplies, "offset" adds. */
 const LABELS: Record<string, string> = {
   thrust_scale: "Thrust", burn_time_scale: "Burn time", propellant_mass_scale: "Propellant mass", thrust_misalign: "Thrust misalignment", gimbal_bias: "Gimbal zero", gimbal_gain: "Gimbal travel", gimbal_tau_scale: "Servo lag", gimbal_rate_scale: "Servo speed",
@@ -32,6 +35,11 @@ export const parameterLabel = (name: string): string => LABELS[name] ?? humanize
 
 const AXES: Record<string, readonly string[]> = { wind_offset: ["east", "north", "up"] };
 const BODY_AXES = ["x", "y", "z"];
+
+/** What holds for every flight, the nominal one included. Without a word about dispersions, everything varies as usual, and nothing holds for all. */
+export const correctionsIn = (dispersions: DispersionSpec | null): DispersionSpec => ({
+  enabled: true, parameters: Object.fromEntries(Object.entries(dispersions?.enabled ? dispersions.parameters : {}).filter(([, { distribution }]) => distribution === "fixed")),
+});
 
 /** What a value that holds for every flight changes: "Thrust -3.5 %", "Gimbal zero x +0.32°, y -0.11°". */
 export function correctionText(parameter: ParameterInfo, { low }: Dispersion): string {

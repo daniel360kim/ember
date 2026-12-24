@@ -23,8 +23,9 @@ from typing import Literal, Mapping
 import numpy as np
 
 from ..core.constants import G0, P_SL, R_AIR, T_SL
+from ..core.notes import Note
 from . import ember_records
-from .quantities import CLOCK, QUANTITIES, RECEIVER, check_name
+from .quantities import CLOCK, QUANTITIES, RECEIVER, NoLaunch, UnclearColumns, check_name
 from .tables import guess_columns, read_table, scale_from_title
 
 SUFFIXES = (".csv", ".txt", ".tsv", ".dat", ".log", ".bin", ".embr")
@@ -75,10 +76,10 @@ class Liftoff:
 class FlightLog:
     name: str
     signals: dict[str, Signal]
-    liftoff: Liftoff
+    liftoff: Liftoff | None = None      # None until it has been looked for
     altimeter: Altimeter = "standard"
     states: list[tuple[str, float]] = field(default_factory=list)       # phases of the flight as an Ember flight computer saw them
-    notes: list[str] = field(default_factory=list)
+    notes: list[Note] = field(default_factory=list)
 
 
 # --- reading ------------------------------------------------------------------------------
@@ -97,26 +98,37 @@ def read_log(path: str | Path, columns: Mapping[str, str] | None = None, scales:
         liftoff: time of liftoff on the clock of the log, s; None finds it.
 
     Raises:
-        ValueError: the file cannot be read as a log, or it shows no launch.
+        NotALog, UnclearColumns, NoLaunch: these are all ValueErrors, like what else can be wrong with the arguments.
     """
+    log = read_signals(path, columns, scales)
+    count_from_liftoff(log, liftoff)
+    if columns:
+        log.signals = {name: signal for name, signal in log.signals.items() if not name.startswith("position") or name in columns or "latitude" in columns}
+    return log
+
+
+def read_signals(path: str | Path, columns: Mapping[str, str] | None = None, scales: Mapping[str, float] | None = None) -> FlightLog:
+    """What the instruments have shown, before anybody has looked for a launch in it. The arguments are those of :func:`read_log`."""
     path = Path(path)
     for name in (columns or {}):
         check_name(name)
     if is_recording(path):
         recording = ember_records.read(path.read_bytes())
         kept = {name: v for name, v in recording.signals.items() if not columns or name in columns or name == "pressure" and "altitude" in columns}
-        log = FlightLog(path.name, {name: _signal(*v, name, name) for name, v in kept.items()}, Liftoff(0.0, 0.0, ""), "pad", recording.states, recording.notes)
+        log = FlightLog(path.name, {name: _signal(*v, name, name) for name, v in kept.items()}, None, "pad", recording.states, recording.notes)
     else:
         log = _read_columns(path, dict(columns or {}), dict(scales or {}))
     log.signals = {name: signal for name, signal in log.signals.items() if len(signal.time) >= 3}
     if not log.signals:
-        raise ValueError(f"{path.name} holds no usable quantity; name its columns in 'columns'")
+        raise UnclearColumns(f"{path.name} holds no usable quantity; name its columns in 'columns'")
     _pressure_to_altitude(log)
+    return log
+
+
+def count_from_liftoff(log: FlightLog, liftoff: float | None = None) -> None:
+    """Find the liftoff, unless its time on the clock of the log is given, and refer all readings to the pad."""
     log.liftoff = Liftoff(liftoff, 0.0, "as given") if liftoff is not None else find_liftoff(log.signals)
     _refer_to_pad(log)
-    if columns:
-        log.signals = {name: signal for name, signal in log.signals.items() if not name.startswith("position") or name in columns or "latitude" in columns}
-    return log
 
 
 def is_recording(path: Path) -> bool:
@@ -127,12 +139,12 @@ def is_recording(path: Path) -> bool:
 
 def _read_columns(path: Path, columns: dict[str, str], scales: dict[str, float]) -> FlightLog:
     table = read_table(path)
-    notes: list[str] = []
+    notes: list[Note] = []
     if not columns:
         guess = guess_columns(table)
         columns, scales, notes = guess.columns, {**guess.scales, **scales}, guess.notes
     if "time" not in columns:
-        raise ValueError(f"which column of {path.name} is the time? Name it in 'columns'; there are {', '.join(map(repr, table.titles))}")
+        raise UnclearColumns(f"which column of {path.name} is the time? Name it in 'columns'; there are {', '.join(map(repr, table.titles))}")
 
     def column(name: str) -> np.ndarray:
         title = columns[name]
@@ -145,7 +157,7 @@ def _read_columns(path: Path, columns: dict[str, str], scales: dict[str, float])
         for name in ("latitude", "longitude"):
             values[name] = np.where(lost, np.nan, values[name])
     signals = {name: _signal(column(CLOCK + name if CLOCK + name in columns else "time"), values[name], columns[name], name) for name in names}
-    return FlightLog(path.name, signals, Liftoff(0.0, 0.0, ""), notes=notes)
+    return FlightLog(path.name, signals, notes=notes)
 
 
 def _signal(time: np.ndarray, value: np.ndarray, source: str, name: str) -> Signal:
@@ -232,7 +244,7 @@ def _missing_weight(log: FlightLog, rest: float | None) -> float:
     if rest is not None and min(abs(rest), abs(rest - G0)) < 2.0:
         return G0 - rest
     if rest is not None:
-        log.notes.append(f"the accelerometer shows {rest:.1f} m/s^2 at rest, neither 0 nor 1 g; check its unit and direction")
+        log.notes.append(Note("rest", f"the accelerometer shows {rest:.1f} m/s^2 at rest, neither 0 nor 1 g; check its unit and direction"))
         return 0.0
     # No sample at rest. Then the change of speed that the altitude shows tells the two kinds apart.
     force, height = log.signals["specific_force.z"], _height(log.signals)
@@ -314,7 +326,7 @@ def find_liftoff(signals: Mapping[str, Signal]) -> Liftoff:
     """When the rocket left, from the accelerometer if there is one, else from the altitude.
 
     Raises:
-        ValueError: neither shows a launch.
+        NoLaunch: neither shows one.
     """
     height = _height(signals)
     climb = _from_height(height) if height is not None else None
@@ -322,7 +334,7 @@ def find_liftoff(signals: Mapping[str, Signal]) -> Liftoff:
     if thrust is not None and (push := _from_acceleration(thrust, climb)) is not None:
         return push
     if climb is None:
-        raise ValueError("no launch found: the log shows neither a climb nor a push. Set the time of liftoff ('time_offset') by hand, or check the columns and units")
+        raise NoLaunch("no launch found: the log shows neither a climb nor a push. Set the time of liftoff ('time_offset') by hand, or check the columns and units")
     return climb
 
 

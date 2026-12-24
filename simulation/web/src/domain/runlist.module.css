@@ -63,6 +63,11 @@
   font-size: var(--fs-sm);
 }
 
+.vehicle {
+  margin-right: 8px;
+  color: var(--text);
+}
+
 .dot {
   justify-self: center;
   width: 8px;

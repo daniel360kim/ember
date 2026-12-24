@@ -518,6 +518,7 @@ def test_without_a_compiler_the_eager_plant_carries_on(tmp_path, monkeypatch):
     assert_eager_with_one_warning(rod(), tmp_path, "install g++ or clang++")
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="nothing is stopped by a signal there")
 def test_an_interrupted_compiler_leaves_nothing_behind(tmp_path, monkeypatch):
     """Trying again with fewer options would leave a slower library in the cache for good."""
     compiler = tmp_path / "interrupted"

@@ -7,8 +7,9 @@ x axis points aft from the nose tip and roll angles run the other way round, so 
 ``(x, y)`` are ``(y, -z)`` there.
 
   * A measured airframe becomes an override of mass and CG on the whole stage.
-  * Motors go by maker and designation. OpenRocket takes their thrust curves from its own database;
-    if several fit the name, it picks one and says so when it opens the file.
+  * Every motor brings its thrust curve along, with the nozzle exit that Ember flies it with, so that
+    both programs burn the same motor. OpenRocket before 26.11 does not look for curves in the file and
+    takes one with the same maker and designation from its own database.
   * Every motor sits in an inner tube: the vehicle's own motor tube if one fits, else a weightless
     one made for it.
   * Site, weather and rail become a simulation that is ready to run. Its aerodynamics are those of
@@ -19,6 +20,7 @@ What else OpenRocket has no counterpart for is left out and described in the ret
 
 from __future__ import annotations
 
+import hashlib
 import math
 import re
 import uuid
@@ -80,11 +82,12 @@ def save_ork(
     built = build_geometry(spec.stages, base_dir=base_dir)
     configuration = str(uuid.uuid5(uuid.NAMESPACE_OID, spec.name))      # any id will do; this one is the same in every export
     lost: list[str] = []
+    engines: dict[str, ET.Element] = {}
 
     root = ET.Element("openrocket", version=FILE_VERSION, creator="Ember")
     stages = _rocket(root, spec, configuration)
     for i in range(len(spec.stages)):
-        _StageWriter(spec.stages, i, built, configuration, base_dir, lost).write(stages)
+        _StageWriter(spec.stages, i, built, configuration, base_dir, engines, lost).write(stages)
     if spec.airbrakes is not None:
         lost.append("the airbrakes are left out")
     if spec.reaction_wheel is not None:
@@ -92,9 +95,10 @@ def save_ork(
     if environment is not None or launch is not None:
         _simulation(root, configuration, environment or EnvironmentSpec(), launch or LaunchSpec(), lost)
 
-    ET.indent(root)
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("rocket.ork", ET.tostring(root, encoding="utf-8", xml_declaration=True))
+        for name, document in {"rocket.ork": root, **{f"thrustcurves/{digest}.rse": engine for digest, engine in engines.items()}}.items():
+            ET.indent(document)
+            z.writestr(name, ET.tostring(document, encoding="utf-8", xml_declaration=True))
     return list(dict.fromkeys(lost))
 
 
@@ -129,10 +133,11 @@ def _rocket(root: ET.Element, spec: VehicleSpec, configuration: str) -> ET.Eleme
 class _StageWriter:
     """Writes stage ``i`` of ``stages``. Stations count from the tail of the whole rocket, as in ``built``."""
 
-    def __init__(self, stages: Sequence[Stage], i: int, built: BuiltGeometry, configuration: str, base_dir: Path | None, lost: list[str]):
+    def __init__(self, stages: Sequence[Stage], i: int, built: BuiltGeometry, configuration: str, base_dir: Path | None, engines: dict[str, ET.Element], lost: list[str]):
         self.stages, self.i, self.stage = stages, i, stages[i]
         self.all_names = component_names(stages)
-        self.built, self.configuration, self.base_dir, self.lost = built, configuration, base_dir, lost
+        self.built, self.configuration, self.base_dir = built, configuration, base_dir
+        self.engines, self.lost = engines, lost         # of the whole rocket: engine files by checksum, and what is left out
         self.charges = self._ejection_charges()
         self.free_tubes: dict[str, ET.Element] = {}     # inner tubes that hold no motor yet
 
@@ -375,8 +380,8 @@ class _StageWriter:
         if mount.cant_deg:
             self.lost.append(f"the motors in {mount.name!r} are not canted")
         if not isinstance(mount.motor, str):
-            self.lost.append(f"OpenRocket takes the thrust curve of '{motor.name}' from its own database, not from this vehicle; if it is not there, "
-                             "put it as .eng or .rse file into OpenRocket's folder for user-defined thrust curves")
+            self.lost.append(f"OpenRocket before 26.11 does not read the thrust curve of '{motor.name}' from this file; put it as .eng or .rse file into its "
+                             "folder for user-defined thrust curves")
 
     def _tube_around(self, mount: MotorMount, motor: MotorData, aft: float) -> InnerTube | None:
         """The tightest free tube of the vehicle that holds a single motor on the centreline."""
@@ -404,14 +409,16 @@ class _StageWriter:
         _add(el, "ignitionevent", event[0])
         _add(el, "ignitiondelay", event[1])
         _add(el, "overhang", overhang)
+        digest, engine = _engine(motor)
+        self.engines[digest] = engine
         m = _add(el, "motor", configid=self.configuration)
+        _add(m, "digest", digest)
         _add(m, "manufacturer", motor.manufacturer)
         _add(m, "designation", motor.designation)
         _add(m, "diameter", motor.diameter)
         _add(m, "length", motor.length)
         _add(m, "delay", self.charges.get(mount.name, "none"))
-        if mount.nozzle_exit_diameter is not None:
-            _add(m, "nozzleexitdiameter", mount.nozzle_exit_diameter)
+        _add(m, "nozzleexitdiameter", mount.nozzle_exit_diameter or motor.exit_diameter)
 
     # -- events ------------------------------------------------------------------------------
 
@@ -464,6 +471,34 @@ class _StageWriter:
         _add(el, "deployevent", event)
         _add(el, "deployaltitude", t.altitude)
         _add(el, "deploydelay", delay)
+
+
+# --- thrust curves ------------------------------------------------------------------------
+
+
+def _engine(motor: MotorData) -> tuple[str, ET.Element]:
+    """The motor as a RockSim engine file, and the checksum by which a design refers to it.
+
+    OpenRocket reads the file, works out the checksum again and takes the motor only if it is the same. It counts in
+    milliseconds, tenths of a gram, millimetres from the front end and millinewtons, so the file is rounded to these.
+    """
+    time, first = np.unique(np.round(1e3 * motor.time).astype(int), return_index=True)
+    left = motor.prop_mass[first]
+    mass = motor.case_mass + left
+    cg = np.divide(motor.case_mass * motor.case_cg + left * motor.prop_cg[first], mass, out=np.full(len(mass), motor.case_cg), where=mass > 0.0)
+    counts = {0: time, 2: 1e4 * mass, 4: 1e3 * (motor.length - cg), 5: 1e3 * motor.thrust[first]}      # by OpenRocket's number for each kind of data
+    counts = {kind: np.round(values).astype(int) for kind, values in counts.items()}
+    checksum = hashlib.md5(b"".join(np.array([kind, len(values), *values], ">i4").tobytes() for kind, values in counts.items()), usedforsecurity=False)
+
+    root = ET.Element("engine-database")
+    engine = _add(_add(root, "engine-list"), "engine", **{
+        "mfg": NOT_XML.sub("", motor.manufacturer), "code": NOT_XML.sub("", motor.designation), "Type": "unknown", "delays": "P",
+        "dia": _number(1e3 * motor.diameter), "len": _number(1e3 * motor.length), "initWt": _number(1e3 * motor.total_mass), "propWt": _number(1e3 * motor.propellant_mass),
+        "auto-calc-mass": "0", "auto-calc-cg": "0"})
+    data = _add(engine, "data")
+    for t, m, x, f in zip(*counts.values()):
+        _add(data, "eng-data", t=_number(t / 1e3), f=_number(f / 1e3), m=_number(m / 10), cg=str(x))
+    return checksum.hexdigest(), root
 
 
 # --- fields shared by many components -----------------------------------------------------

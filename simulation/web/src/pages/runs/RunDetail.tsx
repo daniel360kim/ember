@@ -130,6 +130,7 @@ function Facts({ run }: { run: RunInfo }) {
     <div className={styles.facts}>
       <span>Started {formatDateTime(run.started ?? run.created)}</span>
       {run.ended && <span>Took {formatDuration(runDuration(run))}</span>}
+      {run.status === "stopped" && run.progress < 1 && <span>Stopped at {Math.round(100 * run.progress)} %</span>}
       {git?.commit && (
         <span>
           Commit <span className="num">{git.commit.slice(0, 7)}</span>

@@ -3,16 +3,20 @@ import type { JsonSchema } from "../../../api/types";
 import { LineChart, useChartSync, type Limit, type LineSeries, type Marker } from "../../../charts";
 import { sentence } from "../../../lib/format";
 import { PlaybackBar, usePlayback } from "../../../playback";
+import { useParameters } from "../../../state/catalog";
+import { useRuns } from "../../../state/runs";
 import { useVehicle } from "../../../state/vehicle";
 import { Button, EmptyState, ErrorIcon, SplitPane } from "../../../ui";
 import styles from "../control.module.css";
 import { canSteer, useLoop, useTrials, type Drawn, type Trial, type Tried } from "../data";
 import { NoSteering } from "../NoSteering";
+import { useOtherCalibration } from "../../calibrate/calibration";
 import { usePage, type Design } from "../page";
 import { kickMission, type Kick } from "./kick";
 import { KickBar } from "./KickBar";
 import { responseOf, type Response } from "./response";
 import { ResponseTable } from "./ResponseTable";
+import { calibrationsOf, correctionsFor } from "./rocket";
 import { Rockets } from "./Rockets";
 
 const DEGREES = { unit: "deg" };
@@ -32,23 +36,30 @@ interface TrialViewProps {
 export function TrialView({ schema, drawn }: TrialViewProps) {
   const kick = usePage((s) => s.kick);
   const vehicle = useVehicle((s) => s.draft)!;
-  const { data: loop, error } = useLoop(drawn[0], null);
+  const { data: loop, error: unknown } = useLoop(drawn[0], null);
   const burn = loop?.burn;
-  // The gust waits at the height that a nominal rocket has at that time. Gains make no difference to it.
-  const missionFor = useMemo(() => burn && ((design: Design) => kickMission(schema, vehicle, design, kick, burn)), [schema, vehicle, kick, burn?.altitude.at(-1)]);
+  const runs = useRuns("calibrate");
+  const { data: parameters } = useParameters();
+  const rockets = useMemo(() => calibrationsOf(vehicle.name, runs, parameters ?? []), [vehicle.name, runs, parameters]);
+  const chosen = usePage((s) => s.calibration);
+  const rocket = rockets.find((r) => r.id === chosen) ?? null;
+  const { data: found, error: unread } = useOtherCalibration(rocket?.id ?? null);
+  const corrections = useMemo(() => (rocket ? found && parameters && correctionsFor(vehicle, found, parameters) : {}), [rocket, found, parameters, vehicle]);
+  // The gust waits at the height that the rocket of the file has at that time. Gains make no difference to it.
+  const missionFor = useMemo(() => burn && corrections && ((design: Design) => kickMission(schema, vehicle, design, kick, burn, corrections)), [schema, vehicle, kick, corrections, burn?.altitude.at(-1)]);
   const { trials, tried } = useTrials(drawn, missionFor ?? null);
   const limit = vehicle.stages.flatMap((stage) => stage.motors).find((m) => m.gimbal)?.gimbal?.limit_deg ?? 0;
   const judged = useMemo(() => tried.map((t): Judged => ({ ...t, response: responseOf(t.flight, limit, kick.gust > 0 ? kick.gustTime : Infinity) })), [tried, limit]);
   return (
     <div className={styles.trial}>
-      <KickBar kick={kick} flying={trials.some((t) => t.stale)} slow={trials.some((t) => t.slow)} end={burn?.time.at(-1) ?? null} />
+      <KickBar kick={kick} rockets={rockets} rocket={rocket} corrections={corrections} flying={trials.some((t) => t.stale)} slow={trials.some((t) => t.slow)} end={burn?.time.at(-1) ?? null} />
       {judged.length > 0 ? (
         <>
           <Results judged={judged} kick={kick} limit={limit} />
           <ResponseTable trials={trials} judged={judged} kick={kick} limit={limit} />
         </>
       ) : (
-        <Nothing trial={trials[0]} error={error} />
+        <Nothing trial={trials[0]} error={unknown ?? unread} />
       )}
     </div>
   );

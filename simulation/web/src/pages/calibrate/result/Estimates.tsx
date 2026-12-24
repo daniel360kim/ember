@@ -39,6 +39,7 @@ export function Estimates({ estimates, title, simulated = null, others = [], exp
       </thead>
       {estimates.map((e) => {
         const verdict = verdictOf(e);
+        const odd = verdict === "different" && isSurprising(e);
         const truth = simulated && (putIn(simulated, e.name) ?? e.usual);
         const same = others.flatMap(({ result, color, name }) => [...result.parameters, ...result.instruments].filter((o) => o.name === e.name).map((estimate) => ({ estimate, color, name })));
         return (
@@ -53,9 +54,9 @@ export function Estimates({ estimates, title, simulated = null, others = [], exp
             </tr>
             {explained && (
               <tr>
-                <td colSpan={simulated ? 4 : 3} className={cx(styles.saying, isSurprising(e) && styles.surprising)}>
+                <td colSpan={simulated ? 4 : 3} className={cx(styles.saying, odd && styles.surprising)}>
                   {saying(e)}
-                  {isSurprising(e) && " That is very unusual. Look for an error in the vehicle file or in the log."}
+                  {odd && " That is very unusual. Look for an error in the vehicle file or in the log."}
                 </td>
               </tr>
             )}

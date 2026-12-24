@@ -37,7 +37,7 @@ function tiltOf(signals: LogReading["signals"]): LogSignal | null {
   return { ...x, label: "Tilt from vertical", unit: "rad", display_unit: "deg", display_scale: 180 / Math.PI, value };
 }
 
-/** Charts of everything in a log that people can read, with times counted from the liftoff. */
+/** Charts of everything in a log that people can read, with times counted from the liftoff, or by the clock of the log if nobody knows when that was. */
 export function signalCharts({ signals, liftoff }: Pick<LogReading, "signals" | "liftoff">): SignalChart[] {
   const tilt = signals.tilt ?? tiltOf(signals);
   const all: LogReading["signals"] = tilt ? { ...signals, tilt } : signals;
@@ -53,8 +53,11 @@ export function signalCharts({ signals, liftoff }: Pick<LogReading, "signals" | 
   });
 }
 
-/** Seconds after liftoff at which the last signal ends. */
-export const endOf = ({ signals, liftoff }: Pick<LogReading, "signals" | "liftoff">): number => Math.max(0, ...Object.values(signals).map((s) => (s.time.at(-1) ?? 0) - (liftoff?.time ?? 0)));
+/** When the first signal begins and the last one ends, on the axis of the charts. */
+export function extentOf({ signals, liftoff }: Pick<LogReading, "signals" | "liftoff">): [begin: number, end: number] {
+  const times = Object.values(signals).flatMap(({ time }) => (time.length > 0 ? [time[0]!, time.at(-1)!] : []));
+  return times.length > 0 ? [Math.min(...times) - (liftoff?.time ?? 0), Math.max(...times) - (liftoff?.time ?? 0)] : [0, 0];
+}
 
 export interface Peaks {
   /** Highest point above the pad, m. */

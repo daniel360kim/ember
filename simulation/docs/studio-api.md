@@ -54,6 +54,7 @@ A vehicle id is the file stem in `<workspace>/configs/vehicles`.
 | `PUT /api/vehicles/{id}` | `{spec}` | saves, `{id, spec}` |
 | `POST /api/vehicles` | `{spec, id?}` | creates with a free id |
 | `DELETE /api/vehicles/{id}` | | moves the file to `<workspace>/.trash` |
+| `POST /api/vehicles/import/expect` | | 204. Somebody is choosing a file: the server loads what it takes to read a CAD model |
 | `POST /api/vehicles/import` | multipart `file` (.yaml, .ork, .step, .stl, ...), `configuration?` of an OpenRocket design | `{spec, warnings, report}` (not saved); `report` is what the reader noted, for a CAD file as `/cad` returns it |
 | `POST /api/vehicles/export` | `{spec, format: "yaml"\|"step"\|"stl"\|"ork"}` | file; the header `X-Ember-Notes` holds a percent-encoded JSON list of what the format cannot represent |
 | `POST /api/vehicles/analyze` | `{spec}` | `Analysis`, fast enough to call while typing |
@@ -148,7 +149,7 @@ Every long computation is a run (see `runs.py`).
 
 | Method, path | Returns |
 | --- | --- |
-| `GET /api/runs?kind=` | run infos, newest first |
+| `GET /api/runs?kind=` | run infos, newest first: what is in their `run.json`. `vehicle` is the name of the vehicle, which older runs do not say |
 | `POST /api/runs` | body `{kind, config}`; validates, creates, starts it in a process of its own. The stored configuration holds the vehicle inline and absolute file paths |
 | `GET /api/runs/{id}` | `{info, config, checkpoints, snapshots, artifacts}` |
 | `PATCH /api/runs/{id}` | body `{name}` |
@@ -184,8 +185,9 @@ null if it always deflects it.
 | --- | --- |
 | `POST /api/preview` | body: a mission, like the `config` of a run; *binary*: its nominal flight, in the format of the flights of a run |
 
-What a flight would be while somebody is still at its settings. No run is made and nothing is written. `flights` and
-`dispersions` are ignored, and the numbers in `summary` are to the last digit those of a run of one flight. (In a batch
+What a flight would be while somebody is still at its settings. No run is made and nothing is written. `flights` is
+ignored, and of the `dispersions` all but those of the kind `fixed`, which correct every flight, for example by what a
+calibration has found. The numbers in `summary` are to the last digit those of a run of one flight. (In a batch
 the noise of the sensors is drawn for all flights together, so the nominal one there differs by as much as noise does.)
 Where a run could record more than 600 000 samples, `t_max` times `output_rate`, a preview takes fewer.
 The arrays are thinned to what a drawing needs: `time`, `position`, `speed` and `tilt` at up to a thousand instants and at
@@ -301,16 +303,19 @@ reading = {
   guesses, scales,                                              what the columns probably are, {quantity: column} and {quantity: factor to SI}
   signals: {quantity: {label, unit, display_unit, display_scale, group, source, rate, noise, time, value}},
   liftoff: {time, uncertainty, method}, apogee,                 on the clock of the log, like the times of the signals
-  notes, problem,                                               what was assumed; why there are no signals, null if there are
+  notes, problem,                                               what was assumed, [{key, text}]; and {key, text}, why it cannot be calibrated with yet, null if it can
   quantities: {name: {label, unit, group}},                     what a column can be
   simulated: {vehicle, parameters}                              of an example: the episode parameters that a calibration should find; null for real logs
 }
 ```
 
-Signals are thinned out for a plot, the way down more than the climb. A job `calibrate` takes `path` as its `log`, and leaves
-`artifacts/calibration.json`; `Calibration.report` in `ember_sim/sysid/calibrate.py` describes it. What it has found stands
-in `artifacts/vehicle.yaml`, as far as a vehicle file has a place for it, and in full in `artifacts/dispersions.yaml` as corrections for
-flights of the vehicle as it was. Use one or the other, not both.
+Signals are thinned out for a plot, the way down more than the climb. With the `problem` `launch` nobody can tell from them when the
+rocket left; they are there all the same, as the instruments show them, so that somebody can see it and say `time_offset`. With `columns`
+the titles do not say what is what. The keys of notes and problems are there for programs, and stay when a text changes.
+
+A job `calibrate` takes `path` as its `log`, and leaves `artifacts/calibration.json`; `Calibration.report` in
+`ember_sim/sysid/calibrate.py` describes it. What it has found stands in `artifacts/vehicle.yaml`, as far as a vehicle file has a place
+for it, and in full in `artifacts/dispersions.yaml` as corrections for flights of the vehicle as it was. Use one or the other, not both.
 
 ## Design studies
 
@@ -344,3 +349,10 @@ then a random access token. It accepts only loopback names in `Host` and only it
 in `Origin`, so a web page you happen to visit cannot drive it.
 File names from clients are never used as paths without validation, uploads have a size
 limit, and archives are read without extracting them to disk.
+
+Files may come from anywhere. What a small one could blow up to, by references or by compression, is
+limited, and a file for which there is no memory or that is nested too deeply is refused with 422. A CAD
+file can also crash the geometry kernel, which a single wrong reference in a STEP file is enough for. So
+CAD files are read in a process of their own (`studio/cad_reader.py`), whether they are imported or belong
+to a vehicle. It is ended after four minutes, or when it takes more than 8 GB of memory or half of what the
+computer has, and the answer is a 422 that says so.

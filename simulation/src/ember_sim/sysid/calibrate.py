@@ -16,7 +16,6 @@ and a row of metrics per iteration: ``cost``, the parameters by name, and ``rms_
 
 from __future__ import annotations
 
-import json
 import math
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -24,6 +23,7 @@ from typing import Any, Callable
 
 import numpy as np
 
+from ..core.notes import Note
 from ..core.param_defs import PARAM_INDEX
 from ..runs import Run, json_safe
 from ..sim.result import Flight
@@ -34,11 +34,13 @@ from ..spec.vehicle import VehicleSpec
 from .experiment import Experiment
 from .fit import Fit, fit
 from .flightlog import read_log
-from .quantities import QUANTITIES
+from .quantities import ACCELEROMETER, QUANTITIES
 from .unknowns import Unknown
 from .vehicle_file import Change, vehicle_changes
 
 _DRAWS = 100                # flights that show what is still possible after the fit
+_DAYS = 50                  # flights of the rocket as its file says, with all else as uncertain as it is
+_AT_BEST = 0.01             # of the height, by which a simulation is off with all inputs right; see "The same drag in two simulators" in docs/validation.md
 _EXPECTED = 8               # iterations, for the progress bar
 _SURPRISING = 3.0           # times the usual spread
 _CONTRADICTION = 0.3        # of the force on the rocket; thrust and drag of a rocket that is as described are known better than that
@@ -71,7 +73,8 @@ class Calibration:
     after: np.ndarray                   # with calibrated ones
     possible: np.ndarray                # (S, N) what they may have shown, given all that is still uncertain
     bend: float                         # how far the simulation departs from a straight line within the uncertainty, as a fraction of the change
-    notes: list[str] = field(default_factory=list)
+    chance: float | None                # see :func:`_chance`
+    notes: list[Note] = field(default_factory=list)
 
     @property
     def values(self) -> dict[str, list[float]]:
@@ -127,6 +130,9 @@ class Calibration:
             Matrix over the parameters, given the record. Near 1 or -1 two of them can hardly be told apart.
         ``inseparable``
             ``[{names, text}]``: parameters, or groups of them, about which the record says too little.
+        ``chance``
+            How likely a height as far from the simulated one as the recorded one is, if all parameters have their usual values. If that is
+            next to nothing, the flight differs from the vehicle file, even if no single parameter is surely different. Null without a height.
         ``channels``
             For every quantity ``time`` (s since liftoff), ``recorded``, ``before``, ``after``, the band ``low`` to ``high`` that
             holds 90 percent of what is still possible, ``weight`` of each value in the fit (below 1 for outliers,
@@ -137,7 +143,9 @@ class Calibration:
         ``apogee``
             As the instrument shows it: ``recorded``, ``before``, ``after``; and what is possible given the window, the median
             ``expected`` and the band ``low`` to ``high`` that holds 90 percent. Null if the record or the comparison ends before.
-        ``log``, ``window``, ``horizon``, ``iterations``, ``converged``, ``notes``
+        ``notes``
+            ``[{key, text}]``, what the user should know.
+        ``log``, ``window``, ``horizon``, ``iterations``, ``converged``
         ``bend``
             How far the simulation departs from a straight line within the uncertainty, as a fraction of the change along it.
         """
@@ -151,12 +159,13 @@ class Calibration:
             "given": [{"name": u.name, "unit": u.unit, "usual": u.usual, "spread": u.spread} for u in e.given],
             "vehicle": [asdict(change) for change in self.changes],
             "correlations": fit.spread[:n, :n] / np.outer(width, width),
-            "inseparable": self.inseparable,
+            "inseparable": self.inseparable, "chance": self.chance,
             "channels": self._channels(),
             "errors": {name: {"strength": strength, "time": time} for name, (strength, time) in fit.errors.settings.items()},
             "apogee": self.apogee(),
             "log": {"name": e.log.name, "liftoff": vars(e.log.liftoff), "states": e.log.states},
-            "window": e.window, "horizon": e.horizon, "iterations": fit.iterations, "converged": fit.converged, "bend": self.bend, "notes": self.notes,
+            "window": e.window, "horizon": e.horizon, "iterations": fit.iterations, "converged": fit.converged, "bend": self.bend,
+            "notes": [asdict(note) for note in self.notes],
         })
 
     def _channels(self) -> list[dict[str, Any]]:
@@ -179,15 +188,18 @@ class Calibration:
 
     def apogee(self) -> dict[str, float] | None:
         """Highest value of the channel that shows the height, if the comparison goes on until the rocket is next to there."""
-        e, first = self.experiment, 0
-        for s in e.sampled:
-            rows = slice(first, first + len(s.value))
-            first = rows.stop
-            if s.name in ("altitude", "position.up") and e.unseen < _NEXT_TO * s.value.max():
-                low, expected, high = np.percentile(self.possible[:, rows].max(axis=1), [5, 50, 95])
-                return {"recorded": float(s.value.max()), "before": float(self.before[rows].max()), "after": float(self.after[rows].max()),
-                        "low": float(low), "expected": float(expected), "high": float(high)}
-        return None
+        e, rows = self.experiment, _height(self.experiment)
+        if rows is None or e.unseen >= _NEXT_TO * (recorded := float(e.record[rows].max())):
+            return None
+        low, expected, high = np.percentile(self.possible[:, rows].max(axis=1), [5, 50, 95])
+        return {"recorded": recorded, "before": float(self.before[rows].max()), "after": float(self.after[rows].max()),
+                "low": float(low), "expected": float(expected), "high": float(high)}
+
+
+def _height(e: Experiment) -> slice | None:
+    """The rows of the record that show the height, if any do."""
+    names, starts = [s.name for s in e.sampled], np.cumsum([0, *(len(s.value) for s in e.sampled)])
+    return next((slice(starts[k], starts[k + 1]) for k, name in enumerate(names) if name in ("altitude", "position.up")), None)
 
 
 def _row(e: Estimate) -> dict[str, Any]:
@@ -223,8 +235,11 @@ def _judge(e: Experiment, result: Fit, low: np.ndarray, high: np.ndarray) -> Cal
     draws = np.clip(rng.multivariate_normal(result.mean, result.spread, _DRAWS, method="eigh"), low, high)
     mirrored = np.repeat(result.z[None], n, axis=0)
     mirrored[np.diag_indices(n)] *= -1.0
-    shown = e.show(np.vstack([np.zeros_like(result.z), result.z, np.clip(mirrored, low, high), draws]))
-    before, after, reflections, possible = shown[0], shown[1], shown[2:2 + n], shown[2 + n:]
+    days = np.clip(rng.standard_normal((_DAYS, len(low))), low, high)
+    days[:, :n] = 0.0
+    shown = e.show(np.vstack([np.zeros_like(result.z), result.z, np.clip(mirrored, low, high), days, draws]))
+    before, after, reflections, usual, possible = np.split(shown, np.cumsum([1, 1, n, _DAYS]))
+    before, after = before[0], after[0]
 
     record, inside = e.record[e.fitted], e.fitted
     good = np.isfinite(possible).all(axis=1)
@@ -238,13 +253,29 @@ def _judge(e: Experiment, result: Fit, low: np.ndarray, high: np.ndarray) -> Cal
         possible[:, a:b] += sum(path @ courses[name] for name, path in paths.items()).T
 
     estimates = [_estimate(u, result, k) for k, u in enumerate(e.unknowns)]
-    out = Calibration(e, result, estimates[:n], estimates[n:n + len(e.instruments)], _inseparable(e, result), before, after, possible, bend, list(e.notes))
+    out = Calibration(e, result, estimates[:n], estimates[n:n + len(e.instruments)], _inseparable(e, result), before, after, possible, bend, _chance(e, usual), list(e.notes))
     best, mirrored_costs = float(result.costs(result.z, record - after[inside])), result.costs(mirrored, record - reflections[:, inside])
     ambiguous = [u.name for k, u in enumerate(e.episode) if abs(result.z[k]) > 1.0 and mirrored_costs[k] < best + 2.0]
     if ambiguous:
-        out.notes.append(f"the opposite value explains the record as well: {', '.join(ambiguous)}. The quantities in it do not show the direction")
+        out.notes.append(Note("opposite", f"the opposite value explains the record as well: {', '.join(ambiguous)}. The quantities in it do not show the direction"))
     out.notes += _remarks(out)
     return out
+
+
+def _chance(e: Experiment, usual: np.ndarray) -> float | None:
+    """How likely a height as far off as the recorded one is, if the rocket is as its file says. ``usual`` is what the instruments show of it on
+    days whose wind, mass, lean and instruments differ from what was given by as much as nobody knows.
+
+    A flight can leave no doubt that something is different without telling what, because parameters can take each other's place.
+    """
+    rows = _height(e)
+    if rows is None:
+        return None
+    tops = usual[np.isfinite(usual).all(axis=1)][:, rows].max(axis=1)
+    if len(tops) == 0:
+        return None
+    middle = float(np.median(tops))
+    return math.erfc(abs(float(e.record[rows].max()) - middle) / (math.sqrt(2.0) * math.hypot(tops.std(), _AT_BEST * middle)))
 
 
 def _estimate(u: Unknown, result: Fit, k: int) -> Estimate:
@@ -286,22 +317,39 @@ def _inseparable(e: Experiment, result: Fit) -> list[dict[str, Any]]:
     return groups
 
 
-def _remarks(c: Calibration) -> list[str]:
+def _remarks(c: Calibration) -> list[Note]:
     notes = []
     for e in c.estimates:
         low, high = e.unknown.bounds
         if e.z in (low, high) and low < high:
-            notes.append(f"{e.unknown.name} has run into its limit of {e.value:.3g}")
+            notes.append(Note("limit", f"{e.unknown.name} has run into its limit of {e.value:.3g}"))
         elif abs(e.z) > _SURPRISING:
-            notes.append(f"{e.unknown.name} = {e.value:.4g} is {abs(e.z):.1f} times its usual spread away from {e.unknown.usual:g}; look for an error in the vehicle file or in the record")
-    unexplained, _ = c.fit.errors.settings.get("force", (0.0, 0.0))
-    if unexplained > _CONTRADICTION:
-        notes.append(f"the forces on the rocket differ from the simulated ones by about {unexplained:.0%} at times, which none of these parameters can explain; "
-                     "look for an error in the thrust curve, the masses, the shape or the record")
+            notes.append(Note("unusual", f"{e.unknown.name} = {e.value:.4g} is {abs(e.z):.1f} times its usual spread away from {e.unknown.usual:g}; "
+                                         "look for an error in the vehicle file or in the record"))
+    notes += _contradictions(c)
     if not c.fit.converged:
-        notes.append("the fit has not converged; allow more iterations")
+        notes.append(Note("unfinished", "the fit has not converged; allow more iterations"))
     if c.bend > _CROOKED:
-        notes.append("the simulation depends on the parameters in such a crooked way that the uncertainties are rough estimates only")
+        notes.append(Note("crooked", "the simulation depends on the parameters in such a crooked way that the uncertainties are rough estimates only"))
+    return notes
+
+
+def _contradictions(c: Calibration) -> list[Note]:
+    """Where record and simulation differ by more than reasonable errors of the simulation. Of the six flights in ``validation.dataset`` with an
+    altimeter alone this concerns four: it is a poor witness of a climb. With an accelerometer it concerns none."""
+    strength = {name: strength for name, (strength, _) in c.fit.errors.settings.items()}
+    force, aside = strength.get("force", 0.0), max(strength.get("force east", 0.0), strength.get("force north", 0.0))
+    notes = []
+    if force > _CONTRADICTION and any(QUANTITIES[s.name].group == ACCELEROMETER for s in c.experiment.sampled):
+        notes.append(Note("contradiction", f"the forces on the rocket differ from the simulated ones by about {force:.0%} at times, which none of these parameters can explain; "
+                                           "look for an error in the thrust curve, the masses, the shape or the record"))
+    elif force > _CONTRADICTION:
+        notes.append(Note("contradiction", f"for the climb that the altimeter shows, the forces on the rocket would have to differ from the simulated ones by about {force:.0%} at times, "
+                                           "which none of these parameters can explain. Altimeters misread while a rocket is fast, so this may be the instrument. "
+                                           "If not, look for an error in the thrust curve, the masses or the shape"))
+    if aside > _CONTRADICTION:
+        notes.append(Note("position", "neither wind nor a lean of the guide explains how the position moves; receivers often lose the satellites while a motor burns, "
+                                      "so look whether it stands still or jumps in the log"))
     return notes
 
 
@@ -329,13 +377,13 @@ def run_job(run: Run) -> dict[str, Any]:
     result = calibrate(spec, progress=watch)
     run.progress(0.9, "flying the result")
     for note in result.notes:
-        run.message(note, "warning")
+        run.message(note.text, "warning")
     for group in result.inseparable:
         run.message(group["text"], "warning")
-    run.file("artifacts", "calibration.json").write_text(json.dumps(result.report()), encoding="utf-8")
     result.vehicle.to_yaml(run.file("artifacts", "vehicle.yaml"))
     result.dispersions.to_yaml(run.file("artifacts", "dispersions.yaml"))
     _save_flights(run, result.experiment.whole_flights(np.vstack([np.zeros_like(result.fit.z), result.fit.z])))
+    run.save_json("calibration.json", result.report())      # last, because the Studio takes it for the sign that all is there
     return _summary(result)
 
 
@@ -343,7 +391,7 @@ def _save_flights(run: Run, flights: list[Flight]) -> None:
     for k, flight in enumerate(flights):
         flight.save(run.file("artifacts", "flights", f"{k}.npz"))
     content = {"flights": [summary_row(f) for f in flights], "statistics": {}, "saved": list(range(len(flights)))}
-    run.file("artifacts", "flights.json").write_text(json.dumps(json_safe(content)), encoding="utf-8")
+    run.save_json("flights.json", content)
 
 
 def _summary(c: Calibration) -> dict[str, Any]:

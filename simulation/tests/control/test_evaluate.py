@@ -118,10 +118,11 @@ def flown(eager, tmp_path_factory):  # noqa: F811
     """A comparison and the run that recorded it."""
     spec = specification(Contender(name="pid", controller=GENTLE), Contender(name="none", controller=NoController(), estimator=EstimatorSpec(type="truth")))
     run, comparison = jobs.create_job(RunStore(tmp_path_factory.mktemp("runs")), "evaluate", spec), evaluate.Comparison(spec)
-    fractions = []
-    evaluate.record(run, comparison, lambda fraction, text: fractions.append(fraction))
-    assert fractions == sorted(fractions) and 0.9 <= fractions[-1] < 1.0
-    return comparison, run
+    told = []
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("ember_sim.sim.flight._LOOK_EVERY", 0.0)
+        evaluate.record(run, comparison, lambda fraction, text: told.append((fraction, text)))
+    return comparison, run, told
 
 
 def test_contenders_meet_the_same_rockets(flown):
@@ -142,6 +143,14 @@ def test_the_cause_of_the_losses_is_found(flown):
     }
 
 
+def test_looking_into_the_lost_flights_is_part_of_the_work(flown):
+    """Seven of twelve flights were lost, and flown again with each of the two parameters mended. So this is 14 of 26 flights."""
+    fractions, texts = zip(*flown[2])
+    assert list(fractions) == sorted(fractions) and 0.8 < fractions[-1] <= 1.0 and texts[0] == "pid, flights 1 to 6 of 6"
+    looking = [fraction for fraction, text in flown[2] if text.endswith("looking into the flights that were lost")]
+    assert looking[0] < 0.55 and len(set(looking)) > 10
+
+
 def test_agrees_with_a_mission_of_the_same_rockets(flown):
     """The same flights by way of the flight analysis, whose summary has the largest tilt."""
     settings = SimulationSpec(stop="apogee", rtol=1e-4, output_rate=50.0)
@@ -153,7 +162,7 @@ def test_agrees_with_a_mission_of_the_same_rockets(flown):
 
 
 def test_the_run_holds_report_and_pictures(flown):
-    comparison, run = flown
+    comparison, run, _ = flown
     report = json.loads((run.path / "artifacts" / "comparison.json").read_text())
     first = report["contenders"][0]
     assert report["flights"] == 6 and len(report["parameters"]) == 6 and report["parameters"][0] == {}

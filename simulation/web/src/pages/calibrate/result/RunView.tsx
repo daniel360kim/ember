@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { api } from "../../../api/client";
-import type { LogReading, RunInfo } from "../../../api/types";
+import type { LogReading, Note, RunInfo } from "../../../api/types";
 import { navigate } from "../../../app/router";
 import { JobHead } from "../../../domain/JobHead";
 import { OTHER_COLORS, useOverlay } from "../../../domain/overlay";
@@ -101,7 +101,7 @@ function useSource({ log, columns, scales, time_offset }: CalibrationConfig): Lo
 function useCompared(main: string): Compared[] {
   const { slots } = useOverlay();
   const runs = useRunsStore((s) => s.runs);
-  const results = [useOtherCalibration(slots[0] || null), useOtherCalibration(slots[1] || null), useOtherCalibration(slots[2] || null), useOtherCalibration(slots[3] || null), useOtherCalibration(slots[4] || null)];
+  const results = [useOtherCalibration(slots[0] || null), useOtherCalibration(slots[1] || null), useOtherCalibration(slots[2] || null), useOtherCalibration(slots[3] || null), useOtherCalibration(slots[4] || null)].map(({ data }) => data);
   return results.flatMap((result, i) => (result && slots[i] !== main ? [{ id: slots[i]!, name: runs.find((r) => r.id === slots[i])?.name ?? "another", color: OTHER_COLORS[i]!, result }] : []));
 }
 
@@ -135,7 +135,7 @@ function Result({ run, result, config }: { run: RunInfo; result: Calibration; co
           <div className={styles.found}>
             <Estimates title="Rocket and day" estimates={result.parameters} simulated={simulated} others={others} explained />
             <Notes notes={result.notes} />
-            <OpenQuestions result={result} />
+            <OpenQuestions result={result} config={config} />
             {result.instruments.length > 0 && (
               <Section title="Instruments" meta="fitted along the way" defaultOpen={false} className={styles.instruments}>
                 <p className={styles.hint}>Barometers trail behind and take the air for warmer or colder than it is. Left out, such errors would be blamed on the rocket.</p>
@@ -150,22 +150,22 @@ function Result({ run, result, config }: { run: RunInfo; result: Calibration; co
   );
 }
 
-/** Of what the server remarks, only what is not said elsewhere on the page. */
-const SAID_ELSEWHERE = /times its usual spread away|has not converged/;
-/** Remarks that need more words for people who do not fit curves for a living. */
+/** Keys of remarks that stand next to the parameter they are about, or in the headline. */
+const SAID_ELSEWHERE = new Set(["unusual", "unfinished"]);
+/** Those that need more words for people who do not fit curves for a living. */
 const PLAINER: Record<string, string> = {
-  "crooked way": "Take the uncertainties as rough estimates. Within them the simulated flight does not change in step with these parameters, and they are computed as if it did",
+  crooked: "Take the uncertainties as rough estimates. Within them the simulated flight does not change in step with these parameters, and they are computed as if it did",
 };
-/** Remarks that ask for something to be done. */
-const PRESSING = /look for an error|its limit|opposite value/;
+/** Those that ask for something to be done. */
+const PRESSING = new Set(["contradiction", "limit", "opposite", "position", "rest"]);
 
-function Notes({ notes }: { notes: readonly string[] }) {
-  const shown = notes.filter((note) => !SAID_ELSEWHERE.test(note));
+function Notes({ notes }: { notes: readonly Note[] }) {
+  const shown = notes.filter(({ key }) => !SAID_ELSEWHERE.has(key));
   if (shown.length === 0) return null;
   return (
-    <Notice tone={shown.some((note) => PRESSING.test(note)) ? "warn" : "neutral"}>
-      {shown.map((note) => (
-        <p key={note}>{Object.entries(PLAINER).find(([part]) => note.includes(part))?.[1] ?? sentence(withLabels(note))}.</p>
+    <Notice tone={shown.some(({ key }) => PRESSING.has(key)) ? "warn" : "neutral"}>
+      {shown.map(({ key, text }) => (
+        <p key={text}>{PLAINER[key] ?? sentence(withLabels(text))}.</p>
       ))}
     </Notice>
   );

@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import type { VehicleSpec } from "../../../api/specs";
-import type { LogReading } from "../../../api/types";
+import type { LogReading, Note } from "../../../api/types";
 import { LineChart, useChartSync, type Marker } from "../../../charts";
 import { isSteered } from "../../../domain/controllers";
 import { formatNumber, sentence } from "../../../lib/format";
@@ -13,7 +13,7 @@ import { changeSettings, chooseLog, type LogSettings } from "../page";
 import { liftoffText, namedDifference } from "../words";
 import { kindOf } from "../unknowns";
 import { ColumnTable } from "./ColumnTable";
-import { endOf, peaksOf, signalCharts } from "./signals";
+import { extentOf, peaksOf, signalCharts } from "./signals";
 
 interface LogViewProps {
   log: LogReading;
@@ -29,7 +29,7 @@ export function LogView({ log, settings, vehicle }: LogViewProps) {
   const analysis = useVehicle((s) => s.analysis);
   const burn = Math.max(0, ...(analysis?.motors ?? []).map((m) => m.burn_time));
   const table = log.preview.length > 0 && <ColumnTable log={log} how={settings.how} onChange={(how) => changeSettings(log.id, { how })} />;
-  const signals = <Signals log={log} burn={burn} steered={isSteered(vehicle)} />;
+  const signals = Object.keys(log.signals).length > 0 && <Signals log={log} burn={burn} steered={isSteered(vehicle)} />;
   return (
     <div className={styles.log}>
       <header className={styles.head}>
@@ -46,16 +46,14 @@ export function LogView({ log, settings, vehicle }: LogViewProps) {
       {log.simulated && <WhatWasPutIn log={log} />}
       {!log.problem && <Facts log={log} />}
       {log.problem && <Notice tone="danger">{problemText(log.problem)}</Notice>}
-      {log.notes.length > 0 && !log.problem && <Notice>{log.notes.map(sentence).join(". ")}.</Notice>}
+      {log.notes.length > 0 && signals && <Notice>{log.notes.map((note) => sentence(note.text)).join(". ")}.</Notice>}
       <div className={styles.logBody}>
-        {log.problem ? (
-          table
-        ) : table ? (
+        {table && signals ? (
           <SplitPane id="calibrate.columns" direction="column" fixed="second" size={196} min={90} max={700}>
             {[signals, table]}
           </SplitPane>
         ) : (
-          signals
+          table || signals
         )}
       </div>
     </div>
@@ -63,10 +61,15 @@ export function LogView({ log, settings, vehicle }: LogViewProps) {
 }
 
 /** The server speaks of the fields of a configuration. On this page there are other ways to help. */
-function problemText(problem: string): string {
-  if (problem.startsWith("no launch found")) return "No launch was found: the log shows neither a climb nor a push. Correct what the columns are and their units, or set the liftoff by hand in the setup.";
-  if (/holds no usable quantity|which column .* is the time/.test(problem)) return "The titles do not say enough about the columns. Say below which one is the time, and what the others are.";
-  return sentence(problem);
+function problemText({ key, text }: Note): string {
+  switch (key) {
+    case "launch":
+      return "No launch was found: the log shows neither a climb nor a push. Correct what the columns are and their units, or read off when the signals start to change and set the liftoff by hand in the setup.";
+    case "columns":
+      return "The titles do not say enough about the columns. Say below which one is the time, and what the others are.";
+    default:
+      return `${sentence(text)}.`;
+  }
 }
 
 /** Tells a simulated flight from a real one, and what a calibration of it should find. */
@@ -106,19 +109,19 @@ function Signals({ log, burn, steered }: { log: LogReading; burn: number; steere
   const sync = useChartSync();
   const [chosen, choose] = useState<Span | null>(null);
   const charts = useMemo(() => signalCharts(log), [log]);
-  const start = log.liftoff?.time ?? 0;
-  const end = endOf(log);
-  const top = log.apogee === null ? end : log.apogee - start;
+  const launched = log.liftoff !== null;
+  const [begin, end] = extentOf(log);
+  const top = log.apogee === null ? end : log.apogee - (log.liftoff?.time ?? 0);
   const spans = [
-    ...(burn > 0 && burn < 0.8 * top ? [{ value: "burn" as const, label: "Burn", until: 1.1 * burn + 0.2 }] : []),
-    ...(top < 0.9 * end ? [{ value: "climb" as const, label: "Climb", until: 1.08 * top + 0.5 }] : []),
+    ...(launched && burn > 0 && burn < 0.8 * top ? [{ value: "burn" as const, label: "Burn", until: 1.1 * burn + 0.2 }] : []),
+    ...(launched && top < 0.9 * end ? [{ value: "climb" as const, label: "Climb", until: 1.08 * top + 0.5 }] : []),
     { value: "all" as const, label: "All", until: end },
   ];
   const span = spans.find((s) => s.value === (chosen ?? (steered ? "burn" : "climb"))) ?? spans.at(-1)!;
   const until = Math.min(end, span.until);
-  const markers = useMemo((): Marker[] => [{ x: 0, label: "liftoff" }, ...(top < end - 0.5 ? [{ x: top, label: "highest point" }] : [])], [top, end]);
+  const markers = useMemo((): Marker[] => (launched ? [{ x: 0, label: "liftoff" }, ...(top < end - 0.5 ? [{ x: top, label: "highest point" }] : [])] : []), [launched, top, end]);
   const unnamed = useMemo(() => markers.map((m) => ({ ...m, label: "" })), [markers]);
-  const range = useMemo((): [number, number] => [-0.1 * Math.min(until, 10), until], [until]);
+  const range = useMemo((): [number, number] => [launched ? -0.1 * Math.min(until, 10) : begin, until], [launched, begin, until]);
   return (
     <div className={styles.signals}>
       <header>
@@ -127,7 +130,7 @@ function Signals({ log, burn, steered }: { log: LogReading; burn: number; steere
       </header>
       <div className={styles.chartList} style={{ gridTemplateRows: `repeat(${charts.length}, minmax(min-content, 1fr))` }}>
         {charts.map(({ id, title, series }, i) => (
-          <LineChart key={id} title={title} height="fill" x={NONE} xLabel="Time since liftoff (s)" series={series} markers={i === 0 ? markers : unnamed} xRange={range} sync={sync} />
+          <LineChart key={id} title={title} height="fill" x={NONE} xLabel={launched ? "Time since liftoff (s)" : "On the clock of the log (s)"} series={series} markers={i === 0 ? markers : unnamed} xRange={range} sync={sync} />
         ))}
       </div>
     </div>

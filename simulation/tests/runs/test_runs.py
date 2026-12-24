@@ -29,10 +29,16 @@ def test_lifecycle_and_config_round_trip(store):
     run.finish({"apogee": np.float64(120.0)})
     again = store.get(run.id)
     assert MissionSpec.model_validate(again.config) == spec
-    assert again.info["status"] == "done" and again.info["summary"] == {"apogee": 120.0}
+    assert again.info["status"] == "done" and again.info["progress"] == 1.0 and again.info["summary"] == {"apogee": 120.0}
     row = again.metrics()[0]
     assert row["loss"] == 0.5 and row["bad"] is None
     assert [r.id for r in store] == [run.id]
+
+
+@pytest.mark.parametrize("vehicle, name", [("../vehicles/atlas.yaml", "atlas"), ({"name": "Atlas II", "stages": []}, "Atlas II"), (None, None)])
+def test_a_run_knows_the_name_of_its_vehicle(store, vehicle, name):
+    assert store.create("flight", "x", {"vehicle": vehicle}).info["vehicle"] == name
+    assert store.create("flight", "x", {}).info["vehicle"] is None
 
 
 @pytest.mark.parametrize("name", ["Hüpfer \U0001f680 #1: 5 m/s", "yes", "1e3", "- 'quoted' \"twice\"", " two\nlines\t"])
@@ -104,13 +110,15 @@ def test_a_lock_left_by_a_killed_process_is_taken_over_by_one_writer_at_a_time(t
 def test_cooperative_stop(store):
     run = store.create("train", "x", {})
     run.start()
+    run.progress(0.4, "iteration 40 of 100")
     assert not run.should_stop()
     store.get(run.id).request_stop()
     assert run.should_stop() and run.info["status"] == "stopping"
+    run.progress(0.9, "flying the result")
     with pytest.raises(ValueError, match="stop it first"):
         store.delete(run.id)
     run.finish()
-    assert run.info["status"] == "stopped"
+    assert (run.info["status"], run.info["progress"], run.info["progress_text"]) == ("stopped", 0.4, "flying the result"), "how far it got, not how far the job is through"
     store.delete(run.id)
     assert list(store) == []
 

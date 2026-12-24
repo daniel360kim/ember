@@ -3,7 +3,7 @@ import type { FieldError, VehicleImport } from "../../../api/types";
 import { ApiError, api, errorMessage } from "../../../api/client";
 import { placeName } from "../../../lib/path";
 import { Dialog, FileDrop, Notice, Progress } from "../../../ui";
-import { closeDialog } from "../design";
+import { closeDialog, expectImport } from "../design";
 import styles from "./import.module.css";
 import { Review, type Destination } from "./Review";
 
@@ -32,6 +32,7 @@ export function ImportDialog({ file: first, stage, onSelect }: ImportDialogProps
       setPhase({ step: "choose", problem: { file: file.name, message: errorMessage(error), errors: error instanceof ApiError ? error.errors : [] } });
     }
   };
+  useEffect(expectImport, []);
   const dropped = useRef(first);
   useEffect(() => {
     if (!dropped.current) return;

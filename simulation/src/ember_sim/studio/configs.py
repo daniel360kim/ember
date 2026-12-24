@@ -25,6 +25,9 @@ FILE_FIELDS: dict[type[Spec], tuple[str, ...]] = {
     FirmwareSpec: ("source", "policy"), CalibrationSpec: ("log",), TrainingSpec: ("init_from",),
 }
 
+#: What happens to a program that reads something without an end.
+BOUNDLESS = (MemoryError, RecursionError)
+
 S = TypeVar("S", bound=Spec)
 
 
@@ -43,17 +46,19 @@ class ConfigError(ValueError):
 
 @contextmanager
 def buildable() -> Iterator[None]:
-    """A specification can be valid and still describe something that cannot be built."""
+    """A specification can be valid and still describe something that cannot be built, or not on this computer."""
     try:
         yield
     except ConfigError:
         raise
-    except (ValueError, LookupError, OSError) as e:
+    except (ValueError, LookupError, OSError, *BOUNDLESS) as e:
         raise ConfigError(reason(e)) from None
 
 
 def reason(e: Exception) -> str:
     """What is wrong, without the advice on files and folders: the Studio has buttons for that."""
+    if isinstance(e, BOUNDLESS):
+        return "this takes more memory than there is" if isinstance(e, MemoryError) else "this is nested too deeply"
     return str(e).partition(". To add one, ")[0]
 
 

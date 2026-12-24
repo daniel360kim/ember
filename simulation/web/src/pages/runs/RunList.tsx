@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import type { RunInfo, RunKind } from "../../api/types";
-import { RUN_KINDS, runDuration, runKind, RunStatusLabel } from "../../domain/run";
+import { ofSeveralVehicles, RUN_KINDS, runDuration, runKind, RunStatusLabel } from "../../domain/run";
 import { useSize } from "../../lib/dom";
 import { formatAgo, formatDuration } from "../../lib/format";
 import { score } from "../../lib/search";
@@ -24,6 +24,9 @@ const matches: Record<StatusFilter, (run: RunInfo) => boolean> = {
   failed: (run) => run.status === "failed",
 };
 
+/** Width of a column with vehicles, px. */
+const VEHICLE = 108;
+
 /** `colors`: how the run is drawn in the charts next to the list. */
 const columns = (colors: ReadonlyMap<string, string>): Column<RunInfo>[] => [
   {
@@ -38,6 +41,7 @@ const columns = (colors: ReadonlyMap<string, string>): Column<RunInfo>[] => [
       );
     },
   },
+  { id: "vehicle", header: "Vehicle", width: `${VEHICLE}px`, value: (run) => run.vehicle, cell: (run) => <span className="truncate dim">{run.vehicle}</span> },
   {
     id: "status", header: "Status", width: "104px", value: (run) => run.status,
     cell: (run) =>
@@ -54,7 +58,7 @@ const columns = (colors: ReadonlyMap<string, string>): Column<RunInfo>[] => [
   { id: "created", header: "Started", width: "104px", value: (run) => run.created, cell: (run) => <span className="dim">{formatAgo(run.created)}</span> },
 ];
 
-/** In a list narrower than this, px, the name gets the room of the duration. */
+/** In a list narrower than this, px, the name gets the room of the vehicle and the duration. */
 const NARROW = 440;
 
 interface RunListProps {
@@ -71,18 +75,20 @@ export function RunList({ runs, selected, onSelect, checked, onCheckedChange, co
   const [kind, setKind] = useState<RunKind | "all">("all");
   const [status, setStatus] = useState<StatusFilter>("all");
   const shown = useMemo(
-    () => runs.filter((run) => (kind === "all" || run.kind === kind) && matches[status](run) && score(`${run.name} ${runKind(run).label} ${run.id}`, text) > 0),
+    () => runs.filter((run) => (kind === "all" || run.kind === kind) && matches[status](run) && score(`${run.name} ${run.vehicle ?? ""} ${runKind(run).label} ${run.id}`, text) > 0),
     [runs, kind, status, text],
   );
   const list = useRef<HTMLDivElement>(null);
   const size = useSize(list);
-  const narrow = size !== null && size.width < NARROW;
-  const cells = useMemo(() => columns(colors).filter((c) => !narrow || c.id !== "duration"), [colors, narrow]);
+  const several = ofSeveralVehicles(runs);
+  const width = size?.width ?? Infinity;
+  const [showVehicle, showDuration] = [several && width >= NARROW, width >= NARROW + (several ? VEHICLE : 0)];
+  const cells = useMemo(() => columns(colors).filter((c) => (c.id !== "vehicle" || showVehicle) && (c.id !== "duration" || showDuration)), [colors, showVehicle, showDuration]);
   const kinds = [{ value: "all" as const, label: "All kinds" }, ...(Object.keys(RUN_KINDS) as RunKind[]).filter((k) => runs.some((r) => r.kind === k)).map((k) => ({ value: k, label: RUN_KINDS[k].label }))];
   return (
     <div ref={list} className={styles.list}>
       <div className={styles.filters}>
-        <SearchField size="sm" value={text} onChange={setText} placeholder="Filter by name" aria-label="Filter runs by name" />
+        <SearchField size="sm" value={text} onChange={setText} placeholder={several ? "Filter by name or vehicle" : "Filter by name"} aria-label="Filter runs" />
         <Select size="sm" aria-label="Kind" options={kinds} value={kind} onChange={setKind} />
         <Select size="sm" aria-label="Status" options={STATUS_FILTERS} value={status} onChange={setStatus} />
       </div>
