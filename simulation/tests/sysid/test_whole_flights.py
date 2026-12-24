@@ -68,6 +68,15 @@ def test_a_calibrated_simulation_repeats_the_flight(key, nominal):
     assert after["altitude"] < 0.35 * before["altitude"] and result.misfit(result.after, fitted=False) == {}
 
 
+@pytest.mark.parametrize("key, impulse, drag", [("halcyon", 0.974, 0.69), ("hedy", 1.017, 0.81), ("lince", 1.096, 1.32), ("prometheus", 0.986, 0.83)])
+def test_a_calibration_finds_what_the_accelerometer_says_by_itself(key, impulse, drag):
+    """``impulse`` is its integral over the burn, from the README of the dataset, and ``drag`` its reading in the coast, from docs/validation.md,
+    both as fractions of what the vehicle file has and good to some 4 percent."""
+    found = {e.unknown.name: e for e in real_flight(key).estimates}
+    for name, known in (("thrust_scale", impulse), ("ca_scale", drag)):
+        assert abs(found[name].value - known) < 2.0 * math.hypot(found[name].deviation, 0.04), name
+
+
 @pytest.mark.parametrize("key, until", [("ndrt", 6.5), ("genesis", 6.8)])
 def test_the_first_seconds_foretell_the_apogee(key, until):
     """Fitted from liftoff to three seconds after burnout. What happens in the ten or twenty seconds after that is left to the simulation."""

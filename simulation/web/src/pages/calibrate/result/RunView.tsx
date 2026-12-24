@@ -135,7 +135,7 @@ function Result({ run, result, config }: { run: RunInfo; result: Calibration; co
           <div className={styles.found}>
             <Estimates title="Rocket and day" estimates={result.parameters} simulated={simulated} others={others} explained />
             <Notes notes={result.notes} />
-            <OpenQuestions result={result} />
+            <OpenQuestions result={result} config={config} />
             {result.instruments.length > 0 && (
               <Section title="Instruments" meta="fitted along the way" defaultOpen={false} className={styles.instruments}>
                 <p className={styles.hint}>Barometers trail behind and take the air for warmer or colder than it is. Left out, such errors would be blamed on the rocket.</p>
@@ -157,7 +157,7 @@ const PLAINER: Record<string, string> = {
   crooked: "Take the uncertainties as rough estimates. Within them the simulated flight does not change in step with these parameters, and they are computed as if it did",
 };
 /** Those that ask for something to be done. */
-const PRESSING = new Set(["contradiction", "limit", "opposite", "rest"]);
+const PRESSING = new Set(["contradiction", "limit", "opposite", "position", "rest"]);
 
 function Notes({ notes }: { notes: readonly Note[] }) {
   const shown = notes.filter(({ key }) => !SAID_ELSEWHERE.has(key));

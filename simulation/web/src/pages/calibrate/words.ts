@@ -2,7 +2,7 @@ import type { SimulatedFlight } from "../../api/types";
 import { parameterUnit } from "../../domain/parameters";
 import { formatNumber, sentence } from "../../lib/format";
 import { displayUnit, unitLabel } from "../../lib/units";
-import type { Calibration, Estimate } from "./calibration";
+import { hasForces, type Calibration, type Estimate } from "./calibration";
 import { unknownLabel } from "./unknowns";
 
 /** What estimates mean, in the words of somebody who builds rockets. */
@@ -163,6 +163,8 @@ export function saying(estimate: Estimate): string {
 
 /** Share of the force on the rocket that is too much for errors of the usual kind; mirrors _CONTRADICTION in ember_sim/sysid/calibrate.py. */
 const CONTRADICTION = 0.3;
+/** Chance of a flight under which nobody believes that all is as usual. */
+const UNLIKELY = 0.05;
 
 export interface Headline {
   tone: "ok" | "warn" | "accent";
@@ -172,13 +174,15 @@ export interface Headline {
 }
 
 /** What the flight says about the rocket as a whole: what is most unusual, or that all is as expected. The wind of that day is not the point. */
-export function headline({ parameters, errors, converged }: Pick<Calibration, "parameters" | "errors" | "converged">): Headline {
+export function headline({ parameters, errors, converged, chance = 1, channels }: Pick<Calibration, "parameters" | "errors" | "converged" | "chance" | "channels">): Headline {
   const different = parameters.filter((e) => verdictOf(e) === "different").sort((a, b) => Number(a.of_the_day) - Number(b.of_the_day) || Math.abs(distance(b)) - Math.abs(distance(a)));
-  if ((errors.force?.strength ?? 0) > CONTRADICTION) return { tone: "warn", title: "These parameters do not explain the flight", others: different };
+  if ((errors.force?.strength ?? 0) > CONTRADICTION) {
+    return { tone: "warn", title: `These parameters do not explain ${hasForces(channels) ? "the flight" : "the climb that the altimeter shows"}`, others: different };
+  }
   if (!converged) return { tone: "warn", title: "The fit ended before it was done", others: different };
   const [first, ...others] = different;
-  if (!first) return { tone: "ok", title: "The vehicle file fits this flight", others };
-  return { tone: different.some(isSurprising) ? "warn" : "accent", title: sentence(clauseOf(first)), others };
+  if (first) return { tone: different.some(isSurprising) ? "warn" : "accent", title: sentence(clauseOf(first)), others };
+  return chance < UNLIKELY ? { tone: "accent", title: "This flight differs from the simulation, but the log does not tell in what", others } : { tone: "ok", title: "The vehicle file fits this flight", others };
 }
 
 // --- simulated flights ----------------------------------------------------------------------------------

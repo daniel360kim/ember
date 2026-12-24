@@ -279,6 +279,31 @@ predicts at the same speed and height, is a test of the drag coefficient that do
   and 2 ± 2 percent less than OpenRocket says. With a boundary layer that is turbulent from the tip on, as Ember had it
   before, it was 6 ± 2 percent more. See [below](#errors-found-and-where-they-come-from).
 
+### What a calibration makes of these flights
+
+`ember calibrate` knows none of the numbers above. It gets the log of a flight, the vehicle file and the weather,
+and looks for the thrust, the time of the burn and the drag with which the simulation follows the log. For the
+flights with an accelerometer there is something to compare that with: the table above, and the impulse and the
+duration of the burn that the accelerometer shows ([README of the
+flights](../src/ember_sim/validation/data/README.md)).
+
+| Flight | Impulse, found | Accelerometer | Burn, found | Accelerometer | Drag, found | Accelerometer | Apogee: recorded, vehicle file, calibrated (m) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Genesis | 1.04 ± 0.06 | 1.02 | 1.12 ± 0.01 |  | 1.04 ± 0.04 | 1.02 | 2917, 2820, 2915 |
+| Halcyon | 0.96 ± 0.06 | 0.97 | 0.86 ± 0.04 | 0.86 | 0.70 ± 0.02 | 0.69 | 3471, 3296, 3470 |
+| Hedy | 0.99 ± 0.05 | 1.02 | 1.01 ± 0.02 |  | 0.83 ± 0.14 | 0.81 | 5231, 4840, 5234 |
+| Lince | 1.00 ± 0.13 | 1.10 | 0.97 ± 0.04 |  | 1.26 ± 0.20 | 1.32 | 3588, 3904, 3591 |
+| Prometheus | 0.95 ± 0.02 | 0.99 | 1.00 ± 0.01 |  | 0.85 ± 0.06 | 0.83 | 3904, 3893, 3895 |
+
+All values are fractions of those in the vehicle file. Those that can be compared differ by less than one standard
+deviation, with 0.04 for the accelerometer's own errors (`tests/sysid/test_whole_flights.py`).
+
+The original files of 13 flights, which RocketPy has under `data/rockets`, were also dropped as they are on the
+Calibrate page of the Studio. It reads them all without help. Heights whose title has no unit are taken to be in
+metres, which is right for these, and the page says so. Six flights have no accelerometer. Calibrated, they
+reach the recorded height within 1 percent, too, but what is found for thrust and drag is not to be relied on: for four of
+the six the page says that these parameters do not explain the climb, and that altimeters misread one.
+
 ## The same drag in two simulators
 
 Ember's apogee minus that of the other program: with the curve of the team in Ember and RocketPy, then with

@@ -65,6 +65,8 @@ export interface Calibration {
   /** Between the parameters, given the record. */
   correlations: number[][];
   inseparable: { names: string[]; text: string }[];
+  /** How likely such a record is at most if all parameters have their usual values; results of older versions lack it. */
+  chance?: number;
   channels: CalibratedChannel[];
   /** What the parameters cannot explain: `strength` of every kind of error, "force" as a fraction of the force on the rocket. */
   errors: Record<string, { strength: number; time: number }>;
@@ -87,6 +89,11 @@ const NAMES: Record<string, readonly [name: string, short: string]> = {
 };
 
 export const channelName = ({ name, label }: Pick<CalibratedChannel, "name" | "label">, short = false): string => NAMES[name]?.[short ? 1 : 0] ?? label;
+
+const FORCES = new Set(["specific_force.z", "load_factor", "acceleration.up"]);
+
+/** Whether an accelerometer is among the instruments. */
+export const hasForces = (channels: readonly Pick<CalibratedChannel, "name">[]): boolean => channels.some((c) => FORCES.has(c.name));
 
 /** The height says most to people. */
 export const inOrder = (channels: readonly CalibratedChannel[]): CalibratedChannel[] => [...channels].sort((a, b) => Number(isHeight(b)) - Number(isHeight(a)));

@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 import numpy as np
+from scipy.special import gammaincc
 
 from ..core.notes import Note
 from ..core.param_defs import PARAM_INDEX
@@ -32,7 +33,7 @@ from ..spec.mission import DispersionSpec
 from .experiment import Experiment
 from .fit import Fit, fit
 from .flightlog import read_log
-from .quantities import QUANTITIES
+from .quantities import ACCELEROMETER, QUANTITIES
 from .unknowns import Unknown
 
 _DRAWS = 100                # flights that show what is still possible after the fit
@@ -70,6 +71,15 @@ class Calibration:
     notes: list[Note] = field(default_factory=list)
 
     @property
+    def chance(self) -> float:
+        """How likely a record like this one would be, at most, if everything that was asked for had its usual value: a chi-square test
+        that allows for the errors of instruments and simulation. A flight can leave no doubt that something is different without
+        telling what, because parameters can take each other's place, and that of a wind that nobody knows of."""
+        n = len(self.estimates)
+        mean, spread = self.fit.mean[:n], self.fit.spread[:n, :n]
+        return float(gammaincc(0.5 * n, 0.5 * mean @ np.linalg.solve(spread, mean)))
+
+    @property
     def dispersions(self) -> DispersionSpec:
         """The calibrated values in the form in which a mission takes them."""
         values: dict[str, list[float]] = {}
@@ -104,6 +114,9 @@ class Calibration:
             Matrix over the parameters, given the record. Near 1 or -1 two of them can hardly be told apart.
         ``inseparable``
             ``[{names, text}]``: parameters, or groups of them, about which the record says too little.
+        ``chance``
+            How likely such a record is at most if all parameters have their usual values. If that is next to nothing, the flight differs
+            from the simulation, even if no single parameter is surely different.
         ``channels``
             For every quantity ``time`` (s since liftoff), ``recorded``, ``before``, ``after``, the band ``low`` to ``high`` that
             holds 90 percent of what is still possible, ``weight`` of each value in the fit (below 1 for outliers,
@@ -129,7 +142,7 @@ class Calibration:
             "instruments": [_row(v) for v in self.instruments],
             "given": [{"name": u.name, "unit": u.unit, "usual": u.usual, "spread": u.spread} for u in e.given],
             "correlations": fit.spread[:n, :n] / np.outer(width, width),
-            "inseparable": self.inseparable,
+            "inseparable": self.inseparable, "chance": self.chance,
             "channels": self._channels(),
             "errors": {name: {"strength": strength, "time": time} for name, (strength, time) in fit.errors.settings.items()},
             "apogee": self.apogee(),
@@ -274,14 +287,30 @@ def _remarks(c: Calibration) -> list[Note]:
         elif abs(e.z) > _SURPRISING:
             notes.append(Note("unusual", f"{e.unknown.name} = {e.value:.4g} is {abs(e.z):.1f} times its usual spread away from {e.unknown.usual:g}; "
                                          "look for an error in the vehicle file or in the record"))
-    unexplained, _ = c.fit.errors.settings.get("force", (0.0, 0.0))
-    if unexplained > _CONTRADICTION:
-        notes.append(Note("contradiction", f"the forces on the rocket differ from the simulated ones by about {unexplained:.0%} at times, which none of these parameters can explain; "
-                                           "look for an error in the thrust curve, the masses, the shape or the record"))
+    notes += _contradictions(c)
     if not c.fit.converged:
         notes.append(Note("unfinished", "the fit has not converged; allow more iterations"))
     if c.bend > _CROOKED:
         notes.append(Note("crooked", "the simulation depends on the parameters in such a crooked way that the uncertainties are rough estimates only"))
+    return notes
+
+
+def _contradictions(c: Calibration) -> list[Note]:
+    """Where record and simulation differ by more than reasonable errors of the simulation. Of the six flights in ``validation.dataset`` with an
+    altimeter alone this concerns four: it is a poor witness of a climb. With an accelerometer it concerns none."""
+    strength = {name: strength for name, (strength, _) in c.fit.errors.settings.items()}
+    force, aside = strength.get("force", 0.0), max(strength.get("force east", 0.0), strength.get("force north", 0.0))
+    notes = []
+    if force > _CONTRADICTION and any(QUANTITIES[s.name].group == ACCELEROMETER for s in c.experiment.sampled):
+        notes.append(Note("contradiction", f"the forces on the rocket differ from the simulated ones by about {force:.0%} at times, which none of these parameters can explain; "
+                                           "look for an error in the thrust curve, the masses, the shape or the record"))
+    elif force > _CONTRADICTION:
+        notes.append(Note("contradiction", f"for the climb that the altimeter shows, the forces on the rocket would have to differ from the simulated ones by about {force:.0%} at times, "
+                                           "which none of these parameters can explain. Altimeters misread while a rocket is fast, so this may be the instrument. "
+                                           "If not, look for an error in the thrust curve, the masses or the shape"))
+    if aside > _CONTRADICTION:
+        notes.append(Note("position", "neither wind nor a lean of the guide explains how the position moves; receivers often lose the satellites while a motor burns, "
+                                      "so look whether it stands still or jumps in the log"))
     return notes
 
 
@@ -312,9 +341,9 @@ def run_job(run: Run) -> dict[str, Any]:
         run.message(note.text, "warning")
     for group in result.inseparable:
         run.message(group["text"], "warning")
-    run.save_json("calibration.json", result.report())
     result.dispersions.to_yaml(run.file("artifacts", "dispersions.yaml"))
     _save_flights(run, result.experiment.whole_flights(np.vstack([np.zeros_like(result.fit.z), result.fit.z])))
+    run.save_json("calibration.json", result.report())      # last, because the Studio takes it for the sign that all is there
     return _summary(result)
 
 
