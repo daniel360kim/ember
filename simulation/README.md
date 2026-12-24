@@ -23,7 +23,7 @@ three share the same files.
 
 `pip install -e ".[studio]"` leaves out CAD import, Gymnasium, ONNX, weather files and the mesher.
 A C++ compiler (`g++` or `clang++`) is worth having: Ember compiles the physics of each rocket for it, which makes
-flights more than ten times faster, and it flies the firmware's own code. `ember doctor` says what is
+flights a hundred times faster, and it flies the firmware's own code. `ember doctor` says what is
 there, what each missing part is good for and how to get it.
 
 `ember verify` flies cases whose answers are known from theory and compares, in about a minute. Run it once after the
