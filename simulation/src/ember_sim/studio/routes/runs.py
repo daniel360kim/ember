@@ -57,9 +57,10 @@ def list_runs(index: IndexDep, kind: str | None = None) -> list[dict[str, Any]]:
 
 
 @router.post("", status_code=201)
-def start_run(body: NewRun, workspace: WorkspaceDep, store: StoreDep, jobs: JobsDep) -> dict[str, Any]:
+def start_run(body: NewRun, workspace: WorkspaceDep, store: StoreDep, jobs: JobsDep, index: IndexDep) -> dict[str, Any]:
     run = create_job(store, body.kind, _job_config(body, workspace))
     jobs.submit(run)
+    index.announce(run.id)
     return run.info
 
 

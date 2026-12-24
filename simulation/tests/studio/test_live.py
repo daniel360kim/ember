@@ -13,7 +13,7 @@ from websockets.sync.client import connect
 
 from ember_sim.runs import Snapshot
 from ember_sim.studio import live
-from ember_sim.studio.live import RunIndex, Tail
+from ember_sim.studio.live import Feed, RunIndex, Tail
 
 
 class Browser:
@@ -104,6 +104,34 @@ def test_a_job_from_the_browser(browser, port, vehicle):
     run_id = httpx.post(url + "/runs", json={"kind": "flight", "config": {"name": "succeed", "vehicle": "test-rocket"}}).json()["id"]
     done = browser.wait(lambda m: m["type"] == "run" and m["info"]["id"] == run_id and m["info"]["status"] == "done")
     assert done["info"]["summary"] == {"apogee": 123.0}
+
+
+def test_the_end_of_a_run_is_news_at_once(app, store, monkeypatch):
+    """For every browser, whether it follows the run or not, and without looking through all runs again."""
+    monkeypatch.setattr(live, "SCAN_EVERY", float("inf"))
+    index = app.state.index
+    first, second = Feed(index), Feed(index)
+    for feed in (first, second):
+        assert feed.poll() == [] and feed.pause() == live.TICK
+    told = []
+    with index.listening(lambda: told.append(True)):
+        run = store.create("flight", "hop", {})
+        index.announce(run.id)
+    assert told
+    for feed in (first, second):
+        assert [m["info"]["status"] for m in feed.poll()] == ["queued"] and feed.pause() == live.QUICK_TICK
+    run.finish({"apogee": 1.0})
+    for feed in (first, second):
+        assert [m["info"]["status"] for m in feed.poll()] == ["done"]
+        assert feed.poll() == [] and feed.pause() == live.TICK
+
+
+def test_runs_that_take_long_are_not_watched_as_closely(app, store):
+    run = store.create("train", "overnight", {})
+    run.start()
+    run.update(created="2026-01-01T00:00:00+00:00")
+    feed = Feed(app.state.index)
+    assert [m["info"]["status"] for m in feed.poll()] == ["running"] and feed.pause() == live.TICK
 
 
 def test_a_subscription_starts_with_the_newest_snapshot(browser, store):

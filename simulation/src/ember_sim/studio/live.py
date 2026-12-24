@@ -2,23 +2,29 @@
 
 Everything about a run is in its files, and jobs may be started from a terminal, so the
 server learns what changed by looking. That is cheap: one ``stat`` per file, and only what
-was appended is read.
+was appended is read. It looks more often while a run is young, because a flight may take no
+longer than the usual pause between two looks and somebody is waiting for it.
 """
 
 from __future__ import annotations
 
 import json
+import math
 import os
 import threading
 import time
 import zipfile
+from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterable, NamedTuple
+from typing import Any, Callable, Iterable, Iterator, NamedTuple
 
 from ..runs import FINAL, Run, RunStore
 
-TICK = 0.25                # s between looks at the runs a browser has open
-SCAN_EVERY = 4             # ticks between looks at all the others
+TICK = 0.25                # s between looks at runs that are unfinished or open in a browser
+QUICK_TICK = 0.04          # s, while one of the unfinished is young
+YOUNG = 10.0               # s
+SCAN_EVERY = 1.0           # s between looks at all the others
 JUST_NOW = 10_000_000_000  # ns
 
 # What RunStore.create writes for every run; a run.json without it belongs to something else.
@@ -37,6 +43,7 @@ class RunIndex:
         self.store = store
         self._entries: dict[str, Entry] = {}
         self._lock = threading.Lock()
+        self._listeners: list[Callable[[], None]] = []
 
     def scan(self) -> dict[str, Entry]:
         """All runs, newest first."""
@@ -51,7 +58,30 @@ class RunIndex:
     def look(self, run_id: str) -> Entry | None:
         """One run, without a scan."""
         with self._lock:
-            return self._read(run_id)
+            entry = self._read(run_id)
+            if entry:
+                self._entries[run_id] = entry
+            return entry
+
+    def unfinished(self) -> dict[str, dict[str, Any]]:
+        """What was last known about the runs that had not ended then."""
+        with self._lock:
+            return {run_id: entry.info for run_id, entry in self._entries.items() if entry.info["status"] not in FINAL}
+
+    def announce(self, run_id: str) -> None:
+        """Let everybody who listens know of a new run now, and not at the next scan."""
+        self.look(run_id)
+        for tell in list(self._listeners):
+            tell()
+
+    @contextmanager
+    def listening(self, tell: Callable[[], None]) -> Iterator[None]:
+        """``tell`` is called for every announcement, in whichever thread makes it."""
+        self._listeners.append(tell)
+        try:
+            yield
+        finally:
+            self._listeners.remove(tell)
 
     def _read(self, run_id: str) -> Entry | None:
         path = self.store.root / run_id / "run.json"
@@ -145,14 +175,15 @@ class Feed:
         self._sent: dict[str, tuple[int, int, int]] = {}  # version of run.json each run was last sent in
         self._wanted: frozenset[str] = frozenset()
         self._followed: dict[str, _Followed] = {}
-        self._ticks = 0
+        self._unfinished: set[str] = set()  # as far as the browser has been told
+        self._scanned = -math.inf
 
     def subscribe(self, run_ids: Iterable[str]) -> None:
         """Replace the previous subscription. Safe while ``poll`` runs in another thread."""
         self._wanted = frozenset(run_ids)
 
     def poll(self) -> list[dict[str, Any]]:
-        """What happened since the last call. Reads files; meant to be called every ``TICK`` seconds."""
+        """What happened since the last call. Reads files; meant to be called again after ``pause`` seconds."""
         runs = self._run_changes()
         wanted = self._wanted
         self._followed = {i: f for i, f in self._followed.items() if i in wanted}
@@ -169,22 +200,31 @@ class Feed:
                 rows += followed.position()
         return rows + runs
 
+    def pause(self) -> float:
+        """How long nothing is likely to be missed, s."""
+        now = datetime.now(timezone.utc)
+        young = (abs((now - datetime.fromisoformat(info["created"])).total_seconds()) < YOUNG for info in self._index.unfinished().values())
+        return QUICK_TICK if any(young) else TICK
+
     def _run_changes(self) -> list[dict[str, Any]]:
-        first, full = self._ticks == 0, self._ticks % SCAN_EVERY == 0
-        self._ticks += 1
+        now = time.monotonic()
+        first, full = self._scanned == -math.inf, now - self._scanned >= SCAN_EVERY
         if full:
+            self._scanned = now
             entries = self._index.scan()
         else:
-            entries = {i: e for i in self._followed if (e := self._index.look(i))}
+            entries = {i: e for i in {*self._followed, *self._unfinished, *self._index.unfinished()} if (e := self._index.look(i))}
         messages: list[dict[str, Any]] = []
         for run_id, (version, info) in entries.items():
             if self._sent.get(run_id) != version:
                 self._sent[run_id] = version
+                (self._unfinished.discard if info["status"] in FINAL else self._unfinished.add)(run_id)
                 if not first or info["status"] not in FINAL or time.time_ns() - version[0] < JUST_NOW:
                     messages.append({"type": "run", "info": info})
         if full:
             for run_id in self._sent.keys() - entries.keys():
                 del self._sent[run_id]
+                self._unfinished.discard(run_id)
                 self._followed.pop(run_id, None)
                 messages.append({"type": "removed", "id": run_id})
         return messages

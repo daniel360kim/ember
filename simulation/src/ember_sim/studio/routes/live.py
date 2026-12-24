@@ -9,7 +9,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field, ValidationError
 
 from ..deps import IndexDep
-from ..live import TICK, Feed
+from ..live import Feed
 
 router = APIRouter()
 
@@ -21,13 +21,16 @@ class Subscription(BaseModel):
 @router.websocket("/ws")
 async def live(socket: WebSocket, index: IndexDep) -> None:
     await socket.accept()
-    feed = Feed(index)
+    feed, loop, news = Feed(index), asyncio.get_running_loop(), asyncio.Event()
 
     async def push() -> None:
-        while True:
-            for message in await asyncio.to_thread(feed.poll):
-                await socket.send_json(message)
-            await asyncio.sleep(TICK)
+        with index.listening(lambda: loop.call_soon_threadsafe(news.set)):
+            while True:
+                news.clear()
+                for message in await asyncio.to_thread(feed.poll):
+                    await socket.send_json(message)
+                with suppress(asyncio.TimeoutError):
+                    await asyncio.wait_for(news.wait(), feed.pause())
 
     async def listen() -> None:
         async for text in socket.iter_text():
