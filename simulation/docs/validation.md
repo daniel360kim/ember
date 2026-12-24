@@ -506,7 +506,9 @@ Found by this comparison and mended:
   the centre of pressure of the Arcas Robin 0.4 to 2.1 calibres too far aft, now 0.1 to 1.7. For a rocket like
   Atlas, 76 mm and without fins, the moment that turns it over at 25 to 30 degrees is now 1.3 to 2 times as
   large as before, and that is what its gimbal has to hold. In 3 m/s of wind it leans by a fifth more under a
-  plain regulator, and of 1000 flights of `atlas-monte-carlo.yaml` 18 lose control, where 1 did before.
+  plain regulator, and of 1000 flights of `atlas-monte-carlo.yaml` 18 lost control, where 1 did before. It is 33
+  now that the side force of a body without fins and the place where it acts vary by as much as they are in
+  doubt (below), and not by as much as those of fins.
 
 Found and left, because the evidence is too thin:
 
@@ -519,7 +521,8 @@ Found and left, because the evidence is too thin:
   how much another rocket would lose. Ember says instead how far to trust the number: `aero.centre_doubt` gives
   one standard deviation of the centre of pressure at small angles below Mach 1, 0.15 calibres for fins on a
   tube, 0.5 near a boattail and 0.4 without fins. `ember vehicle info` and the design page show it next to the
-  static margin.
+  static margin. With `aero.side_force_doubt`, 6 percent for fins on a tube and 12 for all others, it also says by
+  how much batches of flights, searches and trainings vary the two.
 * **Lift just above Mach 1.** The fins of the AEDC missiles have 19 percent less than Ember says between Mach
   1.05 and 1.3.
 * **Thrust at altitude while a motor burns out.** Ember differs from both other programs and is right in
