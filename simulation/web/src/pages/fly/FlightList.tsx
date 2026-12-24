@@ -15,10 +15,19 @@ export function FlightList({ open, run }: { open: FlightRef | null; run: string 
   );
 }
 
+interface Summary {
+  outcome?: Outcome;
+  apogee?: number;
+  /** Of a batch. */
+  success_rate?: number;
+  spread?: Record<string, { p50: number }>;
+}
+
 function resultText({ summary }: RunInfo) {
-  const { outcome, apogee, success_rate: rate } = summary as { outcome?: Outcome; apogee?: number; success_rate?: number };
-  const top = apogee === undefined ? "" : `${formatNumber(apogee, 3)} m`;
-  if (rate !== undefined) return [`${formatNumber(100 * rate, 3)} % landed`, top].filter(Boolean).join(", ");
+  const { outcome, apogee, success_rate: rate, spread } = summary as Summary;
+  const metres = (height: number | undefined, what = "") => (height === undefined ? "" : `${what}${formatNumber(height, 3)} m`);
+  if (rate !== undefined) return [`${formatNumber(100 * rate, 3)} % landed`, metres(spread?.apogee?.p50, "median ")].filter(Boolean).join(", ");
+  const top = metres(apogee);
   const known = outcome && OUTCOMES[outcome];
   if (!known || outcome === "landed") return top;
   return (

@@ -540,11 +540,11 @@ def _print_result(run: "Run", info: Mapping[str, Any]) -> None:
     if plain := {k: v for k, v in summary.items() if k not in tables}:
         _print_numbers(plain)
     for name, table in tables.items():
-        print(f"\n{name}")
+        print(f"\n{_NAMES.get(name, name)}")
         if all(isinstance(row, dict) for row in table.values()):
             columns = list(dict.fromkeys(c for row in table.values() for c in row))
             rows = [[k, *(_shown(k if k in _UNITS else c, row.get(c)) for c in columns), _unit(k)] for k, row in table.items()]
-            _print_table(["", *(f"{c} {_unit(c)}".rstrip() for c in columns), ""], rows)
+            _print_table(["", *(f"{_NAMES.get(c, c)} {_unit(c)}".rstrip() for c in columns), ""], rows)
         else:
             _print_numbers(table)
     if info["status"] == "failed":
@@ -555,6 +555,11 @@ def _print_result(run: "Run", info: Mapping[str, Any]) -> None:
         print("\nstopped before the end")
 
 
+#: What the parts of a summary and their columns are called for people, where that needs more words.
+_NAMES = {
+    "spread": "all flights: the median, and the range from 5 % to 95 % that holds nine out of ten", "p50": "median", "p5": "5 %", "p95": "95 %",
+    "nominal": "nominal flight", "contenders": "contenders, medians of their flights",
+}
 #: The numbers of a flight whose names do not give their unit: the unit they are shown in, and its size in SI units.
 _UNITS = {
     **dict.fromkeys(["apogee", "burnout_altitude", "drift", "landing_east", "landing_north"], ("m", 1.0)),

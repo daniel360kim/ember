@@ -135,17 +135,20 @@ def test_results_with_parts_become_tables(capsys, tmp_path):
 
 
 def test_numbers_of_a_flight_carry_units_and_angles_are_in_degrees(capsys, tmp_path):
-    summary = {"success_rate": 0.95, "outcome": "landed", "apogee": 95.5, "max_tilt": math.radians(2.5), "outcomes": {"landed": 19, "lost_control": 1},
-               "spread": {"max_tilt": {"mean": math.radians(3), "p95": math.radians(8)}, "apogee": {"mean": 93.0, "p95": 99.0}},
+    summary = {"success_rate": 0.95, "outcomes": {"landed": 19, "lost_control": 1},
+               "spread": {"max_tilt": {"p50": math.radians(3), "p95": math.radians(8)}, "apogee": {"p50": 93.0, "p95": 99.0}},
+               "nominal": {"outcome": "landed", "apogee": 95.5, "max_tilt": math.radians(2.5)},
                "contenders": {"PID": {"success_rate": 0.5, "tilt_max_deg": 4.0}}}
     run = RunStore(tmp_path).create("flight", "x", {})
     run.finish(summary)
     cli._print_result(run, run.info)
     assert capsys.readouterr().out.splitlines() == [
-        "success_rate  95      %", "outcome       landed", "apogee        95.5    m", "max_tilt      2.5     deg", "",
+        "success_rate  95  %", "",
         "outcomes", "landed        19", "lost_control  1", "",
-        "spread", "          mean  p95", "max_tilt  3     8    deg", "apogee    93    99   m", "",
-        "contenders", "     success_rate %  tilt_max_deg", "PID  50              4",
+        "all flights: the median, and the range from 5 % to 95 % that holds nine out of ten", "          median  95 %", "max_tilt  3       8     deg",
+        "apogee    93      99    m", "",
+        "nominal flight", "outcome   landed", "apogee    95.5    m", "max_tilt  2.5     deg", "",
+        "contenders, medians of their flights", "     success_rate %  tilt_max_deg", "PID  50              4",
     ]
 
 

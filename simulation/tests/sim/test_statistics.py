@@ -170,6 +170,19 @@ def flight(n, landing=10.0, height=100.0):
     return f
 
 
+def test_rounding_errors_are_no_spread():
+    """The burnout of a motor that nobody varies comes after sums of the same steps in another order."""
+    p = dispersed(60, thrust_scale=(0.9, 1.1))
+    burnouts = 3.4 + 1e-15 * np.argsort(p[:, param_slice("thrust_scale")][:, 0])
+    assert len(set(burnouts)) > 1 and influences(p, {"burnout_time": burnouts}) == {}
+    flights = [flight(n) for n in range(60)]
+    for f, burnout in zip(flights, burnouts):
+        f.summary["burnout_time"] = burnout
+    clock = band_clock(flights)
+    out = batch_statistics([summary_row(f) for f in flights], p, clock, np.array([altitude_history(f, clock) for f in flights]))
+    assert out["numbers"]["burnout_time"]["std"] == 0.0 and out["numbers"]["landing_east"]["std"] > 0.0
+
+
 def test_batch_statistics_from_flights():
     rng = np.random.default_rng(2)
     heights = np.concatenate([[100.0], rng.normal(100.0, 5.0, 399)])

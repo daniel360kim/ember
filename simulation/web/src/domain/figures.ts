@@ -1,4 +1,4 @@
-import { fieldLabel, formatNumber, formatQuantity, humanize, NO_VALUE } from "../lib/format";
+import { fieldLabel, formatNumber, formatQuantity, humanize, NO_VALUE, quantity } from "../lib/format";
 import type { UnitMeta } from "../lib/units";
 
 /** Names and units of the numbers a run reports, in its summary and in its metrics. */
@@ -39,6 +39,32 @@ export function formatFigure(key: string, value: unknown): string {
   if (typeof value === "string") return humanize(value);
   if (Array.isArray(value) && value.every((v) => typeof v === "number")) return value.map((v) => formatNumber(v)).join(", ");
   return NO_VALUE;
+}
+
+/** What stands next to a median, wherever one is shown. */
+export const MEDIAN = "Median of all flights, and the range that holds nine out of ten.";
+
+/** A number that a run has come to, for people. */
+export interface Result {
+  key: string;
+  label: string;
+  text: string;
+  /** Of a batch, for which the median stands: where nine out of ten flights lie. Not there if they all have the same. */
+  range?: string;
+}
+
+/** Everything in the summary of a run that can be shown as a single figure. */
+export function resultsOf(summary: Record<string, unknown>): Result[] {
+  const spread = (summary.spread ?? {}) as Record<string, Record<"p5" | "p50" | "p95" | "std", number>>;
+  // What else has the name of one of these in older runs is about the nominal flight, like the outcome.
+  const single = figuresIn(summary).filter((key) => !(key in spread) && !(key === "outcome" && summary.spread));
+  return [
+    ...single.map((key) => ({ key, label: figureOf(key).label, text: formatFigure(key, summary[key]) })),
+    ...Object.entries(spread).map(([key, { p5, p50, p95, std }]) => {
+      const { label, meta } = figureOf(key);
+      return { key, label, text: formatQuantity(p50, meta), ...(std > 0 && { range: `${quantity(p5, meta, 3).value} to ${formatQuantity(p95, meta, 3)}` }) };
+    }),
+  ];
 }
 
 /** The entries of a summary that can be shown as a single figure. */

@@ -4,7 +4,7 @@ import type { BatchStatistics, RunInfo, Spread } from "../../../api/types";
 import { navigate, useRoute } from "../../../app/router";
 import { Histogram, LineChart, type LineSeries, type Marker } from "../../../charts";
 import { isSteered } from "../../../domain/controllers";
-import { figureOf, MAX_TILT } from "../../../domain/figures";
+import { figureOf, MAX_TILT, MEDIAN } from "../../../domain/figures";
 import { RunProgress } from "../../../domain/RunProgress";
 import { formatNumber, plural, sentence } from "../../../lib/format";
 import { SERIES, theme } from "../../../lib/theme";
@@ -97,6 +97,8 @@ interface CellProps {
   label: string;
   value: string;
   unit: string;
+  /** What kind of number it is. */
+  delta?: string;
   /** What puts it into perspective, below it. */
   range: string;
   hint: string;
@@ -112,15 +114,13 @@ function Cell({ range, ...readout }: CellProps) {
   );
 }
 
-const MEDIAN = "Median of all flights. Nine out of ten lie in the range below.";
-
 function Summary({ statistics, steered }: { statistics: BatchStatistics; steered: boolean }) {
   const { success_rate: rate, success_interval: [low, high], outcomes, numbers, count } = statistics;
   const percent = (share: number) => formatNumber(100 * share, share > 0.99 && share < 1 ? 3 : 2);
   const middle = (name: string, label: string, hint = "", status?: Tone) => {
     const spread = numbers[name];
     const { unit, scale } = displayUnit(figureOf(name).meta);
-    return spread && <Cell label={label} value={formatNumber(spread.p50 * scale, 3)} unit={unitLabel(unit)} range={`${formatNumber(spread.p5 * scale, 3)} to ${formatNumber(spread.p95 * scale, 3)}`} hint={`${hint}${MEDIAN}`} status={status} />;
+    return spread && <Cell label={label} value={formatNumber(spread.p50 * scale, 3)} unit={unitLabel(unit)} delta="median" range={`${formatNumber(spread.p5 * scale, 3)} to ${formatNumber(spread.p95 * scale, 3)}`} hint={`${hint}${MEDIAN}`} status={status} />;
   };
   return (
     <div className={styles.batchFigures}>

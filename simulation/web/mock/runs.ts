@@ -1,9 +1,8 @@
 import type { EvaluationSpec, TuneSpec } from "../src/api/specs";
 import type { LogRow, MetricsRow, RunInfo, RunKind } from "../src/api/types";
 import { completeJob, evaluationOf, searchOf } from "./control";
-import { analyze, VEHICLES } from "./vehicles";
-import { simulateFlight } from "./flight";
-import { flownMission } from "./fly";
+import { VEHICLES } from "./vehicles";
+import { flightsOf, flightSummary, flownMission } from "./fly";
 import { summaryOf, trainedOn, trainingRow } from "./training";
 
 /** Runs in memory: a finished one of every interesting sort, and a training run in progress. */
@@ -63,10 +62,11 @@ function populate(): void {
   finishedTraining("bptt short window", { type: "bptt", horizon: 32, learning_rate: 0.01 }, 120, 5 * HOUR);
 
   const flight = (name: string, vehicle: string, age: number, flights = 1) => {
-    const { summary } = simulateFlight(analyze(VEHICLES[vehicle]!), 0);
-    const run = addRun("flight", name, { ...flownMission({ name, vehicle, flights, launch: { mode: "rail", rail_length: 1.5 }, controller: { type: "pid", kp: 0.8, ki: 0.1, kd: 0.15 } }) }, { summary: { flights, ...summary }, ended: iso(Date.now() - age + (flights > 1 ? 41_000 : 1900)) }, age);
+    const run = addRun("flight", name, { ...flownMission({ name, vehicle, flights, launch: { mode: "rail", rail_length: 1.5 }, controller: { type: "pid", kp: 0.8, ki: 0.1, kd: 0.15 } }) }, { ended: iso(Date.now() - age + (flights > 1 ? 41_000 : 1900)) }, age);
+    const flown = flightsOf(run.info.id, VEHICLES[vehicle]!, flights);
+    run.info.summary = flightSummary(flown);
     say(run, `Flying ${vehicle}`, "info", Date.now() - age);
-    say(run, `Apogee ${summary.apogee!.toFixed(1)} m at ${summary.apogee_time!.toFixed(2)} s`, "info", Date.now() - age + 1500);
+    say(run, `Apogee ${flown[0]!.summary.apogee!.toFixed(1)} m at ${flown[0]!.summary.apogee_time!.toFixed(2)} s`, "info", Date.now() - age + 1500);
     return run;
   };
   flight("nominal", "atlas", 3 * HOUR);

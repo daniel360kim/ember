@@ -217,9 +217,14 @@ def batch_statistics(rows: Sequence[Mapping[str, Any]], parameters: np.ndarray, 
 def _spread(values: np.ndarray) -> dict[str, float]:
     known = values[np.isfinite(values)]
     return {
-        "nominal": float(values[0]), "mean": float(known.mean()), "std": float(known.std(ddof=1)) if len(known) > 1 else 0.0, "min": float(known.min()),
+        "nominal": float(values[0]), "mean": float(known.mean()), "std": float(known.std(ddof=1)) if _differ(known) else 0.0, "min": float(known.min()),
         **{f"p{p}": float(v) for p, v in zip(PERCENTILES, np.percentile(known, PERCENTILES))}, "max": float(known.max()), "count": len(known),
     }
+
+
+def _differ(values: np.ndarray) -> bool:
+    """Whether these numbers in SI units differ by more than rounding errors."""
+    return float(np.ptp(values)) > 1e-9 * max(1.0, float(np.abs(values).max()))
 
 
 def wilson_interval(successes: int, trials: int, confidence: float = 0.95) -> tuple[float, float]:
@@ -301,7 +306,7 @@ def influences(parameters: np.ndarray, outcomes: Mapping[str, np.ndarray]) -> di
     columns = np.column_stack([v for _, _, v in features])
     for name, values in outcomes.items():
         known = np.isfinite(values)
-        if known.sum() < 10 or np.ptp(values[known]) == 0.0:
+        if known.sum() < 10 or not _differ(values[known]):
             continue
         r = _rank_correlation(columns[known], values[known])
         by_chance = ndtri(1.0 - 0.025 / len(features)) / math.sqrt(known.sum() - 1)

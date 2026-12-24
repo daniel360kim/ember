@@ -116,8 +116,13 @@ def test_the_job_leaves_its_results_in_the_run(tmp_path):
     run = jobs.create_job(RunStore(tmp_path), "flight", mission(flights=6))
     summary = jobs.execute(run)
     assert run.info["status"] == "done" and run.info["summary"]["flights"] == 6 and summary["success_rate"] == 1.0
-    assert summary["spread"]["apogee"].keys() == {"mean", "std", "p5", "p50", "p95"} and "rail_exit_speed" not in summary
     written = json.loads((run.path / "artifacts" / "flights.json").read_text())
+    apogees = [row["apogee"] for row in written["flights"]]
+    # A number of a batch is the median. That of the nominal flight has another place, so that nobody takes one for the other.
+    assert summary.keys() == {"flights", "success_rate", "outcomes", "spread", "nominal"} and run.info["summary"].keys() == summary.keys()
+    assert summary["spread"]["apogee"].keys() == {"p50", "p5", "p95", "mean", "std"} and summary["spread"]["apogee"]["p50"] == pytest.approx(np.median(apogees), rel=1e-5)
+    assert summary["nominal"]["outcome"] == "landed" and summary["nominal"]["apogee"] == pytest.approx(apogees[0], rel=1e-5) and "rail_exit_speed" not in summary["nominal"]
+    assert summary["spread"]["burnout_time"]["p50"] == pytest.approx(summary["nominal"]["burnout_time"]), "also what is the same in every flight"
     assert written["saved"] == list(range(6)) and len(written["flights"]) == 6 and written["statistics"]["count"] == 6
     assert written["flights"][0]["rail_exit_speed"] is None, "JSON has no NaN"
     for n in written["saved"]:

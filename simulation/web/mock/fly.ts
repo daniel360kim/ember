@@ -1,6 +1,6 @@
 import type { EmberArray } from "../src/api/emb1";
 import type { EnvironmentSpec, MissionSpec, VehicleSpec } from "../src/api/specs";
-import type { AtmosphereProfile, BatchStatistics, FlightBatch, FlightRow, Influence, JsonSchema, MissionSummary, Spread } from "../src/api/types";
+import type { AtmosphereProfile, BatchStatistics, FlightBatch, FlightRow, Influence, JsonSchema, MissionSummary, RunInfo, Spread } from "../src/api/types";
 import { complete, shapeOf } from "../src/form/schema";
 import schemas from "./fixtures/schemas.json";
 import { simulateFlight, type MockFlight } from "./flight";
@@ -127,6 +127,14 @@ export function batchOf(flights: MockFlight[]): FlightBatch {
     landing: rows.length > 2 ? landing(column("landing_east"), column("landing_north")) : undefined,
   };
   return { flights: rows, statistics, saved: rows.map((_, n) => n) };
+}
+
+/** What a run says about its flights; mirrors run_summary in ember_sim/sim/mission.py. */
+export function flightSummary(flights: MockFlight[]): RunInfo["summary"] {
+  const { flights: rows, statistics } = batchOf(flights);
+  const { parameters: _, ...nominal } = rows[0]!;
+  const { count, success_rate, outcomes, numbers } = statistics as BatchStatistics;
+  return count === 1 ? nominal : { flights: count, success_rate, outcomes, spread: numbers, nominal };
 }
 
 /** Channels of all flights on a common clock, as [flight][time][component], NaN after the end of each. */

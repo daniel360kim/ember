@@ -13,7 +13,7 @@ import materials from "./fixtures/materials.json";
 import parameters from "./fixtures/parameters.json";
 import schemas from "./fixtures/schemas.json";
 import { simulateFlight, simulateSnapshot } from "./flight";
-import { batchOf, dropMission, ensembleOf, findMission, flightsOf, flownMission, keepMission, listMissions, previewOf, profile } from "./fly";
+import { batchOf, dropMission, ensembleOf, findMission, flightsOf, flightSummary, flownMission, keepMission, listMissions, previewOf, profile } from "./fly";
 import { findMotor, fire, MOTORS } from "./motors";
 import { addRun, runs, say, type MockRun } from "./runs";
 import { studyOf, studyRow, studySummary } from "./study";
@@ -365,9 +365,7 @@ function fly(r: MockRun): void {
   const progress = Math.min(1, r.info.progress + (flights > 1 ? 0.1 : 0.5));
   change(r, { progress, progress_text: flights > 1 ? `flight ${Math.floor(progress * flights)} of ${flights}` : "falling" });
   if (progress < 1) return;
-  const batch = batchOf(flown(r));
-  const { parameters: _, ...nominal } = batch.flights[0]!;
-  change(r, { status: "done", ended: new Date().toISOString(), summary: { flights, ...nominal, ...(flights > 1 && { success_rate: batch.statistics.success_rate }) } });
+  change(r, { status: "done", ended: new Date().toISOString(), summary: flightSummary(flown(r)) });
 }
 
 function learn(r: MockRun): void {

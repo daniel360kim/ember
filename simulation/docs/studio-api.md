@@ -166,6 +166,10 @@ Every long computation is a run (see `runs.py`).
 | `GET /api/runs/{id}/flow`, `/flow/{n}` | flow solutions: list, then *binary* `FlowSolution` |
 | `GET /api/runs/{id}/artifacts/{path}` | file |
 
+The `summary` in the info of a run of one flight holds its outcome and its headline numbers. That of a batch holds `spread: {number:
+{p50, p5, p95, mean, std}}`, where the median `p50` stands for the batch and nine out of ten flights lie from `p5` to `p95`, and the same
+as for one flight in `nominal`, for the nominal one.
+
 `events` are `{name, time, altitude, speed, detail}`, in order of time. Most say what happened to the rocket: `ignition`,
 `liftoff`, `rail_exit`, `burnout`, `max_speed`, `max_q`, `separation`, `apogee`, `deploy`, `landing`, `lost_control`, `no_liftoff`,
 `timeout`, `failed`. With the controller `firmware` there are two more, which say what the flight computer believed and did:
@@ -186,9 +190,10 @@ null if it always deflects it.
 | `POST /api/preview` | body: a mission, like the `config` of a run; *binary*: its nominal flight, in the format of the flights of a run |
 
 What a flight would be while somebody is still at its settings. No run is made and nothing is written. `flights` is
-ignored, and of the `dispersions` all but those of the kind `fixed`, which correct every flight, for example by what a
-calibration has found. The numbers in `summary` are to the last digit those of a run of one flight. (In a batch
-the noise of the sensors is drawn for all flights together, so the nominal one there differs by as much as noise does.)
+ignored. Of the `dispersions` only those of the kind `fixed` count, which correct every flight, and the `nominal`
+values that others vary around; what a calibration has found comes as one or the other. The numbers in `summary` are
+to the last digit those of a run of one flight. (In a batch the noise of the sensors is drawn for all flights together,
+so the nominal one there differs by as much as noise does.)
 Where a run could record more than 600 000 samples, `t_max` times `output_rate`, a preview takes fewer.
 The arrays are thinned to what a drawing needs: `time`, `position`, `speed` and `tilt` at up to a thousand instants and at
 every event.

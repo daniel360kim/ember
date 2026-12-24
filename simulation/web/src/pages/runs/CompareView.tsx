@@ -1,13 +1,13 @@
 import { useMemo, type ReactNode } from "react";
 import { MetricsGrid, useChartSync, type MetricsSource } from "../../charts";
-import { figureOf, figuresIn, formatFigure } from "../../domain/figures";
+import { MEDIAN, resultsOf } from "../../domain/figures";
 import { RunStatusLabel } from "../../domain/run";
 import { slotColors, type Slots } from "../../domain/slots";
 import type { RunInfo } from "../../api/types";
 import { differences } from "../../lib/diff";
 import { NO_VALUE } from "../../lib/format";
 import { useMetrics, useRun } from "../../state/runs";
-import { EmptyState, Section } from "../../ui";
+import { EmptyState, Section, tip } from "../../ui";
 import { useMetricsOptions } from "./MetricsBar";
 import styles from "./runs.module.css";
 
@@ -37,7 +37,8 @@ export function CompareView({ slots }: { slots: Slots }) {
   const complete = runs.every((r) => r.config);
   // The settings of a run never change, so ids stand for them.
   const changes = useMemo(() => (complete ? differences(runs.map((r) => r.config), ["name"]) : []), [complete, runs.map((r) => r.id).join()]);
-  const figures = [...new Set(runs.flatMap((r) => figuresIn(r.info.summary)))];
+  const results = runs.map((r) => new Map(resultsOf(r.info.summary).map((result) => [result.key, result])));
+  const names = new Map(results.flatMap((of) => [...of.values()].map(({ key, label }) => [key, label] as const)));
   return (
     <div className={styles.body}>
       <Section title="Results" className={styles.compareSection}>
@@ -45,7 +46,13 @@ export function CompareView({ slots }: { slots: Slots }) {
           runs={runs}
           rows={[
             { name: "Status", cells: runs.map((r) => <RunStatusLabel key={r.id} run={r.info} />) },
-            ...figures.map((key) => ({ name: figureOf(key).label, cells: runs.map((r) => (key in r.info.summary ? formatFigure(key, r.info.summary[key]) : NO_VALUE)) })),
+            ...[...names].map(([key, name]) => ({
+              name,
+              cells: results.map((of) => {
+                const { text = NO_VALUE, range } = of.get(key) ?? {};
+                return range ? <span {...tip(MEDIAN)}>{text} <small className="dim">median, {range}</small></span> : text;
+              }),
+            })),
           ]}
         />
       </Section>
