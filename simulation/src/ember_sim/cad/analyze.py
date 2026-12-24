@@ -101,6 +101,8 @@ def cad_geometry(model: CadModel, *, base_dir: Path | None = None) -> CadResult:
 def _locate(parts: list[CadPart], nose_direction: str, file: str, report: CadReport) -> tuple[Frame, Outline]:
     """Body frame with its origin at the aft end of the body, and the outline of the vehicle in it."""
     vertices, faces, _ = joined([p.mesh for p in parts])
+    if not face_normals(vertices, faces)[1].sum() > 0.0:
+        raise ValueError(f"{file}: its surfaces have no area, so there is nothing to work with")
     wanted = _DIRECTIONS.get(nose_direction)
     axis = find_axis(vertices, faces)
     if wanted is not None and abs(axis.direction @ wanted) < np.cos(np.radians(5.0)):
@@ -127,6 +129,8 @@ def _locate(parts: list[CadPart], nose_direction: str, file: str, report: CadRep
         report.warn("much of the body is not round; the engineering aerodynamics use the circle of equal area, so prefer the panel or CFD solver")
     aligned = frame.points(vertices)
     outline = measure_outline(aligned, faces)
+    if np.count_nonzero(outline.body) < 3:
+        raise ValueError(f"{file}: next to nothing of it goes around its axis, so this does not look like a rocket; is there something far away from it?")
     aft = body_span(aligned, outline)[0]
     return frame.raised(aft), outline.moved(-aft)
 
@@ -223,20 +227,23 @@ def _skin(external: dict[str, TriMesh], assembly: CadAssembly, outline: Outline,
         report.add("skin", f"{listed(loose)} only decorate the outside and are left out of the mesh")
         loose = []
     skin = None
-    if not loose:
-        skin = solids.build_skin(firm, outline, 0.0)
-        volume = sum(np.pi / 3.0 * float(((p.r[1:] ** 2 + p.r[1:] * p.r[:-1] + p.r[:-1] ** 2) * np.diff(p.z)).sum()) for p in pieces)
-        if skin.solid.volume() < 0.97 * volume:
-            skin = None     # the plug and a very thin wall did not meet
-    if skin is None:
-        try:
+    try:
+        if not loose:
+            skin = solids.build_skin(firm, outline, 0.0)
+            volume = sum(np.pi / 3.0 * float(((p.r[1:] ** 2 + p.r[1:] * p.r[:-1] + p.r[:-1] ** 2) * np.diff(p.z)).sum()) for p in pieces)
+            if skin.solid.volume() < 0.97 * (1.0 - 4.0 / 3.0 * outline.rings.sagitta) * volume:     # a polygon is that much smaller than its circle
+                skin = None     # the plug and a very thin wall did not meet
+        if skin is None:
             skin = solids.wrap_skin(external, outline, 0.0)
-        except ValueError as e:
-            report.warn(f"no closed outer mesh: {e}. The panel and CFD solvers will use the simplified shape")
-            return None
-        cause = f"{listed(loose)} cannot be joined into a solid" if loose else "the outer parts do not close"
-        report.warn(f"{cause}, so the outer mesh is wrapped around them, which blurs edges by up to {mm(skin.cell)}; repair the file for an exact one")
+            cause = f"{listed(loose)} cannot be joined into a solid" if loose else "the outer parts do not close"
+            report.warn(f"{cause}, so the outer mesh is wrapped around them, which blurs edges by up to {mm(skin.cell)}; repair the file for an exact one")
+    except ValueError as e:
+        report.warn(f"no closed outer mesh: {e}. The panel and CFD solvers will use the simplified shape")
+        return None
     report.add("skin", f"closed outer mesh with {len(skin.mesh.faces)} triangles", 0.6 if skin.cell else 1.0)
+    lost = solids.missing({n: external[n] for n in external if n not in closed}, skin, outline)
+    if lost:
+        report.warn(f"{listed(lost)}: missing from the outer mesh, because the surface has no thickness; give it one in the CAD model or add the fins to the stage")
     if skin.detached:
         report.warn(f"{skin.detached} pieces of the outside do not touch the body; close the gaps in the CAD model if they should")
     return skin

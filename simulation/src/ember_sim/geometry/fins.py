@@ -163,6 +163,20 @@ def bands(polygon: np.ndarray) -> np.ndarray:
     return np.array(rows)
 
 
+def whole_chords(fin: FinGeometry, strips: np.ndarray) -> np.ndarray:
+    """Edges of the fin itself where ``strips``, rows from ``bands``, are: (K, 4) rows ``le0, te0, le1, te1``.
+
+    The surface of the body cuts some strips short, but leaves the section that they are part of as it is.
+    """
+    y0, y1, le0, te0, le1, te1 = bands(fin.outline).T
+    edges = lambda y: (a + (b - a) * (y[:, None] - y0) / (y1 - y0) for a, b in ((le0, le1), (te0, te1)))  # noqa: E731
+    y, x = strips[:, :2].mean(axis=1), strips[:, 2:].mean(axis=1)[:, None]
+    le, te = edges(y)
+    away = np.maximum(np.maximum(y0 - y[:, None], y[:, None] - y1), 0.0) + np.maximum(np.maximum(le - x, x - te), 0.0)
+    nearest = np.arange(len(strips)), away.argmin(axis=1)
+    return np.stack([edge[nearest] for y in strips[:, :2].T for edge in edges(y)], axis=1)
+
+
 def _edges_at(y: float, lo: np.ndarray, hi: np.ndarray) -> np.ndarray:
     """x at height ``y`` on the edges from ``lo`` to ``hi``, (E, 2) each."""
     return lo[:, 0] + (hi[:, 0] - lo[:, 0]) * np.clip((y - lo[:, 1]) / (hi[:, 1] - lo[:, 1]), 0.0, 1.0)
@@ -172,7 +186,7 @@ def _edges_at(y: float, lo: np.ndarray, hi: np.ndarray) -> np.ndarray:
 
 
 def half_thickness(fin: FinGeometry, x: np.ndarray, y: np.ndarray, le: np.ndarray, te: np.ndarray) -> np.ndarray:
-    """Half thickness at (x, y) of a strip from ``le`` to ``te``. Below y = 0 the root section goes on.
+    """Half thickness at (x, y) of a section from ``le`` to ``te``. Below y = 0 the root section goes on.
 
     square: a flat plate. rounded: a plate with semicircular leading and trailing edges.
     double_wedge: a diamond. airfoil: NACA four-digit thickness form with the trailing edge
@@ -182,7 +196,7 @@ def half_thickness(fin: FinGeometry, x: np.ndarray, y: np.ndarray, le: np.ndarra
     if fin.section == "square":
         return np.full(np.shape(x), 0.5 * fin.thickness)
     behind = x - np.where(y < 0.0, 0.0, le)
-    chord = np.broadcast_to(np.where(y < 0.0, fin.root_chord, te - le), np.shape(x))
+    chord = np.broadcast_to(np.where(y < 0.0, max(fin.root_chord, fin.outline[-1, 0]), te - le), np.shape(x))
     half = 0.5 * np.minimum(fin.thickness, chord)
     u = np.clip(np.divide(behind, chord, out=np.zeros(np.shape(x)), where=chord > 0.0), 0.0, 1.0)
     if fin.section == "double_wedge":
@@ -227,11 +241,15 @@ def fin_set_mass(fin: FinGeometry, density: float, surface: Surface) -> MassItem
     v, dv = np.polynomial.legendre.leggauss(8)
     v, dv = 0.5 * (1.0 + v)[:, None, None], 0.5 * dv[:, None, None]
 
-    y0, y1, le0, te0, le1, te1 = bands(planform(fin, surface)).T[..., None]
+    strips = bands(planform(fin, surface))
+    if not len(strips):
+        raise ValueError(f"{fin.name!r}: these fins are entirely under the surface of the body; give them more span or less sweep")
+    y0, y1, le0, te0, le1, te1 = strips.T[..., None]
     y, le, te = y0 + (y1 - y0) * v, le0 + (le1 - le0) * v, te0 + (te1 - te0) * v
     x = le + (te - le) * u
     y = np.broadcast_to(y, x.shape)
-    h = half_thickness(fin, x, y, le, te)
+    fore0, aft0, fore1, aft1 = whole_chords(fin, strips).T[..., None]
+    h = half_thickness(fin, x, y, fore0 + (fore1 - fore0) * v, aft0 + (aft1 - aft0) * v)
     part = (2.0 * h * (te - le) * du * (y1 - y0) * dv).ravel()
 
     p = np.stack([fin.body_radius + y, np.zeros_like(x), fin.z_root_le - x], axis=-1).reshape(-1, 3)

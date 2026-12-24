@@ -12,7 +12,7 @@ from functools import lru_cache
 from hashlib import file_digest
 from pathlib import Path
 from threading import Lock
-from typing import TYPE_CHECKING, NamedTuple, Sequence
+from typing import TYPE_CHECKING, Iterable, NamedTuple, Sequence
 
 import numpy as np
 
@@ -124,6 +124,7 @@ class _Builder:
         )
         in_cad = len(self.fins)
         items = [body.items + self._parts(stage, names, body.parents) for stage, names, body in zip(self.stages, self.names, bodies)]
+        self._check_places(itertools.chain(*items))
         airframe = combine_mass([self._stage_mass(stage, i, body.span) for stage, i, body in zip(self.stages, items, bodies)], "airframe")
         if models:
             self.geometry.mesh = self._exact_skin(bodies, self.fins[in_cad:])
@@ -268,15 +269,26 @@ class _Builder:
         if drag is not None:
             self.drag_items.append(drag)
         else:
-            reach = max(np.hypot(*c.xy) + 0.5 * c.diameter for c in body)
+            centre, half = max(((float(np.hypot(*c.xy)), 0.5 * c.diameter) for c in body), key=sum)
+            reach = centre + half
             room = float(self.geometry.radius(np.clip([z, fore], 0.0, self.geometry.length)).min())  # it may stick out aft
-            if reach > room + _SLACK:
+            outside = centre > room >= centre - half - _SLACK       # against the wall, like a tube fin or the fillet of a fin
+            if reach > room + _SLACK and not outside:
                 self.warnings.append(f"{name!r}: reaches {_mm(reach)} from the axis, but the airframe around it only {_mm(room)}")
+        if part.type == "bulkhead" and part.count > 1 and part.spacing < part.thickness:
+            self.warnings.append(f"{name!r}: its {part.count} rings are in the same place; set 'spacing' to the distance between them")
         if part.type in ("parachute", "streamer"):
             self.recovery.append(recovery_item(part, name, fore))
         masses = [c.item(name) for c in body]
         total = combine_mass(masses, name)
         return total if total.mass > 0.0 else replace(total, cg=np.mean([m.cg for m in masses], axis=0))
+
+    def _check_places(self, items: Iterable[MassItem]) -> None:
+        for item in items:
+            z, length = item.cg[2], self.geometry.length
+            if max(-z, z - length) > self.geometry.ref_diameter:
+                where = f"{_mm(-z)} behind the tail" if z < 0.0 else f"{_mm(z - length)} ahead of the nose"
+                self.warnings.append(f"{item.name!r}: its CG is {where}; check its placement and cg_override, which are in metres")
 
     # -- totals ----------------------------------------------------------------------
 

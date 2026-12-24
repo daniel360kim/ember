@@ -189,17 +189,17 @@ def _planform(p: Protrusion, plane: np.ndarray, centre: np.ndarray, angle: float
     spots = middle(outline)
     under = np.stack([_widest(radius, spots[:, 2] + s, 2.0 * p.clearance) for s in (-p.clearance, p.clearance)])
     lift = outline[:, 1] - np.sqrt(np.maximum(under**2 - (spots @ [-np.sin(angle), np.cos(angle), 0.0]) ** 2, 0.0))
-    above, cut = lift.max(0), lift.min(0) <= lift.max(0).min() + 1.5 * p.clearance
-    foot = np.flatnonzero(above <= above.min() + 1.5 * p.clearance)
+    lowest = lift.max(0).min() + 1.5 * p.clearance
+    foot, on_cut = np.flatnonzero(lift.max(0) <= lowest), lift.min(0) <= lowest
     le, te = foot[outline[foot, 0].argmin()], foot[outline[foot, 0].argmax()]
     path = np.roll(np.arange(len(outline)), -te)[: (le - te) % len(outline) + 1][::-1]
-    around, cut = outline[path], cut[path]                              # leading edge, tip, trailing edge
+    around, on_cut = outline[path], on_cut[path]                        # leading edge, tip, trailing edge
 
-    def corner(edge: np.ndarray, cut: np.ndarray, inward: float) -> tuple[np.ndarray, float]:
+    def corner(edge: np.ndarray, on_cut: np.ndarray, inward: float) -> tuple[np.ndarray, float]:
         """Where an edge that starts at its foot meets the body radius, and the height below which it is replaced."""
-        top, foot = edge[:, 1].max(), edge[0, 1]
-        low = float(edge[: len(edge) if cut.all() else cut.argmin(), 1].max())
-        low = (low if low < 0.5 * (foot + top) else foot) + 2.0 * p.clearance + p.blur
+        start, end = edge[0, 1], edge[:, 1].max()
+        low = float(edge[: len(edge) if on_cut.all() else on_cut.argmin(), 1].max())
+        low = (low if low < 0.5 * (start + end) else start) + 2.0 * p.clearance + p.blur
         high = low + max(3.0 * p.clearance, 0.05 * float(np.ptp(edge[:, 1])))
         x0, x1 = _crossing(edge, low), _crossing(edge, high)
         slope = (x1 - x0) / (high - low)
@@ -212,8 +212,8 @@ def _planform(p: Protrusion, plane: np.ndarray, centre: np.ndarray, angle: float
             q = np.array([x0 + slope * (y - low), y])
         return q, low
 
-    first, low = corner(around, cut, -p.clearance)
-    last, high = corner(around[::-1], cut[::-1], p.clearance)
+    first, low = corner(around, on_cut, -p.clearance)
+    last, high = corner(around[::-1], on_cut[::-1], p.clearance)
     top = int(around[:, 1].argmax())
     keep = np.where(np.arange(len(around)) <= top, around[:, 1] > low, around[:, 1] > high)
     return np.vstack([first, around[keep], last]), holes
@@ -247,7 +247,7 @@ def _section_shape(fin: Fin, cut: np.ndarray) -> str:
     edge = np.array([0.05, 0.1, 0.2, 0.35]) * thick
     x = np.concatenate([edge, np.linspace(0.02, 0.98, 25) * chord, chord - edge])
     measured = np.array([_width(cut, x0 + xi) for xi in x])
-    model = FinGeometry("", 1, 0.0, chord, chord, 1.0, 0.0, np.zeros((0, 2)), thick, "square", 0.0)
+    model = FinGeometry("", 1, 0.0, chord, chord, 1.0, 0.0, np.array([(0.0, 0.0), (chord, 0.0)]), thick, "square", 0.0)
     zero, full = np.zeros_like(x), np.full_like(x, chord)
     error = [np.sqrt(np.mean((2.0 * half_thickness(replace(model, section=s), x, zero, zero, full) - measured) ** 2)) for s in _SECTIONS]
     return _SECTIONS[int(np.argmin(error))]

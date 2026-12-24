@@ -32,7 +32,7 @@ class Placement(Spec):
 class _Component(Spec):
     name: str = F("", "Unique name; generated from the type when left blank")
     comment: str = F("", "Free text", advanced=True)
-    color: Optional[str] = F(None, "Display colour, #RRGGBB", advanced=True)
+    color: Optional[str] = F(None, "Display colour, #RRGGBB", pattern="^#[0-9A-Fa-f]{6}$", advanced=True)
     mass_override: Optional[float] = F(None, "Weighed mass; replaces the computed one and scales inertia with it", unit="kg", ge=0, group="Mass", advanced=True)
     cg_override: Optional[float] = F(None, "Measured CG, from the component's aft end toward the nose", unit="m", group="Mass", advanced=True)
 

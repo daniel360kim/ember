@@ -54,15 +54,23 @@ def test_roll_inertia_of_a_trapezoid():
     assert item.inertia[2, 2] / item.mass == pytest.approx(RADIUS**2 + 2 * RADIUS * first / area + second / area + t**2 / 12, rel=1e-12)
 
 
-@pytest.mark.parametrize("section, fill", [
-    ("square", 1.0),
-    ("rounded", 1.0 - (1.0 - np.pi / 4) * 0.004 / 0.08),
-    ("airfoil", 10 * (0.2969 * 2 / 3 - 0.1260 / 2 - 0.3516 / 3 + 0.2843 / 4 - 0.1036 / 5)),
-    ("double_wedge", 0.5),
+AIRFOIL = 10 * (0.2969 * 2 / 3 - 0.1260 / 2 - 0.3516 / 3 + 0.2843 / 4 - 0.1036 / 5)
+
+
+@pytest.mark.parametrize("section, fill, middle", [
+    ("square", 1.0, 0.5),
+    ("rounded", 1.0 - (1.0 - np.pi / 4) * 0.004 / 0.08, 0.5),
+    ("airfoil", AIRFOIL, 10 * (0.2969 * 2 / 5 - 0.1260 / 3 - 0.3516 / 4 + 0.2843 / 5 - 0.1036 / 6) / AIRFOIL),
+    ("double_wedge", 0.5, 0.5),
 ])
-def test_section_area(section, fill):
+def test_section_area(section, fill, middle):
+    """On a flare, a wedge of the fin is under the surface: as deep as the flare rises up to the ``middle`` of the section's area."""
+    plain = 2 * RHO * 0.08 * 0.05 * 0.004 * fill
     item = fin_set_mass(fin_geometry(plate(count=2, section=section), "f", 0.0, tube), RHO, tube)
-    assert item.mass / (2 * RHO * 0.08 * 0.05 * 0.004) == pytest.approx(fill, rel=5e-5)
+    assert item.mass == pytest.approx(plain, rel=5e-5)
+    flare = lambda z: RADIUS + 0.5 * (0.08 - np.asarray(z, float))  # noqa: E731
+    item = fin_set_mass(fin_geometry(plate(count=2, section=section), "f", 0.0, flare), RHO, flare)
+    assert item.mass == pytest.approx(plain * (1.0 - 0.5 * 0.08 * middle / 0.05), rel=5e-4)
 
 
 def test_elliptical_fin():
@@ -93,6 +101,14 @@ def test_freeform_outline_is_normalized():
 def test_unusable_outlines_are_refused(points, problem):
     with pytest.raises(ValueError, match=f"'spike'.*{problem}"):
         fin_outline(FinSet(name="spike", shape="freeform", points=points))
+
+
+def test_fins_under_the_surface_are_refused():
+    """The leading edge is flatter than the flare that it stands on."""
+    flare = lambda z: RADIUS + np.clip(0.08 - np.asarray(z, float), 0.0, 0.08)  # noqa: E731
+    fin = fin_geometry(plate(sweep=0.08, tip_chord=0.02, span=0.03), "stub", 0.0, flare)
+    with pytest.raises(ValueError, match="'stub'.*under the surface of the body"):
+        fin_set_mass(fin, RHO, flare)
 
 
 def test_bands_cover_a_notched_outline():
