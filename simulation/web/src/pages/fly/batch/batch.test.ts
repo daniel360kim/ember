@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import type { Dispersion } from "../../../api/specs";
 import type { FlightRow, ParameterInfo } from "../../../api/types";
+import { between, fixed } from "../../../domain/parameters";
 import { bandsOf, deviationsOf, ellipseOutline, failuresFirst, parameterName, questionsOf, ringsFor } from "./batch";
 
 const row = (outcome: FlightRow["outcome"]): FlightRow => ({ outcome, parameters: {} });
@@ -36,27 +37,26 @@ test("rings have round distances and are few", () => {
   expect(ringsFor(743)).toEqual([200, 400, 600]);
 });
 
-test("the question about success comes first when flights failed", () => {
-  expect(questionsOf({ apogee: [], success: [], max_tilt: [], odd: [] }).map((q) => q.value)).toEqual(["success", "max_tilt", "apogee", "odd"]);
+test("the question what makes flights go wrong comes first, by the name of what they are flown for", () => {
+  const influences = { apogee: [], went_well: [], max_tilt: [], odd: [] };
+  expect(questionsOf(influences, true).map((q) => q.value)).toEqual(["went_well", "max_tilt", "apogee", "odd"]);
+  expect([questionsOf(influences, true)[0]!.label, questionsOf(influences, false)[0]!.label]).toEqual(["Landing safely", "Going well"]);
 });
 
 test("parameters and their components have names", () => {
   expect(parameterName("wind_offset", 0)).toBe("Extra wind, east");
   expect(parameterName("cg_offset", 1)).toBe("CG offset, y");
   expect(parameterName("thrust_misalign", "magnitude")).toBe("Thrust misalignment, size");
-  expect(parameterName("thrust_scale", null)).toBe("Thrust");
+  expect(parameterName("thrust_scale", null)).toBe("Total impulse");
 });
 
 test("the most unusual parameters of a flight come first, by how close to its limit each was", () => {
   const info = (name: string, unit = ""): ParameterInfo => ({ name, unit, size: 1, doc: "", nominal: 1, group: "", spread: [0, 0] });
   const spread: Record<string, Dispersion> = {
-    thrust_scale: { distribution: "uniform", low: 0.9, high: 1.1 },
-    wind_offset: { distribution: "uniform", low: [-2, -2, 0], high: [2, 2, 0] },
-    ca_scale: { distribution: "fixed", low: 1, high: null },
-    gust_seed: { distribution: "uniform", low: 0, high: 1000 },
+    thrust_scale: between(0.9, 1.1), wind_offset: between([-2, -2, 0], [2, 2, 0]), ca_scale: fixed(1), gust_seed: between(0, 1000),
   };
   const found = deviationsOf({ thrust_scale: 1.05, wind_offset: [0.2, -1.9, 0], ca_scale: 1, gust_seed: 990 }, [info("thrust_scale"), info("wind_offset", "m/s"), info("ca_scale"), info("gust_seed")], spread);
-  expect(found.map((d) => d.name)).toEqual(["Extra wind, north", "Thrust"]);
+  expect(found.map((d) => d.name)).toEqual(["Extra wind, north", "Total impulse"]);
   expect(found[0]!.position).toBeCloseTo(-0.95);
   expect(found[0]!.text).toBe("-1.9 m/s");
 });

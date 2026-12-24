@@ -4,6 +4,8 @@
 #
 # The controllers are compared flight by flight, which tells two of them apart with far fewer flights than two
 # averages would. Policies join as `{type: policy, checkpoint: ...}` with the id of a training run or a file.
+#
+# The gains of the tuned PID are those that atlas-pid.yaml finds. That search ends a little elsewhere whenever the simulator changes.
 name: atlas controllers
 vehicle: atlas
 environment:
@@ -14,7 +16,7 @@ launch: {mode: rail, rail_length: 1.8}
 flights: 200
 contenders:
   - {name: PID as on the flight computer, controller: {type: pid}}
-  - {name: PID as tuned, controller: {type: pid, kp: 0.51, ki: 0.33, kd: 0.12}}       # by atlas-pid.yaml
+  - {name: PID as tuned, controller: {type: pid, kp: 0.50, ki: 0.36, kd: 0.13}}
   - {name: LQR, controller: {type: lqr}}
   - {name: INDI, controller: {type: indi}}
   - {name: MPC, controller: {type: mpc}}

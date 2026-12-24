@@ -7,7 +7,10 @@
 #     columns: {time: "Time (s)", altitude: "Height"}
 #     scales: {altitude: 0.3048}                      # feet
 #
-# This is no real flight either. Put in: thrust -5 %, burn time +3 %, drag +12 %, and 1.3 m/s of wind that nobody has measured.
+# This is no real flight either. Put in: total impulse -5 %, burn time +3 %, drag +12 %, and 1.3 m/s of wind that nobody has
+# measured. The log is only right for the simulator that made it. With the present one it is made again by
+#
+#     python tools/example_logs.py
 name: sparrow calibration
 vehicle: sparrow
 log: ../logs/sparrow-simulated.csv

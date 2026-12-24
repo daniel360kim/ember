@@ -1,13 +1,13 @@
 import { expect, test } from "vitest";
 import type { VehicleSpec } from "../../../api/specs";
 import type { ParameterInfo, RunInfo } from "../../../api/types";
+import { fixed } from "../../../domain/parameters";
 import type { ParameterEstimate } from "../../calibrate/calibration";
 import { calibrationsOf, correctionsFor, differences } from "./rocket";
 
 const parameters = [
   { name: "thrust_scale", group: "motor", size: 1, nominal: 1 }, { name: "ca_scale", group: "aero", size: 1, nominal: 1 }, { name: "wind_offset", group: "air", size: 3, nominal: 0 }, { name: "launch_tilt", group: "launch", size: 2, nominal: 0 },
 ] as ParameterInfo[];
-const fixed = (low: number) => ({ distribution: "fixed" as const, low, high: null });
 const run = (id: string, vehicle: string | undefined, dispersions: object | undefined, kind = "calibrate") => ({ id, name: id, kind, vehicle, summary: { dispersions } }) as unknown as RunInfo;
 
 test("calibrations of this rocket, without what is about one day", () => {

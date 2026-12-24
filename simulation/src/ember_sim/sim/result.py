@@ -37,7 +37,7 @@ CHANNELS: dict[str, Channel] = {
     "load_factor": Channel("Specific force", "m/s^2", "Trajectory", display_unit="g", display_scale=1 / 9.80665),
     "quaternion": Channel("Attitude quaternion", "", "Attitude", ("x", "y", "z", "w")),
     "tilt": Channel("Tilt from vertical", "rad", "Attitude", **_DEG),
-    "attitude_error": Channel("Attitude error", "rad", "Attitude", **_DEG),
+    "attitude_error": Channel("Attitude error", "rad", "Attitude", **_DEG),     # between the nose and where the guidance wants it
     "omega": Channel("Body rates", "rad/s", "Attitude", XYZ, display_unit="deg/s", display_scale=180.0 / np.pi),
     "gimbal": Channel("Nozzle deflection", "rad", "Control", ("x", "y"), **_DEG),
     "gimbal_command": Channel("Nozzle command", "rad", "Control", ("x", "y"), **_DEG),
@@ -56,6 +56,7 @@ CHANNELS: dict[str, Channel] = {
     "density": Channel("Air density", "kg/m^3", "Environment"),
     "pressure": Channel("Air pressure", "Pa", "Environment"),
     "nav_attitude_error": Channel("Estimator attitude error", "rad", "Navigation", **_DEG),
+    "nav_tilt_error": Channel("Estimator tilt error", "rad", "Navigation", **_DEG),     # without what it has lost of the roll angle
     "nav_altitude": Channel("Estimated altitude", "m", "Navigation"),
     "nav_vertical_speed": Channel("Estimated vertical speed", "m/s", "Navigation"),
     "computer_state": Channel("State of the flight computer", "", "Navigation"),     # its place in Controller.states, so in deploy.firmware.STATES

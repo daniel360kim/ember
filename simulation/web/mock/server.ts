@@ -13,7 +13,7 @@ import materials from "./fixtures/materials.json";
 import parameters from "./fixtures/parameters.json";
 import schemas from "./fixtures/schemas.json";
 import { simulateFlight, simulateSnapshot } from "./flight";
-import { batchOf, dropMission, ensembleOf, findMission, flightsOf, flownMission, keepMission, listMissions, previewOf, profile } from "./fly";
+import { batchOf, dropMission, ensembleOf, findMission, flightsOf, flightSummary, flownMission, keepMission, listMissions, previewOf, profile } from "./fly";
 import { findMotor, fire, MOTORS } from "./motors";
 import { addRun, runs, say, type MockRun } from "./runs";
 import { studyOf, studyRow, studySummary } from "./study";
@@ -365,9 +365,7 @@ function fly(r: MockRun): void {
   const progress = Math.min(1, r.info.progress + (flights > 1 ? 0.1 : 0.5));
   change(r, { progress, progress_text: flights > 1 ? `flight ${Math.floor(progress * flights)} of ${flights}` : "falling" });
   if (progress < 1) return;
-  const batch = batchOf(flown(r));
-  const { parameters: _, ...nominal } = batch.flights[0]!;
-  change(r, { status: "done", ended: new Date().toISOString(), summary: { flights, ...nominal, ...(flights > 1 && { success_rate: batch.statistics.success_rate }) } });
+  change(r, { status: "done", ended: new Date().toISOString(), summary: flightSummary(flown(r)) });
 }
 
 function learn(r: MockRun): void {
@@ -381,7 +379,7 @@ function learn(r: MockRun): void {
     r.info.summary = summaryOf([...r.metrics, row]);
   }
   const { success_rate: best } = r.info.summary as { success_rate: number };
-  advance(r, { row, total: spec.iterations + 1, text: `iteration ${i}, best policy ${(100 * best).toFixed(1)}% successful`, summary: r.info.summary });
+  advance(r, { row, total: spec.iterations + 1, text: `iteration ${i}, best policy: ${(100 * best).toFixed(1)}% held`, summary: r.info.summary });
 }
 
 /** The results of a comparison appear a hundred flights at a time. */
@@ -392,7 +390,7 @@ function compare(r: MockRun): void {
   if (flown > 0) r.artifacts["comparison.json"] = JSON.stringify(evaluationOf({ ...r.config, flights: flown }));
   const { contenders } = evaluationOf({ ...r.config, flights: Math.max(1, flown) });
   const best = contenders.toSorted((a, b) => b.held.rate - a.held.rate)[0]!.name;
-  change(r, { progress, progress_text: `flight ${Math.floor(progress * flights)} of ${flights}`, ...(progress === 1 && { status: "done", ended: new Date().toISOString(), summary: { flights, best, contenders: Object.fromEntries(contenders.map((c) => [c.name, { success_rate: c.held.rate }])) } }) });
+  change(r, { progress, progress_text: `flight ${Math.floor(progress * flights)} of ${flights}`, ...(progress === 1 && { status: "done", ended: new Date().toISOString(), summary: { flights, best, contenders: Object.fromEntries(contenders.map((c) => [c.name, { held_rate: c.held.rate }])) } }) });
 }
 
 /** A search takes a step for each round, and tests what it has found at the end. */

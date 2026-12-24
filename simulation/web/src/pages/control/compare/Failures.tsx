@@ -3,14 +3,15 @@ import { formatNumber, formatQuantity, plural } from "../../../lib/format";
 import { useParameters } from "../../../state/catalog";
 import { StatusDot, tip } from "../../../ui";
 import styles from "../control.module.css";
-import type { Comparison } from "./comparison";
-import type { Ranked } from "./ranking";
+import { angleOf, type Comparison } from "./comparison";
+import { ANGLES, type Ranked } from "./ranking";
 
 const MOST = 6;
 
 /** Where the marked controller fails, or what costs it most if it never does. */
 export function Failures({ comparison, picked: { contender } }: { comparison: Comparison; picked: Ranked }) {
   const { data: known } = useParameters();
+  const angle = angleOf(comparison.measures);
   const { outcome, lost_at: lostAt } = comparison.results[contender.name]!;
   const lost = outcome.flatMap((o, n) => (o === "held" ? [] : [n]));
   const first = Math.min(...lost.map((n) => lostAt[n] ?? Infinity));
@@ -46,18 +47,18 @@ export function Failures({ comparison, picked: { contender } }: { comparison: Co
           <p>
             <StatusDot tone="ok">Held all {comparison.flights} flights</StatusDot>
           </p>
-          <Costs contender={contender.influences.tilt_rms_deg ?? []} doc={doc} />
+          <Costs angle={ANGLES[angle]} influences={contender.influences[`${angle}_rms_deg`] ?? []} doc={doc} />
         </>
       )}
     </section>
   );
 }
 
-function Costs({ contender: influences, doc }: { contender: { parameter: string; correlation: number }[]; doc: (name: string) => string | undefined }) {
+function Costs({ angle, influences, doc }: { angle: string; influences: { parameter: string; correlation: number }[]; doc: (name: string) => string | undefined }) {
   if (influences.length === 0) return <p className={styles.hint}>No parameter stands out from chance.</p>;
   return (
     <>
-      <h4>Goes together with more tilt</h4>
+      <h4>Goes together with more {angle}</h4>
       <ul>
         {influences.slice(0, MOST).map(({ parameter, correlation }, i) => (
           <Bar key={`${parameter} ${i}`} name={parameterLabel(parameter)} doc={doc(parameter)} share={Math.abs(correlation)} text={correlation > 0 ? "when high" : "when low"} />

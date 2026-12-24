@@ -93,7 +93,7 @@ export function MassTable({ spec, analysis, cadParts, selected, onSelect }: Mass
   const measured = spec.stages.filter((stage) => stage.measured);
   return (
     <div ref={host} className={styles.mass}>
-      {measured.length > 0 && <Notice>Flights use the bench measurement of {measured.map((s) => s.name).join(" and ")} instead of the sum of its parts.</Notice>}
+      {measured.length > 0 && <Notice>Flights use the bench measurement of {measured.map((s) => s.name).join(" and ")} instead of the sum of the parts.</Notice>}
       <div className={styles.massRows}>
         <DataTable label="Mass and balance" columns={columns} rows={rows} rowKey={(r) => r.path} selected={selected} onSelect={onSelect} initialSort={{ column: "mass", descending: true }} rowHeight={30} />
       </div>

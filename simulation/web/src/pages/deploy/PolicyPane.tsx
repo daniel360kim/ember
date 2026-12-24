@@ -3,7 +3,7 @@ import { api } from "../../api/client";
 import type { RunInfo } from "../../api/types";
 import { href } from "../../app/router";
 import { RunList } from "../../domain/RunList";
-import { costText, percentText, resultOf } from "../../domain/training";
+import { costText, resultOf, successText } from "../../domain/training";
 import { useQuery } from "../../state/query";
 import { useRuns } from "../../state/runs";
 import { useVehicle } from "../../state/vehicle";
@@ -38,7 +38,8 @@ export function PolicyPane({ run }: { run: string | null }) {
 }
 
 function resultText(info: RunInfo) {
-  const { best, reference } = resultOf(info);
+  const result = resultOf(info);
+  const { best, reference } = result;
   if (!best) return "No policy";
-  return [`${percentText(best.success_rate)} % held`, ...(reference ? [costText(best.cost, reference.pid.cost)] : [])].join(", ");
+  return [successText(result), ...(reference ? [costText(best.cost, reference.pid.cost)] : [])].join(", ");
 }

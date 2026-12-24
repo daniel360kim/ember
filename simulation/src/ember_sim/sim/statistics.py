@@ -18,12 +18,15 @@ from .result import Flight, FlightEvent
 # --- one flight -----------------------------------------------------------------------------------
 
 Outcome = Literal["landed", "ballistic", "lost_control", "no_liftoff", "timeout", "ended", "failed"]
-SUCCESSFUL = ("landed", "ended")
+#: Those of flights in which nothing went wrong for as long as they were followed.
+WENT_WELL = ("landed", "ended")
 
 #: Speed, m/s, up to which even the thin canopy of a model rocket opens without harm.
 GENTLE = 15.0
 #: Speed, m/s, up to which a touchdown is a landing without any canopy: on a motor, as ``LandingTask.touchdown_speed`` asks in training.
 SOFT = 2.0
+#: Seconds by which the sample at an event may miss it, because of rounding.
+_AT_ONCE = 1e-6
 
 #: The numbers a flight is judged by, in the order in which they are shown.
 HEADLINES = (
@@ -85,10 +88,11 @@ def headline_numbers(times: np.ndarray, data: Mapping[str, np.ndarray], events: 
     max_dynamic_pressure            over the whole flight
     max_acceleration                until apogee, so without the jerk of the parachute
     burnout_time, burnout_altitude  of the last motor to burn out before apogee
-    max_tilt                        from leaving the pad or rail to that burnout, rad
-    max_alpha, min_stability,
-    max_stability                   likewise, while dynamic pressure is above a tenth of its maximum:
-                                    angle of attack in rad, static margin in calibres
+    max_tilt                        angle between the long axis of the rocket and the vertical, rad, while it is
+                                    :func:`under_power`
+    min_stability, max_stability    likewise, static margin in calibres
+    max_alpha                       likewise, angle of attack in rad. A rocket leaves a pad at no speed, and any wind comes
+                                    from the side then, so there it counts from a tenth of the highest dynamic pressure on
     rail_exit_speed                 when the rail lets go
     deployment_speed                when the first recovery device opens
     deployment_delay                from the apogee until then, negative before it
@@ -109,12 +113,10 @@ def headline_numbers(times: np.ndarray, data: Mapping[str, np.ndarray], events: 
         if channel in data:
             out[name] = float(data[channel].max())
     out["max_acceleration"] = float(np.linalg.norm(data["acceleration"][times <= times[top]], axis=-1).max())
-    burnouts = [e for e in events if e.name == "burnout" and e.time <= times[top]]
-    if burnouts:
-        out["burnout_time"], out["burnout_altitude"] = burnouts[-1].time, burnouts[-1].altitude
+    if (burnout := _last_burnout(events, times[top])) is not None:
+        out["burnout_time"], out["burnout_altitude"] = burnout.time, burnout.altitude
     if "no_liftoff" not in first:
-        released = max((first[n].time for n in ("liftoff", "rail_exit") if n in first), default=times[0])
-        out.update(_boost_numbers(data, (times >= released) & (times <= (burnouts[-1].time if burnouts else times[top]))))
+        out.update(_boost_numbers(data, under_power(times, data, events), guided="rail_exit" in first))
     for name, event in (("rail_exit_speed", "rail_exit"), ("deployment_speed", "deploy"), ("landing_speed", "landing")):
         if event in first:
             out[name] = first[event].speed
@@ -133,14 +135,28 @@ def hard_opening(event: FlightEvent, apogee_time: float) -> str:
             f"a thin canopy may tear from {GENTLE:.0f} m/s on")
 
 
-def _boost_numbers(data: Mapping[str, np.ndarray], boost: np.ndarray) -> dict[str, float]:
+def under_power(times: np.ndarray, data: Mapping[str, np.ndarray], events: Sequence[FlightEvent]) -> np.ndarray:
+    """(T,) bool, the samples from leaving the pad or rail to the last burnout on the way up, both included. Without a burnout, up to the top."""
+    top = times[np.argmax(data["altitude"])]
+    start = max((e.time for e in events if e.name in ("liftoff", "rail_exit")), default=times[0])
+    end = top if (burnout := _last_burnout(events, top)) is None else burnout.time
+    return (times >= start - _AT_ONCE) & (times <= end + _AT_ONCE)
+
+
+def _last_burnout(events: Sequence[FlightEvent], top: float) -> FlightEvent | None:
+    """The last one before the rocket is at its highest point."""
+    return max((e for e in events if e.name == "burnout" and e.time <= top), key=lambda e: e.time, default=None)
+
+
+def _boost_numbers(data: Mapping[str, np.ndarray], boost: np.ndarray, *, guided: bool) -> dict[str, float]:
+    """``guided``: by a rail, which it left at some speed."""
     if not boost.any():
         return {}
     out = {"max_tilt": float(data["tilt"][boost].max())}
     if "alpha" in data:
-        felt = boost & (data["dynamic_pressure"] >= 0.1 * data["dynamic_pressure"][boost].max())
-        alpha, margin = data["alpha"][felt], data["stability"][felt]
-        out.update(max_alpha=float(alpha.max()), min_stability=float(margin.min()), max_stability=float(margin.max()))
+        margin, pressure = data["stability"][boost], data["dynamic_pressure"]
+        felt = boost if guided else boost & (pressure >= 0.1 * pressure[boost].max())
+        out.update(max_alpha=float(data["alpha"][felt].max()), min_stability=float(margin.min()), max_stability=float(margin.max()))
     return out
 
 
@@ -170,9 +186,9 @@ def batch_statistics(rows: Sequence[Mapping[str, Any]], parameters: np.ndarray, 
     Returns:
         ``count``, ``outcomes``
             Number of flights, in total and for each :func:`outcome` that occurred.
-        ``success_rate``, ``success_interval``
-            Fraction with a successful outcome, and the 95 % confidence interval (Wilson) of its
-            true value given so many flights.
+        ``landed_rate``, ``landed_interval``
+            Fraction with the outcome ``landed``, and the 95 % confidence interval (Wilson) of its true value
+            given so many flights. Missing if the settings let the flights end before the landing.
         ``numbers``
             For every headline number that any flight has: ``nominal``, ``mean``, ``std``, ``min``,
             ``p5`` ... ``p95``, ``max`` and the ``count`` of flights that have it.
@@ -182,17 +198,19 @@ def batch_statistics(rows: Sequence[Mapping[str, Any]], parameters: np.ndarray, 
             ``time`` and the altitudes ``nominal``, ``p5`` ... ``p95``, until the last one is down.
             A rocket stays where it has landed.
         ``influences``
-            See :func:`influences`.
+            See :func:`influences`. Besides the headline numbers it has ``went_well``, whether a flight has one of
+            the outcomes ``WENT_WELL``.
     """
-    good = np.array([r["outcome"] in SUCCESSFUL for r in rows])
     kinds = [r["outcome"] for r in rows]
     table = {name: np.array([r[name] for r in rows], float) for name in HEADLINES}
     out: dict[str, Any] = {
         "count": len(rows), "outcomes": {k: kinds.count(k) for k in dict.fromkeys(sorted(kinds, key=kinds.count, reverse=True))},
-        "success_rate": float(good.mean()), "success_interval": wilson_interval(int(good.sum()), len(rows)),
         "numbers": {name: _spread(values) for name, values in table.items() if np.isfinite(values).any()},
-        "altitude": altitude_bands(clock, altitudes), "influences": influences(parameters, {**table, "success": good.astype(float)}),
+        "altitude": altitude_bands(clock, altitudes), "influences": influences(parameters, {**table, "went_well": np.array([kind in WENT_WELL for kind in kinds], float)}),
     }
+    if "ended" not in kinds:
+        safe = kinds.count("landed")
+        out.update(landed_rate=safe / len(rows), landed_interval=wilson_interval(safe, len(rows)))
     landed = np.isfinite(table["landing_east"])
     if landed.sum() >= 3:
         out["landing"] = landing_pattern(np.column_stack([table["landing_east"], table["landing_north"]])[landed])
@@ -202,9 +220,14 @@ def batch_statistics(rows: Sequence[Mapping[str, Any]], parameters: np.ndarray, 
 def _spread(values: np.ndarray) -> dict[str, float]:
     known = values[np.isfinite(values)]
     return {
-        "nominal": float(values[0]), "mean": float(known.mean()), "std": float(known.std(ddof=1)) if len(known) > 1 else 0.0, "min": float(known.min()),
+        "nominal": float(values[0]), "mean": float(known.mean()), "std": float(known.std(ddof=1)) if _differ(known) else 0.0, "min": float(known.min()),
         **{f"p{p}": float(v) for p, v in zip(PERCENTILES, np.percentile(known, PERCENTILES))}, "max": float(known.max()), "count": len(known),
     }
+
+
+def _differ(values: np.ndarray) -> bool:
+    """Whether these numbers in SI units differ by more than rounding errors."""
+    return float(np.ptp(values)) > 1e-9 * max(1.0, float(np.abs(values).max()))
 
 
 def wilson_interval(successes: int, trials: int, confidence: float = 0.95) -> tuple[float, float]:
@@ -289,7 +312,7 @@ def influences(parameters: np.ndarray, outcomes: Mapping[str, np.ndarray]) -> di
     columns = np.column_stack([v for _, _, v in features])
     for name, values in outcomes.items():
         known = np.isfinite(values)
-        if known.sum() < 10 or np.ptp(values[known]) == 0.0:
+        if known.sum() < 10 or not _differ(values[known]):
             continue
         r = _rank_correlation(columns[known], values[known])
         by_chance = ndtri(1.0 - 0.025 / len(features)) / math.sqrt(known.sum() - 1)

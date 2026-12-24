@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { navigate, useQueryParam } from "../../app/router";
 import { api } from "../../api/client";
 import type { RunInfo } from "../../api/types";
-import { figureOf, figuresIn, formatFigure } from "../../domain/figures";
+import { MEDIAN, resultsOf } from "../../domain/figures";
 import { LogView } from "../../domain/LogView";
 import { runDuration, runKind, RunStatusLabel } from "../../domain/run";
 import { RunProgress } from "../../domain/RunProgress";
@@ -38,7 +38,7 @@ export function RunDetail({ id }: { id: string }) {
   const isFlight = info.kind === "flight";
   const files = (detail?.artifacts.length ?? 0) + (detail?.checkpoints.length ?? 0);
   const tabs: Tab<TabId>[] = [
-    ...(isFlight ? [{ id: "flight" as const, label: "Flight" }] : [{ id: "metrics" as const, label: "Metrics", count: table.measures.length || undefined }]),
+    ...(isFlight ? [{ id: "flight" as const, label: Number(info.summary.flights ?? 1) > 1 ? "Nominal flight" : "Flight" }] : [{ id: "metrics" as const, label: "Metrics", count: table.measures.length || undefined }]),
     { id: "log", label: "Log", count: log.length || undefined },
     { id: "config", label: "Configuration" },
     { id: "files", label: "Files", count: files || undefined },
@@ -148,13 +148,16 @@ const FEW = 10;
 
 function Figures({ summary }: { summary: RunInfo["summary"] }) {
   const [all, setAll] = useState(false);
-  const keys = figuresIn(summary);
-  if (keys.length === 0) return null;
-  const more = keys.length - FEW;
+  const results = resultsOf(summary);
+  if (results.length === 0) return null;
+  const more = results.length - FEW;
   return (
     <div className={styles.figures}>
-      {(all ? keys : keys.slice(0, FEW)).map((key) => (
-        <Readout key={key} size="sm" label={figureOf(key).label} value={formatFigure(key, summary[key])} />
+      {(all ? results : results.slice(0, FEW)).map(({ key, label, text, range }) => (
+        <div key={key}>
+          <Readout size="sm" label={label} value={text} unit={range && "median"} hint={range && MEDIAN} />
+          {range && <p className={`num ${styles.range}`}>{range}</p>}
+        </div>
       ))}
       {more > 0 && (
         <Button size="sm" variant="quiet" onClick={() => setAll(!all)}>

@@ -18,6 +18,9 @@ A run leaves behind
 
 and a summary, brought up to date by every evaluation:
 
+    goal                                                what a flight has to be to count as a success: "held" within
+                                                        max_tilt_deg of where the nose should point until burnout, or
+                                                        "landed" as softly and as upright as the task wants it
     success_rate, cost, tilt_mean_deg, tilt_p95_deg     of the best policy
     iterations, env_steps, minutes                      spent so far
     best        {"iteration", "cost", "success_rate", "tilt_mean", "tilt_p95", "tilt_final"}
@@ -156,7 +159,7 @@ class Trainer:
             if over or self.iteration % self.spec.eval_every == 0:
                 row |= self.evaluate()
             self._log(row)
-            run.progress(self.spent, f"iteration {self.iteration}, best policy {self.best['success_rate']:.1%} successful")
+            run.progress(self.spent, f"iteration {self.iteration}, best policy: {self.best['success_rate']:.1%} {self.env.task.goal}")
         return self.summary()
 
     def _log(self, row: dict[str, Any]) -> None:
@@ -181,7 +184,7 @@ class Trainer:
     def summary(self) -> dict[str, Any]:
         best = self.best
         return {
-            "success_rate": best["success_rate"], "cost": best["cost"], "tilt_mean_deg": best["tilt_mean"], "tilt_p95_deg": best["tilt_p95"],
+            "goal": self.env.task.goal, "success_rate": best["success_rate"], "cost": best["cost"], "tilt_mean_deg": best["tilt_mean"], "tilt_p95_deg": best["tilt_p95"],
             "iterations": self.iteration, "env_steps": self.algorithm.env_steps, "minutes": round(self.minutes, 2),
             "best": best, "reference": self.reference,
         }

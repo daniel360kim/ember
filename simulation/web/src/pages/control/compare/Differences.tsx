@@ -8,7 +8,7 @@ import { against, SURE, type Against, type Ranked } from "./ranking";
 
 /** The marked controller against each of the others, flight by flight. */
 export function Differences({ comparison, all, picked }: { comparison: Comparison; all: readonly Ranked[]; picked: Ranked }) {
-  const [measure, setMeasure] = useState("tilt_rms_deg");
+  const [measure, setMeasure] = useState(Object.keys(comparison.measures)[0]!);
   const { name } = picked.contender;
   const pairs = against(comparison.pairs, name);
   const info = comparison.measures[measure]!;

@@ -102,6 +102,21 @@ def test_a_fixed_parameter_is_a_correction_for_every_flight():
     np.testing.assert_allclose(ep.launch_tilt, [[0.01, -0.02]] * 3)
 
 
+def test_a_spread_around_something_else_brings_its_nominal_value_along():
+    """After a calibration flights vary around what was found, and the nominal one is that rocket and not the one of the file."""
+    found = spec(thrust_scale=dict(distribution="normal", low=0.93, high=0.97, nominal=0.95), gimbal_bias=dict(low=-0.01, high=0.01, nominal=[0.004, -0.002]),
+                 ca_scale=dict(low=0.9, high=1.1), burn_time_scale=dict(distribution="fixed", low=1.02))
+    ep = sample_dispersions(found, 400, 1)
+    np.testing.assert_allclose(ep.data[0], EpisodeParams.nominal(1, dtype=torch.float64).replace(thrust_scale=0.95, gimbal_bias=[0.004, -0.002], burn_time_scale=1.02).data[0])
+    assert ep.thrust_scale[1:].mean() == pytest.approx(0.95, abs=0.002) and ep.thrust_scale[1:].std() == pytest.approx(0.01, rel=0.1)
+    # One flight of it is the same as a flight with these values fixed, which is how a preview gets it.
+    assert found.corrections == spec(thrust_scale=dict(distribution="fixed", low=0.95), gimbal_bias=dict(distribution="fixed", low=[0.004, -0.002]),
+                                     burn_time_scale=dict(distribution="fixed", low=1.02))
+    torch.testing.assert_close(sample_dispersions(found.corrections, 1).data, ep.data[:1], rtol=0, atol=0)
+    with pytest.raises(ValueError, match="'nominal' has 2 values, but the parameter has 1"):
+        sample_dispersions(spec(ca_scale=dict(low=0.9, high=1.1, nominal=[1.0, 1.0])), 3)
+
+
 def test_disabled_dispersions_change_nothing():
     off = DispersionSpec(enabled=False, parameters=EVERYTHING.parameters)
     torch.testing.assert_close(sample_dispersions(off, 4).data, EpisodeParams.nominal(4, dtype=torch.float64).data)
@@ -118,6 +133,8 @@ def test_no_flight_gets_a_longer_delay_than_there_is_room_for():
         spec(control_delay=dict(low=0.0, high=0.08))
     with pytest.raises(ValueError, match="control_delay can be 0.05 s at most"):
         spec(control_delay=dict(low=0.06, distribution="fixed"))
+    with pytest.raises(ValueError, match="control_delay can be 0.05 s at most"):
+        spec(control_delay=dict(low=0.0, high=0.04, nominal=0.06))
     delays = sample_dispersions(spec(control_delay=dict(low=0.03, high=0.05, distribution="normal")), 1000).control_delay
     assert float(delays.max()) == 0.05 and int((delays == 0.05).sum()) < 50, "the few draws beyond stop there"
 

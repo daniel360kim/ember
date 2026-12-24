@@ -2,7 +2,7 @@ import type { SimulatedFlight } from "../../../api/types";
 import { cx } from "../../../lib/dom";
 import { tip } from "../../../ui";
 import styles from "../calibrate.module.css";
-import type { Calibration, Estimate } from "../calibration";
+import { estimatesOf, type Calibration, type Estimate } from "../calibration";
 import { unknownLabel } from "../unknowns";
 import { differenceText, intervalText, isSurprising, putIn, readingText, saying, verdictOf } from "../words";
 import { SpreadTrack } from "./SpreadTrack";
@@ -41,7 +41,7 @@ export function Estimates({ estimates, title, simulated = null, others = [], exp
         const verdict = verdictOf(e);
         const odd = verdict === "different" && isSurprising(e);
         const truth = simulated && (putIn(simulated, e.name) ?? e.usual);
-        const same = others.flatMap(({ result, color, name }) => [...result.parameters, ...result.instruments].filter((o) => o.name === e.name).map((estimate) => ({ estimate, color, name })));
+        const same = others.flatMap(({ result, color, name }) => [...estimatesOf(result), ...result.instruments].filter((o) => o.name === e.name).map((estimate) => ({ estimate, color, name })));
         return (
           <tbody key={e.name} data-verdict={verdict}>
             <tr>

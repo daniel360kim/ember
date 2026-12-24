@@ -1,15 +1,18 @@
 import type { CSSProperties, KeyboardEvent } from "react";
+import { MAX_TILT } from "../../../domain/figures";
 import { cx } from "../../../lib/dom";
 import { decimalsFor, formatFixed, plural } from "../../../lib/format";
 import { unitLabel } from "../../../lib/units";
 import { tip } from "../../../ui";
 import styles from "../control.module.css";
 import { designText } from "../design/kinds";
-import type { Comparison, Contender } from "./comparison";
-import { bestIn, type Ranked } from "./ranking";
+import { angleOf, type Comparison, type Contender } from "./comparison";
+import { bestIn, heldText, type Ranked } from "./ranking";
 
 interface RankingTableProps {
   comparison: Comparison;
+  /** Angle beyond which a rocket was not held any more, deg. */
+  within: number;
   all: readonly Ranked[];
   picked: Ranked;
   onPick: (name: string) => void;
@@ -18,15 +21,18 @@ interface RankingTableProps {
 /** Medians shown in the table, with what the numbers mean. */
 const COLUMNS: { measure: string; header: string; hint: string }[] = [
   { measure: "tilt_rms_deg", header: "RMS tilt", hint: "Root mean square of the angle from upright, from leaving the pad to burnout" },
-  { measure: "tilt_max_deg", header: "Largest tilt", hint: "Largest angle from upright between leaving the pad and burnout" },
+  { measure: "tilt_max_deg", header: "Max tilt", hint: MAX_TILT },
   { measure: "tilt_end_deg", header: "At burnout", hint: "Tilt when the motor stops. From then on nothing can steer." },
+  { measure: "error_rms_deg", header: "RMS error", hint: "Root mean square of the angle between the nose and where the guidance wants it, from leaving the pad to burnout" },
+  { measure: "error_max_deg", header: "Max error", hint: "Largest angle between the nose and where the guidance wants it, from leaving the pad to burnout" },
+  { measure: "error_end_deg", header: "At burnout", hint: "Angle between the nose and where the guidance wants it when the motor stops. From then on nothing can steer." },
   { measure: "gimbal_rms_deg", header: "Nozzle angle", hint: "Root mean square of the nozzle angle: how much of the thrust goes into steering" },
   { measure: "gimbal_speed_deg_s", header: "Nozzle speed", hint: "Mean speed of the nozzle: how hard the servos work" },
   { measure: "apogee", header: "Apogee", hint: "A rocket that flies straighter gets higher" },
 ];
 
 /** Who is best, by the median of all flights. A click on a row looks at that controller below. */
-export function RankingTable({ comparison, all, picked, onPick }: RankingTableProps) {
+export function RankingTable({ comparison, within, all, picked, onPick }: RankingTableProps) {
   /** The usual flight, and one that only one in twenty is worse than. */
   const spreadOf = ({ numbers }: Contender, measure: string) => {
     const spread = numbers[measure] ?? {};
@@ -51,7 +57,7 @@ export function RankingTable({ comparison, all, picked, onPick }: RankingTablePr
         <thead>
           <tr>
             <th scope="col">Controller</th>
-            <th scope="col" {...tip("Share of the flights in which the rocket did not turn over")}>Held until burnout</th>
+            <th scope="col" {...tip(heldText(angleOf(comparison.measures), within))}>{angleOf(comparison.measures) === "tilt" ? "Held upright" : "Held on course"}</th>
             {columns.map(({ measure, header, hint }) => (
               <th key={measure} scope="col" className={styles.right} {...tip(hint)}>
                 {header}, {unitLabel(comparison.measures[measure]!.unit)}

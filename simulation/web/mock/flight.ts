@@ -96,7 +96,7 @@ export function simulateFlight(vehicle: Analysis, seed: number, stopAtBurnout = 
       quaternion: tiltQuaternion(tilt[0]!, tilt[1]!), tilt: angle, attitude_error: angle, omega: [-rate[1]!, rate[0]!, 0.02 * Math.sin(t)],
       gimbal: [...gimbal], gimbal_command: command, thrust, mass, cg, inertia: vehicle.inertia.loaded, mach: airspeed / 340, alpha,
       dynamic_pressure: q, axial_force: drag, normal_force: q * vehicle.ref_area * 2 * alpha, cp: vehicle.cp ?? 0, stability: (cg - (vehicle.cp ?? 0)) / vehicle.diameter,
-      wind: [...wind], density: rho, pressure: 101325 * Math.exp(-altitude / 8434), nav_attitude_error: 0.004 + 0.002 * Math.abs(noise.normal()),
+      wind: [...wind], density: rho, pressure: 101325 * Math.exp(-altitude / 8434), nav_attitude_error: 0.004 + 0.002 * Math.abs(noise.normal()), nav_tilt_error: 0.003,
       nav_altitude: altitude + 0.25 * noise.normal(), nav_vertical_speed: velocity[2] + 0.1 * noise.normal(),
     };
     time.push(t);
@@ -142,7 +142,7 @@ export function simulateFlight(vehicle: Analysis, seed: number, stopAtBurnout = 
     events,
     summary: {
       apogee: apogee?.altitude ?? Math.max(...rows.altitude!), apogee_time: apogee?.time ?? NaN, max_speed: maxSpeed, max_mach: maxSpeed / 340, max_acceleration: maxAcceleration,
-      rail_exit_speed: railSpeed, max_tilt: Math.max(...rows.tilt!), flight_time: time.at(-1)!, landing_speed: Math.abs(velocity[2]), drift: Math.hypot(position[0], position[1]),
+      rail_exit_speed: railSpeed, max_tilt: Math.max(...rows.tilt!.slice(0, Math.ceil(MOTOR.burn_time / DT))), flight_time: time.at(-1)!, landing_speed: Math.abs(velocity[2]), drift: Math.hypot(position[0], position[1]),
       landing_east: position[0], landing_north: position[1], burnout_time: MOTOR.burn_time, deployment_delay: opened && apogee ? opened.time - apogee.time : NaN, deployment_speed: opened?.speed ?? NaN, min_stability: Math.min(...rows.stability!.slice(0, 50)),
     },
     parameters: seed === 0 ? {} : { thrust_scale: scale, wind_offset: [wind[0] - 2.4, wind[1] - 0.8, 0] },

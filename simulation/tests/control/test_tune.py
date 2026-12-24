@@ -173,7 +173,7 @@ def test_better_gains_come_out(small, loose, method, share):
     """Starting from gains with which the rocket hunts."""
     rows = []
     found = tune(specification(HOT, vehicle=loose, method=method, iterations=6), report=lambda i, metrics: rows.append((i, metrics)))
-    assert [i for i, _ in rows] == list(range(6)) and {"objective", "success_rate", "kp", "kd"} <= rows[0][1].keys()
+    assert [i for i, _ in rows] == list(range(6)) and {"objective", "held_rate", "kp", "kd"} <= rows[0][1].keys()
     assert found.objective["after"] < share * found.objective["before"] and found.controller.kp < HOT.kp
     assert found.gains()["kp"] == {"before": 1.2, "after": found.controller.kp, "low": 1.2 / 8, "high": 1.2 * 8}
     assert found.margins["before"].keys() == found.margins["after"].keys() and 0.0 <= found.margins["after"]["stable_share"] <= 1.0

@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import { flightsText } from "./Differences";
 import type { Against } from "./ranking";
 
-const versus = (onlyThis: number, onlyOther: number, chance: number): Against => ({ other: "LQR", onlyThis, onlyOther, both: 100, chance, difference: () => null });
+const versus = (onlyThis: number, onlyOther: number, chance: number): Against => ({ other: "LQR", onlyThis, onlyOther, both: 100, chance, angle: "tilt", difference: () => null });
 
 test("says who loses what the other one holds, without naming zero flights", () => {
   expect(flightsText(versus(0, 0, 1), 0.93)).toBe("Both hold the same flights. Better in 93 % of the flights that both hold.");

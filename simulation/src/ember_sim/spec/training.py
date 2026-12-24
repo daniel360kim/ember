@@ -35,7 +35,7 @@ class AscentTask(Spec):
     initial_tilt_deg: float = F(5.0, "Largest initial tilt", unit="deg", ge=0)
     initial_rate_deg_s: float = F(10.0, "Largest initial body rate", unit="deg/s", ge=0)
     start: Literal["pad", "flight", "mixed"] = F("mixed", "Start at ignition, at a random time in the burn, or both")
-    max_tilt_deg: float = F(45.0, "Tilt that ends the episode as a failure", unit="deg", gt=0)
+    max_tilt_deg: float = F(45.0, "Angle between the nose and where it should point that ends the episode as a failure", unit="deg", gt=0)
     guidance: GuidanceSpec = F(doc="Attitude reference", default_factory=GuidanceSpec)
     weights: CostWeights = F(doc="Cost weights", default_factory=CostWeights)
 

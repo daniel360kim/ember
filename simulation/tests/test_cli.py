@@ -135,17 +135,35 @@ def test_results_with_parts_become_tables(capsys, tmp_path):
 
 
 def test_numbers_of_a_flight_carry_units_and_angles_are_in_degrees(capsys, tmp_path):
-    summary = {"success_rate": 0.95, "outcome": "landed", "apogee": 95.5, "max_tilt": math.radians(2.5), "outcomes": {"landed": 19, "lost_control": 1},
-               "spread": {"max_tilt": {"mean": math.radians(3), "p95": math.radians(8)}, "apogee": {"mean": 93.0, "p95": 99.0}},
-               "contenders": {"PID": {"success_rate": 0.5, "tilt_max_deg": 4.0}}}
+    summary = {"landed_rate": 0.95, "held_within_deg": 45.0, "outcomes": {"landed": 19, "lost_control": 1},
+               "spread": {"max_tilt": {"p50": math.radians(3), "p95": math.radians(8)}, "apogee": {"p50": 93.0, "p95": 99.0}},
+               "nominal": {"outcome": "landed", "apogee": 95.5, "max_tilt": math.radians(2.5)},
+               "contenders": {"PID": {"held_rate": 0.5, "tilt_max_deg": 4.0}}}
     run = RunStore(tmp_path).create("flight", "x", {})
     run.finish(summary)
     cli._print_result(run, run.info)
     assert capsys.readouterr().out.splitlines() == [
-        "success_rate  95      %", "outcome       landed", "apogee        95.5    m", "max_tilt      2.5     deg", "",
+        "lands safely  95  %", "held within   45  deg", "",
         "outcomes", "landed        19", "lost_control  1", "",
-        "spread", "          mean  p95", "max_tilt  3     8    deg", "apogee    93    99   m", "",
-        "contenders", "     success_rate %  tilt_max_deg", "PID  50              4",
+        "all flights: the median, and the range from 5 % to 95 % that holds nine out of ten", "          median  95 %", "max_tilt  3       8     deg",
+        "apogee    93      99    m", "",
+        "nominal flight", "outcome   landed", "apogee    95.5    m", "max_tilt  2.5     deg", "",
+        "contenders, medians of their flights", "     held %  tilt_max_deg", "PID  50      4",
+    ]
+
+
+def test_what_a_calibration_has_found_carries_units(capsys, tmp_path):
+    summary = {"parameters": {"thrust_scale": {"value": 0.95, "deviation": 0.02, "unit": "x"}, "gimbal_bias.x": {"value": math.radians(0.5), "deviation": math.radians(0.1), "unit": "rad"}},
+               "misfit": {"altitude": {"before": 41.0, "after": 0.4, "unit": "m"}},
+               "dispersions": {"thrust_scale": {"distribution": "fixed", "low": 0.95}},
+               "apogee": {"recorded": 577.5, "after": 577.9, "flown": 591.8}}
+    run = RunStore(tmp_path).create("calibrate", "x", {})
+    run.finish(summary)
+    cli._print_result(run, run.info)
+    assert capsys.readouterr().out.splitlines() == [
+        "", "parameters", "               value  deviation", "thrust_scale   0.95   0.02", "gimbal_bias.x  0.5    0.1        deg", "",
+        "misfit", "          before  after", "altitude  41      0.4    m", "",
+        "apogee", "recorded  577.5  m", "after     577.9  m", "flown     591.8  m",
     ]
 
 
@@ -260,6 +278,15 @@ def test_vehicle_info(ember, folder):
     assert code == 0 and "length              0.5 m" in out and "main   Estes F15  F" in out and "calibres" in out and "uncertain by about 0." in out
     code, _, err = ember("vehicle", "info", "hop.yaml")
     assert code == 1 and "not a vehicle file" in err
+
+
+def test_vehicle_info_says_which_mass_flights_use(ember, folder):
+    """The components of a rocket that was weighed do not add up to what it weighs."""
+    assert "instead of the sum" not in ember("vehicle", "info", "hopper.yaml")[1]
+    stage = {**VEHICLE["stages"][0], "name": "airframe", "measured": {"mass": 1.5, "cg": [0, 0, 0.2]}}
+    (folder / "weighed.yaml").write_text(yaml.safe_dump({**VEHICLE, "stages": [stage]}))
+    out = ember("vehicle", "info", "weighed.yaml")[1]
+    assert "mass                1.6" in out and "Flights use the bench measurement of airframe instead of the sum of the parts." in out
 
 
 def test_motors_of_the_workspace_are_known(ember, folder):

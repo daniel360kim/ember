@@ -196,6 +196,13 @@ def test_randomisation_shrinks_to_nominal_but_corrections_and_gusts_do_not():
     torch.testing.assert_close(full.data, untouched.data)
 
 
+def test_randomisation_grows_from_the_rocket_that_a_calibration_has_found():
+    spec = DispersionSpec(parameters={"thrust_scale": Dispersion(low=0.90, high=0.94, nominal=0.92)})
+    tenth, none = (sample_episodes(spec, 500, torch.Generator().manual_seed(0), fraction=fraction, dtype=F64).thrust_scale for fraction in (0.1, 0.0))
+    torch.testing.assert_close(none, torch.full_like(none, 0.92))
+    assert 0.918 < tenth.min() < 0.9181 and 0.9219 < tenth.max() < 0.922
+
+
 def test_upper_end_of_a_spread():
     spec = DispersionSpec(parameters={"burn_time_scale": Dispersion(low=0.9, high=1.1), "ignition_delay": Dispersion(distribution="normal", low=0.0, high=0.2)})
     assert largest(spec, "burn_time_scale") == 1.1 and largest(spec, "ignition_delay") == pytest.approx(0.25)

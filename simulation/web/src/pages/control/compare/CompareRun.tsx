@@ -32,8 +32,8 @@ export function CompareRun({ run }: { run: RunInfo }) {
   return (
     <div className={styles.jobRun}>
       <JobHead run={run} view="compare" onRepeat={repeat} />
-      {data && data.flights > 0 ? (
-        <Results comparison={data} active={active} />
+      {data && data.flights > 0 && detail ? (
+        <Results comparison={data} within={(detail.config as unknown as CompareConfig).max_tilt_deg} active={active} />
       ) : (
         <EmptyState icon={error ? ErrorIcon : undefined} title={run.status === "queued" ? "Waiting to take off" : active ? "The first flights are in the air" : loading ? "Loading the result" : "There is no result"}>
           {active ? "Results appear after the first hundred flights of every controller." : error ? sentence(error.message) : !loading && `The comparison ${run.status === "failed" ? "failed" : "was stopped"} before the first flights were over.`}
@@ -43,7 +43,7 @@ export function CompareRun({ run }: { run: RunInfo }) {
   );
 }
 
-function Results({ comparison, active }: { comparison: Comparison; active: boolean }) {
+function Results({ comparison, within, active }: { comparison: Comparison; within: number; active: boolean }) {
   const all = useMemo(() => ranked(comparison), [comparison]);
   const [picked, pick] = usePicked(all);
   const { sure, title, text } = headline(comparison);
@@ -63,7 +63,7 @@ function Results({ comparison, active }: { comparison: Comparison; active: boole
       <div className={styles.jobScroll}>
         <div className={`panes ${styles.comparison}`}>
           <div className={styles.ranking}>
-            <RankingTable comparison={comparison} all={all} picked={picked!} onPick={pick} />
+            <RankingTable comparison={comparison} within={within} all={all} picked={picked!} onPick={pick} />
           </div>
           <div className={`${styles.tilts} ${styles.chart}`}>
             <TiltBands contenders={bands} bands={all.length < 3} />

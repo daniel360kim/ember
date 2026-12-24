@@ -10,8 +10,9 @@ export interface LogEntry {
   id: string;
   time: number;
   title: string;
-  /** m above ground and m/s at that moment. */
-  altitude: number;
+  /** m above ground at that moment, null on it. */
+  altitude: number | null;
+  /** m/s */
   speed: number;
   remark?: string;
   /** Of the remark. */
@@ -60,15 +61,15 @@ export function logOf(flown: Flown, facts: FlightFacts): LogEntry[] {
   const { flight } = flown;
   const several = new Set(flight.events.filter((e) => e.name === "ignition").map((e) => e.detail)).size > 1;
   const entries = beliefsOf(flown, facts).concat(joined(flight.happened).map(({ event, atTop }, i): LogEntry => ({
-    id: `${event.name} ${i}`, time: event.time, altitude: event.altitude, speed: event.speed, marked: MARKED.has(event.name),
+    id: `${event.name} ${i}`, time: event.time, altitude: flight.heightAt(event), speed: event.speed, marked: MARKED.has(event.name),
     title: titleOf(event, several) + (atTop ? " at top speed" : ""), ...remarkOn(event, flown, facts),
   })));
   const extra = (id: string, time: number, title: string, remark: Remark): LogEntry => ({
-    id, time, title, altitude: readAt(flight, "altitude", time), speed: readAt(flight, "speed", time), marked: false, ...remark,
+    id, time, title, altitude: flight.heightAt({ time, altitude: readAt(flight, "altitude", time) }), speed: readAt(flight, "speed", time), marked: false, ...remark,
   });
   if (facts.nozzle?.since != null) entries.push(extra("limit", facts.nozzle.since, "Nozzle at its limit", limitRemark(facts)));
   if (facts.tumbles !== null) {
-    const stable = (flight.summary.min_stability ?? -1) > 0;
+    const stable = readAt(flight, "stability", facts.burnout!) > 0;
     entries.push(extra("tumbles", facts.tumbles, stable ? "Turns sideways" : "Tumbles", stable ? SIDEWAYS : TUMBLING));
   }
   return entries.sort((a, b) => a.time - b.time);
@@ -100,15 +101,15 @@ function beliefsOf({ flight }: Flown, { burnout, apogee }: FlightFacts): LogEntr
   const release = flight.events.find((e) => e.name === "release");
   const reason = release && beliefs.findLast((e) => e.time <= release.time && release.time - e.time < AT_ONCE);
   const entries = beliefs.map((belief): LogEntry => {
-    const { time, altitude, speed, detail } = belief;
+    const { time, speed, detail } = belief;
     const { event, right, wrong } = BELIEFS[detail]!;
     const behind = time - (truth[detail] ?? time);
-    const entry = { id: `belief ${detail}`, time, altitude, speed, marked: false };
+    const entry = { id: `belief ${detail}`, time, altitude: flight.heightAt(belief), speed, marked: false };
     const then = belief === reason ? " and releases the parachute" : "";
     if (behind < -AHEAD) return { ...entry, title: `Flight computer ${wrong}${then}`, short: `taken for ${event}`, remark: `${seconds(-behind)} too early, at ${formatNumber(speed, 2)} m/s.`, tone: then && speed > GENTLE ? "danger" : "warn" };
     return { ...entry, title: `Flight computer ${right}${then}`, ...(behind > BEHIND && { remark: `${seconds(behind)} late.`, tone: "warn" as const }) };
   });
-  if (release && !reason) entries.push({ id: "release", time: release.time, title: "Flight computer releases the parachute", altitude: release.altitude, speed: release.speed, marked: false });
+  if (release && !reason) entries.push({ id: "release", time: release.time, title: "Flight computer releases the parachute", altitude: flight.heightAt(release), speed: release.speed, marked: false });
   return entries;
 }
 
@@ -155,17 +156,18 @@ function guideRemark({ time, speed }: FlightEvent, { flight }: Flown, { steered 
   return {};
 }
 
-function burnRemark({ time }: FlightEvent, { flight, mission }: Flown, { steered, error }: FlightFacts): Remark {
+function burnRemark({ time }: FlightEvent, { flight }: Flown, { steered, error }: FlightFacts): Remark {
+  const tilt = flight.summary.max_tilt ?? 0;
   if (!steered) {
     const margin = flight.summary.min_stability;
     if (margin != null && margin < 1) return { remark: `Its static margin went down to ${formatNumber(margin, 2)} calibres. One to two are usual.`, tone: margin < 0 ? "danger" : "warn" };
-    return error > LEANING ? { remark: `It leans ${degrees(error)} by now.`, tone: "neutral" } : {};
+    return tilt > LEANING ? { remark: `It leans ${degrees(tilt)} by now.`, tone: "neutral" } : {};
   }
-  const target = mission.guidance.type === "vertical" ? "vertical" : "its reference";
-  const held = error <= HELD ? `Never more than ${degrees(error)} off ${target} until here.` : `Up to ${degrees(error)} off ${target} on the way.`;
-  const astray = readAt(flight, "nav_attitude_error", time - 0.02);
+  const [off, target] = error === null ? [tilt, "vertical"] : [error, "its reference"];
+  const held = off <= HELD ? `Never more than ${degrees(off)} off ${target} until here.` : `Up to ${degrees(off)} off ${target} on the way.`;
+  const astray = readAt(flight, "nav_tilt_error", time - 0.02);
   const filter = astray > ASTRAY ? ` The attitude filter is ${degrees(astray)} off by now, and the rocket follows the filter.` : "";
-  return { remark: held + filter, tone: error <= HELD ? "ok" : error <= LEANING ? "neutral" : "warn" };
+  return { remark: held + filter, tone: off <= HELD ? "ok" : off <= LEANING ? "neutral" : "warn" };
 }
 
 function limitRemark({ nozzle, outcome }: FlightFacts): Remark {
@@ -205,7 +207,7 @@ function landingRemark(event: FlightEvent, { flight, vehicle }: Flown): Remark {
     const soft = event.speed <= SOFT;
     return { remark: [soft ? "Softly, on its motor." : "No parachute is open.", place].filter(Boolean).join(" "), tone: soft ? "ok" : "danger" };
   }
-  const sinking = Math.abs(readAt(flight, "vertical_speed", event.time));
+  const sinking = Number(Math.abs(readAt(flight, "vertical_speed", event.time)).toPrecision(2)); // as it is shown
   if (sinking <= USUAL) return { remark: place };
   const canopy = vehicle.stages.flatMap((s) => s.parts).filter((p): p is Parachute => p.type === "parachute" && opened.has(p.name)).sort((a, b) => b.diameter - a.diameter)[0];
   const advice = canopy ? ` ${metres(Number(((canopy.diameter * sinking) / AIM).toPrecision(2)))} of canopy instead of ${metres(canopy.diameter)} would bring it to ${AIM}.` : "";

@@ -183,9 +183,10 @@ function filter({ board: { policy }, rehearsal, flying }: Evidence): Finding {
   const text = `It learned with ${LEARNED[type]}.`;
   if (type === "mahony") return { state: "fine", text };
   return inRehearsal({ rehearsal, flying }, ({ flown }) => {
-    const { error, outcome } = factsOf(flown);
-    const held = outcome !== "lost_control" && error / RAD <= HELD;
-    const lean = `${formatNumber(error / RAD, 2)}°`;
+    const { outcome } = factsOf(flown);
+    const tilt = (flown.flight.summary.max_tilt ?? 0) / RAD;
+    const held = outcome !== "lost_control" && tilt <= HELD;
+    const lean = `${formatNumber(tilt, 2)}°`;
     return { state: held ? "fine" : "look", grave: outcome === "lost_control", text: `${text} With the Mahony filter of the board it ${held ? `holds the rocket within ${lean}` : `lets the rocket lean by ${lean}`} in the rehearsal.` };
   }, `${text} The board has a Mahony filter. A rehearsal tells whether that matters.`);
 }

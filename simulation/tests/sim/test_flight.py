@@ -3,6 +3,7 @@
 import itertools
 import math
 from collections import Counter
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -11,9 +12,10 @@ from flight_vehicles import G, chute, fly, motor, nominal, simulator, stage, veh
 
 import ember_sim.sim.flight as flight_module
 from ember_sim.control.base import Controller, Orders
+from ember_sim.control.guidance import HoldLaunchAttitude
 from ember_sim.control.guidance_base import HoldVertical
 from ember_sim.core.constants import G0
-from ember_sim.core.math3d import quat_error, quat_rotate
+from ember_sim.core.math3d import quat_error, quat_exp, quat_mul, quat_rotate
 from ember_sim.dynamics.interfaces import NEVER
 from ember_sim.dynamics.plant import Plant
 from ember_sim.estimation.base import TruthEstimator
@@ -139,7 +141,8 @@ def test_start_in_mid_air():
 def test_channels_mean_what_they_say():
     rail = LaunchSpec(mode="rail", rail_length=1.0)
     f = fly(vehicle(stage(motors=[motor(burn=0.5)], parts=[chute()])), rho=1.2, physics=PhysicsOptions(), launch=rail, output_rate=25)
-    assert set(CHANNELS) - set(f.data) == {"gimbal", "gimbal_command", "attitude_error", "nav_attitude_error", "nav_altitude", "nav_vertical_speed", "computer_state"}
+    assert set(CHANNELS) - set(f.data) == {"gimbal", "gimbal_command", "attitude_error", "nav_attitude_error", "nav_tilt_error", "nav_altitude", "nav_vertical_speed",
+                                           "computer_state"}
     for name, values in f.data.items():
         parts = len(CHANNELS[name].components)
         assert values.shape == ((len(f.time), parts) if parts else (len(f.time),)) and np.isfinite(values).all(), name
@@ -493,6 +496,26 @@ def test_an_estimator_may_watch_without_steering():
     np.testing.assert_allclose(f.data["nav_attitude_error"][burning], 0.0, atol=1e-6)
     np.testing.assert_allclose(f.data["attitude_error"][burning], 0.03, rtol=0.01)
     assert (f.data["gimbal"] == 0.0).all()
+
+
+def test_a_filter_that_has_lost_the_heading_points_the_nose_no_worse():
+    """No guidance asks for a roll angle, so an estimate that is turned about the long axis by 0.2 rad leaves the error of the attitude at the
+    tilt, and has none of its own in it. Only the whole error of the filter knows."""
+    class LostHeading(TruthEstimator):
+        def forward(self, t, meas, x, memory):
+            nav, memory = super().forward(t, meas, x, memory)
+            twist = quat_exp(x.new_tensor([[0.0, 0.0, 0.2]]).expand(len(x), 3))
+            return replace(nav, quat=quat_mul(nav.quat, twist)), memory
+
+    gimbal = Gimbal(pivot=0.05, limit_deg=8)
+    for guidance in (HoldVertical(), HoldLaunchAttitude()):
+        loop = ClosedLoop(sensors=IdealSensors(), estimator=LostHeading(), guidance=guidance, chain=ActuatorChain(gimbal))
+        f = simulator(vehicle(stage(motors=[motor(burn=0.3, gimbal=gimbal)])), loop=loop, stop="burnout").fly(nominal(launch_tilt=[0.0, 0.03]))[0]
+        d, burning = f.data, f.time < f.event("burnout").time
+        expected = d["tilt"][burning] if isinstance(guidance, HoldVertical) else 0.0
+        np.testing.assert_allclose(d["attitude_error"][burning], expected, atol=1e-5)
+        np.testing.assert_allclose(d["nav_tilt_error"][burning], 0.0, atol=1e-5)
+        np.testing.assert_allclose(d["nav_attitude_error"][burning], 0.2, atol=1e-5)
 
 
 def test_any_flight_of_a_batch_can_be_flown_again_alone():

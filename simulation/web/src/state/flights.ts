@@ -32,6 +32,12 @@ export class Flight {
     return this.events.filter(({ name }) => name !== "flight_computer" && name !== "release");
   }
 
+  /** Height at a moment of the flight, m above ground. Null while the rocket stands or lies there, because that would be the height of its centre of gravity. */
+  heightAt({ time, altitude }: Pick<FlightEvent, "time" | "altitude">): number | null {
+    const at = (name: string) => this.events.find((e) => e.name === name)?.time ?? Infinity;
+    return time > at("liftoff") && time < at("landing") ? altitude : null;
+  }
+
   get channels(): string[] {
     return Object.keys(this.container.arrays).filter((name) => name !== "time");
   }

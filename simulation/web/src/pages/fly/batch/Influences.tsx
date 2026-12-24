@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import type { Influence } from "../../../api/types";
+import type { BatchStatistics } from "../../../api/types";
 import { plural } from "../../../lib/format";
 import { useParameters } from "../../../state/catalog";
 import { Select, tip } from "../../../ui";
@@ -7,9 +7,10 @@ import styles from "../fly.module.css";
 import { parameterName, questionsOf } from "./batch";
 
 /** Which of the parameters that varied go together with a result. */
-export function Influences({ influences, count }: { influences: Record<string, Influence[]>; count: number }) {
+export function Influences({ statistics: { influences, count, landed_rate } }: { statistics: Pick<BatchStatistics, "influences" | "count" | "landed_rate"> }) {
   const { data: known } = useParameters();
-  const questions = useMemo(() => questionsOf(influences), [influences]);
+  const land = landed_rate !== undefined;
+  const questions = useMemo(() => questionsOf(influences, land), [influences, land]);
   const [chosen, choose] = useState<string | null>(null);
   const question = questions.find((q) => q.value === chosen) ?? questions[0];
   return (
@@ -29,7 +30,7 @@ export function Influences({ influences, count }: { influences: Record<string, I
                   <span className={styles.strength} role="img" aria-label={`Rank correlation ${correlation.toFixed(2)}`}>
                     <span style={{ width: `${100 * size}%` }} />
                   </span>
-                  <span className="dim">{question.value === "success" ? (correlation > 0 ? "helps" : "hurts") : correlation > 0 ? "raises it" : "lowers it"}</span>
+                  <span className="dim">{question.value === "went_well" ? (correlation > 0 ? "helps" : "hurts") : correlation > 0 ? "raises it" : "lowers it"}</span>
                 </li>
               );
             })}

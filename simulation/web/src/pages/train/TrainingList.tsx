@@ -1,6 +1,6 @@
 import type { RunInfo } from "../../api/types";
 import { RunList } from "../../domain/RunList";
-import { costText, percentText, resultOf } from "../../domain/training";
+import { costText, resultOf, successText } from "../../domain/training";
 import { formatNumber } from "../../lib/format";
 
 /** Trainings of this workspace, to open or to lay their curves over those on screen. */
@@ -9,7 +9,8 @@ export function TrainingList({ run }: { run: string | null }) {
 }
 
 function resultText(info: RunInfo) {
-  const { best, reference } = resultOf(info);
+  const result = resultOf(info);
+  const { best, reference } = result;
   if (!best) return "";
-  return `${percentText(best.success_rate)} % held, ${reference ? costText(best.cost, reference.pid.cost) : `cost ${formatNumber(best.cost, 3)}`}`;
+  return `${successText(result)}, ${reference ? costText(best.cost, reference.pid.cost) : `cost ${formatNumber(best.cost, 3)}`}`;
 }

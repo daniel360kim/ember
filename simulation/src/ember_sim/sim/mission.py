@@ -1,7 +1,7 @@
 """Missions: one flight or a Monte Carlo batch, from the specification to the results.
 
     result = run_mission(MissionSpec.from_yaml(path), base_dir=path.parent)
-    result.flights[0].summary["apogee"], result.statistics["success_rate"]
+    result.flights[0].summary["apogee"], result.statistics["landed_rate"]
 
 The command line and the Studio go through :func:`run_job`, which leaves in the run directory
 
@@ -33,12 +33,12 @@ from .dispersion import sample_dispersions, usual_dispersions
 from .flight import FlightSimulator, FlightStopped, Progress, Rhs
 from .loop import ClosedLoop
 from .result import Flight
-from .statistics import GENTLE, HEADLINES, SUCCESSFUL, altitude_history, band_clock, batch_statistics, summary_row
+from .statistics import GENTLE, HEADLINES, WENT_WELL, altitude_history, band_clock, batch_statistics, summary_row
 from .vehicle import Vehicle, compile_vehicle, find_vehicle
 
 _BATCH = (16, 256)              # fewest flights integrated together, also at first, and most; more hardly raises the throughput
 _SAMPLES_AT_ONCE = 500_000      # recorded instants of one batch held in memory, about 1 kB each
-_KEPT_FLIGHTS = 200             # time histories kept besides those of unsuccessful flights
+_KEPT_FLIGHTS = 200             # time histories kept besides those of flights in which something went wrong
 _KEPT_FAILURES = 100
 _KEPT_SAMPLES = 1_000_000       # over all of them, about 100 bytes each on disk
 
@@ -96,15 +96,19 @@ def run_job(run: Run) -> dict[str, Any]:
 
 
 def run_summary(rows: list[dict[str, Any]], statistics: dict[str, Any]) -> dict[str, Any]:
-    """The summary of a run: numbers of the nominal flight, then what a batch adds to them."""
+    """The summary of a run: outcome and numbers of its only flight, or what a batch amounts to.
+
+    The number that stands for a batch is the median ``p50``, next to the range from ``p5`` to ``p95`` that holds 90 percent of the
+    flights. Those of the nominal flight are there under its own name.
+    """
     if not rows:
         return {}
-    out = {"outcome": rows[0]["outcome"], **{k: rows[0][k] for k in HEADLINES if math.isfinite(rows[0][k])}}
-    if len(rows) > 1:
-        shown = ("mean", "std", "p5", "p50", "p95")
-        out = {"flights": len(rows), "success_rate": statistics["success_rate"], **out, "outcomes": statistics["outcomes"],
-               "spread": {name: {k: spread[k] for k in shown} for name, spread in statistics["numbers"].items() if spread["std"] > 0.0}}
-    return out
+    nominal = {"outcome": rows[0]["outcome"], **{k: rows[0][k] for k in HEADLINES if math.isfinite(rows[0][k])}}
+    if len(rows) == 1:
+        return nominal
+    shown = ("p50", "p5", "p95", "mean", "std")
+    return {"flights": len(rows), **{k: statistics[k] for k in ("landed_rate", "outcomes") if k in statistics},
+            "spread": {name: {k: spread[k] for k in shown} for name, spread in statistics["numbers"].items()}, "nominal": nominal}
 
 
 @lru_cache(maxsize=1)
@@ -228,7 +232,7 @@ class _Tally:
         for n, flight in enumerate(flights, start=len(self.rows)):
             self.rows.append(summary_row(flight))
             self.altitudes.append(altitude_history(flight, self.clock))
-            failed = self.rows[-1]["outcome"] not in SUCCESSFUL
+            failed = self.rows[-1]["outcome"] not in WENT_WELL
             self.failures += failed
             if n == 0 or (self.samples < _KEPT_SAMPLES and (n < _KEPT_FLIGHTS or (failed and self.failures <= _KEPT_FAILURES))):
                 self.samples += len(flight.time)
