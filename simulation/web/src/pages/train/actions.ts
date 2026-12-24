@@ -21,12 +21,12 @@ async function start(kind: RunKind, config: object, failure: string): Promise<vo
   }
 }
 
-/** Flies a policy from a rod, with the attitude filter of the flight computer. Several flights differ like those it was trained on. */
+/** Flies a policy from a rod, with the attitude filter of the flight computer. Several flights differ like those it was trained on, and one has what is corrected in all of these. */
 export async function flyPolicy(run: RunInfo, training: Training, checkpoint: Checkpoint, flights: number): Promise<void> {
   const { vehicle, environment, randomization } = training;
   const config = {
     name: flights > 1 ? `${policyName(run, checkpoint)}, ${flights} flights` : policyName(run, checkpoint), vehicle, environment, flights, launch: { mode: "rail", rail_length: 1.8 },
-    controller: { type: "policy", checkpoint: await sourceOf(run.id, checkpoint) }, estimator: { type: "mahony" }, ...(flights > 1 && { dispersions: randomization }),
+    controller: { type: "policy", checkpoint: await sourceOf(run.id, checkpoint) }, estimator: { type: "mahony" }, dispersions: randomization,
   };
   await start("flight", config, "The policy could not be flown");
 }
