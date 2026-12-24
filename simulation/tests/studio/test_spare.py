@@ -129,6 +129,17 @@ def test_none_waits_without_a_reason(runner, store, monkeypatch):  # noqa: F811
     assert wait_for_spare(runner), "but now somebody is about to"
 
 
+def test_only_after_a_flight_another_one_is_expected(runner, store, monkeypatch):  # noqa: F811
+    """It would take half a gigabyte from a night of training."""
+    monkeypatch.setattr(processes, "DRAWING", 0.0)
+    for kind in ("train", "flight"):
+        run = new_run(store, "succeed", kind)
+        runner.submit(run)
+        ended(run)
+        time.sleep(0.3)
+        assert bool(runner.spare.pid) == (kind == "flight")
+
+
 def test_a_process_that_has_ended_is_left_alone(runner, monkeypatch):
     """Its number may belong to somebody else by now."""
     waiting = wait_for_spare(runner)
