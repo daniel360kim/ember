@@ -21,7 +21,7 @@ from ..loading import loading
 from ..runs import RunStore
 from ..spec import DispersionSpec, MissionSpec
 from . import container
-from .configs import ConfigError, buildable
+from .configs import buildable
 from .loops import located
 from .memo import Memo
 from .simulators import simulator, vehicle_key
@@ -81,13 +81,9 @@ class Previews:
             return None
         from ..sim.flight import FlightStopped
 
-        try:
-            controller = located(mission.controller, self._store)
-        except FileNotFoundError as e:
-            raise ConfigError.at("controller.checkpoint", str(e)) from None
         s = mission.simulation
         nominal = mission.model_copy(update={
-            "name": "", "flights": 1, "dispersions": DispersionSpec(enabled=False), "controller": controller,
+            "name": "", "flights": 1, "dispersions": DispersionSpec(enabled=False), "controller": located(mission.controller, self._store),
             "simulation": s.model_copy(update={"output_rate": min(s.output_rate, RECORDED / s.t_max)}),
         })
         with buildable():

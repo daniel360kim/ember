@@ -152,7 +152,8 @@ def test_mistakes_are_named(client, mission):
     assert refused(changed(mission, "environment.wind.speed", -1.0))["errors"][0]["path"] == "environment.wind.speed"
     assert refused({**mission, "vehicle": "nope"})["errors"][0]["path"] == "vehicle"
     assert "no motor named 'X1000'" in refused(changed(mission, "vehicle.stages.0.motors.0.motor", "X1000"))["detail"]
-    assert refused({**mission, "controller": {"type": "policy", "checkpoint": "20260101-000000-gone-0000"}})["errors"][0]["path"] == "controller.checkpoint"
+    for controller, field in (("policy", "checkpoint"), ("firmware", "policy")):
+        assert refused({**mission, "controller": {"type": controller, field: "20260101-000000-gone-0000"}})["errors"][0]["path"] == f"controller.{field}"
     fly(client, mission)  # and the next one is computed as ever
 
 
