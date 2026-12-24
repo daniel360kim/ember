@@ -398,7 +398,7 @@ class ToolExecutor:
         return self._bridge.call(job)
 
     def _t_download_log(self, index: int) -> str:
-        from ember_gs.core.log_store import LogStore
+        from ember_gs.core.log_store import RAW_GYRO_LSB_DPS, LogStore
 
         c = self._commander()
         store = LogStore()
@@ -446,7 +446,7 @@ class ToolExecutor:
         max_alt = float(recs["alt_cm"].max()) / 100.0
         accel = recs["raw_accel"].astype(np.float64) * 0.488e-3
         max_acc = float(np.sqrt((accel ** 2).sum(axis=1)).max())
-        gyro = recs["raw_gyro"].astype(np.float64) * 0.061
+        gyro = recs["raw_gyro"].astype(np.float64) * RAW_GYRO_LSB_DPS
         max_gyro = float(np.sqrt((gyro ** 2).sum(axis=1)).max())
         state_names = []
         for sid in sorted(set(int(v) for v in recs["state"])):

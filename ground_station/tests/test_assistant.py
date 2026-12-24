@@ -86,6 +86,55 @@ def test_watch_telemetry_on_fake_context():
     assert "error" in ex._t_watch_telemetry(field="nope", seconds=5)
 
 
+def test_download_log_summary_scales_raw_imu_by_sensor_lsb():
+    """SD records hold the LSM6DSR's own counts: 70 mdps/LSB at +/-2000 dps and
+    0.488 mg/LSB at +/-16 g. The 0.061 dps/LSB telemetry scale does not apply."""
+    import zlib
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from ember_gs.assistant.tools import ToolExecutor
+    from ember_gs.core.log_store import RECORD_DTYPE, RECORD_MAGIC
+    from ember_proto import messages as m
+
+    class FakeSignal:
+        def __init__(self):
+            self._slots = []
+
+        def connect(self, slot):
+            self._slots.append(slot)
+
+        def disconnect(self, slot):
+            self._slots.remove(slot)
+
+        def emit(self, msg):
+            for slot in list(self._slots):
+                slot(msg)
+
+    rec = np.zeros(1, dtype=RECORD_DTYPE)
+    rec["magic"] = RECORD_MAGIC
+    rec["raw_gyro"] = (6000, -8000, 0)  # |rate| = 10000 LSB
+    rec["raw_accel"] = (0, 0, 10000)
+    data = rec.tobytes()
+    bus = SimpleNamespace(log_chunk=FakeSignal(), log_end=FakeSignal())
+
+    def log_read(index):
+        size = m.LOG_CHUNK_DATA
+        for seq, off in enumerate(range(0, len(data), size)):
+            bus.log_chunk.emit(m.LogChunk(index=index, seq=seq, data=data[off:off + size]))
+        bus.log_end.emit(m.LogEnd(index=index, crc32=zlib.crc32(data)))
+
+    ex = ToolExecutor(
+        win=SimpleNamespace(bus=bus, commander=SimpleNamespace(log_read=log_read)),
+        context=SimpleNamespace(log_info_for=lambda index: None),
+        bridge=SimpleNamespace(call=lambda fn: fn()))
+    out = ex._t_download_log(index=0)
+    assert "CRC OK" in out and "records: 1 " in out
+    assert "max gyro: 700 dps" in out
+    assert "max |accel|: 4.88 g" in out
+
+
 def test_history_persistence_round_trip(tmp_path):
     from ember_gs.assistant import history
 

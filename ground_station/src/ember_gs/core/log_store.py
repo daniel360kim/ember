@@ -37,6 +37,11 @@ RECORD_DTYPE = np.dtype([
 ])
 assert RECORD_DTYPE.itemsize == 44
 
+# raw_gyro is the LSM6DSR's own count, 70 mdps/LSB at the +/-2000 dps range the
+# firmware sets (drivers/lsm6dsr.h). Telemetry repacks the rate at a different
+# scale, messages.GYRO_LSB_DPS, which must not be used on log records.
+RAW_GYRO_LSB_DPS = 0.070
+
 
 def decode_records(data: bytes) -> np.ndarray:
     """Parse raw SD log bytes into a structured array of RECORD_DTYPE.
