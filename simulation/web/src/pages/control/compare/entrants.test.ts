@@ -52,7 +52,7 @@ test("names a comparison after who takes part", () => {
 
 test("an earlier comparison can be set up again as it was, whatever is on the page now", () => {
   const settings = { ...FIRST_COMPARISON, flights: 320, tiltDeg: 5, lostDeg: 30 };
-  const conditions = { ...FIRST_CONDITIONS, wind: 6, turbulence: 0 };
+  const conditions = { ...FIRST_CONDITIONS, wind: 6, turbulence: 0, rod: 2.4 };
   const chosen = entrantsFor(mission!, design, [saved("soft", { ...pid, kp: 0.5 } as ControllerSpec)], []).flatMap((g) => g.entrants).slice(0, 3);
   const first = compareConfig(settings, chosen, design, conditions, evaluate!, known) as EvaluationSpec;
   const again = repeated(first);
@@ -61,5 +61,5 @@ test("an earlier comparison can be set up again as it was, whatever is on the pa
   const second = compareConfig(again, offered.filter((e) => again.chosen!.includes(e.id)), other, conditionsOf(first), evaluate!, known);
   expect(second.contenders.map(({ name, controller }) => ({ name, controller }))).toEqual(first.contenders.map(({ name, controller }) => ({ name, controller })));
   expect(second.contenders.every((c) => c.estimator?.type === "mahony")).toBe(true);
-  expect([second.flights, second.initial_tilt_deg, second.max_tilt_deg, second.environment, second.dispersions]).toEqual([320, 5, 30, first.environment, first.dispersions]);
+  expect([second.flights, second.initial_tilt_deg, second.max_tilt_deg, second.environment, second.launch, second.dispersions]).toEqual([320, 5, 30, first.environment, first.launch, first.dispersions]);
 });

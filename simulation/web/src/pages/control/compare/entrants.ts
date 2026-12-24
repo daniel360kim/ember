@@ -3,7 +3,7 @@ import type { ControllerSpec, JsonSchema, ParameterInfo, RunInfo } from "../../.
 import type { SavedDesign } from "../../../domain/controllers";
 import { emptyValue, modelShape } from "../../../form/schema";
 import { equal } from "../../../lib/equal";
-import { dispersionsOf, environmentOf, type Conditions } from "../conditions";
+import { dispersionsOf, environmentOf, launchOf, type Conditions } from "../conditions";
 import { designText, KINDS, kindName, switchKind } from "../design/kinds";
 import type { Design } from "../page";
 
@@ -86,9 +86,9 @@ export function repeated({ name, contenders, estimator, flights, initial_tilt_de
 }
 
 /** `schema`: of a comparison. */
-export function compareConfig(settings: CompareSettings, chosen: readonly Entrant[], design: Design, conditions: Conditions, schema: JsonSchema, parameters: readonly ParameterInfo[]): Omit<EvaluationSpec, "vehicle" | "guidance" | "launch"> {
+export function compareConfig(settings: CompareSettings, chosen: readonly Entrant[], design: Design, conditions: Conditions, schema: JsonSchema, parameters: readonly ParameterInfo[]): Omit<EvaluationSpec, "vehicle" | "guidance"> {
   return {
-    name: settings.name.trim() || comparisonName(chosen), environment: environmentOf(conditions, schema), estimator: design.estimator, contenders: contendersOf(chosen),
+    name: settings.name.trim() || comparisonName(chosen), environment: environmentOf(conditions, schema), launch: launchOf(conditions, schema), estimator: design.estimator, contenders: contendersOf(chosen),
     dispersions: dispersionsOf(conditions, design, parameters), flights: settings.flights, initial_tilt_deg: settings.tiltDeg, max_tilt_deg: settings.lostDeg, seed: 0,
   };
 }

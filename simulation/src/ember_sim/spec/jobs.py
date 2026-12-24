@@ -60,6 +60,7 @@ class TuneSpec(Spec):
     name: str = F("tuning", "Name shown in the run list")
     vehicle: Union[str, VehicleSpec] = F(..., "Vehicle file or an inline definition")
     environment: EnvironmentSpec = F(doc="Site and weather", default_factory=EnvironmentSpec)
+    launch: LaunchSpec = F(doc="Rail or pad", default_factory=lambda: LaunchSpec(mode="pad"))
     controller: ControllerSpec = F(doc="Starting point; its type fixes what is tuned", default_factory=PidSpec)
     estimator: EstimatorSpec = F(doc="Navigation filter", default_factory=lambda: EstimatorSpec(type="mahony"))
     guidance: GuidanceSpec = F(doc="Attitude reference", default_factory=GuidanceSpec)

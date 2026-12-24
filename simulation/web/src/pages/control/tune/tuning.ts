@@ -5,7 +5,7 @@ import { formatNumber } from "../../../lib/format";
 import type { UnitMeta } from "../../../lib/units";
 import type { Range } from "../../../ui/number";
 import { judged, percent, SURE, type Against } from "../compare/ranking";
-import { dispersionsOf, environmentOf, type Conditions } from "../conditions";
+import { dispersionsOf, environmentOf, launchOf, type Conditions } from "../conditions";
 import { designText } from "../design/kinds";
 import type { Design } from "../page";
 
@@ -81,7 +81,7 @@ export function tuningProblem(fields: readonly TunedField[], settings: TuneSetti
 export function tuneConfig(settings: TuneSettings, fields: readonly TunedField[], design: Design, conditions: Conditions, schema: JsonSchema, parameters: readonly ParameterInfo[]): Omit<TuneSpec, "vehicle" | "guidance"> {
   const { method, robustness, flights, iterations, name } = settings;
   return {
-    name: name.trim() || suggestedName(design), environment: environmentOf(conditions, schema), controller: design.controller, estimator: design.estimator, method, robustness, flights, iterations, seed: 0,
+    name: name.trim() || suggestedName(design), environment: environmentOf(conditions, schema), launch: launchOf(conditions, schema), controller: design.controller, estimator: design.estimator, method, robustness, flights, iterations, seed: 0,
     bounds: Object.fromEntries(fields.filter((f) => f.on).map((f): [string, [number, number]] => [f.name, [f.low, f.high]])),
     dispersions: dispersionsOf(conditions, design, parameters),
   };

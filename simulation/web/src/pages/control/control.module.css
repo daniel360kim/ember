@@ -483,7 +483,7 @@
 
 .conditions {
   display: grid;
-  grid-template-columns: 112px 112px minmax(220px, 1fr);
+  grid-template-columns: 112px 112px 112px minmax(220px, 1fr);
   align-items: start;
   gap: var(--s3) var(--s4);
 }

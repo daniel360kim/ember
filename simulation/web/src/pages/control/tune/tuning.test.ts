@@ -43,6 +43,8 @@ test("the job has every field of its specification, and only the ticked gains", 
   expect(config.environment).toMatchObject({ wind: { model: "power_law", speed: 2.5 }, turbulence: { model: "dryden", intensity: 0.15 } });
   expect(Object.keys(config.dispersions.parameters)).toEqual(expect.arrayContaining(["thrust_scale", "gimbal_bias", "gyro_bias"]));
   expect(Object.keys(config.dispersions.parameters)).not.toContain("chute_cd_scale");
+  expect(config.launch).toMatchObject({ mode: "rail", rail_length: 1.8, elevation_deg: 90 });
+  expect(tuneConfig(FIRST_TUNING, fieldsOf(pid), design(pid), { ...FIRST_CONDITIONS, rod: null }, schema, known).launch.mode).toBe("pad");
   const shape = modelShape(schema, "TuneSpec");
   if (shape.kind !== "object") throw new Error("the specification is an object");
   for (const [name, value] of Object.entries(config)) expect(fits(shape.fields.find((f) => f.name === name)!.shape, value), name).toBe(true);

@@ -52,7 +52,7 @@ export function CompareSetup({ schema, mission, design }: CompareSetupProps) {
         <div className={styles.jobForm}>
           <section>
             <h2>Compare controllers</h2>
-            <p className={styles.hint}>Every controller flies the same rockets through the same air, so they can be compared flight by flight. That tells two of them apart with far fewer flights than two averages would. The flights start from a pad, without a rail or rod to guide them, which is harder.</p>
+            <p className={styles.hint}>Every controller flies the same rockets through the same air, so they can be compared flight by flight. That tells two of them apart with far fewer flights than two averages would.</p>
           </section>
           <section>
             <h3 className="section">Who flies</h3>

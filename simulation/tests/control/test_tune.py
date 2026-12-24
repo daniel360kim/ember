@@ -12,14 +12,20 @@ from pydantic import TypeAdapter
 
 from ember_sim import jobs
 from ember_sim.control import tune as tuning
+from ember_sim.control.evaluate import Comparison
 from ember_sim.control.tune import Descent, Range, Space, Trials, objective, tune
+from ember_sim.core.math3d import body_axis_w
 from ember_sim.core.params import EpisodeParams
+from ember_sim.core.state import S
 from ember_sim.runs import RunStore
 from ember_sim.sim.loop import ActuatorChain
-from ember_sim.spec import ControllerSpec, EstimatorSpec, FirmwareSpec, Gimbal, IndiSpec, LqrSpec, MppiSpec, NoController, PidSpec, PolicySpec, TuneSpec
+from ember_sim.spec import (
+    ControllerSpec, DispersionSpec, EstimatorSpec, FirmwareSpec, Gimbal, IndiSpec, LaunchSpec, LqrSpec, MppiSpec, NoController, PidSpec, PolicySpec, TuneSpec,
+)
 
 #: Hunts wildly on the small rocket
 HOT = PidSpec(kp=1.2, ki=0.0, kd=0.15)
+ROD = LaunchSpec(mode="rail", rail_length=0.4, elevation_deg=80, azimuth_deg=90)
 
 
 def specification(controller=GENTLE, **kw) -> TuneSpec:
@@ -102,6 +108,21 @@ def test_candidates_fly_the_same_flights(loose):
     assert len(set(flown.cost[0].tolist())) == 4 and torch.isinf(flown.cost[2]).all() and flown.held[0].all()
 
 
+def test_candidates_start_from_the_rod(loose):
+    """It holds them for as long as the tail has not moved by its length."""
+    env = Trials(specification(vehicle=loose, launch=ROD, dispersions=DispersionSpec()), 1, rounds=1).env
+    env.reset()
+    travelled = lambda: env.plant.guide.travel(env.state.x[:, S.POS], env.state.cg, env.state.ctx.ep)  # noqa: E731
+    nose = body_axis_w(env.state.x[:, S.QUAT]).mean(dim=0)
+    assert math.degrees(math.atan2(nose[0], nose[2])) == pytest.approx(10.0, abs=1.5), "it leans to the east, but for the tilt of each flight"
+    while (env.state.ctx.on_rail > 0.5).any():
+        assert travelled()[env.state.ctx.on_rail > 0.5].max() <= 0.4
+        env.step(torch.zeros(4, 2))
+    assert 0.4 < travelled().min() < 0.6
+    with pytest.raises(ValueError, match="choose the launch mode 'pad' or 'rail'"):
+        Trials(specification(launch=LaunchSpec(mode="free")), 1, rounds=1)
+
+
 def test_exact_derivative_of_free_play():
     """Within the play nothing moves, whatever the command does. Beyond it the linkage follows. The gradient made for
     learning from scratch says that it always follows."""
@@ -159,9 +180,12 @@ def test_better_gains_come_out(small, loose, method, share):
 
 
 @pytest.mark.slow
-def test_the_job_leaves_controller_and_comparison(small, eager, tmp_path):  # noqa: F811
-    run = jobs.create_job(RunStore(tmp_path), "tune", specification(HOT, iterations=2))
+def test_the_job_leaves_controller_and_comparison(small, eager, tmp_path, monkeypatch):  # noqa: F811
+    compared = []
+    monkeypatch.setattr(tuning, "Comparison", lambda spec: compared.append(spec) or Comparison(spec))
+    run = jobs.create_job(RunStore(tmp_path), "tune", specification(HOT, iterations=2, launch=ROD))
     summary = jobs.execute(run)
+    assert [spec.launch for spec in compared] == [ROD], "the last flights start as those of the search did"
     assert run.info["status"] == "done" and len(run.metrics()) == 2 and run.metrics()[1]["iteration"] == 1
     best = TypeAdapter(ControllerSpec).validate_python(yaml.safe_load((run.path / "artifacts" / "controller.yaml").read_text()))
     assert best.model_dump(mode="json") == summary["controller"] and summary["gains"]["kp"]["after"] == best.kp

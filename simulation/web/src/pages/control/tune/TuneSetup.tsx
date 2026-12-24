@@ -45,7 +45,7 @@ export function TuneSetup({ schema, design }: TuneSetupProps) {
           <section>
             <h2>Search better gains</h2>
             <p className={styles.hint}>
-              Many candidates fly the same burns from a pad without a rail or rod, each with a rocket and air that are a little off, and what holds the rocket upright best wins. The search starts from {designText(controller)}, on the left, and does not change it.
+              Many candidates fly the same burns, each with a rocket and air that are a little off, and what holds the rocket upright best wins. The search starts from {designText(controller)}, on the left, and does not change it.
             </p>
           </section>
           {TUNED[controller.type] ? (

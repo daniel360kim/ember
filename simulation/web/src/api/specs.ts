@@ -1444,6 +1444,8 @@ export interface TuneSpec {
   vehicle: string | VehicleSpec;
   /** Site and weather */
   environment: EnvironmentSpec;
+  /** Rail or pad */
+  launch: LaunchSpec;
   /** Starting point; its type fixes what is tuned */
   controller: NoController | PidSpec | LqrSpec | MpcSpec | MppiSpec | IndiSpec | PolicySpec | FirmwareSpec;
   /** Navigation filter */
