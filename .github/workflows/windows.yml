@@ -1,12 +1,12 @@
 # Builds the Windows installer of Ember Studio, installs and uses it, and runs the tests on Windows.
-# A tag such as v2.0.0-beta.1 makes a release of it.
+# If simulation/packaging/windows/VERSION names a version that has not been released yet, and the installer
+# has stood its trial, it is published as a release. So to release: change that file.
 name: Windows
 
 on:
   push:
     branches: [claude/serene-archimedes-w2aye8]
     paths: [".github/workflows/windows.yml", "simulation/packaging/**"]
-    tags: ["v*"]
 
 permissions:
   contents: read
@@ -19,15 +19,30 @@ jobs:
   app:
     runs-on: windows-latest
     timeout-minutes: 75
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      release: ${{ steps.version.outputs.release }}
     steps:
       - uses: actions/checkout@v4
+      - name: Is this a new version
+        id: version
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(tr -d '[:space:]' < simulation/packaging/windows/VERSION)
+          if gh release view "v$version" > /dev/null 2>&1; then
+            echo "version=$version-test" >> "$GITHUB_OUTPUT"; echo "release=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=$version" >> "$GITHUB_OUTPUT"; echo "release=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: astral-sh/setup-uv@v5
       - name: Put everything together
         run: python simulation/packaging/windows/build.py build/app
       - name: Make the installer
         shell: pwsh
         run: |
-          $version = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME.TrimStart("v") } else { "2.0.0-test" }
+          $version = "${{ steps.version.outputs.version }}"
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { choco install innosetup --no-progress -y | Select-Object -Last 3 }
           & $iscc /Q "/DVersion=$version" "/DApp=$PWD\build\app" "/O$PWD\dist" simulation\packaging\windows\ember.iss
@@ -45,8 +60,8 @@ jobs:
         with: { name: installer, path: dist, retention-days: 7, compression-level: 0 }
 
   release:
-    if: github.ref_type == 'tag'
     needs: app
+    if: needs.app.outputs.release == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -57,12 +72,12 @@ jobs:
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.app.outputs.version }}
         run: |
           (cd dist && sha256sum *.exe | tee checksums.txt)
-          gh release create "$GITHUB_REF_NAME" dist/* --title "Ember Studio ${GITHUB_REF_NAME#v} for Windows" --notes-file simulation/packaging/windows/release-notes.md --prerelease
+          gh release create "v$VERSION" dist/* --target "$GITHUB_SHA" --title "Ember Studio $VERSION for Windows" --notes-file simulation/packaging/windows/release-notes.md --prerelease
 
   tests:
-    if: github.ref_type != 'tag'
     runs-on: windows-latest
     timeout-minutes: 45
     strategy:
@@ -93,5 +108,5 @@ jobs:
         if: always()
         shell: bash
         run: |
-          grep -E "^(FAILED|ERROR) " report.txt | cut -c1-600 | while read -r line; do echo "::error title=${{ strategy.job-index }}::$line"; done
+          { grep -E "^(FAILED|ERROR) " report.txt || true; } | cut -c1-600 | while read -r line; do echo "::error title=${{ strategy.job-index }}::$line"; done
           grep -E "passed|failed" report.txt | tail -1 | sed 's/^/::notice title=summary::/'
