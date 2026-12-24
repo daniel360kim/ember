@@ -22,7 +22,8 @@ struct Function {
 
 struct Leg {                            // what the rockets have in common
   Function plant;                       // t, x, held: everything the plant says, the state derivative first
-  Function stride;                      // t, x, k1, stop, wanted, last ratio, active, rtol, atol, dt_max, held: results of adaptive._attempt, then what the plant says at the end of the step
+  Function stride;                      // t, x, k1, stop, wanted, last ratio, active, rtol, atol, dt_max, held: results of adaptive._attempt, then
+                                        // what the plant says at the end of the step
   Function ahead;                       // t, x, context: just after t, the next stop, all stops
   Function events;                      // t, x, context: values of the event functions
   Function calm;                        // these at the start, inside and at the end of a step: 1 if none can have touched zero
@@ -67,7 +68,8 @@ static inline void take(I mask, const V* from, int n, V* to) { for (int i = 0; i
 class Pilot {                           // one thread
  public:
   Pilot(const Leg& leg, const Flights& all, std::atomic<int64_t>& next, Clock::time_point deadline, Records& records)
-      : leg(leg), all(all), next(next), deadline(deadline), records(records), n(leg.states), c(leg.context), e(leg.watched), width(1 + n + c + n + e + SCALARS) {
+      : leg(leg), all(all), next(next), deadline(deadline), records(records), n(leg.states), c(leg.context), e(leg.watched),
+        width(1 + n + c + n + e + SCALARS) {
     const int step = 5 + 5 * n + 3 + leg.inner * n, sizes[] = {
       width, 1 + n + c + leg.said + leg.draws, 2 * n + 9 + leg.held, step + 6 * n + leg.said + n, 5 * n + 3, 5 * n + 3, 1 + n, (leg.inner + 2) * e, e, 1, n,
       2 + leg.stops, leg.stops, 1 + c, leg.observed};
@@ -249,7 +251,8 @@ class Pilot {                           // one thread
       EACH if (marking[l]) record(records.marks, l, 0, now[0][l], x);
     }
     scalar[STALE] = on ? splat(1) : scalar[STALE];
-    if (any(ticking)) if (const I called = ticking & (ticked[0] > (real)0.5) & mine; any(called)) EACH if (called[l]) { flags(row[l])[LANDED] = 1; hand_back(l); }
+    if (any(ticking))
+      if (const I called = ticking & (ticked[0] > (real)0.5) & mine; any(called)) EACH if (called[l]) { flags(row[l])[LANDED] = 1; hand_back(l); }
 
     // The event functions may jump here. If one jumps across zero, that is a crossing, too.
     leg.ahead(now, ahead);

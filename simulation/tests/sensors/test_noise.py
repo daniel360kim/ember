@@ -20,7 +20,8 @@ def test_the_numbers_follow_from_seed_flight_and_tick():
 
 def test_the_numbers_are_normal_and_independent():
     noise = FlightNoise(0, range(40), 4)
-    numbers = np.concatenate([[noise.coming(row, tick) for row in range(40)] for tick in range(0, 1024, noise_module._TICKS)], axis=1)     # flights, ticks, draws
+    blocks = [[noise.coming(row, tick) for row in range(40)] for tick in range(0, 1024, noise_module._TICKS)]
+    numbers = np.concatenate(blocks, axis=1)        # flights, ticks, draws
     n = numbers.size
     assert abs(numbers.mean()) < 4 / np.sqrt(n) and abs(numbers.var() - 1.0) < 4 * np.sqrt(2 / n)
     for axis in range(3):       # neighbours along each axis have nothing to do with each other

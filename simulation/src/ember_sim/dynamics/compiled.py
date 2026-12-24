@@ -531,7 +531,8 @@ class _Terms:
         """The product of these rows with the table, one after the other in one array."""
         values = ", ".join([self._name(row) for row in rows])
         body = f"{' '.join(self.lines)} return std::array<V, {len(rows)}>{{{values}}};".replace("{", "{{").replace("}", "}}")
-        text = f"terms<{table.places.shape[1]}, {self.count}>({_blanks(len(self.given))}, {table.pointer()}, {{:d}}, {{:d}}, [&](const V* x, int n) {{{{ {body} }}}})"
+        given = f"{_blanks(len(self.given))}, {table.pointer()}, {{:d}}, {{:d}}"
+        text = f"terms<{table.places.shape[1]}, {self.count}>({given}, [&](const V* x, int n) {{{{ {body} }}}})"
         return self.program.add(_MANY, text, *self.given, table.stride(0), table.stride(1))
 
     def _name(self, cells: Sequence[_Cell]) -> str:
@@ -664,7 +665,8 @@ _RULES: dict[str, Callable[..., Any]] = {
     **_SMOOTH,
     "add": lambda a, b, alpha=1: a + b * alpha, "sub": lambda a, b, alpha=1: a - b * alpha, "rsub": lambda a, b, alpha=1: b - a * alpha,
     "mul": operator.mul, "div": _divide, "neg": operator.neg, "reciprocal": lambda x: _divide(1.0, x), "rsqrt": lambda x: _divide(1.0, _SMOOTH["sqrt"](x)),
-    "pow": _power, "abs": _elementwise(abs, "abs({})", operands=1), "round": _elementwise(np.round, "nearest({})", _REAL, operands=1), "sgn": _sign, "sign": _sign, "atan2": _elementwise(np.arctan2, "atan2({}, {})", _REAL),
+    "pow": _power, "abs": _elementwise(abs, "abs({})", operands=1), "round": _elementwise(np.round, "nearest({})", _REAL, operands=1),
+    "sgn": _sign, "sign": _sign, "atan2": _elementwise(np.arctan2, "atan2({}, {})", _REAL),
     "remainder": _elementwise(np.remainder, "remainder({}, {})"), "sigmoid": lambda x: _divide(1.0, 1.0 + _SMOOTH["exp"](-x)),
     "maximum": _maximum, "minimum": _minimum, "clamp": _clamp, "clamp_min": _maximum, "clamp_max": _minimum,
     "gt": _elementwise(operator.gt, "{} > {}", _MASK), "ge": _elementwise(operator.ge, "{} >= {}", _MASK), "eq": _elementwise(operator.eq, "{} == {}", _MASK),
@@ -1142,7 +1144,11 @@ static inline V nearest(V a) { return abs(a) < HALVES / 4 ? a + HALVES - HALVES 
 static inline V half_turns(V a) { return a * (real)0.31830988618379067154 + HALVES; }
 static inline V reduced(V a, V turns) { const V n = turns - HALVES; return a - n * PI_HIGH - n * PI_LOW; }
 static inline V signed_by(V turns, V a) { return (V)((I)a ^ ((I)turns << (8 * sizeof(real) - 1))); }
-template <size_t N> static inline V polynomial(V z, const double (&c)[N]) { V p = splat(c[N - 1]); for (int k = N - 2; k >= 0; --k) p = p * z + (real)c[k]; return p; }
+template <size_t N> static inline V polynomial(V z, const double (&c)[N]) {
+  V p = splat(c[N - 1]);
+  for (int k = N - 2; k >= 0; --k) p = p * z + (real)c[k];
+  return p;
+}
 static inline V sin(V a) {
   const V turns = half_turns(a), r = reduced(a, turns), z = r * r;
   if (FINE) return signed_by(turns, r + r * z * polynomial(z, {-0.16666666666666186, 0.008333333333285542, -0.00019841269825056424, 2.7557316600575163e-06,
@@ -1153,7 +1159,8 @@ static inline V cos(V a) {
   const V turns = half_turns(a), r = reduced(a, turns), z = r * r;
   if (FINE) return signed_by(turns, polynomial(z, {1.0, -0.49999999999999983, 0.04166666666666437, -0.0013888888888785643, 2.4801587279147688e-05,
                                                    -2.755731652512416e-07, 2.0876567736515364e-09, -1.1463039266282336e-11, 4.6102931965648095e-14}));
-  return signed_by(turns, polynomial(z, {1.0, -0.49999999549527463, 0.04166664072713093, -0.0013888403498198579, 2.4761885801489348e-05, -2.6077098310074524e-07}));
+  return signed_by(turns, polynomial(z, {1.0, -0.49999999549527463, 0.04166664072713093, -0.0013888403498198579, 2.4761885801489348e-05,
+                                         -2.6077098310074524e-07}));
 }
 
 // Lane by lane, in a form the compiler can turn into calls of vector functions. Not inline, because it would then check
@@ -1167,7 +1174,8 @@ static inline V cos(V a) {
 #define FUNCTION(f) \
   ALONE V f(V a) { alignas(64) real x[W], y[W]; V r; EACH x[l] = a[l]; AT_ONCE y[l] = std::f(x[l]); EACH r[l] = y[l]; return r; }
 #define FUNCTION2(f) \
-  ALONE V f(V a, V b) { alignas(64) real x[W], y[W], z[W]; V r; EACH x[l] = a[l]; EACH y[l] = b[l]; AT_ONCE z[l] = std::f(x[l], y[l]); EACH r[l] = z[l]; return r; }
+  ALONE V f(V a, V b) { \
+    alignas(64) real x[W], y[W], z[W]; V r; EACH x[l] = a[l]; EACH y[l] = b[l]; AT_ONCE z[l] = std::f(x[l], y[l]); EACH r[l] = z[l]; return r; }
 @FUNCTIONS@ FUNCTION2(atan2) FUNCTION2(pow) FUNCTION2(fmod)
 static inline V remainder(V a, V b) { const V r = fmod(a, b); return (r != 0) & ((r < 0) != (b < 0)) ? r + b : r; }        // with the sign of b
 
@@ -1415,7 +1423,8 @@ def _compile(source: str, library: Path) -> None:
     file = library.with_suffix(".cpp")
     file.write_text(source)
     for wishes in ([*native, *vectors], [*native, vectors[0]], native, []):         # not every compiler has all of it or knows the processor
-        run = subprocess.run([*compiler, *_FLAGS, *wishes, str(file), "-o", str(library), "-lm", *self_contained(compiler)], capture_output=True, text=True, check=False, timeout=600)
+        command = [*compiler, *_FLAGS, *wishes, str(file), "-o", str(library), "-lm", *self_contained(compiler)]
+        run = subprocess.run(command, capture_output=True, text=True, check=False, timeout=600)
         if run.returncode == 0:
             return
         if run.returncode < 0:      # which says nothing about the options, so there must not be a library with fewer of them

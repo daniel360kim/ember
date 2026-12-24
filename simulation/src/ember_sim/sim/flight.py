@@ -398,8 +398,8 @@ class _Body:
 
     def channels(self, t: Tensor, x: Tensor, held: Tensor, ep: EpisodeParams) -> dict[str, Tensor]:
         """The channels of ``sim.result`` that this configuration has, at instants with states ``x`` and with ``held`` from :meth:`_Laws.observe`."""
-        plant = self.plant
-        u, t_ignite, on_rail, t_deploy, fill_time, heard = held.split([plant.controls.dim, plant.propulsion.count, 1, self.devices, self.devices, sum(_HEARD)], dim=-1)
+        widths = [self.plant.controls.dim, self.plant.propulsion.count, 1, self.devices, self.devices, sum(_HEARD)]
+        u, t_ignite, on_rail, t_deploy, fill_time, heard = held.split(widths, dim=-1)
         out = self.evaluate(t, x, u, EpisodeContext(ep, t_ignite, on_rail, t_deploy, fill_time))
         return self.charted("channels", x, heard, ep, out) if self.charted is not None else _channels(self.chart, x, heard, ep, out)
 

@@ -53,8 +53,9 @@ def mix(mixer: Mixer, senses: Senses, ep: EpisodeParams, noise: Tensor) -> dict:
         y = y - mixer.friction * torch.sign(y)
     turned = senses.frames @ mixer.matrix[:3]
     late = senses.x[:, :1] > mixer.levels[0]
-    return {"y": y * ep.deploy_delay, "frames": turned, "facts": (late & senses.awake, late[:, 0]), "sum": y.sum(-1) * senses.weight + mixer.levels[1] * mixer.levels[2],
-            "nothing": senses.extra, "senses": dataclasses.replace(senses, x=torch.where(senses.awake, y, senses.x))}
+    return {"y": y * ep.deploy_delay, "frames": turned, "facts": (late & senses.awake, late[:, 0]), "nothing": senses.extra,
+            "sum": y.sum(-1) * senses.weight + mixer.levels[1] * mixer.levels[2],
+            "senses": dataclasses.replace(senses, x=torch.where(senses.awake, y, senses.x))}
 
 
 def senses(rows, dtype=F64, seed=0):
@@ -158,7 +159,7 @@ def test_what_cannot_be_recorded_runs_as_it_is(cache):
 
 def test_mixed_precision_runs_as_it_is(cache):
     """Such as a network that was trained in single precision and steers a flight in double precision."""
-    mixer, given = Mixer(), senses(5)
+    mixer = Mixer()
     fast = compiled_mix(mixer, cache)
     assert fast.wait()
     mixer.matrix = mixer.matrix.float()

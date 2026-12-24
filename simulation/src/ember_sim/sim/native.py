@@ -46,7 +46,8 @@ FOR_PYTHON, QUIET, MARKED, TICK = range(4)      # what a stop is to the driver; 
 _FOLDER = Path(__file__).parent
 _DRIVER = (_FOLDER / "native.cpp").read_text()
 #: Stands for the code of everything that is recorded here and in ``sim.flight``.
-SOURCES = [hashlib.sha256(f.read_bytes()).digest() for part in ("sim", "control", "estimation", "sensors") for f in sorted((_FOLDER.parent / part).glob("*.py"))]
+SOURCES = [hashlib.sha256(file.read_bytes()).digest()
+           for part in ("sim", "control", "estimation", "sensors") for file in sorted((_FOLDER.parent / part).glob("*.py"))]
 
 
 class Laws(Protocol):
@@ -254,13 +255,15 @@ class NativeLegs:
         passed, column = self.passed(run.ctx), np.arange(len(self.stops))
         first = sum(widths[:next(k for k, v in enumerate(context) if v is passed)])
         tables = dict(
-            inside=np.array(_INNER_NODES), rising=np.array([e.direction >= 0 for e in events], np.int8), falling=np.array([e.direction <= 0 for e in events], np.int8),
-            terminal=np.array([e.terminal for e in events], np.int8), noted=np.where(np.isin(self.stops, (QUIET, MARKED)), first + column, -1).astype(np.int32))
+            rising=np.array([e.direction >= 0 for e in events], np.int8), falling=np.array([e.direction <= 0 for e in events], np.int8),
+            terminal=np.array([e.terminal for e in events], np.int8), inside=np.array(_INNER_NODES),
+            noted=np.where(np.isin(self.stops, (QUIET, MARKED)), first + column, -1).astype(np.int32))
         leg = _Leg(
             plant=_Function(*plant.address), stride=_Function(*stride.address), **{name: v.ctypes.data for name, v in tables.items()},
             event_width=_EVENT_TOL, states=n, held=sum(plant.inputs[2:]), context=sum(widths), said=sum(plant.outputs),
             observed=sum(observe.outputs), watched=len(events), stops=len(self.stops), inner=len(_INNER_NODES))
-        return _Plan(leg, functions, len(events), len(self.stops), [1, n, *widths, n, len(events), *[1] * len(_SCALARS)], assembler(run.ctx), [plant, stride, tables])
+        line = [1, n, *widths, n, len(events), *[1] * len(_SCALARS)]
+        return _Plan(leg, functions, len(events), len(self.stops), line, assembler(run.ctx), [plant, stride, tables])
 
 
 class NativeLeg:

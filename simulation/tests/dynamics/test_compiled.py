@@ -53,8 +53,8 @@ def rod(friction=0.0, modules=(), environment=None, **motor):
     """A small rocket on a rail, whose code builds in a second."""
     engine = CylinderMotor(**{"thrust": 30.0, "gimbaled": True, **motor})
     guide = LaunchGuide((0.0, 0.1, 1.0), 2.0, friction=friction)
-    return Plant(environment or UniformEnvironment(g=9.81, rho=1.2), engine, MassModel(rod_airframe(), engine, pivot=0.05), servo=GimbalServo(Gimbal(pivot=0.05)),
-                 guide=guide, modules=modules)
+    return Plant(environment or UniformEnvironment(g=9.81, rho=1.2), engine, MassModel(rod_airframe(), engine, pivot=0.05),
+                 servo=GimbalServo(Gimbal(pivot=0.05)), guide=guide, modules=modules)
 
 
 def shipped(name, **launch):
@@ -76,6 +76,11 @@ def conditions(plant, rows, seed=0, dtype=F64):
     ctx = ctx.replace(on_rail=ctx.on_rail * tensor(rng.random(rows) < 0.3), fill_time=tensor(0.2 + opened),
                       t_ignite=torch.where(tensor(lit) < 0.7, tensor(lit) * t, NEVER), t_deploy=torch.where(tensor(opened) < 0.5, tensor(opened) * t, NEVER))
     return t, x, tensor(0.1 * rng.normal(size=(rows, plant.controls.dim))), ctx
+
+
+def some_of(conditions, rows):
+    *tensors, ctx = conditions
+    return *(v[rows] for v in tensors), EpisodeContext(EpisodeParams(ctx.ep.data[rows]), *(getattr(ctx, k)[rows] for k in ("t_ignite", "on_rail", "t_deploy", "fill_time")))
 
 
 def tensors(value, path=""):
@@ -251,8 +256,7 @@ def test_wide_sums(cache, monkeypatch, part, loops):
     together = native(fast, lambda: fast(*given))
     assert_same({"xdot": together}, {"xdot": plant(*given)})
     assert [len(re.findall("= terms<", source)) for source in sources] == [loops]
-    t, x, u, ctx = given
-    alone = [fast(t[i:i + 1], x[i:i + 1], u[i:i + 1], EpisodeContext(ctx.ep.index([i]), *(getattr(ctx, k)[i:i + 1] for k in ("t_ignite", "on_rail", "t_deploy", "fill_time")))) for i in range(21)]
+    alone = [fast(*some_of(given, slice(i, i + 1))) for i in range(21)]
     torch.testing.assert_close(torch.cat(alone), together, rtol=0, atol=0)
 
 
@@ -603,7 +607,7 @@ def test_a_call_that_does_not_fit_is_left_to_the_eager_plant(small, cache):
     with pytest.warns(RuntimeWarning, match=r"shape \(1, 1\)"):
         torch.testing.assert_close(fast(t, x, u, same), plant(t, x, u, same), rtol=0, atol=0)
     native(fast, lambda: fast(t, x, u, ctx))
-    assert fast(t[:0], x[:0], u[:0], EpisodeContext(EpisodeParams(ctx.ep.data[:0]), *(getattr(ctx, k)[:0] for k in ("t_ignite", "on_rail", "t_deploy", "fill_time")))).shape == (0, 17)
+    assert fast(*some_of((t, x, u, ctx), slice(0))).shape == (0, 17)
 
 
 @pytest.mark.filterwarnings("ignore:the plant runs without native code")

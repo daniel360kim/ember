@@ -28,7 +28,8 @@ from ember_sim.sim.flight import FlightSimulator
 from ember_sim.sim.mission import run_mission
 from ember_sim.sim.vehicle import compile_vehicle
 from ember_sim.spec import (
-    AscentTask, Dispersion, DispersionSpec, EstimatorSpec, GuidanceSpec, LandingTask, LaunchSpec, LqrSpec, MissionSpec, PidSpec, PolicyNetSpec, PolicySpec, SimulationSpec,
+    AscentTask, Dispersion, DispersionSpec, EstimatorSpec, GuidanceSpec, LandingTask, LaunchSpec, LqrSpec, MissionSpec, PidSpec, PolicyNetSpec, PolicySpec,
+    SimulationSpec,
 )
 
 DT = 0.01
@@ -283,9 +284,12 @@ def test_a_network_steers_in_native_code(task, policy, tmp_path):
         next(p for p in spec.stages[0].parts if p.type == "parachute").trigger.event = "never"
         launch = LaunchSpec(mode="free", height=8.0, velocity=(0.0, 0.0, -9.5))
     vehicle, native = compile_vehicle(spec, launch=launch), partial(compiled.CompiledPlant, background=False, cache_dir=tmp_path)
-    loop = build_loop(vehicle, estimator=EstimatorSpec(type="mahony"), guidance=GuidanceSpec(), controller=env.controller(steady_pilot(env) if policy.type == "linear" else lively_actor(env)), dt=DT)
-    fast, slow = (FlightSimulator(vehicle, SimulationSpec(stop="landing" if task.type == "landing" else "burnout"), launch, loop, rhs=rhs) for rhs in (native, lambda plant: native(plant).__call__))
-    ep = EpisodeParams.nominal(3, dtype=F64).replace(thrust_scale=torch.tensor([[1.0], [1.02], [0.97]]), gimbal_bias=torch.tensor([[0.0, 0.0], [0.004, 0.0], [0.0, -0.003]]))
+    controller = env.controller(steady_pilot(env) if policy.type == "linear" else lively_actor(env))
+    loop = build_loop(vehicle, estimator=EstimatorSpec(type="mahony"), guidance=GuidanceSpec(), controller=controller, dt=DT)
+    settings = SimulationSpec(stop="landing" if task.type == "landing" else "burnout")
+    fast, slow = (FlightSimulator(vehicle, settings, launch, loop, rhs=rhs) for rhs in (native, lambda plant: native(plant).__call__))
+    ep = EpisodeParams.nominal(3, dtype=F64).replace(thrust_scale=torch.tensor([[1.0], [1.02], [0.97]]),
+                                                     gimbal_bias=torch.tensor([[0.0, 0.0], [0.004, 0.0], [0.0, -0.003]]))
     for a, b in zip(fast.fly(ep, seed=2), slow.fly(ep, seed=2)):
         assert [e.name for e in a.events] == [e.name for e in b.events] and "ignition" in [e.name for e in a.events]
         np.testing.assert_allclose([e.time for e in a.events], [e.time for e in b.events], atol=1e-6)

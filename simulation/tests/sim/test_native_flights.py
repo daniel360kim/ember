@@ -103,7 +103,8 @@ class Restless(Steering):
 
 GIMBAL = Gimbal(pivot=0.05, limit_deg=8, time_constant=0.02)
 FINS = FinSet(name="fins", count=4, root_chord=0.1, tip_chord=0.05, span=0.06, sweep=0.03)
-WINDY = EnvironmentSpec(wind=Wind(model="power_law", speed=3.0, from_deg=200.0), turbulence=Turbulence(model="dryden", sigma=0.8), gusts=[Gust(altitude=15.0, speed=2.0)])
+WINDY = EnvironmentSpec(wind=Wind(model="power_law", speed=3.0, from_deg=200.0), turbulence=Turbulence(model="dryden", sigma=0.8),
+                        gusts=[Gust(altitude=15.0, speed=2.0)])
 CALM = EnvironmentSpec()
 
 
@@ -114,8 +115,9 @@ def steering(controller):
 
 
 def finned():
-    return dict(spec=vehicle(stage(motors=[motor(thrust=40.0, burn=0.6)], parts=[FINS, chute(delay=0.2, diameter=0.4), chute("altitude", name="main", altitude=12.0)])),
-                environment=WINDY, launch=LaunchSpec(mode="rail", rail_length=1.0, elevation_deg=86.0, azimuth_deg=30.0, rail_friction=0.05))
+    parts = [FINS, chute(delay=0.2, diameter=0.4), chute("altitude", name="main", altitude=12.0)]
+    return dict(spec=vehicle(stage(motors=[motor(thrust=40.0, burn=0.6)], parts=parts)), environment=WINDY,
+                launch=LaunchSpec(mode="rail", rail_length=1.0, elevation_deg=86.0, azimuth_deg=30.0, rail_friction=0.05))
 
 
 def finless(controller=Steering, **kw):
@@ -125,14 +127,16 @@ def finless(controller=Steering, **kw):
 
 def two_stages():
     upper = stage("upper", mass=0.3, motors=[motor(thrust=20.0, burn=0.4, name="top", ignition=Ignition(event="burnout", delay=0.4))], parts=[FINS, chute()])
-    lower = stage("booster", length=0.3, nose=False, motors=[motor(thrust=50.0, burn=0.3)], parts=[FINS.model_copy(update={"name": "tail"})], separation=Ignition(event="burnout", delay=0.1))
+    lower = stage("booster", length=0.3, nose=False, motors=[motor(thrust=50.0, burn=0.3)], parts=[FINS.model_copy(update={"name": "tail"})],
+                  separation=Ignition(event="burnout", delay=0.1))
     return dict(spec=vehicle(upper, lower), environment=CALM, launch=LaunchSpec(mode="free", height=5.0, elevation_deg=80.0, velocity=(1.0, 0.0, 6.0)))
 
 
 def cluster():
     """Three motors at once, then one that lights when the rocket already falls and lifts it again."""
     side = [(0.015, 0.0), (-0.015, 0.0)]
-    motors = [motor(thrust=20.0, burn=0.4, name="core"), motor(thrust=10.0, burn=0.3, name="ring", positions=side), motor(thrust=25.0, burn=0.4, name="late", ignition=Ignition(event="time", delay=1.6))]
+    motors = [motor(thrust=20.0, burn=0.4, name="core"), motor(thrust=10.0, burn=0.3, name="ring", positions=side),
+              motor(thrust=25.0, burn=0.4, name="late", ignition=Ignition(event="time", delay=1.6))]
     return dict(spec=vehicle(stage(motors=motors, parts=[FINS, chute("time", time=3.0)])), environment=CALM)
 
 
@@ -147,8 +151,11 @@ OPTIONS = dict(physics=PhysicsOptions(), rtol=1e-5, atol=1e-6, dt_max=0.1, outpu
 
 def pair(cache, spec, **kw):
     """The same simulator with native code for whole flights, and with every step in Python."""
-    options = {**OPTIONS, **kw}
-    return simulator(spec, rhs=partial(CompiledPlant, background=False, cache_dir=cache), **options), simulator(spec, rhs=partial(StepByStep, cache=cache), **options)
+    return tuple(simulator(spec, rhs=rhs, **{**OPTIONS, **kw}) for rhs in both_ways(cache))
+
+
+def both_ways(cache):
+    return partial(CompiledPlant, background=False, cache_dir=cache), partial(StepByStep, cache=cache)
 
 
 def scattered(rows, dtype=F64):
@@ -175,8 +182,8 @@ def assert_agree(ours, theirs, instants, share):
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("case, happens", [(finned, ("rail_exit", "deploy")), (finless, ("release", "landing")), (two_stages, ("separation", "landing")), (cluster, ("ignition", "landing")),
-                                           (braking, ("ignition", "release"))])
+@pytest.mark.parametrize("case, happens", [(finned, ("rail_exit", "deploy")), (finless, ("release", "landing")), (two_stages, ("separation", "landing")),
+                                           (cluster, ("ignition", "landing")), (braking, ("ignition", "release"))])
 @pytest.mark.parametrize("rows", [1, 11])
 def test_flights_agree_with_those_step_by_step(cache, case, happens, rows):
     fast, slow = pair(cache, **case())
@@ -200,7 +207,7 @@ def test_single_precision(cache):
     double, _ = pair(cache, **finned())
     double.vehicle.to(dtype=F32)
     settings = double.settings.model_copy(update={"rtol": 1e-4, "atol": 1e-5})
-    fast, slow = (FlightSimulator(double.vehicle, settings, double.launch, rhs=rhs) for rhs in (partial(CompiledPlant, background=False, cache_dir=cache), partial(StepByStep, cache=cache)))
+    fast, slow = (FlightSimulator(double.vehicle, settings, double.launch, rhs=rhs) for rhs in both_ways(cache))
     assert_agree(*(sim.fly(scattered(3, F32)) for sim in (fast, slow)), 2e-3, 2e-2)
     assert_native(fast)
 

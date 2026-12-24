@@ -11,8 +11,8 @@ from ember_sim.core.param_defs import param_slice
 from ember_sim.core.params import EpisodeParams
 from ember_sim.sim.result import Flight, FlightEvent
 from ember_sim.sim.statistics import (
-    HEADLINES, PERCENTILES, altitude_bands, altitude_history, band_clock, batch_statistics, derived_events, headline_numbers, influences, landing_pattern, outcome, summary_row,
-    wilson_interval,
+    HEADLINES, PERCENTILES, altitude_bands, altitude_history, band_clock, batch_statistics, derived_events, headline_numbers, influences, landing_pattern, outcome,
+    summary_row, wilson_interval,
 )
 
 

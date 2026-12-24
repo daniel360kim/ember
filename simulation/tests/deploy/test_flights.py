@@ -67,7 +67,8 @@ def test_the_firmware_flies_in_native_code(boost):
     that it goes through and its order to open the parachute."""
     ep, flights = EpisodeParams.nominal(12, dtype=F64).replace(launch_tilt=torch.linspace(-0.02, 0.02, 24, dtype=F64).reshape(12, 2)), []
     for rhs, rows in ((partial(CompiledPlant, background=False), slice(None)), (lambda plant: CompiledPlant(plant).__call__, slice(0, 12, 5))):
-        loop = build_loop(boost.vehicle, estimator=EstimatorSpec(type="mahony"), guidance=GuidanceSpec(), controller=build_controller(FirmwareSpec(), boost.vehicle, dt=DT), dt=DT)
+        loop = build_loop(boost.vehicle, estimator=EstimatorSpec(type="mahony"), guidance=GuidanceSpec(), dt=DT,
+                          controller=build_controller(FirmwareSpec(), boost.vehicle, dt=DT))
         sim = FlightSimulator(boost.vehicle, SimulationSpec(stop="time", t_max=7.0, output_rate=50.0), LaunchSpec(mode="pad"), loop, rhs=rhs)
         with native_threads_only(3):
             flights.append(sim.fly(ep.index(rows), seed=3, numbers=range(12)[rows]))

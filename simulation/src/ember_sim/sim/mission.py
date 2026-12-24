@@ -181,7 +181,8 @@ def _batches(sim: FlightSimulator, ep: EpisodeParams, seed: int, progress: Progr
             progress((done + fraction * (end - done)) / total, which + text)
 
         try:
-            flights = sim.fly(ep.index(slice(done, end)), seed=seed, numbers=range(done, end), progress=report if progress is not None else None, should_stop=should_stop)
+            flights = sim.fly(ep.index(slice(done, end)), seed=seed, numbers=range(done, end), progress=report if progress is not None else None,
+                              should_stop=should_stop)
         except FlightStopped:
             return
         yield flights
