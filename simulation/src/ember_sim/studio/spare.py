@@ -144,9 +144,9 @@ class Spare:
             self._end()
 
     def _end(self) -> None:
-        if self._process:
-            signal_group(self._process, SIGKILL)
-            self._process.wait()
+        process, self._process = self._process, None
+        if process:
+            signal_group(process, SIGKILL)
+            process.wait()
             with suppress(OSError):  # of what was still on its way to it
-                self._process.stdin.close()
-            self._process = None
+                process.stdin.close()
