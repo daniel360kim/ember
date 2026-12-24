@@ -506,7 +506,7 @@ Found by this comparison and mended:
   the centre of pressure of the Arcas Robin 0.4 to 2.1 calibres too far aft, now 0.1 to 1.7. For a rocket like
   Atlas, 76 mm and without fins, the moment that turns it over at 25 to 30 degrees is now 1.3 to 2 times as
   large as before, and that is what its gimbal has to hold. In 3 m/s of wind it leans by a fifth more under a
-  plain regulator.
+  plain regulator, and of the 200 flights in `atlas-monte-carlo.yaml` 5 lose control, where none did before.
 
 Found and left, because the evidence is too thin:
 

@@ -18,6 +18,7 @@ from ember_sim.learn.policy import save_policy
 from ember_sim.sim.assemble import build_loop
 from ember_sim.sim.flight import FlightSimulator
 from ember_sim.sim.mission import run_mission
+from ember_sim.sim.statistics import GENTLE
 from ember_sim.sim.vehicle import compile_vehicle
 from ember_sim.spec import EnvironmentSpec, EstimatorSpec, FirmwareSpec, GuidanceSpec, LaunchSpec, LqrSpec, MissionSpec, PidSpec, PolicySpec, SimulationSpec, Wind
 
@@ -170,7 +171,8 @@ def test_a_batch_shows_when_the_parachutes_open(tmp_path):
     assert (ordered < -0.5).all() and np.ptp(mechanism) > 0.1 and len({f.event("release").time for f in flights}) == 4
     np.testing.assert_allclose(delay, ordered + mechanism, atol=1e-3)
     assert result.statistics["numbers"]["deployment_delay"]["max"] == delay.max() < 0.0
-    assert all(any("s before the apogee; a thin canopy may tear" in w for w in f.warnings) for f in flights)
+    fast = [row["deployment_speed"] > GENTLE for row in result.rows]
+    assert any(fast) and [any("s before the apogee; a thin canopy may tear" in w for w in f.warnings) for f in flights] == fast
 
 
 def test_every_flight_of_a_batch_has_its_own_sensor_noise(monkeypatch):
