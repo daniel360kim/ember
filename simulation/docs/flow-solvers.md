@@ -14,11 +14,12 @@ Start one on the Aero page or with `ember aero configs/studies/sparrow-flow.yaml
 | Built-in CFD, Euler (`auto`, `euler`) | The same at any speed up to Mach 5, with shock waves, for any closed shape | Friction, so also separation from smooth sides. Friction, base and thin edges in its axial force are those of the built-in model | Under a minute with 12 cells across the body, 1 to 5 min with 24 |
 | Built-in CFD, lattice Boltzmann (`lbm`) | Bodies without fins up to Mach 0.3 | The same, at the Reynolds numbers of a flight | 2 to 5 min with 12 cells, sixteen times that with 24 |
 | SU2, body alone (`su2_axisymmetric`) | Friction, pressure and base drag of the body flying straight | Fins, which are added from the built-in model | 1 to 2 min |
-| SU2, whole vehicle (`su2_3d`) | Turbulent flow around body and fins at an angle | What its mesh is too coarse for | Hours, or 5 min without friction (`turbulence: euler`) |
+| SU2, whole vehicle (`su2_3d`) | Turbulent flow around body and fins at an angle | Small parts. On a mesh that a desktop can afford its drag reads about 16% high, and the normal force of a body without fins still changes with the mesh | Hours, or 5 min without friction (`turbulence: euler`) |
 
 Begin with the panel method. Take Euler from Mach 0.8, for shapes that are not a body with fins, and for a second opinion. Give it
 20 cells or more for a body without fins: with 12, Atlas has 13 percent more normal force than with 24. SU2 is the only one that computes
-drag.
+drag. Take it from the body alone, which agrees with the laws for plates and with exact solutions for cones within 3 percent; its base drag is
+14 percent below what was measured on other bodies at low speed.
 
 ## How far to trust it
 

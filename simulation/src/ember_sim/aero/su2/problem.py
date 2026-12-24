@@ -166,8 +166,8 @@ def prepare(g: VehicleGeometry, cases: Sequence[Su2Case], workdir: Path, options
     if len({(c.solver, c.viscous, 0.0 if flat else c.phi) for c in cases}) != 1:
         raise ValueError("cases on one mesh have to use the same solver and roll angle, all with or all without viscosity")
     layers = wall_layers(cases, options, g)
-    # The mesh also holds the names of the parts, and shows the section of the fins, which the key of the geometry leaves out.
-    parts = [[s.name for s in g.segments], [[f.name, f.section] for f in g.fins]]
+    # The mesh also holds the names of the parts, which the key of the geometry leaves out.
+    parts = [[s.name for s in g.segments], [f.name for f in g.fins]]
     description = [_MESH_VERSION, geometry_key(g), parts, case.solver, case.viscous, 0.0 if flat else case.phi, asdict(layers), options.refine, options.far]
     key = hashlib.sha256(json.dumps(description).encode()).hexdigest()[:12]
     stored = workdir / f"mesh-{key}.npz"

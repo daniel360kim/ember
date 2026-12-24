@@ -26,6 +26,7 @@ class AeroRunSpec(Spec):
     max_steps: Optional[int] = F(None, "Iteration limit; blank uses the solver's default", ge=1)
     panels: int = F(2500, "Panel-method surface resolution", ge=200, le=20000)
     turbulence: Literal["sst", "sa", "euler"] = F("sst", "SU2 model")
+    refine: float = F(1.0, "SU2 mesh; 2 halves every cell along the skin and in the wake", ge=0.25, le=4)
     ranks: int = F(1, "SU2 MPI ranks", ge=1)
     device: Optional[str] = F(None, "torch device for the built-in solvers; blank picks cuda when present")
     save_database: bool = F(True, "Write an aerodynamic database the flight model can use")

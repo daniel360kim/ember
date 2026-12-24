@@ -162,7 +162,7 @@ def _solve_with_su2(run: Run, spec: AeroRunSpec, g: VehicleGeometry, wanted: lis
         results.keep(condition, solution)
 
     database = su2_database(g, cases.values(), run.path / "artifacts" / "su2", step, run.should_stop,
-                            options=Su2Options(ranks=spec.ranks, max_iterations=spec.max_steps), on_solution=keep)
+                            options=Su2Options(ranks=spec.ranks, refine=spec.refine, max_iterations=spec.max_steps), on_solution=keep)
     if not run.should_stop():
         for c in wanted:
             if c not in solved:
