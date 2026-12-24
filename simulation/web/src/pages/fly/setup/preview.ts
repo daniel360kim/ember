@@ -1,8 +1,9 @@
 import { useMemo } from "react";
-import { api } from "../../../api/client";
+import { ApiError, api } from "../../../api/client";
 import type { MissionSpec, VehicleSpec } from "../../../api/specs";
 import { usePaced } from "../../../lib/dom";
 import { sentence } from "../../../lib/format";
+import { placeName } from "../../../lib/path";
 import { Flight } from "../../../state/flights";
 import { useInStep } from "../../../state/query";
 import { useVehicle } from "../../../state/vehicle";
@@ -26,6 +27,12 @@ export interface Preview {
 /** Everything that decides the nominal flight. Another name or number of flights makes no difference to it. */
 export const nominalMission = (mission: Mission, vehicle: VehicleSpec): MissionSpec => ({ ...forVehicle(mission, vehicle), vehicle, name: "", flights: 1, dispersions: { enabled: false, parameters: {} } });
 
+/** Why the server refuses, with the place of the first mistake if it names one. */
+function reasonOf(error: Error, mission: MissionSpec): string {
+  const [first] = error instanceof ApiError ? error.errors : [];
+  return sentence(first?.path ? `${placeName(mission, first.path)}: ${first.message}` : error.message);
+}
+
 /** Flies as soon as the settings change. `ready`: they are complete and without mistakes. */
 export function usePreview(mission: Mission, vehicle: VehicleSpec, ready: boolean): Preview {
   const id = useVehicle((s) => s.id);
@@ -36,5 +43,5 @@ export function usePreview(mission: Mission, vehicle: VehicleSpec, ready: boolea
   const flown = usePaced(wanted, PACE);
   const key = useMemo(() => flown && `preview:${JSON.stringify(flown)}`, [flown]);
   const { data, error, stale } = useInStep(key, async (signal) => new Flight(await api.preview(flown!, signal)), id ?? "", PATIENCE);
-  return { flight: data, stale: stale || flown !== wanted, problem: slow ? "MPPI takes too long to be flown with every change." : error && sentence(error.message) };
+  return { flight: data, stale: stale || flown !== wanted, problem: slow ? "MPPI takes too long to be flown with every change." : error && flown && reasonOf(error, flown) };
 }

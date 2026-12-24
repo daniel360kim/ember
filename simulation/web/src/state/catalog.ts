@@ -10,6 +10,7 @@ export const useParameters = () => useQuery("parameters", api.parameters);
 export const useMaterials = () => useQuery("materials", api.materials);
 export const useVehicles = () => useQuery("vehicles", api.vehicles.list);
 
+export const fetchChannels = () => fetchQuery("channels", api.channels);
 export const fetchVehicles = () => fetchQuery("vehicles", api.vehicles.list);
 /** After saving, creating or deleting a vehicle. */
 export const refreshVehicles = () => invalidate("vehicles");

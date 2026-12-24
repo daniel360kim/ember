@@ -74,6 +74,23 @@ just slowly. What this asks of physics code:
 the same design as columns of one tensor. Domain randomization samples it, Monte Carlo
 disperses it, system identification differentiates with respect to it.
 
+## From a click to a picture
+
+Every long computation is a run: a directory (`runs.py`) and a process that works on it
+(`jobs.py`). The Studio only looks at the files, so runs started in a terminal appear in the
+browser as well. Loading torch takes a process longer than flying takes the rocket, so nothing
+that somebody waits for should start with it:
+
+- `studio/spare.py` keeps one process ahead that has loaded everything, flown a rehearsal and
+  waits to be told its run. Whatever a flight loads late or works out once per process belongs
+  into `sim.mission.prepare`. A process is only used if neither the code nor the environment
+  has changed since it was started.
+- `studio/preview.py` flies the nominal flight in the server while the settings change, in one
+  thread, and `studio/simulators.py` keeps the compiled vehicles. What a new model of the plant
+  needs to know about the vehicle must therefore come from its specification or from the files
+  that it names.
+- `studio/live.py` looks at young runs 25 times a second.
+
 ## Module contracts
 
 ```python
@@ -103,6 +120,7 @@ su2_database(g, cases, ...) -> AeroDatabase
 
 # sim
 compile_vehicle(spec, environment=None, launch=None, ...) -> Vehicle    # one Configuration per set of attached stages
+relocate(vehicle, environment=None, launch=None, ...) -> Vehicle        # the same in other air or on another rail, sharing all else
 adaptive.integrate(f, t0, x0, ctx, *, t_end, events, stops, ...)        # every row has its own clock and events
 build_loop(vehicle, *, estimator, guidance, controller, dt=None) -> ClosedLoop
 

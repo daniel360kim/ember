@@ -29,7 +29,7 @@ function fly(mission: MissionSpec, signal?: AbortSignal): Promise<Container<Flig
       flight.taken_back = true;
       reject(new DOMException("", "AbortError"));
     });
-    setTimeout(() => (wind > 50 ? reject(new ApiError("the wind blows it away", 422)) : resolve({ header, arrays: { time: new Float64Array([0, 9]) } } as unknown as Container<FlightHeader>)), duration);
+    setTimeout(() => (wind > 50 ? reject(new ApiError("not valid", 422, [{ path: "environment.wind.speed", message: "blows it away" }])) : resolve({ header, arrays: { time: new Float64Array([0, 9]) } } as unknown as Container<FlightHeader>)), duration);
   });
 }
 
@@ -113,7 +113,7 @@ test("why there is no preview is said in its place", async () => {
   const { text } = await render(<Page />);
   await blow(60);
   await wait(300);
-  expect(text()).toContain("The wind blows it away");
+  expect(text()).toContain("Environment wind speed: blows it away");
   expect(text()).not.toContain("Apogee");
   await blow(3);
   await wait(300);

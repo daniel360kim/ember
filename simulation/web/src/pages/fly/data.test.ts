@@ -17,6 +17,7 @@ beforeEach(() => {
   vi.spyOn(api.runs, "flight").mockImplementation(answer("flight", { header: {}, arrays: { time: new Float64Array(1) } } as never));
   vi.spyOn(api.vehicles, "mesh").mockImplementation(answer("mesh", { header: { components: [] }, arrays: {} } as never));
   vi.spyOn(api.vehicles, "analyze").mockImplementation(answer("analysis", {} as never));
+  vi.spyOn(api, "channels").mockImplementation(answer("channels", {}));
   useRunsStore.setState({ runs: [] });
 });
 afterEach(() => vi.useRealTimers());
@@ -26,7 +27,7 @@ test("a quick flight is shown when everything about it is there", async () => {
   void untilFlown("hop").then(done);
   tell("running");
   await vi.advanceTimersByTimeAsync(300);
-  expect(loaded.toSorted()).toEqual(["analysis", "details", "mesh"]);
+  expect(loaded.toSorted()).toEqual(["analysis", "channels", "details", "mesh"]);
   expect(done).not.toHaveBeenCalled();
   tell("done");
   await vi.advanceTimersByTimeAsync(0);
