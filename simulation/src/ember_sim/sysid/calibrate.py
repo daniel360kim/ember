@@ -24,7 +24,6 @@ from typing import Any, Callable
 import numpy as np
 
 from ..core.param_defs import PARAM_INDEX
-from ..core.params import param_slice
 from ..runs import Run, json_safe
 from ..sim.result import Flight
 from ..sim.statistics import summary_row
@@ -39,6 +38,7 @@ from .unknowns import Unknown
 _DRAWS = 100                # flights that show what is still possible after the fit
 _EXPECTED = 8               # iterations, for the progress bar
 _SURPRISING = 3.0           # times the usual spread
+_CONTRADICTION = 0.3        # of the force on the rocket; thrust and drag of a rocket that is as described are known better than that
 _FAR = 1.96                 # standard deviations that hold 95 percent of a normal distribution
 _OF_THE_DAY = ("air", "launch")     # groups of parameters that say something about that launch, not about the rocket
 
@@ -96,8 +96,11 @@ class Calibration:
             ``name``, ``unit``, ``usual`` value and ``spread``, estimated ``value``, its standard ``deviation`` and 95 percent
             ``interval``; ``learned`` is the share of the prior variance that the record has removed. Parameters also have
             ``parameter`` and ``component`` and whether they are ``of_the_day`` and say nothing about other launches.
+        ``given``
+            What nobody has asked for and is taken as the vehicle and the weather say, but with a doubt of one ``spread``, which is
+            part of the uncertainties above.
         ``correlations``
-            Matrix over the parameters. Near 1 or -1 two of them can hardly be told apart.
+            Matrix over the parameters, given the record. Near 1 or -1 two of them can hardly be told apart.
         ``inseparable``
             ``[{names, text}]``: parameters, or groups of them, about which the record says too little.
         ``channels``
@@ -105,8 +108,8 @@ class Calibration:
             holds 90 percent of what is still possible, ``weight`` of each value in the fit (below 1 for outliers,
             0 after the window) and the root mean square ``misfit`` ``{fitted, held_out}``, each ``{before, after}``.
         ``errors``
-            What the parameters cannot explain: ``strength`` of every process and how long it lasts (``time``, s). ``force`` is a
-            fraction of the force on the rocket, ``vents`` one of the dynamic pressure, the others are in SI units.
+            What the parameters cannot explain, as far as the record shows it: ``strength`` of every process and how long it lasts
+            (``time``, s). ``force`` is a fraction of the force on the rocket, ``vents`` one of the dynamic pressure, the others are in SI units.
         ``apogee``
             As the instrument shows it: ``recorded``, ``before``, ``after``; and what is possible given the window, the median
             ``expected`` and the band ``low`` to ``high`` that holds 90 percent. Null if the record ends before.
@@ -114,12 +117,13 @@ class Calibration:
         """
         e, fit = self.experiment, self.fit
         n = len(self.estimates)
-        spread = fit.deviation[:n]
+        width = np.sqrt(np.diag(fit.spread))[:n]
         return json_safe({
             "parameters": [_row(v) | {"parameter": v.unknown.parameter, "component": v.unknown.component,
                                       "of_the_day": PARAM_INDEX[v.unknown.parameter].group in _OF_THE_DAY} for v in self.estimates],
             "instruments": [_row(v) for v in self.instruments],
-            "correlations": fit.covariance[:n, :n] / np.outer(spread, spread),
+            "given": [{"name": u.name, "unit": u.unit, "usual": u.usual, "spread": u.spread} for u in e.given],
+            "correlations": fit.spread[:n, :n] / np.outer(width, width),
             "inseparable": self.inseparable,
             "channels": self._channels(),
             "errors": {name: {"strength": strength, "time": time} for name, (strength, time) in fit.errors.settings.items()},
@@ -177,11 +181,11 @@ def calibrate(spec: CalibrationSpec, *, base_dir: str | Path | None = None, prog
     file = Path(base_dir or ".", spec.log)
     experiment = Experiment(spec, read_log(file, spec.columns, spec.scales, spec.time_offset), base_dir=base_dir)
     unknowns, inside, end = experiment.unknowns, experiment.fitted, experiment.window[1]
-    precision = np.array([spec.prior_strength if u.parameter else 1.0 for u in unknowns])
+    precision = np.array([spec.prior_strength if u in experiment.episode else 1.0 for u in unknowns])
     low, high = np.array([u.bounds for u in unknowns]).T
     result = fit(
         lambda z: experiment.show(z, experiment.fly(z, until=end))[:, inside], experiment.channels, experiment.processes, experiment.dt, precision,
-        low=low, high=high, iterations=spec.iterations, progress=(lambda f: progress(experiment, f)) if progress is not None else None,
+        low=low, high=high, given=np.array([u in experiment.given for u in unknowns]), iterations=spec.iterations, progress=(lambda f: progress(experiment, f)) if progress is not None else None,
     )
     return _judge(experiment, result, low, high)
 
@@ -199,8 +203,7 @@ def _judge(e: Experiment, result: Fit, low: np.ndarray, high: np.ndarray) -> Cal
     good = np.isfinite(possible).all(axis=1)
     draws, possible = draws[good], possible[good]
     straight = after[inside] + (draws - result.z) @ result.jacobian.T
-    size = lambda d: np.sqrt((d**2 @ result.weights))  # noqa: E731
-    bend = float(np.median(size(possible[:, inside] - straight) / np.maximum(size(straight - after[inside]), 1e-12))) if len(draws) else math.inf
+    bend = float(np.median(result.size(possible[:, inside] - straight) / np.maximum(result.size(straight - after[inside]), 1e-12))) if len(draws) else math.inf
 
     # What instruments show also depends on errors that no parameter explains. The window tells something about their course.
     starts, courses = np.cumsum([0, *(len(s.value) for s in e.sampled)]), result.errors.explain((record - possible[:, inside]).T, rng)
@@ -208,9 +211,9 @@ def _judge(e: Experiment, result: Fit, low: np.ndarray, high: np.ndarray) -> Cal
         possible[:, a:b] += sum(path @ courses[name] for name, path in paths.items()).T
 
     estimates = [_estimate(u, result, k) for k, u in enumerate(e.unknowns)]
-    out = Calibration(e, result, estimates[:n], estimates[n:], _inseparable(e, result), before, after, possible, bend, list(e.notes))
+    out = Calibration(e, result, estimates[:n], estimates[n:n + len(e.instruments)], _inseparable(e, result), before, after, possible, bend, list(e.notes))
     best, mirrored_costs = float(result.costs(result.z, record - after[inside])), result.costs(mirrored, record - reflections[:, inside])
-    ambiguous = [u.name for k, u in enumerate(e.episode) if abs(result.z[k]) > 2.0 * result.deviation[k] and mirrored_costs[k] < best + 2.0]
+    ambiguous = [u.name for k, u in enumerate(e.episode) if abs(result.z[k]) > 1.0 and mirrored_costs[k] < best + 2.0]
     if ambiguous:
         out.notes.append(f"the opposite value explains the record as well: {', '.join(ambiguous)}. The quantities in it do not show the direction")
     out.notes += _remarks(out)
@@ -264,6 +267,10 @@ def _remarks(c: Calibration) -> list[str]:
             notes.append(f"{e.unknown.name} has run into its limit of {e.value:.3g}")
         elif abs(e.z) > _SURPRISING:
             notes.append(f"{e.unknown.name} = {e.value:.4g} is {abs(e.z):.1f} times its usual spread away from {e.unknown.usual:g}; look for an error in the vehicle file or in the record")
+    unexplained, _ = c.fit.errors.settings.get("force", (0.0, 0.0))
+    if unexplained > _CONTRADICTION:
+        notes.append(f"the forces on the rocket differ from the simulated ones by about {unexplained:.0%} at times, which none of these parameters can explain; "
+                     "look for an error in the thrust curve, the masses, the shape or the record")
     if not c.fit.converged:
         notes.append("the fit has not converged; allow more iterations")
     if c.bend > 0.5:

@@ -1,0 +1,77 @@
+"""Calibration with the flight simulator itself: flights whose parameters are known, and flights that took place."""
+
+import math
+
+import numpy as np
+import pytest
+from synthetic import ROOT, altimeter_csv, flight_computer_readings, fly, sd_log, simulator
+
+from ember_sim.spec import CalibrationSpec, MissionSpec
+from ember_sim.studio.configs import load_job
+from ember_sim.sysid.calibrate import calibrate
+from ember_sim.validation.dataset import DATA, load_dataset
+
+pytestmark = pytest.mark.slow
+
+
+def mission(name) -> MissionSpec:
+    return load_job("flight", ROOT / "configs" / "missions" / f"{name}.yaml")
+
+
+def test_a_finned_rocket_with_an_altimeter(tmp_path):
+    """Sparrow with 5 percent more thrust and 15 percent more drag than its file says, in a wind that nobody told the calibration about."""
+    drift = mission("sparrow-drift")
+    truth = {"thrust_scale": 1.05, "ca_scale": 1.15}
+    flight = fly(simulator("sparrow-drift"), {**truth, "wind_offset": [1.0, -1.0, 0.0]}, rate=50.0)
+    path = altimeter_csv(tmp_path / "sparrow.csv", flight, np.random.default_rng(0), accelerometer=0.05)
+    result = calibrate(CalibrationSpec(vehicle=drift.vehicle, environment=drift.environment, launch=drift.launch, log=str(path), parameters=list(truth)))
+    for e in result.estimates:
+        assert abs(e.value - truth[e.unknown.name]) < 3.0 * e.deviation and e.deviation < 0.05 * e.value
+    top = result.apogee()
+    assert abs(top["after"] / top["recorded"] - 1.0) < 0.005 < 0.03 < abs(top["before"] / top["recorded"] - 1.0)
+    # A simulated rocket that is through earlier than the real one must not open its parachute while the two are still compared.
+    weak = np.zeros((1, len(result.experiment.unknowns)))
+    weak[0, 0] = -3.0
+    early = result.experiment.fly(weak)[0]
+    assert early.event("apogee").time < result.experiment.horizon and early.event("deploy") is None
+    assert result.experiment.whole_flights(weak)[0].event("deploy") is not None
+
+
+def test_the_nozzle_of_atlas_from_the_log_of_its_flight_computer(tmp_path):
+    """A nozzle that is mounted half a degree askew and turns 15 percent further than commanded about one axis. Noisy sensors, the
+    attitude filter of the firmware, a breeze and gusts are between that and the record."""
+    hop = mission("atlas-hop")
+    truth = {"gimbal_bias": [math.radians(0.5), math.radians(-0.3)], "gimbal_gain": [1.15, 0.95]}
+    flight = fly(simulator("atlas-hop"), {**truth, "gust_seed": 0.37}, rate=200.0, stop="burnout", seed=5)
+    path = tmp_path / "flight000.bin"
+    path.write_bytes(sd_log(flight_computer_readings(flight, np.random.default_rng(5))))
+    result = calibrate(CalibrationSpec(vehicle=hop.vehicle, environment=hop.environment, launch=hop.launch, log=str(path), parameters=["gimbal_bias", "gimbal_gain"]))
+    for e, exact in zip(result.estimates, [*truth["gimbal_bias"], *truth["gimbal_gain"]]):
+        assert abs(e.value - exact) < 3.0 * e.deviation, e.unknown.name
+        assert e.deviation < (math.radians(0.15) if "bias" in e.unknown.name else 0.12), "and it is known well enough to be of use"
+    assert result.apogee() is None and result.experiment.horizon == pytest.approx(3.2, abs=0.05), "after burnout nothing steers it"
+
+
+def real_flight(key, **settings):
+    case = next(c for c in load_dataset() if c.key == key)
+    columns = {"time": "time (s)", "altitude": "altitude (m)", "specific_force.z": "vertical acceleration (m/s^2)"}
+    return calibrate(CalibrationSpec(vehicle=case.vehicle, environment=case.environment, launch=case.launch, log=str(DATA / key / "record.csv"), columns=columns,
+                                     parameters=["thrust_scale", "burn_time_scale", "ca_scale"], **settings))
+
+
+@pytest.mark.parametrize("key, nominal", [("ndrt", 0.08), ("genesis", -0.04)])
+def test_a_calibrated_simulation_repeats_the_flight(key, nominal):
+    result = real_flight(key)
+    top = result.apogee()
+    assert top["before"] / top["recorded"] - 1.0 == pytest.approx(nominal, abs=0.02) and abs(top["after"] / top["recorded"] - 1.0) < 0.005
+    before, after = (result.misfit(simulated, fitted=True) for simulated in (result.before, result.after))
+    assert after["altitude"] < 0.35 * before["altitude"] and result.misfit(result.after, fitted=False) == {}
+
+
+@pytest.mark.parametrize("key, until", [("ndrt", 6.5), ("genesis", 6.8)])
+def test_the_first_seconds_foretell_the_apogee(key, until):
+    """Fitted from liftoff to three seconds after burnout. What happens in the ten or twenty seconds after that is left to the simulation."""
+    result = real_flight(key, window=(0.0, until))
+    top = result.apogee()
+    assert abs(top["expected"] - top["recorded"]) < abs(top["before"] - top["recorded"])
+    assert top["low"] < top["recorded"] < top["high"] and top["high"] - top["low"] < 0.15 * top["recorded"]

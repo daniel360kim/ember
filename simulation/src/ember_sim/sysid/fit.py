@@ -9,7 +9,8 @@ central differences, and several Gauss-Newton steps with Levenberg's and Marquar
 tried in one batch. The fit is robust (iteratively reweighted for Student's t distribution), because at the
 end of a burn that took a little longer the acceleration is off by all of the thrust for a moment.
 
-Differences that last for many values are few pieces of evidence, not many, and count accordingly.
+Differences that last for many values are few pieces of evidence, not many, and count accordingly. Where it is known
+beforehand how errors last, only what is new in every value compared with those before counts (:class:`_Eye`).
 
 *Uncertainty.* The estimate is what reproduces this flight best. The truth may be something else, because
 part of what the fit has blamed on the unknowns is due to errors of the simulation and of the sensors that last for
@@ -26,10 +27,10 @@ from dataclasses import dataclass, field
 from typing import Callable, Mapping, Sequence
 
 import numpy as np
-from scipy.linalg import cho_factor, cho_solve
+from scipy.linalg import cho_factor, cho_solve, solve_triangular
 from scipy.ndimage import maximum_filter1d
 
-from .errors import FREEDOM, Channel, ErrorModel, Process
+from .errors import FREEDOM, Channel, ErrorModel, Process, lasting
 
 #: (S, P) values of the unknowns -> (S, N) what the instruments would have shown, NaN where the simulation failed
 Simulate = Callable[[np.ndarray], np.ndarray]
@@ -38,16 +39,39 @@ _STEP = 0.1                                 # in units of the usual spread, for 
 _DAMPING = (0.0, 1e-3, 1e-2, 0.1, 1.0, 10.0, 100.0)     # tried together
 _LONGEST_STEP = 3.0                         # in units of the usual spread; beyond that the linearisation means nothing
 _PROBE = 0.2                                # of a step, to find out how the simulation bends along it
+_NEGLIGIBLE = 0.05                          # standard deviations by which an unknown may still be off when the fit ends
 _LEAST_EVIDENCE = 12                        # independent values that a channel counts for, at least
-_REWEIGHTED = 8                             # iterations after which the weights stay, because they could change back and forth for ever
+_LOOKS, _NEAR = 4, 0.5                      # how often the errors are worked out at most, and standard deviations by which the unknowns may still move then
+_REWEIGHTED = 8                             # iterations after which weights and errors stay, because they could change back and forth for ever
+
+
+def _places(channels: Sequence[Channel]) -> list[slice]:
+    """Of the values of each channel among those of all."""
+    ends = np.cumsum([0, *(len(c.value) for c in channels)])
+    return [slice(a, b) for a, b in zip(ends, ends[1:])]
+
+
+class _Eye:
+    """How the fit looks at differences: as they are, or where the errors are known, at what is new in each compared with those before it."""
+
+    def __init__(self, channels: Sequence[Channel], processes: Mapping[str, Process], dt: float):
+        self.lasting = [(rows, lasting(c, processes, dt)) for rows, c in zip(_places(channels), channels) if c.known]
+
+    def __call__(self, differences: np.ndarray) -> np.ndarray:
+        """(..., N) to (..., N)"""
+        out = differences.copy()
+        for rows, factor in self.lasting:
+            out[..., rows] = solve_triangular(factor, differences[..., rows].T, lower=True, check_finite=False).T
+        return out
 
 
 @dataclass
 class Fit:
     z: np.ndarray               # (P,) what reproduces the record best
     simulated: np.ndarray       # (N,)
-    jacobian: np.ndarray        # (N, P)
-    weights: np.ndarray         # (N,) of the squared differences
+    jacobian: np.ndarray        # (N, P) where the unknowns seem to be once errors are allowed for
+    eye: _Eye
+    weights: np.ndarray         # (N,) of the squared differences, as the eye sees them
     outliers: np.ndarray        # (N,) factor in these for values that are off by more than usual, 1 for the others
     precision: np.ndarray       # (P,) of the prior
     iterations: int
@@ -69,11 +93,16 @@ class Fit:
 
     def costs(self, z: np.ndarray, difference: np.ndarray) -> np.ndarray:
         """For (S, P) values of the unknowns and the (S, N) differences they lead to."""
-        return 0.5 * difference**2 @ self.weights + 0.5 * z**2 @ self.precision
+        return 0.5 * self.size(difference) ** 2 + 0.5 * z**2 @ self.precision
+
+    def size(self, difference: np.ndarray) -> np.ndarray:
+        """Of differences (..., N), in standard deviations."""
+        return np.sqrt(self.eye(difference) ** 2 @ self.weights)
 
 
 def fit(simulate: Simulate, channels: Sequence[Channel], processes: Mapping[str, Process], dt: float, precision: np.ndarray, *,
-        low: np.ndarray, high: np.ndarray, guesses: int = 32, iterations: int = 60, seed: int = 0, progress: Callable[[Fit], bool] | None = None) -> Fit:
+        low: np.ndarray, high: np.ndarray, given: np.ndarray | None = None, guesses: int = 32, iterations: int = 60, seed: int = 0,
+        progress: Callable[[Fit], bool] | None = None) -> Fit:
     """The unknowns that reproduce a record best, and how far the truth may be from them.
 
     Args:
@@ -82,54 +111,89 @@ def fit(simulate: Simulate, channels: Sequence[Channel], processes: Mapping[str,
         dt: interval of the clock they share, s. It starts where errors of the simulation start, at liftoff.
         precision: (P,) of the prior of each unknown: 1 for the usual spread, 0 for no idea at all.
         low, high: (P,) limits of the unknowns.
+        given: (P,) true for those that nobody asks for but that are not known exactly either, as the wind of the day. They stay
+            at their usual values, and what is not known about them makes the others less certain.
         guesses: flights at random values of the unknowns, the best of which is the start. Some
             unknowns have no effect to first order where they are zero, as the tilt of a vertical
             rail on the apogee, so the usual values can be a place without any direction to go.
         progress: called after every iteration; a true result ends the fit.
     """
-    record = np.concatenate([c.value for c in channels])
+    record, places = np.concatenate([c.value for c in channels]), _places(channels)
+    widest = low, high
+    if given is not None:
+        low, high = np.where(given, 0.0, low), np.where(given, 0.0, high)
 
-    def costs(z: np.ndarray, simulated: np.ndarray, weights: np.ndarray) -> np.ndarray:
+    def costs(z: np.ndarray, simulated: np.ndarray, weights: np.ndarray, eye: _Eye) -> np.ndarray:
         good, out = np.isfinite(simulated).all(axis=1), np.full(len(z), math.inf)
-        out[good] = 0.5 * (record - simulated[good]) ** 2 @ weights + 0.5 * z[good] ** 2 @ precision
+        out[good] = 0.5 * eye(record - simulated[good]) ** 2 @ weights + 0.5 * z[good] ** 2 @ precision
         return out
 
     spread = np.minimum(1.0 / np.sqrt(np.maximum(precision, 1e-12)), _LONGEST_STEP)
     trials = np.clip(np.vstack([np.zeros(len(precision)), spread * np.random.default_rng(seed).standard_normal((guesses, len(precision)))]), low, high)
-    tried = simulate(trials)
-    z, history = trials[int(np.argmin(costs(trials, tried, _weigh(channels, record - tried[0], _doubts(channels, tried[0]))[0])))], []
+    tried, first = simulate(trials), [c.with_sensitivities(None) for c in channels]
+    eye = _Eye(first, processes, dt)
+    z, history = trials[int(np.argmin(costs(trials, tried, _weigh(first, eye(record - tried[0]), _doubts(first, tried[0]))[0], eye)))], []
     for iteration in range(1, iterations + 1):
         simulated, jacobian = _linearise(simulate, z, low, high)
-        difference = record - simulated
         if iteration <= _REWEIGHTED:
-            weights, outliers = _settled_weights(channels, difference, _doubts(channels, simulated), jacobian, z, precision)
-        information, slope = (jacobian.T * weights) @ jacobian + np.diag(precision), (jacobian.T * weights) @ difference - precision * z
-        cost = float(costs(z[None], simulated[None], weights)[0])
+            shaped = [c.with_sensitivities(jacobian[rows]) for rows, c in zip(places, channels)]
+            eye = _Eye(shaped, processes, dt)
+        difference, seen = eye(record - simulated), eye(jacobian.T).T
+        if iteration <= _REWEIGHTED:
+            weights, outliers = _settled_weights(shaped, difference, _doubts(shaped, simulated), seen, z, precision)
+        information, slope = (seen.T * weights) @ seen + np.diag(precision), (seen.T * weights) @ difference - precision * z
+        cost = float(costs(z[None], simulated[None], weights, eye)[0])
         history.append(cost)
         free = ~(((z <= low) & (slope < 0)) | ((z >= high) & (slope > 0)))      # the others would have to leave their limits
         damped = [_Damped(information[np.ix_(free, free)], damping) for damping in _DAMPING]
         steps = np.zeros((len(_DAMPING), len(z)))
         steps[:, free] = [d.step(slope[free]) for d in damped]
-        settled = steps[0] @ information @ steps[0] < 0.05**2 * max(1, free.sum())       # far less than any uncertainty
-        result = Fit(z, simulated, jacobian, weights, outliers, precision, iteration, bool(settled), history)
+        nothing = _NEGLIGIBLE**2 * max(1, free.sum())
+        settled = steps[0] @ information @ steps[0] < nothing
+        result = Fit(z, simulated, jacobian, eye, weights, outliers, precision, iteration, bool(settled), history)
         if (progress is not None and progress(result)) or settled:
             break
         # A little way along each step the simulation already shows how it bends, and the rest of the way can allow for that.
-        bend = simulate(np.clip(z + _PROBE * steps, low, high)) - simulated - _PROBE * steps @ jacobian.T
+        bend = eye(simulate(np.clip(z + _PROBE * steps, low, high)) - simulated - _PROBE * steps @ jacobian.T)
         turns = np.zeros_like(steps)
-        turns[:, free] = [d.step(-(jacobian[:, free].T * weights) @ b / _PROBE**2) for d, b in zip(damped, np.nan_to_num(bend))]
+        turns[:, free] = [d.step(-(seen[:, free].T * weights) @ b / _PROBE**2) for d, b in zip(damped, np.nan_to_num(bend))]
         turns[np.abs(turns).max(axis=1) > np.abs(steps).max(axis=1)] = 0.0
         trials = np.clip(z + steps + turns, low, high)
-        tried = costs(trials, simulate(trials), weights)
+        tried = costs(trials, simulate(trials), weights, eye)
         best = int(np.argmin(tried))
-        if not tried[best] < cost - 1e-4:
+        if not tried[best] < cost - 0.5 * nothing:
             result.converged = True     # as good as the simulation is smooth
             break
         z = trials[best]
-    difference = record - result.simulated + result.jacobian @ result.z         # to the linearised simulation with the usual values
-    result.errors = ErrorModel.usual(channels, processes, dt).learn(difference, result.jacobian)
-    result.mean, result.spread = result.errors.judge(difference, result.jacobian, precision)
+    _allow_for_errors(result, simulate, record, channels, processes, dt, *widest, look_again=given is not None and bool(given.any()))
     return result
+
+
+def _allow_for_errors(result: Fit, simulate: Simulate, record: np.ndarray, channels: Sequence[Channel], processes: Mapping[str, Process], dt: float,
+                      low: np.ndarray, high: np.ndarray, *, look_again: bool) -> None:
+    """Fill in what is known after the last iteration: the errors, and what they leave to know about the unknowns.
+
+    That may lie away from where the fit has ended, and the simulation depend on the unknowns in another way there. A flight that
+    burns out a moment later has its jumps in other places. So the simulation is linearised again where the unknowns seem to be.
+    ``look_again`` also does so where the fit has ended, for the unknowns that it has held.
+    """
+    at, simulated, jacobian, model = result.z, result.simulated, result.jacobian, None
+    if look_again:
+        simulated, jacobian = _linearise(simulate, at, low, high)
+    for look in range(1, _LOOKS + 1):
+        shaped = [c.with_sensitivities(jacobian[rows]) for rows, c in zip(_places(channels), channels)]
+        difference = record - simulated + jacobian @ at         # to the linearised simulation with the usual values
+        model = ErrorModel.usual(shaped, processes, dt, result.precision, model).learn(difference, jacobian)
+        mean, spread = model.judge(difference, jacobian)
+        if look == _LOOKS or (np.abs(np.clip(mean, low, high) - at) < _NEAR * np.sqrt(np.diag(spread))).all():
+            break
+        moved = np.clip(mean, low, high)
+        seen = _linearise(simulate, moved, low, high)
+        improbable = lambda z, values: model.information((record - values)[:, None])[0, 0] + z**2 @ result.precision  # noqa: E731
+        if not (all(np.isfinite(v).all() for v in seen) and improbable(moved, seen[0]) < improbable(at, simulated)):
+            break       # the straight line has led astray
+        at, (simulated, jacobian) = moved, seen
+    result.errors, result.mean, result.spread, result.jacobian = model, mean, spread, jacobian
 
 
 def _doubts(channels: Sequence[Channel], simulated: np.ndarray) -> list[np.ndarray]:
@@ -169,13 +233,14 @@ def _weigh(channels: Sequence[Channel], difference: np.ndarray, doubts: list[np.
 
     What is usual in a channel is found together with the outliers, as the scale of the t distribution
     under which the differences are most probable. It comes on top of the ``doubts``. A channel whose
-    differences last for ``k`` values holds only one in ``k`` independent ones.
+    differences last for ``k`` values holds only one in ``k`` independent ones. Where the eye allows for errors that are known,
+    the usual size is one, or more if the channel is off by more than that.
     """
     weights, outliers, first = np.empty_like(difference), np.empty_like(difference), 0
     for c, doubt in zip(channels, doubts):
         rows = slice(first, first + len(c.value))
         first, off = rows.stop, difference[rows]
-        least = max(c.noise, 1e-9) ** 2
+        least = 1.0 if c.known else max(c.noise, 1e-9) ** 2
         scale = max(float(np.mean(off**2)), least)
         for _ in range(30):
             square = off**2 / (scale + doubt**2)
@@ -183,7 +248,8 @@ def _weigh(channels: Sequence[Channel], difference: np.ndarray, doubts: list[np.
             scale = max(scale * float(np.mean(factor * square)), least)
         outliers[rows] = np.minimum(factor, 1.0)
         weights[rows] = factor / (scale + doubt**2)
-        weights[rows] /= _lasting(np.sqrt(weights[rows]) * off)
+        if not c.known:         # otherwise the eye has already seen to it
+            weights[rows] /= _lasting(np.sqrt(weights[rows]) * off)
     return weights, outliers
 
 
