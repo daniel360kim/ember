@@ -299,6 +299,20 @@ def _top(height: Signal) -> int:
     return int(records[np.argmax(pause > patience)])
 
 
+def climb_left(signals: Mapping[str, Signal]) -> float:
+    """How much higher the rocket coasts after the end of the record, m. Infinite if the record holds no height.
+
+    A record that ends on the way up has a highest point as well, but there the rocket has not come to rest as it does at the apogee.
+    """
+    height = _height(signals)
+    if height is None:
+        return math.inf
+    begin = min(int(np.searchsorted(height.time, height.time[-1] - 1.0)), len(height.time) - 3)      # of the last second
+    t, h = height.time[begin:] - height.time[-1], height.value[begin:]
+    speed, _ = np.polyfit(t, h + 0.5 * G0 * t**2, 1)        # upward, at the end
+    return max(speed, 0.0) ** 2 / (2.0 * G0)
+
+
 def opening_time(signals: Mapping[str, Signal]) -> float:
     """When something began to pull at the coasting rocket shortly before its highest point, infinite if nothing did.
 

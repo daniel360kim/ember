@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from ember_sim.core.constants import G0
-from ember_sim.sysid.flightlog import Liftoff, Signal, apogee_time, find_liftoff, noise_level, opening_time, read_log, standard_altitude, thin
+from ember_sim.sysid.flightlog import Liftoff, Signal, apogee_time, climb_left, find_liftoff, noise_level, opening_time, read_log, standard_altitude, thin
 from ember_sim.validation.dataset import altimeter_reading, load_case
 
 ROCKETPY = Path("/home/user/rocketpy-team/rocketpy/data/rockets")
@@ -70,6 +70,24 @@ def test_the_top_is_not_the_spike_of_the_ejection_charge(tmp_path):
     height[(t > top + 2.0) & (t < top + 2.2)] += 900.0
     log = read_log(table(tmp_path / "log.csv", time=t, altitude=height))
     assert apogee_time(log.signals) == pytest.approx(top, abs=0.1) and log.liftoff.time == pytest.approx(0.0, abs=0.2)
+
+
+@pytest.mark.parametrize("rate, noise", [(200.0, 0.5), (10.0, 0.3), (1.0, 0.0)])
+@pytest.mark.parametrize("end", [4.0, 10.0, 12.23, 16.0])
+def test_how_much_higher_the_rocket_climbs_after_the_end_of_the_record(rate, noise, end):
+    """Without drag it is what the books say, and nothing for a record that goes on to the top or beyond."""
+    t = np.arange(0.0, end + 1e-9, 1 / rate)
+    height, _ = climb(t)
+    left = climb(np.array([12.23]))[0][0] - height[-1] if t[-1] < 12.23 else 0.0
+    found = climb_left({"altitude": Signal(t, height + noise * np.random.default_rng(0).standard_normal(len(t)), "a")})
+    assert found == pytest.approx(left, rel=0.05, abs=0.05)
+    assert climb_left({"load_factor": Signal(t, height, "f")}) == math.inf, "nobody knows without a height"
+
+
+def test_a_record_that_falls_silent_on_the_ground_climbs_no_more():
+    """Some write a last line long after the others."""
+    t = np.append(np.arange(0.0, 24.0, 0.1), 60.0)
+    assert climb_left({"altitude": Signal(t, climb(t)[0], "a")}) == 0.0
 
 
 @pytest.mark.parametrize("name", ["specific_force.z", "acceleration.up"])
