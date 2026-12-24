@@ -13,7 +13,8 @@ typically moves the RMS tilt of a flight by 0.01 degrees, where flights differ f
 
 A flight counts as *held* if the nose stays within ``max_tilt_deg`` of where the guidance wants it while
 the flight computer steers, that is from leaving the pad or rail to burnout. All flights go on to
-the top of the trajectory. Flight 0 is the nominal rocket, launched without extra tilt.
+the top of the trajectory. Flight 0 is the nominal rocket, launched without extra tilt. Parachutes open as the
+vehicle file says for every contender, also for the firmware, whose own orders say nothing about its steering.
 
 The job "evaluate" leaves in its run directory
 
@@ -38,6 +39,7 @@ import torch
 
 from ..core.params import PARAMS, EpisodeParams, param_slice
 from ..runs import Run, Snapshot, json_safe
+from ..spec.control import FirmwareSpec
 from ..spec.jobs import Contender, EvaluationSpec
 from ..spec.simulation import SimulationSpec
 from .factory import build_controller
@@ -173,8 +175,12 @@ class Comparison:
         native = functools.cache(functools.partial(CompiledPlant, background=False))
         settings = SimulationSpec(rtol=1e-4, stop="apogee", output_rate=max(1.0 / dt, 1.0 / _FRAME))
         for c in spec.contenders:
+            design = c.controller
+            if isinstance(design, FirmwareSpec):
+                # As long as it may order a parachute it is followed beyond burnout, and would be blamed for the tumbling there.
+                design = design.model_copy(update={"opens_parachute": False})
             try:
-                controller = build_controller(c.controller, vehicle, dt=dt, base_dir=base_dir)
+                controller = build_controller(design, vehicle, dt=dt, base_dir=base_dir)
                 loop = build_loop(vehicle, estimator=c.estimator or spec.estimator, guidance=spec.guidance, controller=controller, dt=dt)
             except (ValueError, OSError) as e:
                 raise ValueError(f"contender {c.name!r}: {e}") from e

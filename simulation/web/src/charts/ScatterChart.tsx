@@ -8,7 +8,7 @@ import { displayUnit, type UnitMeta } from "../lib/units";
 import { ChartFrame, LegendEntry, type ChartHeight } from "./ChartFrame";
 import styles from "./charts.module.css";
 import { toImage, type Table } from "./export";
-import { padded, RIGHT, scale, xAxis, yAxis } from "./plot";
+import { padded, RIGHT, scale, xAxis, yAxis } from "./look";
 
 export interface ScatterGroup {
   id: string;

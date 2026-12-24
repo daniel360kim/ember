@@ -92,8 +92,8 @@ class FirmwareSpec(Spec):
     type: Literal["firmware"] = "firmware"
     source: Optional[str] = F(None, "Path to firmware/flight_computer; blank finds it next to the simulation")
     kp: float = F(0.8, "CMD_PID_SET proportional gain", ge=0)
-    ki: float = F(0.1, "CMD_PID_SET integral gain", ge=0)
-    kd: float = F(0.15, "CMD_PID_SET derivative gain", ge=0)
+    ki: float = F(0.1, "CMD_PID_SET integral gain", unit="1/s", ge=0)
+    kd: float = F(0.15, "CMD_PID_SET derivative gain", unit="s", ge=0)
     opens_parachute: bool = F(True, "The state machine opens the recovery devices that the vehicle opens at the apogee; "
                                     "otherwise they open as the vehicle file says, and the flight computer is followed until burnout")
 

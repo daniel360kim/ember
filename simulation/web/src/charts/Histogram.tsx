@@ -9,7 +9,7 @@ import styles from "./charts.module.css";
 import { histogram, shownUnit, type LineSeries } from "./data";
 import { toImage } from "./export";
 import { axisLabel } from "./LineChart";
-import type { Marker } from "./plot";
+import type { Marker } from "./look";
 import { Plot } from "./Plot";
 import { ChartSync, useHover } from "./sync";
 

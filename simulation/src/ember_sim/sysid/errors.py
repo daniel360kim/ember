@@ -14,15 +14,21 @@ not take the difference in speed away again (:func:`motion`). The error of a sen
 channel of that sensor. The *noise* is independent from value to value; its tails are those of Student's t
 distribution, so that a few values far off do not pass for a large error at all times.
 
-How strong all of this is follows from what no values of the unknowns ``z`` can explain. The probability
-of the differences with all ``z`` integrated out has a closed form ("restricted maximum likelihood"),
+How strong all of this is follows from what no reasonable values of the unknowns ``z`` can explain. The probability
+of the differences whatever ``z`` is, given what is known about ``z`` beforehand, has a closed form ("marginal likelihood"),
 and it is largest for the right strengths.
+
+Some errors are known better beforehand than a short record can show, such as the play in a servo. The strengths of
+those stay as they are, and the fit itself allows for them (:func:`lasting`).
+
+An error can also have the effect of an unknown: a servo that turns too far for a moment acts like one with too large a
+gain. Then its path is the sensitivity to that unknown, and no record can tell a gain from the mean of such errors.
 """
 
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Callable, Mapping, Sequence
 
 import numpy as np
@@ -30,7 +36,7 @@ from scipy.linalg import block_diag, cho_solve, solve_triangular
 from scipy.optimize import minimize
 
 FREEDOM = 4.0                               # degrees of freedom of the t distribution
-_FLAT = 1e-4                                # precision of a prior that says next to nothing
+_LEAST_PRECISION = 1e-4                     # of the prior of an unknown; that says next to nothing
 _DOUBT = math.log(10.0)                     # strengths and times ten times larger or smaller than usual are no surprise
 
 
@@ -38,6 +44,7 @@ _DOUBT = math.log(10.0)                     # strengths and times ten times larg
 class Process:
     strength: float                         # usual standard deviation, in whatever unit its paths expect
     time: float                             # s, usual correlation time
+    known: bool = False                     # nothing is to be learned about these two
 
 
 @dataclass(frozen=True)
@@ -50,6 +57,17 @@ class Channel:
     paths: Mapping[str, np.ndarray]         # process -> (n, G), from its value in every interval of the clock to these values
     doubt: np.ndarray | float = 0.0         # (n,) usual size of lasting errors of the sensor itself, by which a fit had better not be led
     timing: float = 0.0                     # intervals of the clock by which sudden changes may come early or late, for the same reason
+    known: bool = False                     # a fit can rely on the paths and on the strengths of all these processes
+    alike: Mapping[str, tuple[int, float]] = field(default_factory=dict)        # process -> the unknown that it acts like, and what 1 of it is in units of the unknown
+
+    def with_sensitivities(self, jacobian: np.ndarray | None) -> "Channel":
+        """``jacobian`` (n, P) scales the paths of processes that act like an unknown. As long as it is None, these are left out."""
+        if not self.alike:
+            return self
+        paths = {name: path for name, path in self.paths.items() if name not in self.alike}
+        if jacobian is not None:
+            paths.update({name: self.paths[name] * (size * jacobian[:, k])[:, None] for name, (k, size) in self.alike.items()})
+        return replace(self, paths=paths, alike={})
 
 
 def motion(dt: float, damping: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -67,6 +85,18 @@ def motion(dt: float, damping: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.n
     return push - damping[:, None] * speed, speed, distance
 
 
+def lasting(channel: Channel, processes: Mapping[str, Process], dt: float) -> np.ndarray:
+    """(n, n) lower triangular factor of the covariance of all errors in the values of a channel.
+
+    Differences divided by it are independent and of size one: of every value remains what is new in it compared with those before.
+    """
+    covariance = channel.noise**2 * np.eye(len(channel.value))
+    for name, path in channel.paths.items():
+        instants, p = dt * np.arange(path.shape[1]), processes[name]
+        covariance += path @ (p.strength**2 * np.exp(-np.abs(np.subtract.outer(instants, instants)) / p.time)) @ path.T
+    return np.linalg.cholesky(covariance)
+
+
 @dataclass(frozen=True)
 class _Group:
     """Channels that share a process, and all processes that act on them.
@@ -76,6 +106,7 @@ class _Group:
         paths: (n, m G) for each channel, from the courses of the m processes in a row.
         settings: logarithms of the strengths, of the correlation times (s), and of the noise of each channel.
         usual: the same as far as they are known beforehand.
+        known: there is nothing to be learned about them.
     """
 
     processes: tuple[str, ...]
@@ -83,6 +114,7 @@ class _Group:
     paths: tuple[np.ndarray, ...]
     settings: np.ndarray
     usual: np.ndarray
+    known: bool
 
     @property
     def strengths(self) -> np.ndarray:
@@ -122,13 +154,14 @@ class ErrorModel:
     so the work is one Cholesky factor of the size of the clock (Woodbury's identity).
     """
 
-    def __init__(self, dt: float, groups: Sequence[_Group], weights: np.ndarray):
+    def __init__(self, dt: float, groups: Sequence[_Group], weights: np.ndarray, precision: np.ndarray):
         self.dt, self.groups = dt, tuple(groups)
         self.weights = weights                  # (N,) of the values, less than one where the noise is unusually large
+        self.precision = precision              # (P,) of the unknowns, which are normal around zero as long as nobody has seen the record
 
     @classmethod
-    def usual(cls, channels: Sequence[Channel], processes: Mapping[str, Process], dt: float) -> "ErrorModel":
-        """What to assume before any fit."""
+    def usual(cls, channels: Sequence[Channel], processes: Mapping[str, Process], dt: float, precision: np.ndarray, learned: "ErrorModel | None" = None) -> "ErrorModel":
+        """What to assume before any fit, or with the settings of a model that has already ``learned`` from the same record."""
         first, groups, left = np.cumsum([0, *(len(c.value) for c in channels)]), [], list(range(len(channels)))
         while left:
             names, members = set(channels[left[0]].paths), []
@@ -141,13 +174,16 @@ class ErrorModel:
             usual = np.log([*(processes[p].strength for p in acting), *(processes[p].time for p in acting),
                             *(max(channels[k].noise, 1e-4 * np.ptp(channels[k].value), 1e-9) for k in members)])
             groups.append(_Group(acting, tuple(slice(first[k], first[k + 1]) for k in members),
-                                 tuple(np.hstack([channels[k].paths.get(p, absent(channels[k])) for p in acting]) for k in members), usual, usual))
-        return cls(dt, groups, np.ones(first[-1]))
+                                 tuple(np.hstack([channels[k].paths.get(p, absent(channels[k])) for p in acting]) for k in members), usual, usual,
+                                 bool(acting) and all(processes[p].known for p in acting)))
+        if learned is None:
+            return cls(dt, groups, np.ones(first[-1]), precision)
+        return cls(dt, [replace(g, settings=old.settings) for g, old in zip(groups, learned.groups)], learned.weights, precision)
 
     @property
     def settings(self) -> dict[str, tuple[float, float]]:
-        """Strength and correlation time (s) of every process."""
-        return {name: (float(s), float(t)) for g in self.groups for name, s, t in zip(g.processes, g.strengths, g.times)}
+        """Strength and correlation time (s) of every process about which there was something to learn."""
+        return {name: (float(s), float(t)) for g in self.groups if not g.known for name, s, t in zip(g.processes, g.strengths, g.times)}
 
     # -- using it --------------------------------------------------------------------------
 
@@ -171,47 +207,51 @@ class ErrorModel:
     # -- learning it -----------------------------------------------------------------------
 
     def learn(self, difference: np.ndarray, jacobian: np.ndarray) -> "ErrorModel":
-        """The settings under which the ``difference`` (N,) of record and simulation is most probable, whatever the unknowns are."""
+        """The settings under which the ``difference`` (N,) between record and simulation is most probable."""
         both = np.column_stack([jacobian, difference])
         # The weights depend on the settings and the other way round. They come first, or the few values
         # at the end of a burn that takes a little longer would pass for a large error at all times.
         model = self._reweighted(both)
         for _ in range(2):
             sums = [model._sums(g, both) for g in model.groups]
-            for k in range(len(model.groups)):
+            for k in [k for k, g in enumerate(model.groups) if not g.known]:
                 others = [model._evidence(g, s) for i, (g, s) in enumerate(zip(model.groups, sums)) if i != k]
                 groups = list(model.groups)
                 groups[k] = model._learned(groups[k], sums[k], others)
-                model = ErrorModel(self.dt, groups, model.weights)
+                model = ErrorModel(self.dt, groups, model.weights, self.precision)
             model = model._reweighted(both)
         return model
 
-    def judge(self, difference: np.ndarray, jacobian: np.ndarray, precision: np.ndarray, *, draws: int = 200, seed: int = 0) -> tuple[np.ndarray, np.ndarray]:
-        """What the differences (N,) say about unknowns whose prior is normal around zero with this ``precision`` (P,).
-
-        Returns the mean (P,) and the covariance (P, P) of the unknowns given the record.
+    def judge(self, difference: np.ndarray, jacobian: np.ndarray, *, draws: int = 200, seed: int = 0) -> tuple[np.ndarray, np.ndarray]:
+        """Mean (P,) and covariance (P, P) of the unknowns given the differences (N,).
 
         A single flight, ten or twenty times as long as an error lasts, shows the settings only roughly, so
         the result is averaged over all that are probable. They are drawn from the normal distribution
         that fits their probability at its maximum, and each draw counts as much as it is more probable
         than that distribution says (importance sampling).
         """
-        both, prior, rng = np.column_stack([jacobian, difference]), np.diag(precision), np.random.default_rng(seed)
+        both, rng, count = np.column_stack([jacobian, difference]), np.random.default_rng(seed), jacobian.shape[1]
         sums = [self._sums(g, both) for g in self.groups]
+        evidence = [self._evidence(g, s) for g, s in zip(self.groups, sums)]
+        if all(g.known for g in self.groups):
+            draws = 1
         drawn, off = [], np.zeros(draws)        # settings of each group; how improbable they are among those drawn
         for k, (g, s) in enumerate(zip(self.groups, sums)):
-            others = [self._evidence(o, t) for i, (o, t) in enumerate(zip(self.groups, sums)) if i != k]
+            if g.known:
+                drawn.append(None)
+                continue
+            others = [e for i, e in enumerate(evidence) if i != k]
             values, axes = np.linalg.eigh(_curvature(lambda x: self._surprise(replace(g, settings=x), s, others), g.settings))
             white = rng.standard_normal((draws, len(values)))
             drawn.append(g.settings + white / np.sqrt(np.maximum(values, 1.0 / _DOUBT**2)) @ axes.T)
             off += 0.5 * (white**2).sum(axis=1)
-        chance, means, covariances = np.zeros(draws), np.zeros((draws, len(precision))), np.zeros((draws, len(precision), len(precision)))
+        chance, means, covariances = np.zeros(draws), np.zeros((draws, count)), np.zeros((draws, count, count))
         for k in range(draws):
-            groups = [replace(g, settings=x[k]) for g, x in zip(self.groups, drawn)]
-            parts = [self._evidence(g, s) for g, s in zip(groups, sums)]
+            groups = [g if x is None else replace(g, settings=x[k]) for g, x in zip(self.groups, drawn)]
+            parts = [e if x is None else self._evidence(g, s) for g, s, e, x in zip(groups, sums, evidence, drawn)]
             chance[k] = off[k] - self._surprise_of(parts) - sum(g.improbability() for g in groups)
             gram = sum(part for part, _ in parts)
-            covariances[k] = np.linalg.pinv(gram[:-1, :-1] + prior)
+            covariances[k] = np.linalg.inv(self._with_prior(gram[:-1, :-1]))
             means[k] = covariances[k] @ gram[:-1, -1]
         share = np.exp(chance - chance.max())
         share /= share.sum()
@@ -245,11 +285,10 @@ class ErrorModel:
         except np.linalg.LinAlgError:
             return 1e12
 
-    @staticmethod
-    def _surprise_of(parts: Sequence[tuple[np.ndarray, float]]) -> float:
+    def _surprise_of(self, parts: Sequence[tuple[np.ndarray, float]]) -> float:
         """Minus the logarithm of the probability of the record, up to a constant, whatever the unknowns are."""
         gram, determinant = (sum(v) for v in zip(*parts))
-        factor = np.linalg.cholesky(_hardly_restricted(gram[:-1, :-1]))
+        factor = np.linalg.cholesky(self._with_prior(gram[:-1, :-1]))
         explained = solve_triangular(factor, gram[:-1, -1], lower=True, check_finite=False)
         return 0.5 * float(gram[-1, -1] - explained @ explained + determinant) + float(np.log(np.diag(factor)).sum())
 
@@ -268,18 +307,17 @@ class ErrorModel:
     def _reweighted(self, both: np.ndarray) -> "ErrorModel":
         """Less weight for values whose noise would have to be much larger than usual."""
         gram = sum(self._evidence(g, self._sums(g, both))[0] for g in self.groups)
-        left = both[:, -1] - both[:, :-1] @ np.linalg.solve(_hardly_restricted(gram[:-1, :-1]), gram[:-1, -1])
+        left = both[:, -1] - both[:, :-1] @ np.linalg.solve(self._with_prior(gram[:-1, :-1]), gram[:-1, -1])
         courses, weights = self.explain(left[:, None]), self.weights.copy()
         for g in self.groups:
             together = np.concatenate([courses[p][:, 0] for p in g.processes])
             for rows, path, usual in zip(g.rows, g.paths, g.noise):
                 weights[rows] = (FREEDOM + 1.0) / (FREEDOM + ((left[rows] - path @ together) / usual) ** 2)
-        return ErrorModel(self.dt, self.groups, weights)
+        return ErrorModel(self.dt, self.groups, weights, self.precision)
 
-
-def _hardly_restricted(information: np.ndarray) -> np.ndarray:
-    """Information about the unknowns together with a prior that says next to nothing. It covers the rounding errors, too."""
-    return information + (_FLAT + 1e-12 * float(np.trace(information))) * np.eye(len(information))
+    def _with_prior(self, information: np.ndarray) -> np.ndarray:
+        """All that is known about the unknowns. The least precision covers rounding errors, too."""
+        return information + np.diag(np.maximum(self.precision, _LEAST_PRECISION + 1e-12 * float(np.trace(information))))
 
 
 def _inverse_of_one(strength: float, time: float, dt: float, n: int) -> tuple[np.ndarray, float]:

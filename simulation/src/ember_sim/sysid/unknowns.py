@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Sequence
 
 import numpy as np
@@ -19,6 +19,8 @@ _NOT_IN_A_RECORD = {
 }
 _FARTHEST = 8.0             # times the usual spread; nothing real lies beyond
 _LONGEST_DELAY = 0.05       # s, sim.loop.MAX_EXTRA_DELAY
+_WEIGHED = 0.01             # doubt of a mass that comes from a scale, as a fraction
+_FORECAST = 1.5             # m/s, of a wind that comes from weather data; docs/validation.md takes the same
 
 
 @dataclass(frozen=True)
@@ -73,6 +75,18 @@ def episode_unknowns(names: Sequence[str]) -> list[Unknown]:
                 unknown = _unknown(p, f"{whole}.{label}" if label else whole, k)
                 found[unknown.name] = unknown
     return list(found.values())
+
+
+def given_unknowns(asked: Sequence[Unknown], *, weighed: bool, weather_known: bool) -> list[Unknown]:
+    """What a simulation takes from the vehicle file and the weather report, but nobody knows exactly: mass, wind and rail.
+
+    Whoever takes them for exact blames thrust and drag for them. What only shows in combination with something
+    asked for, such as the inertia behind the effect of a nozzle, is left out: the answer refers to the vehicle file.
+    """
+    names = {u.name for u in asked}
+    doubts = {"dry_mass_scale": _WEIGHED if weighed else None, "wind_offset.east": _FORECAST if weather_known else None,
+              "wind_offset.north": _FORECAST if weather_known else None, "launch_tilt.x": None, "launch_tilt.y": None}
+    return [u if (spread := doubts[u.name]) is None else replace(u, spread=spread) for u in episode_unknowns(list(doubts)) if u.name not in names]
 
 
 def _unknown(p: ParamDef, name: str, component: int) -> Unknown:

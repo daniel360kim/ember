@@ -8,7 +8,7 @@ import { displayUnit } from "../lib/units";
 import type { Playback } from "../playback/playback";
 import styles from "./charts.module.css";
 import { alignPane, columnsOf, type LineSeries } from "./data";
-import { bandEdge, bandFill, drawLimits, drawMarkers, drawSpans, lineOptions, padded, RIGHT, scale, stackFill, stepsOfData, xAxis, yAxis, type Limit, type Marker, type Span } from "./plot";
+import { bandEdge, bandFill, drawLimits, drawMarkers, drawSpans, lineOptions, padded, RIGHT, scale, stackFill, stepsOfData, xAxis, yAxis, type Limit, type Marker, type Span } from "./look";
 import type { ChartSync } from "./sync";
 
 export interface PlotProps {

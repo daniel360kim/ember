@@ -5,6 +5,8 @@ import math
 
 import numpy as np
 import pytest
+from control.firmware_pid import COMPILER
+from control.flying import atlas_spec
 from control.hopper import CROOKED, GENTLE, eager, hopper  # noqa: F401
 
 from ember_sim import jobs
@@ -13,7 +15,7 @@ from ember_sim.control.evaluate import MEASURES, Entrant, Judged, compare, judge
 from ember_sim.runs import RunStore, Snapshot
 from ember_sim.sim.mission import run_mission
 from ember_sim.sim.result import Flight, FlightEvent
-from ember_sim.spec import Contender, EstimatorSpec, EvaluationSpec, LaunchSpec, LqrSpec, MissionSpec, NoController, PolicySpec, SimulationSpec
+from ember_sim.spec import Contender, EstimatorSpec, EvaluationSpec, FirmwareSpec, LaunchSpec, LqrSpec, MissionSpec, NoController, PidSpec, PolicySpec, SimulationSpec
 
 LIMITS = dict(max_tilt=math.radians(45.0), gimbal_limit=math.radians(5.0), vertical=True)
 
@@ -195,6 +197,18 @@ def test_a_stopped_job_keeps_the_flights_that_all_contenders_have_flown(eager, t
     run = jobs.create_job(RunStore(tmp_path), "evaluate", specification(Contender(name="none", controller=NoController())))
     monkeypatch.setattr(type(run), "should_stop", lambda self: (self.path / "artifacts" / "comparison.json").exists())
     assert jobs.execute(run)["flights"] == 2 and run.info["status"] == "stopped"
+
+
+@pytest.mark.skipif(COMPILER is None, reason="needs a C++ compiler")
+def test_the_firmware_is_judged_by_its_steering(eager):  # noqa: F811
+    """In a flight of its own it is followed down to the ground, because it may open the parachute. Here that would
+    blame it for the tumbling of a finless rocket after burnout."""
+    contenders = [Contender(name="firmware", controller=FirmwareSpec()), Contender(name="pid", controller=PidSpec())]
+    comparison = compare(EvaluationSpec(vehicle=atlas_spec(), contenders=contenders, flights=1, seed=1))
+    firmware, pid = (e.judged[0] for e in comparison.entrants)
+    assert (firmware.outcome, pid.outcome) == ("held", "held") and len(firmware.tilt) == len(pid.tilt)
+    assert firmware.numbers["apogee"] == pytest.approx(pid.numbers["apogee"], rel=0.05)
+    assert comparison.report()["contenders"][0]["controller"]["opens_parachute"] is True, "the report names it as it was given"
 
 
 def test_mistakes_are_named():
