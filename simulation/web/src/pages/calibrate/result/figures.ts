@@ -1,6 +1,7 @@
 import { formatNumber, formatQuantity } from "../../../lib/format";
 import { displayUnit, unitLabel } from "../../../lib/units";
 import { channelName, channelUnit, inOrder, type CalibratedChannel, type Calibration } from "../calibration";
+import { decimalsOf } from "../words";
 
 /** What a calibration has achieved, in numbers and in a sentence. */
 
@@ -18,17 +19,47 @@ const off = (channel: CalibratedChannel, value: number): string => formatQuantit
 /** Two digits, also where the second one is a zero: 0.40 next to 0.36. */
 const twoDigits = (value: number): string => (value >= 100 ? value.toFixed(0) : value.toPrecision(2));
 
-/** The apogee, and how far the simulation is from every recorded quantity. */
-export function figuresOf({ apogee, channels }: Calibration): Figure[] {
-  const top = apogee
-    ? [
-        { id: "recorded", label: "Apogee, recorded", value: formatNumber(apogee.recorded, 4), unit: "m", beside: "", hint: "Highest reading of the instrument" },
-        { id: "apogee", label: "Apogee, calibrated", value: formatNumber(apogee.after, 4), unit: "m", beside: `was ${formatNumber(apogee.before, 4)}`, hint: `What the instrument would have shown in the calibrated flight. Between ${formatNumber(apogee.low, 4)} and ${formatNumber(apogee.high, 4)} m are possible after all that is known.` },
-      ]
-    : [];
+/** How high the calibrated rocket itself gets, give or take what is not known about the barometer, and by which share of that its reading is off. Null without a barometer. */
+function flownOf({ apogee, instruments }: Calibration): { height: string; deviation: string; off: number } | null {
+  const scale = instruments.find(({ name }) => name === "barometer scale");
+  if (!apogee?.flown || !scale) return null; // older results do not say
+  const deviation = (apogee.flown * scale.deviation) / scale.value;
+  const decimals = decimalsOf(deviation);
+  return { height: apogee.flown.toFixed(decimals), deviation: deviation.toFixed(decimals), off: apogee.after / apogee.flown - 1 };
+}
+
+/** The highest point: as recorded, as the instrument would show it after the calibration, and as the rocket itself has it. */
+function apogeeOf(result: Calibration): Figure[] {
+  const { apogee, window: [, end], horizon } = result;
+  if (!apogee) return [];
+  const { recorded, before, after, low, high } = apogee;
+  const flown = flownOf(result);
+  const range = end < horizon && low !== undefined && high !== undefined ? [formatNumber(low, 4), formatNumber(high, 4)] : null;
   return [
-    ...top,
-    ...inOrder(channels).flatMap((channel): Figure[] => {
+    {
+      id: "recorded", label: "Apogee, recorded", value: formatNumber(recorded, 4), unit: "m", beside: range ? `foretold ${range.join(" to ")}` : "",
+      hint: `Highest reading of the instrument.${range ? ` Nine of ten flights that fit the log until ${formatNumber(end, 3)} s reach between ${range.join(" and ")} m on it.` : ""}`,
+    },
+    { id: "apogee", label: "Apogee, calibrated", value: formatNumber(after, 4), unit: "m", beside: `was ${formatNumber(before, 4)}`, hint: "What the instrument would have shown in the calibrated flight." },
+    ...(flown ? [{ id: "flown", label: "Rocket itself", value: flown.height, unit: "m", beside: `± ${flown.deviation}`, hint: "How high the calibrated rocket gets. A barometer shows something else, because it takes the air for warmer or colder than it is." }] : []),
+  ];
+}
+
+/** From this share on a sentence says how far the instrument is off. */
+const NOTICEABLE = 0.01;
+
+/** "The calibrated rocket itself gets to 592 ± 15 m: by this fit the barometer shows 2.3 % too little." */
+export function heightText(result: Calibration): string {
+  const flown = flownOf(result);
+  if (!flown || Math.abs(flown.off) < NOTICEABLE) return "";
+  return `The calibrated rocket itself gets to ${flown.height} ± ${flown.deviation} m: by this fit the barometer shows ${formatNumber(100 * Math.abs(flown.off), 2)} % too ${flown.off < 0 ? "little" : "much"}.`;
+}
+
+/** The apogee, and how far the simulation is from every recorded quantity. */
+export function figuresOf(result: Calibration): Figure[] {
+  return [
+    ...apogeeOf(result),
+    ...inOrder(result.channels).flatMap((channel): Figure[] => {
       const { fitted, held_out: rest } = channel.misfit;
       if (!fitted) return [];
       const { unit, scale } = displayUnit(channelUnit(channel));

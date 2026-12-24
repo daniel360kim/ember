@@ -121,10 +121,14 @@ export function calibrationOf(config: Pick<CalibrationSpec, "parameters" | "log"
   const heights = (scale: number) => time.map((t) => climb(t, scale).height);
   const [recorded, before, after] = [0.95, 1, 0.952].map((scale) => Math.max(...heights(scale))) as [number, number, number];
   return {
-    parameters: estimates, instruments: [{ name: "barometer lag", unit: "s", usual: 0.1, spread: 0.25, value: 0.14, deviation: 0.03, interval: [0.08, 0.2], learned: 0.98 }],
+    parameters: estimates,
+    instruments: [
+      { name: "barometer lag", unit: "s", usual: 0.1, spread: 0.25, value: 0.14, deviation: 0.03, interval: [0.08, 0.2], learned: 0.98 },
+      { name: "barometer scale", unit: "x", usual: 1, spread: 0.04, value: 0.98, deviation: 0.02, interval: [0.94, 1.02], learned: 0.75 },
+    ],
     given: [{ name: "dry_mass_scale", unit: "x", usual: 1, spread: 0.03 }], vehicle: typeof config.vehicle === "string" ? [] : changesOf(config.vehicle, estimates), correlations: estimates.map((_, i) => estimates.map((__, k) => (i === k ? 1 : 0.4))), inseparable: [],
     channels: [channel("altitude", "m", heights, 3), channel("specific_force.z", "m/s^2", (scale) => time.map((t) => climb(t, scale).force), 0.6)],
-    errors: { force: { strength: 0.03, time: 1 } }, apogee: { recorded, before, after, low: after - 3, expected: after, high: after + 3 },
+    errors: { force: { strength: 0.03, time: 1 } }, apogee: { recorded, before, after, flown: after / 0.98 },
     log: { name: config.log.split("/").at(-1)!, liftoff: { time: PAD, uncertainty: 0.03, method: "first push of the accelerometer" }, states: [] },
     window: [0, 9], horizon: 9, iterations: 5, converged: true, bend: 0.4, notes: [],
   };

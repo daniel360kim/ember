@@ -17,7 +17,7 @@ import { logId } from "../setup/setup";
 import { kindOf, unknownLabel, withLabels } from "../unknowns";
 import { clauseOf, differenceText, headline, listed } from "../words";
 import { Estimates, type Compared } from "./Estimates";
-import { figuresOf, followText } from "./figures";
+import { figuresOf, followText, heightText } from "./figures";
 import { OpenQuestions } from "./OpenQuestions";
 import { ResultCharts } from "./ResultCharts";
 
@@ -120,7 +120,7 @@ function Result({ run, result, config }: { run: RunInfo; result: Calibration; co
           {simulated && <Badge>simulated flight</Badge>}
         </StatusDot>
         <p>
-          {also} {followText(result)}
+          {also} {followText(result)} {heightText(result)}
         </p>
       </div>
       <div className={styles.figures}>

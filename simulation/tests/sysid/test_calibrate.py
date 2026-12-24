@@ -73,9 +73,26 @@ def test_a_flight_with_known_parameters(rocket, tmp_path):
     before, after = (result.misfit(simulated, fitted=True) for simulated in (result.before, result.after))
     assert before["altitude"] > 20.0 and after["altitude"] < 1.0 and after["specific_force.z"] < 0.5 * before["specific_force.z"]
     top = result.apogee()
-    assert abs(top["after"] - top["recorded"]) < 1.5 < 20.0 < abs(top["before"] - top["recorded"]) and top["low"] <= top["high"]
-    short = calibrate(rocket(tmp_path, truth)(["thrust_scale", "ca_scale"], window=(0.0, 3.0)))
-    assert short.apogee()["recorded"] == pytest.approx(top["recorded"], abs=2.0), "the window says what is fitted, not what is compared"
+    assert abs(top["after"] - top["recorded"]) < 1.5 < 20.0 < abs(top["before"] - top["recorded"])
+    assert "low" not in top, "what the instrument has shown there is no question"
+    short = calibrate(rocket(tmp_path, truth)(["thrust_scale", "ca_scale"], window=(0.0, 3.0))).apogee()
+    assert short["recorded"] == pytest.approx(top["recorded"], abs=2.0), "the window says what is fitted, not what is compared"
+    assert short["low"] < short["expected"] < short["high"], "and the rest is foretold"
+
+
+def test_how_high_the_rocket_was_is_not_what_the_altimeter_shows(rocket, tmp_path):
+    """On a warm day it shows too little, here 4 percent. The accelerometer knows better."""
+    class Warm(PointMass):
+        def fly(self, ep):
+            flight, = super().fly(ep)
+            flight.data["pressure"] = 101325.0 * (1.0 - 0.96 * flight.data["altitude"] / 44330.8) ** 5.2559
+            self.top = flight.summary["apogee"]
+            return [flight]
+
+    real = Warm()
+    top = calibrate(rocket(tmp_path, {"thrust_scale": 1.05}, real=real, accelerometer=0.02)(["thrust_scale"])).apogee()
+    assert top["recorded"] == pytest.approx(0.96 * real.top, rel=0.01) and top["after"] == pytest.approx(top["recorded"], rel=0.01)
+    assert top["flown"] == pytest.approx(real.top, rel=0.015)
 
 
 def test_a_parachute_that_opens_early_ends_the_comparison(rocket, tmp_path):
@@ -201,6 +218,7 @@ def test_the_job_leaves_its_results_in_the_run(rocket, tmp_path):
     n = len(channel["time"])
     assert channel["name"] == "altitude" and all(len(channel[k]) == n for k in ("recorded", "before", "after", "low", "high", "weight"))
     assert channel["misfit"]["fitted"].keys() == {"before", "after"} and report["apogee"]["recorded"] > 100.0 and 0.0 < report["chance"] <= 1.0
+    assert report["apogee"].keys() == {"recorded", "before", "after", "flown"} and summary["apogee"] == report["apogee"]
 
     dispersions = yaml.safe_load((run.path / "artifacts" / "dispersions.yaml").read_text())
     mission = MissionSpec(vehicle="sparrow", flights=3, dispersions=dispersions)

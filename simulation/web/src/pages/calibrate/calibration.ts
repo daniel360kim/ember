@@ -80,7 +80,11 @@ export interface Calibration {
   channels: CalibratedChannel[];
   /** What the parameters cannot explain: `strength` of every kind of error, "force" as a fraction of the force on the rocket. */
   errors: Record<string, { strength: number; time: number }>;
-  apogee: { recorded: number; before: number; after: number; low: number; expected: number; high: number } | null;
+  /**
+   * What the instrument shows of the highest point, and how high the calibrated rocket itself is `flown`, which results of older versions lack. Where the
+   * window ends before that, `low` to `high` holds nine of ten flights that fit the log until then; in older results also where it does not.
+   */
+  apogee: { recorded: number; before: number; after: number; flown?: number; low?: number; expected?: number; high?: number } | null;
   log: { name: string; liftoff: { time: number; uncertainty: number; method: string }; states: [string, number][] };
   /** Part of the record that was fitted, and until when it can be compared, s since liftoff. */
   window: [number, number];
