@@ -3,7 +3,7 @@ import type { VehicleSpec } from "../../api/specs";
 import type { Schemas } from "../../api/types";
 import { href, navigate, useQueryParam, useRoute } from "../../app/router";
 import { changesBetween } from "../../domain/changes";
-import { controllerText, isSteered } from "../../domain/controllers";
+import { isSteered } from "../../domain/controllers";
 import { NoVehicle } from "../../domain/NoVehicle";
 import { useSchemas } from "../../state/catalog";
 import { useRun } from "../../state/runs";
@@ -11,16 +11,17 @@ import { useVehicle } from "../../state/vehicle";
 import { Button, EmptyState, ErrorIcon, GimbalIcon, IconButton, Page, SlidersIcon, SplitPane, TabPanel, Tabs, useCommands, type Tab } from "../../ui";
 import { hasPage } from "../registry";
 import { CompareSetup, StartComparison } from "./compare/CompareSetup";
-import { UseContender } from "./compare/CompareRun";
+import { UseContender } from "./compare/UseContender";
 import styles from "./control.module.css";
 import { useDrawn } from "./data";
 import { DesignPane } from "./design/DesignPane";
 import { FlyWith } from "./design/FlyWith";
+import { designText } from "./design/kinds";
 import { JobView } from "./jobs/JobView";
 import { usePage, useSetup, type Setup } from "./page";
 import { StabilityView } from "./stability/StabilityView";
 import { TrialView } from "./trial/TrialView";
-import { TakeOver } from "./tune/TuneRun";
+import { TakeOver } from "./tune/TakeOver";
 import { StartTuning, TuneSetup } from "./tune/TuneSetup";
 
 type View = "stability" | "try" | "tune" | "compare";
@@ -75,13 +76,13 @@ function Workbench({ vehicle, setup, schemas, run, job }: WorkbenchProps) {
   const [chosen, choose] = useQueryParam<View>("view", "stability");
   const { query } = useRoute();
   const { info } = useRun(run);
-  const { paneShown } = usePage();
+  const { paneShown, refused } = usePage();
   const invalid = useVehicle((s) => s.errors.length > 0);
   const { design, origin } = setup;
   const narrow = innerWidth < 1180;
   const shown = paneShown ?? !(narrow && run !== null);
   const changes = useMemo(() => changesBetween(schemas.mission, origin.design, design), [schemas, origin, design]);
-  const drawn = useDrawn(design, controllerText(design.controller));
+  const drawn = useDrawn(design, designText(design.controller));
   const toggle = () => usePage.setState({ paneShown: !shown });
   useCommands([{ id: "control.pane", section: "Control", title: shown ? "Hide the settings" : "Show the settings", icon: SlidersIcon, run: toggle }]);
   const view: View = run === null ? chosen : info?.kind === "evaluate" ? "compare" : "tune";
@@ -107,7 +108,7 @@ function Workbench({ vehicle, setup, schemas, run, job }: WorkbenchProps) {
     >
       <SplitPane id="control.design" size={narrow ? 292 : 320} min={272} max={480} collapsed={!shown}>
         {[
-          <DesignPane key="design" schema={schemas.mission} setup={setup} changes={changes} errors={[]} />,
+          <DesignPane key="design" schema={schemas.mission} setup={setup} changes={changes} errors={refused} charts={run === null && (view === "stability" || view === "try")} />,
           <div key="main" className={styles.main}>
             <Tabs className={styles.tabs} label="What to do with the controller" tabs={TABS} active={view} onChange={show} />
             <TabPanel className={styles.view} label={TABS.find((t) => t.id === view)!.label}>

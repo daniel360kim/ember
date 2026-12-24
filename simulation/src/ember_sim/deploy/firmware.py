@@ -12,7 +12,8 @@ detectors, the state machine, the controller and the slew limit at 1 kHz, as the
 repository, including what somebody changed there a minute ago.
 
 The flight computer is armed when the simulation starts. It steers only after its own launch
-detector has fired, and only until it believes to have seen the apogee.
+detector has fired, and only until it believes to have seen the apogee. Then it lets the parachute go,
+whatever the rocket is doing.
 """
 
 from __future__ import annotations
@@ -27,8 +28,9 @@ import numpy as np
 import torch
 from torch import Tensor
 
-from ..control.base import Controller, NavState, Reference
+from ..control.base import Controller, NavState, Orders, Reference
 from ..control.linearize import reference_plant, require_gimbal, steered_window, vertical_flight
+from ..dynamics.interfaces import NEVER
 from ..spec.control import FirmwareSpec
 from .convention import ctrl_input, nozzle_command
 from .cpp import CppSource
@@ -166,16 +168,20 @@ class FirmwareController(Controller):
     The memory holds every variable of the C++ objects; ``layout`` has their places by name.
     """
 
-    def __init__(self, library: Library, *, gains: tuple[float, float, float], dt: float, imu_rate: float, baro_rate: float, channels: int = 2):
+    states = STATES
+
+    def __init__(self, library: Library, *, gains: tuple[float, float, float], dt: float, imu_rate: float, baro_rate: float, channels: int = 2,
+                 opens_parachute: bool = True):
         """
         Args:
             library: from :func:`load_flight_computer`.
             gains: kp, ki and kd of the PID for both axes, as CMD_PID_SET sends them.
             imu_rate, baro_rate: samples per second, Hz.
             channels: width of the plant input; everything after the nozzle stays zero.
+            opens_parachute: whether its order to do so is passed on.
         """
         super().__init__()
-        self.library, self.dt, self.channels = library, dt, channels
+        self.library, self.dt, self.channels, self.opens_parachute = library, dt, channels, opens_parachute
         self.gains, self.imu_rate, self.baro_rate = gains, imu_rate, baro_rate
         names = library.functions.flight_computer_layout().decode().split()
         self.layout: dict[str, list[int]] = {name: [] for name in names}
@@ -189,7 +195,7 @@ class FirmwareController(Controller):
         require_gimbal(vehicle)
         avionics = vehicle.spec.avionics
         return cls(load_flight_computer(find_firmware(spec.source), policy), gains=(spec.kp, spec.ki, spec.kd), dt=dt,
-                   imu_rate=avionics.imu.rate, baro_rate=avionics.barometer.rate, channels=vehicle.plant.controls.dim)
+                   imu_rate=avionics.imu.rate, baro_rate=avionics.barometer.rate, channels=vehicle.plant.controls.dim, opens_parachute=spec.opens_parachute)
 
     def forward(self, nav: NavState, ref: Reference, memory: Tensor) -> tuple[Tensor, Tensor]:
         seen = np.hstack([nav.time.detach().cpu().numpy().astype(np.float32), ctrl_input(nav)])
@@ -206,10 +212,10 @@ class FirmwareController(Controller):
         entered = memory[row, self.layout["entered"]].tolist()
         return [(name, t) for name, t in zip(STATES, entered) if t >= 0.0]
 
-    def released(self, memory: Tensor, row: int = 0) -> float | None:
-        """When one flight computer released the parachute, s since the launch command."""
-        time = memory[row, self.layout["released"]].item()
-        return time if time >= 0.0 else None
+    def orders(self, memory: Tensor) -> Orders:
+        """The parachute goes when ``main.cpp`` moves the servo that holds it, on entering DESCENT."""
+        released = memory[:, self.layout["released"]]
+        return Orders(recovery=torch.where(released >= 0.0, released, NEVER)) if self.opens_parachute else Orders()
 
 
 # --- does it notice the launch? ----------------------------------------------------------------------

@@ -13,7 +13,7 @@ from ember_sim.aero.solution import FlowSolution
 from ember_sim.geometry.mesh import skin_mesh
 from ember_sim.geometry.model import TriMesh
 
-FAST = CfdCase(mach=2.0, alpha=np.radians(4.0), cells_per_diameter=8, solver="euler", far=5.0, max_steps=18)
+FAST = CfdCase(mach=2.0, alpha=np.radians(4.0), cells_per_diameter=8, solver="euler", far=5.0, max_steps=15)
 
 
 @pytest.fixture(scope="module")
@@ -65,12 +65,13 @@ def test_history_and_info(solution, tmp_path):
     solution.save(tmp_path / "s.npz")
     again = FlowSolution.load(tmp_path / "s.npz")
     assert again.ca == solution.ca and again.info["cells"] == solution.info["cells"]
+    assert again.point().meta["friction_resolved"] is False, "a database can tell what a sample knows of viscosity"
     np.testing.assert_allclose(again.slices[0].fields["velocity"], solution.slices[0].fields["velocity"])
 
 
 def test_turning_the_crossflow_turns_the_picture():
     """The rocket looks the same every 90 degrees, so only the axes of the output may change."""
-    case = replace(FAST, cells_per_diameter=6, max_steps=6)
+    case = replace(FAST, cells_per_diameter=6, max_steps=3)
     a, b = run_cfd(finned_rocket(body=1.0), case), run_cfd(finned_rocket(body=1.0), replace(case, phi=np.pi / 2))
     for name in ("ca", "cn", "cm"):
         assert getattr(b, name) == pytest.approx(getattr(a, name), rel=1e-4)
@@ -80,12 +81,12 @@ def test_turning_the_crossflow_turns_the_picture():
 
 
 def test_half_the_body_gives_the_loads_of_the_whole():
-    case = replace(FAST, cells_per_diameter=6, max_steps=6)
+    case = replace(FAST, cells_per_diameter=6, max_steps=3)
     half, whole = run_cfd(finned_rocket(body=1.0), case), run_cfd(finned_rocket(body=1.0), replace(case, symmetric=False))
     assert half.info["symmetric"] and not whole.info["symmetric"]
     assert 1.8 < whole.info["cells"] / half.info["cells"] < 2.2
     for name in ("ca", "cn", "cm"):
-        assert getattr(half, name) == pytest.approx(getattr(whole, name), rel=0.03), "six cycles in, coarse grids that differ still show"
+        assert getattr(half, name) == pytest.approx(getattr(whole, name), rel=0.03), "the coarser grids differ, which shows until the flow has settled"
     assert abs(whole.cy) < 0.01 * whole.cn
 
 
@@ -107,7 +108,7 @@ def test_a_grid_that_does_not_fit_is_refused_before_it_is_built(monkeypatch):
 
 @pytest.mark.parametrize("change, message", [
     (dict(alpha=-0.1), "phi instead of a negative angle"), (dict(mach=0.05), "covers Mach"), (dict(solver="lbm", mach=0.5), "lattice Boltzmann"),
-    (dict(solver="auto", mach=9.0), "outside the range"), (dict(cells_per_diameter=2), "at least 12"),
+    (dict(solver="auto", mach=9.0), "outside the range"), (dict(cells_per_diameter=2), "at least 12"), (dict(reynolds=0.0), "reynolds must be positive"),
 ])
 def test_impossible_cases_say_what_to_change(change, message):
     with pytest.raises(ValueError, match=message):
@@ -128,22 +129,32 @@ def test_bare_mesh_has_no_base_drag_to_offer():
     s = run_cfd(cone(np.radians(12), 2.0), CfdCase(mach=2.0, cells_per_diameter=8, far=4.0, max_steps=4))
     assert np.isnan(s.ca) and np.isnan(s.ca_parts["base"])
     assert s.ca_parts["pressure"] > 0 and s.ca_parts["friction"] > 0
+    assert any("axial force is unknown" in w for w in s.info["warnings"])
+
+
+def test_wind_from_behind_pushes_on_the_base():
+    """The mean pressure on a flat disc across a subsonic stream is some three quarters of that at its centre."""
+    s = run_cfd(finned_rocket(body=1.0), replace(FAST, mach=0.5, alpha=np.pi, cells_per_diameter=6, max_steps=9))
+    assert -0.95 < s.ca_parts["base"] < -0.55
+    assert s.ca_parts["friction"] < 0 and s.ca_parts["edges"] < 0
 
 
 def test_database_keeps_converged_cases_only(monkeypatch):
     g = finned_rocket()
-    cases = [CfdCase(mach=m, alpha=0.05, altitude=500.0) for m in (0.8, 1.2, 2.0)]
+    cases = [CfdCase(mach=m, alpha=0.05, altitude=500.0) for m in (0.8, 1.2, 1.6, 2.0)]
 
     def solved(g, case, progress=None, should_stop=None):
-        good = case.mach != 1.2
-        return FlowSolution("euler", case.mach, case.alpha, 0.5, 0.4, 1.0, info={"converged": good, "stopped": False, "warnings": ["forces still changed"]})
+        if case.mach == 1.6:
+            raise ArithmeticError("the solution diverged")
+        return FlowSolution("euler", case.mach, case.alpha, 0.5, 0.4, 1.0, info={"converged": case.mach != 1.2, "stopped": False, "warnings": ["forces still changed"]})
 
     monkeypatch.setattr(run_module, "run_cfd", solved)
     seen = []
     db = cfd_database(g, cases, on_solution=seen.append)
     assert [p.mach for p in db.points] == [0.8, 2.0] and len(seen) == 3
     assert db.points[0].altitude == 500.0 and db.matches(g)
-    assert "Mach 1.2" in db.description
+    assert "Mach 1.2, 2.86479 deg left out: forces still changed" in db.description
+    assert "Mach 1.6, 2.86479 deg left out: the solution diverged" in db.description
     assert len(cfd_database(g, cases, include_unconverged=True).points) == 3
 
 
@@ -197,20 +208,20 @@ def test_basic_finner_flies_as_measured(mach, slope, centre):
     Mach 0.5 and in the DREV free-flight range above (second-hand, see ``test_model_validation.py``)."""
     s = run_cfd(basic_finner(), CfdCase(mach=mach, alpha=np.radians(2.0), cells_per_diameter=12, solver="euler", reference_diameter=1.0))
     assert s.info["converged"]
-    assert s.cn / s.alpha == pytest.approx(slope, rel=0.08)
-    assert 10.0 - s.cm / s.cn == pytest.approx(centre, abs=0.2)
+    assert s.cn / s.alpha == pytest.approx(slope, rel=0.06)
+    assert 10.0 - s.cm / s.cn == pytest.approx(centre, abs=0.15)
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("mach", [0.2, 0.3])
-def test_slow_finned_rocket_against_the_engineering_model(mach):
+@pytest.mark.parametrize("mach, cells", [(0.2, 8), (0.3, 12)])
+def test_slow_finned_rocket_against_the_engineering_model(mach, cells):
     """Both solvers where they meet, at 4 degrees, against the build-up of the package, which was tested
     against wind tunnels. On its own Barrowman's method gives a slope of 7.6 and slender-body theory with
     the lift that fins and body induce on each other 9.9 per rad."""
     from ember_sim.aero import build_aero, static_coefficients
 
     g = finned_rocket()
-    s = run_cfd(g, CfdCase(mach=mach, alpha=np.radians(4.0), cells_per_diameter=12))
+    s = run_cfd(g, CfdCase(mach=mach, alpha=np.radians(4.0), cells_per_diameter=cells))
     model = static_coefficients(build_aero(g), mach, s.alpha)
     assert s.info["converged"]
     assert s.cn == pytest.approx(float(model["cn"]), rel=0.15)

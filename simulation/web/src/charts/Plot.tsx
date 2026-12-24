@@ -8,7 +8,7 @@ import { displayUnit } from "../lib/units";
 import type { Playback } from "../playback/playback";
 import styles from "./charts.module.css";
 import { alignPane, columnsOf, type LineSeries } from "./data";
-import { bandEdge, bandFill, drawLimits, drawMarkers, drawSpans, lineOptions, padded, RIGHT, scale, stackFill, stepsOfData, xAxis, yAxis, type Limit, type Marker, type Span } from "./plot";
+import { bandEdge, bandFill, drawLimits, drawMarkers, drawSpans, lineOptions, padded, RIGHT, scale, stackFill, stepsOfData, xAxis, yAxis, type Limit, type Marker, type Span } from "./look";
 import type { ChartSync } from "./sync";
 
 export interface PlotProps {
@@ -71,7 +71,7 @@ export function Plot(props: PlotProps) {
     const bars = first.kind === "bars";
     const references = (self: uPlot) => {
       drawMarkers(self, latest.current.markers, markerLabels, bars);
-      drawLimits(self, latest.current.limits.map((l) => ({ at: l.y * unitScale, label: l.label })));
+      drawLimits(self, latest.current.limits.map(({ y, label, side }) => ({ at: y * unitScale, label, side })));
     };
 
     const u = new uPlot(

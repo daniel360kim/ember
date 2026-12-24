@@ -8,6 +8,8 @@ interface KickBarProps {
   kick: Kick;
   /** A flight with these settings is being computed. */
   flying: boolean;
+  /** There is a controller on screen that only flies when somebody asks for it. */
+  slow: boolean;
   /** Burnout, s; null while that is not known. */
   end: number | null;
 }
@@ -21,7 +23,7 @@ const FIELDS: { name: keyof Kick; label: string; unit: UnitMeta; most: number; h
 ];
 
 /** What the controllers are put to. */
-export function KickBar({ kick, flying, end }: KickBarProps) {
+export function KickBar({ kick, flying, slow, end }: KickBarProps) {
   return (
     <div className={styles.kick}>
       {FIELDS.map(({ name, label, unit, most, hint }) => (
@@ -39,7 +41,7 @@ export function KickBar({ kick, flying, end }: KickBarProps) {
             Flying
           </StatusDot>
         ) : (
-          <span className="dim">Flown again with every change</span>
+          !slow && <span className="dim">Flown again with every change</span>
         )}
       </p>
     </div>

@@ -1,10 +1,9 @@
 import { useMemo } from "react";
 import type { JsonSchema, RunInfo } from "../../../api/types";
 import { useSavedDesigns } from "../../../domain/controllers";
-import { runDuration } from "../../../domain/run";
 import { RunList } from "../../../domain/RunList";
 import { MOST_COMPARED } from "../../../domain/slots";
-import { formatDuration, formatNumber, plural } from "../../../lib/format";
+import { formatNumber, plural } from "../../../lib/format";
 import { useMeta, useParameters } from "../../../state/catalog";
 import { useRuns } from "../../../state/runs";
 import { useVehicle } from "../../../state/vehicle";
@@ -12,6 +11,7 @@ import { Button, Checkbox, CompareIcon, Field, NumberField, TextField, tip, useC
 import styles from "../control.module.css";
 import { canSteer } from "../data";
 import { ConditionsForm } from "../jobs/ConditionsForm";
+import { guessText, useComparisonPace } from "../jobs/pace";
 import { useStart } from "../jobs/useStart";
 import { usePage, type Design } from "../page";
 import { compareConfig, comparisonName, entrantsFor, usualChoice, type CompareSettings, type Entrant, type EntrantGroup } from "./entrants";
@@ -26,10 +26,10 @@ interface CompareSetupProps {
 function useEntrants(mission: JsonSchema, design: Design): { groups: EntrantGroup[]; chosen: Entrant[] } {
   const saved = useSavedDesigns();
   const trainings = useRuns("train");
-  const wanted = usePage((s) => s.comparing.chosen);
+  const { chosen: wanted, again } = usePage((s) => s.comparing);
   // Progress reports change the runs all the time; only which there are matters here.
   const known = trainings.map((r) => `${r.id} ${r.name} ${r.status}`).join();
-  const groups = useMemo(() => entrantsFor(mission, design, saved, trainings), [mission, design, saved, known]);
+  const groups = useMemo(() => entrantsFor(mission, design, saved, trainings, again), [mission, design, saved, known, again]);
   return useMemo(() => {
     const ids = wanted ?? usualChoice(groups, design);
     return { groups, chosen: groups.flatMap((g) => g.entrants).filter((e) => ids.includes(e.id)) };
@@ -43,6 +43,7 @@ export function CompareSetup({ schema, mission, design }: CompareSetupProps) {
   const { data: meta } = useMeta();
   const set = (changes: Partial<CompareSettings>) => usePage.setState({ comparing: { ...settings, ...changes } });
   const ids = chosen.map((e) => e.id);
+  const guess = guessText(useComparisonPace(), chosen.length * settings.flights);
   const toggle = (id: string, on: boolean) => set({ chosen: on ? [...ids, id] : ids.filter((other) => other !== id) });
   return (
     <div className={styles.job}>
@@ -50,7 +51,7 @@ export function CompareSetup({ schema, mission, design }: CompareSetupProps) {
         <div className={styles.jobForm}>
           <section>
             <h2>Compare controllers</h2>
-            <p className={styles.hint}>Every controller flies the same rockets through the same air, so they can be compared flight by flight. That tells two of them apart with far fewer flights than two averages would.</p>
+            <p className={styles.hint}>Every controller flies the same rockets through the same air, so they can be compared flight by flight. That tells two of them apart with far fewer flights than two averages would. The flights start from a pad, without a rail or rod to guide them, which is harder.</p>
           </section>
           <section>
             <h3 className="section">Who flies</h3>
@@ -84,7 +85,7 @@ export function CompareSetup({ schema, mission, design }: CompareSetupProps) {
               <Field label="Lost beyond a tilt of">{(id) => <NumberField id={id} value={settings.lostDeg} meta={DEGREES} min={1} max={180} onChange={(lostDeg) => lostDeg !== null && set({ lostDeg })} />}</Field>
             </div>
             <p className={styles.hint}>
-              With {plural(settings.flights, "flight")} a controller that holds all of them holds at least {formatNumber(surelyHeld(settings.flights), 3)} % in the long run. <LastTime />
+              With {plural(settings.flights, "flight")} a controller that holds all of them holds at least {formatNumber(surelyHeld(settings.flights), 3)} % in the long run. {guess && `This takes ${guess}, going by the last comparison.`}
             </p>
             <Field label="Name" className={styles.jobName}>{(id) => <TextField id={id} value={settings.name} placeholder={comparisonName(chosen)} onChange={(name) => set({ name })} />}</Field>
           </section>
@@ -104,12 +105,6 @@ const DEGREES = { unit: "deg" };
 const surelyHeld = (n: number): number => 100 / (1 + 1.96 ** 2 / n);
 
 const resultOf = ({ summary }: RunInfo): string => (typeof summary.best === "string" ? `${summary.best} is best of ${Object.keys((summary.contenders as object) ?? {}).length}` : "");
-
-function LastTime() {
-  const last = useRuns("evaluate").find((r) => r.status === "done");
-  const contenders = Object.keys((last?.summary.contenders as object) ?? {}).length;
-  return last && contenders > 0 ? <>The last comparison took {formatDuration(runDuration(last))} for {contenders} times {String(last.summary.flights)} flights.</> : null;
-}
 
 /** The button that starts the comparison. */
 export function StartComparison({ schema, mission, design }: CompareSetupProps) {

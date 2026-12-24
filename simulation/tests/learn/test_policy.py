@@ -8,21 +8,25 @@ import pytest
 import torch
 import yaml
 from scipy.optimize import brentq
-from small_runs import F64, atlas, lively_actor, make_env, training
+from small_runs import F64, TILT_AND_RATE, atlas, lively_actor, make_env, steady_pilot, training
 
 from ember_sim.control.base import Controller, NavState, Reference
 from ember_sim.core.integrate import rk4_step
 from ember_sim.core.math3d import matvec, quat_exp, quat_mul, quat_to_matrix
 from ember_sim.core.params import EpisodeParams
 from ember_sim.core.state import S
+from ember_sim.dynamics import compiled
 from ember_sim.dynamics.interfaces import NEVER
 from ember_sim.io.v1_yaml import load_v1
 from ember_sim.learn.observations import FEATURES, INTEGRAL_LIMIT, Observer
 from ember_sim.learn.policy import ActorNet, IgnitionRule, LandingBurn, PolicyController, PolicyInterface, build_interface, load_policy, save_policy, vehicle_facts
 from ember_sim.runs import RunStore
 from ember_sim.sim.assemble import build_loop
+from ember_sim.sim.mission import run_mission
 from ember_sim.sim.vehicle import compile_vehicle
-from ember_sim.spec import AscentTask, LandingTask, LqrSpec, PidSpec, PolicyNetSpec
+from ember_sim.spec import (
+    AscentTask, Dispersion, DispersionSpec, LandingTask, LaunchSpec, LqrSpec, MissionSpec, PidSpec, PolicyNetSpec, PolicySpec, SimulationSpec,
+)
 
 DT = 0.01
 EVERYTHING = list(FEATURES)
@@ -224,6 +228,41 @@ def test_policy_controller_repeats_the_environment_bit_by_bit(task, estimator, p
             nav, ref, memory = loop.observe(t, plant.evaluate(t, x, u, ctx), x, ctx, memory)
     assert torch.equal(x, env.state.x) and env.state.loop.command.abs().max() > 1e-3
     assert not env.task.lights_motor or (ctx.t_ignite < NEVER).any(), "the motor should have been lit"
+
+
+def test_a_landing_policy_flies_a_mission_as_in_training(tmp_path, monkeypatch):
+    """It falls, lights the motor by itself between two ticks and touches down. The environment steps 5 ms at a time, across
+    the ignition as well, which costs it some millimetres; the simulator steps on the ignition and finds the touchdown."""
+    monkeypatch.setattr(compiled, "CompiledPlant", lambda plant: plant)
+    varied = {"thrust_scale": 1.01, "dry_mass_scale": 1.005, "gimbal_bias": [0.004, -0.003], "wind_offset": [1.0, -0.5, 0.0], "ignition_delay": 0.004}
+    fixed = DispersionSpec(parameters={name: Dispersion(distribution="fixed", low=value) for name, value in varied.items()})
+    task = LandingTask(altitude=(8.0, 9.0), descent_speed=(9.0, 10.0), initial_tilt_deg=0.0, lateral_offset=0.0, ignition_authority=0.2)
+    env = make_env(training(task, envs=1, policy=PolicyNetSpec(type="linear", observations=TILT_AND_RATE), sim_dt=0.005, randomization=fixed), dtype=F64)
+    env.autoreset, actor = False, steady_pilot(env, shift=-0.05)
+    save_policy(tmp_path / "lander.pt", env.controller(actor))
+    env.reset(torch.Generator().manual_seed(3))
+    states = [env.state]
+    with torch.no_grad():
+        while not (len(states) > 1 and step.terminated):
+            step = env.step(actor(env.state.obs, torch.zeros(1, 0, dtype=F64))[0])
+            states.append(env.state)
+    lit, first = float(env.interface.lit_at(env.state.policy)) + 0.004, states[0].x[0]
+    assert step.success and lit > 0.1 and abs(lit / DT - round(lit / DT)) > 0.05, "a soft landing on a motor that is lit between two ticks"
+
+    vehicle = env.spec.vehicle.model_copy(deep=True)
+    vehicle.stages[0].motors[0].ignition.event = "command"
+    next(p for p in vehicle.stages[0].parts if p.type == "parachute").trigger.event = "never"
+    launch = LaunchSpec(mode="free", height=float(first[2] - states[0].cg[0, 2]), velocity=tuple(first[S.VEL].tolist()), roll_deg=math.degrees(2 * math.atan2(first[5], first[6])))
+    result = run_mission(MissionSpec(vehicle=vehicle, environment=env.spec.environment, launch=launch, controller=PolicySpec(checkpoint=str(tmp_path / "lander.pt")),
+                                     simulation=SimulationSpec(output_rate=100.0), dispersions=fixed))
+    flight, down = result.nominal, result.nominal.event("landing")
+    assert flight.event("ignition").time == pytest.approx(lit, abs=1e-5) and result.rows[0]["outcome"] == "landed" and flight.warnings == []
+    assert float(states[-2].t) < down.time <= float(states[-1].t), "in the tick in which the environment is down"
+    theirs, at = torch.cat([s.x for s in states[:-1]]).numpy(), np.searchsorted(flight.time, DT * np.arange(len(states) - 1) - 1e-9)
+    for channel, part, apart in (("position", S.POS, 5e-3), ("velocity", S.VEL, 5e-3), ("quaternion", S.QUAT, 1e-4), ("omega", S.OMEGA, 1e-3)):
+        np.testing.assert_allclose(flight.data[channel][at], theirs[:, part], atol=apart, err_msg=channel)
+    speeds = [float(-s.x[0, 9]) for s in states[-2:]]
+    assert min(speeds) - 0.005 < -flight.data["vertical_speed"][-1] < max(speeds) + 0.005 and max(speeds) < 2.0
 
 
 # --- files -------------------------------------------------------------------------------------------------

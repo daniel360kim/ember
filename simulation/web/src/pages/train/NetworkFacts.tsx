@@ -1,9 +1,9 @@
 import type { PolicyNetSpec } from "../../api/specs";
 import type { TrainingCheck } from "../../api/types";
-import { formatNumber, sentence } from "../../lib/format";
+import { formatNumber } from "../../lib/format";
 import { Notice, Readout, ReadoutRow, tip } from "../../ui";
-import styles from "./train.module.css";
 import { ACTIONS, FEATURES, inputsByFeature, sizeProblem } from "./network";
+import styles from "./train.module.css";
 
 interface NetworkFactsProps {
   check: Pick<TrainingCheck, "inputs" | "sizes" | "weights" | "cost" | "period" | "obstacle">;
@@ -34,7 +34,7 @@ export function NetworkFacts({ check: { inputs, sizes, weights, cost, period, ob
         <Readout size="sm" label="Time" value={formatNumber(cost.time * 1e6, 3)} unit="µs" hint={`For one command. Estimated: ${cost.rule}`} status={big?.time ? "warn" : undefined} />
         <Readout size="sm" label="Load" value={formatNumber(100 * cost.load, 2)} unit="%" hint={`Share of the processor's time, with one command every ${formatNumber(1000 * period, 3)} ms`} />
       </ReadoutRow>
-      {obstacle && <Notice tone="warn">Not for the flight computer: {sentence(obstacle)}</Notice>}
+      {obstacle && <Notice tone="warn">Not for the flight computer: {obstacle}.</Notice>}
       {big && <Notice tone="warn">{big.text}</Notice>}
     </div>
   );

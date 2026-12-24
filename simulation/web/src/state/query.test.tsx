@@ -2,7 +2,7 @@
 import { act } from "react";
 import { expect, test, vi } from "vitest";
 import { render } from "../test/render";
-import { fetchQuery, invalidate, useQuery } from "./query";
+import { fetchQuery, invalidate, useInStep, useQuery } from "./query";
 
 function Show({ id, load }: { id: string | null; load: () => Promise<string> }) {
   const { data, error, loading } = useQuery(id, load);
@@ -51,4 +51,56 @@ test("a null key loads nothing", async () => {
   const view = await render(<Show id={null} load={load} />);
   expect(view.text()).toBe("-|-|false");
   expect(load).not.toHaveBeenCalled();
+});
+
+// --- while somebody drags a slider ----------------------------------------------------------------
+
+/** Requests that wait for the test to answer them, by key. */
+function slowServer() {
+  const asked: string[] = [];
+  const answers = new Map<string, { resolve: (v: string) => void; reject: (e: Error) => void }>();
+  function Follow({ id, owner = "me" }: { id: string | null; owner?: string }) {
+    const load = () => new Promise<string>((resolve, reject) => (asked.push(id!), answers.set(id!, { resolve, reject })));
+    const { data, error, stale } = useInStep(id && `step/${owner}/${id}`, load, owner);
+    return <p>{`${data ?? "-"}|${error?.message ?? "-"}|${stale}`}</p>;
+  }
+  return { asked, Follow, answer: (id: string) => act(async () => answers.get(id)!.resolve(`<${id}>`)), fail: (id: string) => act(async () => answers.get(id)!.reject(new Error("no"))) };
+}
+
+test("asks for one thing at a time and then for the newest, leaving out what came in between", async () => {
+  const { asked, Follow, answer } = slowServer();
+  const view = await render(<Follow id="1" />);
+  expect(view.text()).toBe("-|-|true");
+  for (const id of ["2", "3", "4"]) await view.rerender(<Follow id={id} />);
+  expect(asked).toEqual(["1"]);
+  await answer("1");
+  expect(asked).toEqual(["1", "4"]);
+  expect(view.text()).toBe("<1>|-|true"); // an answer to an earlier question, marked as such
+  await answer("4");
+  expect(view.text()).toBe("<4>|-|false");
+});
+
+test("goes on after a question that could not be answered", async () => {
+  const { asked, Follow, answer, fail } = slowServer();
+  const view = await render(<Follow id="a" />);
+  await answer("a");
+  await view.rerender(<Follow id="b" />);
+  await fail("b");
+  expect(view.text()).toBe("<a>|no|false");
+  await view.rerender(<Follow id="c" />);
+  await answer("c");
+  expect(asked).toEqual(["a", "b", "c"]);
+  expect(view.text()).toBe("<c>|-|false");
+});
+
+test("never shows the answer of one owner under the name of another", async () => {
+  const { Follow, answer } = slowServer();
+  const view = await render(<Follow id="x" owner="PID" />);
+  await answer("x");
+  await view.rerender(<Follow id="y" owner="MPPI" />);
+  expect(view.text()).toBe("-|-|true");
+  await answer("y");
+  expect(view.text()).toBe("<y>|-|false");
+  await view.rerender(<Follow id={null} owner="MPPI" />);
+  expect(view.text().startsWith("-|-")).toBe(true);
 });

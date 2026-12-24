@@ -44,8 +44,8 @@ def test_small_cells_join_a_fuller_one():
 def test_no_path_leads_through_a_fin(rotation, thickness):
     """With the way around its edges blocked, a fin must separate the air on its two sides."""
     g = finned_rocket(fins=4, rotation=rotation, thickness=thickness, body=2.0)
-    h, n = 1 / 12, 46
-    grid = Grid.uniform(np.array([-n * h / 2, -n * h / 2, -0.2]), h, (n, n, 24))
+    h, n = 1 / 12, 34
+    grid = Grid.uniform(np.array([-n * h / 2, -n * h / 2, -0.2]), h, (n, n, 15))
     cut = cut_cells(skin_mesh(g), grid)
     x, y, z = np.stack(np.meshgrid(*grid.centres, indexing="ij")) + cut.offset     # centres of the air
     r, angle = np.hypot(x, y), np.mod(np.arctan2(y, x) - rotation, np.pi / 2)

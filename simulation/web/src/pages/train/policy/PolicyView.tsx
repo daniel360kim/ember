@@ -15,6 +15,8 @@ import { followsTheBurn, gainsOf, lawAt, pidLaw, readLaw, remarksOn, statesOf, t
 import { LawMap, type Place } from "./LawMap";
 
 interface PolicyViewProps {
+  /** Whether all evaluations until now are known. */
+  loaded: boolean;
   run: RunInfo;
   training: Training;
   /** The evaluation each checkpoint comes from. */
@@ -25,8 +27,9 @@ interface PolicyViewProps {
 }
 
 /** What a trained policy does, what it takes, and what can be done with it. */
-export function PolicyView({ run, training, evaluations, crowd, playback }: PolicyViewProps) {
+export function PolicyView({ loaded, run, training, evaluations, crowd, playback }: PolicyViewProps) {
   const [checkpoint, choose] = useState<Checkpoint>("best.pt");
+  const missing = loaded && !evaluations[checkpoint];
   const { data, error } = usePolicy(run.id, checkpoint, evaluations[checkpoint]?.iteration ?? null);
   return (
     <div className={styles.policy}>
@@ -39,8 +42,8 @@ export function PolicyView({ run, training, evaluations, crowd, playback }: Poli
           </Part>
         </>
       ) : (
-        <EmptyState icon={error ? ErrorIcon : undefined} title={error ? "The policy could not be read" : evaluations[checkpoint] ? "Reading the policy" : "There is no policy yet"}>
-          {error ? sentence(error.message) : !evaluations[checkpoint] && "The first one is saved after the first evaluation."}
+        <EmptyState icon={error ? ErrorIcon : undefined} title={error ? "The policy could not be read" : missing ? "There is no policy yet" : "Reading the policy"}>
+          {error ? sentence(error.message) : missing && "The first one is saved after the first evaluation."}
         </EmptyState>
       )}
     </div>

@@ -1,5 +1,5 @@
 import { useState, type CSSProperties } from "react";
-import { formatNumber } from "../../../lib/format";
+import { formatNumber, plural, sentence } from "../../../lib/format";
 import { unitLabel } from "../../../lib/units";
 import { Select, StatusDot, tip } from "../../../ui";
 import styles from "../control.module.css";
@@ -59,10 +59,13 @@ export function Differences({ comparison, all, picked }: { comparison: Compariso
 
 const signed = (v: number): string => `${v > 0 ? "+" : v < 0 ? "−" : ""}${formatNumber(Math.abs(v), 2)}`;
 
-function flightsText({ onlyThis, onlyOther, other, chance }: Against, share: number | null): string {
-  const flights = (n: number) => `${n} ${n === 1 ? "flight" : "flights"}`;
-  const held =
-    onlyThis === 0 && onlyOther === 0 ? "Both hold the same flights."
-    : `Holds ${flights(onlyThis)} that ${other} loses${onlyOther > 0 ? ` and loses ${onlyOther} that it holds` : ""}, ${chance < SURE ? "which is not chance" : "which could be chance"}.`;
-  return share === null ? held : `${held} Better in ${formatNumber(100 * share, 2)} % of the flights that both hold.`;
+/** "Holds 4 flights that PID loses, which could be chance. Better in 95 % of the flights that both hold." */
+export function flightsText({ onlyThis, onlyOther, other, chance }: Against, share: number | null): string {
+  const flights = (n: number) => plural(n, "flight");
+  const held = [
+    ...(onlyThis > 0 ? [`holds ${flights(onlyThis)} that ${other} loses`] : []),
+    ...(onlyOther > 0 ? [`loses ${flights(onlyOther)} that ${onlyThis > 0 ? "it" : other} holds`] : []),
+  ].join(" and ");
+  const first = held ? `${sentence(held)}, which ${chance < SURE ? "is not" : "could be"} chance.` : "Both hold the same flights.";
+  return share === null ? first : `${first} Better in ${formatNumber(100 * share, 2)} % of the flights that both hold.`;
 }

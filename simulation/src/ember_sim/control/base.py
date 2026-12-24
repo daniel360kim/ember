@@ -37,6 +37,18 @@ class Reference:
     omega: Tensor           # (B, 3) feed-forward body rate
 
 
+@dataclass(frozen=True)
+class Orders:
+    """What a controller has decided besides where the nozzle goes.
+
+    Each is the flight time (B, 1), s, for which it was ordered, ``dynamics.interfaces.NEVER`` until
+    then, or None from a controller that does not decide this at all.
+    """
+
+    recovery: Tensor | None = None      # open the recovery devices
+    ignition: Tensor | None = None      # light the motors whose ignition event is 'command'
+
+
 class Controller(nn.Module):
     """``u, memory = controller(nav, ref, memory)``.
 
@@ -49,12 +61,26 @@ class Controller(nn.Module):
     dt: float = 0.01
     #: width of the memory tensor
     memory_size: int = 0
+    #: names of the states its flight software goes through, for one that is more than a control law
+    states: tuple[str, ...] = ()
 
     def initial_memory(self, batch: int, *, device=None, dtype=None) -> Tensor:
         return torch.zeros(batch, self.memory_size, device=device, dtype=dtype)
 
     def forward(self, nav: NavState, ref: Reference, memory: Tensor) -> tuple[Tensor, Tensor]:
         raise NotImplementedError
+
+    def orders(self, memory: Tensor) -> Orders:
+        """What it has ordered by now, read off the memory it returned last.
+
+        An order stands once it is given, and which orders a controller gives does not depend on the memory.
+        The instant may lie some milliseconds ahead of the tick at which it is given, or behind it.
+        """
+        return Orders()
+
+    def timeline(self, memory: Tensor, row: int = 0) -> list[tuple[str, float]]:
+        """Which of ``states`` one row of the batch has been in, and when it entered them, s since the launch command."""
+        return []
 
 
 class ZeroController(Controller):

@@ -331,7 +331,7 @@ export interface EsSpec {
   variant: "cma" | "openai";
   /** Candidates per iteration */
   population: number;
-  /** Initial search radius */
+  /** Initial search radius; 'openai' never changes it and does better with 0.1 */
   sigma: number;
   /** Step size for 'openai' */
   learning_rate: number;
@@ -432,7 +432,7 @@ export interface FinSet {
   control: FinControl | null;
 }
 
-/** The flight computer's own C++ controller, compiled for this machine. */
+/** The flight computer's own C++ code, compiled for this machine: its controller, and the state machine that releases the parachute. */
 export interface FirmwareSpec {
   type: "firmware";
   /** Path to firmware/flight_computer; blank finds it next to the simulation */
@@ -443,6 +443,8 @@ export interface FirmwareSpec {
   ki: number;
   /** CMD_PID_SET derivative gain */
   kd: number;
+  /** The state machine opens the recovery devices that the vehicle opens at the apogee; otherwise they open as the vehicle file says, and the flight computer is followed until burnout */
+  opens_parachute: boolean;
 }
 
 /** Two-axis thrust-vector-control mount with its servos. */
@@ -547,7 +549,7 @@ export interface Gust {
 }
 
 export interface Ignition {
-  /** What lights it */
+  /** What lights it. A 'command' comes from the controller; a policy for landing gives it */
   event: "launch" | "time" | "burnout" | "apogee" | "altitude" | "command" | "never";
   /** Delay after the event [s] */
   delay: number;
@@ -840,6 +842,8 @@ export interface MpcSpec {
   gimbal_max_deg: number;
   /** Solver iterations per control step */
   iterations: number;
+  /** How fast it learns what a crooked nozzle or a steady wind does; more of it costs delay margin, 0 learns nothing [rad/s] */
+  disturbance_bandwidth: number;
 }
 
 /** Sampling-based predictive control on the full nonlinear model. */
@@ -855,6 +859,14 @@ export interface MppiSpec {
   noise_deg: number;
   /** Softmin temperature relative to the cost spread */
   temperature: number;
+  /** Acceptable tilt error [deg] */
+  tilt_max_deg: number;
+  /** Acceptable body rate [deg/s] */
+  rate_max_deg_s: number;
+  /** Acceptable deflection [deg] */
+  gimbal_max_deg: number;
+  /** How fast it learns what a crooked nozzle or a steady wind does; more of it costs delay margin, 0 learns nothing [rad/s] */
+  disturbance_bandwidth: number;
 }
 
 export interface NoController {
@@ -1168,7 +1180,7 @@ export interface ReactionWheel {
 }
 
 export interface RecoveryTrigger {
-  /** What opens it */
+  /** What opens it. When the controller is the firmware, its state machine takes the place of the apogee */
   event: "apogee" | "altitude" | "time" | "burnout" | "never";
   /** Motor mount for 'burnout'; blank means the first of its stage to burn out */
   after: string | null;

@@ -199,7 +199,8 @@ class MassPart(_Attached, _Component):
 
 
 class RecoveryTrigger(Spec):
-    event: Literal["apogee", "altitude", "time", "burnout", "never"] = F("apogee", "What opens it")
+    event: Literal["apogee", "altitude", "time", "burnout", "never"] = F(
+        "apogee", "What opens it. When the controller is the firmware, its state machine takes the place of the apogee")
     after: Optional[str] = F(None, "Motor mount for 'burnout'; blank means the first of its stage to burn out", advanced=True)
     altitude: float = F(150.0, "Height above ground for 'altitude', on the way down", unit="m", display=("m", 1.0), ge=0)
     time: float = F(0.0, "Seconds after liftoff for 'time'", unit="s", ge=0)
@@ -336,7 +337,8 @@ MotorRef = Union[str, Annotated[Union[ThrustCurve, GrainMotor, MotorFile], Field
 
 
 class Ignition(Spec):
-    event: Literal["launch", "time", "burnout", "apogee", "altitude", "command", "never"] = F("launch", "What lights it")
+    event: Literal["launch", "time", "burnout", "apogee", "altitude", "command", "never"] = F(
+        "launch", "What lights it. A 'command' comes from the controller; a policy for landing gives it")
     delay: float = F(0.0, "Delay after the event", unit="s", ge=0)
     altitude: float = F(0.0, "Height above ground while descending, for 'altitude'", unit="m", display=("m", 1.0), ge=0)
     after: Optional[str] = F(None, "Mount whose burnout triggers it, for 'burnout'")

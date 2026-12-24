@@ -14,6 +14,7 @@ import { KindPicker } from "./KindPicker";
 import { kindName, kindOf, switchKind } from "./kinds";
 import { LABELS } from "./names";
 import { Overlays } from "./Overlays";
+import { hasSchedule, Schedule } from "./Schedule";
 
 interface DesignPaneProps {
   /** Of a mission, which has everything a flight computer has. */
@@ -22,6 +23,8 @@ interface DesignPaneProps {
   /** What was changed since it was loaded. */
   changes: readonly Change[];
   errors: readonly FieldError[];
+  /** There are charts next to it in which other controllers can be laid over this one. */
+  charts: boolean;
 }
 
 /** Settings with a slider, by kind of controller. The others are one click further away. */
@@ -32,7 +35,7 @@ const DRAGGED: Partial<Record<ControllerSpec["type"], string[]>> = {
 const WIDGETS: Widgets = Object.fromEntries(Object.values(DRAGGED).flat().filter((name) => name !== "checkpoint").map((name) => [name, { component: GainControl }]));
 
 /** The controller being worked on: where it came from, its kind, its settings, and others to compare it with. */
-export function DesignPane({ schema, setup, changes, errors }: DesignPaneProps) {
+export function DesignPane({ schema, setup, changes, errors, charts }: DesignPaneProps) {
   const { design, origin } = setup;
   const { controller, estimator } = design;
   const open = usePage((s) => s.open);
@@ -67,15 +70,18 @@ export function DesignPane({ schema, setup, changes, errors }: DesignPaneProps) 
                 {settings(dragged)}
               </Block>
             )}
+            {hasSchedule(controller) && <Schedule design={design} />}
           </div>
         </UsualValues>
       </Part>
       <Part title="Attitude" summary={CONTROL_CHOICES["EstimatorSpec.type"].find((o) => o.value === estimator.type)?.label ?? ""} errors={errors.filter((e) => e.path.startsWith("estimator"))} {...part("estimator")}>
         <SchemaForm schema={schema} model="EstimatorSpec" at="estimator" value={estimator} defaults={origin.design.estimator} errors={errors} omit={estimator.type === "truth" || estimator.type === "noisy" ? ["rate"] : []} labels={LABELS} choices={CONTROL_CHOICES} onChange={(next) => change({ estimator: next })} />
       </Part>
-      <Part title="Compare with" summary={slots.filter(Boolean).length > 0 ? String(slots.filter(Boolean).length) : ""} {...part("overlays")}>
-        <Overlays saved={saved} design={design} current={origin.preset} changed={changes.length > 0} />
-      </Part>
+      {charts && (
+        <Part title="Compare with" summary={slots.filter(Boolean).length > 0 ? String(slots.filter(Boolean).length) : ""} {...part("overlays")}>
+          <Overlays saved={saved} design={design} current={origin.preset} changed={changes.length > 0} />
+        </Part>
+      )}
     </div>
   );
 }

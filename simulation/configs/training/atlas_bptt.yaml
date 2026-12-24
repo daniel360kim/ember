@@ -19,7 +19,7 @@ estimator: {type: noisy}
 policy:
   hidden: [64, 64]
   observations: [attitude_error, body_rate, attitude_integral, previous_action]
-algorithm: {type: bptt, horizon: 32, learning_rate: 0.01}
+algorithm: {type: bptt}
 num_envs: 256
 iterations: 100
 eval_episodes: 256

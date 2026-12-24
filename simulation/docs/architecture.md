@@ -99,7 +99,8 @@ build_aero(g: VehicleGeometry, options: AeroOptions = ..., database: AeroDatabas
 static_coefficients(aero, mach, alpha, *, phi=0.0, altitude=0.0, exhaust_area=0.0) -> dict[str, ndarray]
 centre_doubt(g: VehicleGeometry) -> float     # calibres by which the centre of pressure, and so the static margin, may be off
 panel_database(g, machs, alphas, ...) -> AeroDatabase                   # each solver also returns FlowSolutions
-cfd_database(g, cases, ...) -> AeroDatabase
+cfd.run_cfd(g: VehicleGeometry | TriMesh, case: CfdCase, ...) -> FlowSolution
+cfd.cfd_database(g, cases, ...) -> AeroDatabase                         # leaves out what diverged or did not settle, and says so
 su2_database(g, cases, ...) -> AeroDatabase
 
 # sim
@@ -109,17 +110,22 @@ build_loop(vehicle, *, estimator, guidance, controller, dt=None) -> ClosedLoop
 
 # control
 build_controller(spec: ControllerSpec, vehicle, *, dt, base_dir=None) -> Controller
+Controller.orders(memory) -> Orders                                     # what it decides besides steering; see below
 build_guidance(spec: GuidanceSpec) -> Guidance
 loop_analysis(vehicle, controller, estimator=None, time=None, ...) -> dict[str, ndarray]
+evaluate.compare(EvaluationSpec, ...) -> Comparison                     # several controllers on the same flights, compared in pairs
+tune.tune(TuneSpec, ...) -> Tuned                                       # by evolution or by gradient, checked on fresh flights
 
 # learn
 RocketVecEnv(spec: TrainingSpec, ...)                                   # reset, step, detach, set_difficulty, snapshot
 save_policy(path, controller, ...) / load_policy(path or run id)        # checkpoint format ember.policy/1
+train.train(spec: TrainingSpec, run: Run) -> summary                    # executing the directory of a stopped run goes on with it
+algorithms.make_algorithm(spec, env, actor, *, iterations, generator) -> Algorithm      # bptt, shac, ppo, sac, es, imitation
 
 # deploy
 export_policy(source, target, *, vehicle, store, ...) -> Export         # C++ for the firmware, ONNX, TorchScript; checked against torch
 FirmwareController.from_spec(FirmwareSpec, vehicle, dt=...)             # controller type "firmware"
-rehearse(mission, number=0, ...) -> Rehearsal                           # the flight computer decides everything
+rehearse(mission, number=0, ...) -> Rehearsal                           # one flight, a policy on board if wanted, and what went wrong
 
 # validation
 load_dataset() -> list[FlightCase]                                      # 16 real flights, true heights
@@ -130,6 +136,25 @@ In `RocketVecEnv.step`, `reward + cost = alive * dt`, and reaching burnout is a 
 `success`, not a termination: bootstrap from `final_obs`. The environment and `PolicyController`
 share one `PolicyInterface`, so a policy gives the same commands in training and in flight
 analysis.
+
+Gradients leave out the free play of the nozzle linkage by default, because an untrained policy
+commands less than that and would learn nothing. For finding gains it points the wrong way, so
+`control.tune` sets `ActuatorChain.exact_play`.
+
+A controller may give orders: to open the recovery devices, which the firmware does, and to light the
+motors with the ignition event `command`, which a landing policy does. An order names the instant from
+which it counts. The flight simulator hears of it at the control tick at which it is given, and from
+then on treats it as an event like liftoff or apogee (`sim.flight.Timeline`). With the controller
+`firmware` the state machine takes the place of the apogee as a trigger, so an ordinary mission or
+Monte Carlo batch shows what it does to the parachute; `opens_parachute: false` keeps the triggers of
+the vehicle file. A flight computer is followed for as long as it may give orders: the firmware down to
+the ground, which takes about three times the computing time of a flight that is steered until burnout.
+What it believed is in the events `flight_computer` and `release` and in the channel `computer_state`,
+next to what happened.
+
+A landing policy flies in a mission as in training if the mission starts in mid-air (`launch: {mode: free,
+height: 12, velocity: [0, 0, -9]}`), the mount of the landing motor has the ignition event `command` and
+the parachute the trigger `never`.
 
 The firmware in the loop is compiled from the repository's own sources, including the sensor and
 control blocks cut out of `main.cpp`, so an edit there flies in the simulator without any copying.
@@ -148,7 +173,7 @@ measured airframe mass: the mass model takes it out of the airframe and lets it 
 | --- | --- | --- | --- |
 | 0 | `aero/` engineering model | instant | Drag build-up, distributed normal force, any angle of attack, rate damping |
 | 1 | `aero/panel` | seconds | Subsonic normal force and centre of pressure of the actual shape |
-| 2 | `aero/cfd` | minutes to hours | Separated and transonic flow around any closed CAD shape, no meshing |
+| 2 | `aero/cfd` | half a minute per condition | Flow from Mach 0.1 to 5 around any closed shape, no meshing. Without friction at flight speed, so friction, base drag and separation from smooth sides still come from level 0 |
 | 3 | `aero/su2` | hours | RANS drag with an external, validated solver |
 
 The flight model always evaluates level 0, because it supplies rate damping and covers every

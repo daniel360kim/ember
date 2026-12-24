@@ -1,8 +1,10 @@
+import type { EvaluationSpec, TuneSpec } from "../src/api/specs";
 import type { LogRow, MetricsRow, RunInfo, RunKind } from "../src/api/types";
-import { random } from "./random";
+import { completeJob, evaluationOf, searchOf } from "./control";
 import { analyze, VEHICLES } from "./vehicles";
 import { simulateFlight } from "./flight";
 import { flownMission } from "./fly";
+import { summaryOf, trainedOn, trainingRow } from "./training";
 
 /** Runs in memory: a finished one of every interesting sort, and a training run in progress. */
 
@@ -40,45 +42,22 @@ export function addRun(kind: RunKind, name: string, config: Record<string, unkno
 
 export const say = (run: MockRun, text: string, level = "info", time = Date.now()): void => void run.log.push({ time: iso(time), level, text });
 
-/** One row of a training curve that learns at a given pace. */
-export function trainingRow(iteration: number, pace: number, noise: ReturnType<typeof random>): MetricsRow {
-  const x = 1 - Math.exp(-iteration / pace);
-  const row: MetricsRow = {
-    iteration, wall_time: iteration * 1.31, env_steps: (iteration + 1) * 512 * 32,
-    loss: 4.2 * (1 - x) + 0.32 + 0.12 * noise.normal() * (1 - 0.7 * x), reward: -3.4 + 3.1 * x + 0.1 * noise.normal(),
-    grad_norm: 0.9 * (1 - 0.6 * x) * Math.exp(0.35 * noise.normal()), critic_loss: 0.8 * (1 - 0.8 * x) * Math.exp(0.3 * noise.normal()),
-    learning_rate: 2e-3 * (1 - iteration / 400), steps_per_second: 41000 + 1500 * noise.normal(),
-  };
-  if (iteration % 10 === 0) {
-    row.eval_success = Math.min(1, Math.max(0, 1.04 * x - 0.02 + 0.02 * noise.normal()));
-    row.eval_tilt_rms_deg = 14 * (1 - x) + 1.1 + 0.15 * noise.normal();
-    row.eval_cost = 3.8 * (1 - x) + 0.4 + 0.05 * noise.normal();
+function finishedTraining(name: string, algorithm: object, iterations: number, age: number): void {
+  const spec = trainedOn({ name, vehicle: "atlas", algorithm, policy: { observations: ["attitude_error", "body_rate", "previous_action"] }, num_envs: 256, iterations });
+  const run = addRun("train", name, { ...spec }, {}, age);
+  for (let i = 0; i <= iterations; i++) {
+    run.metrics.push(trainingRow(i, spec));
+    if (i % spec.eval_every === 0) run.snapshots.push(i);
   }
-  return row;
-}
-
-function finishedTraining(name: string, algorithm: string, pace: number, iterations: number, age: number, seed: number): void {
-  const run = addRun("train", name, { name, vehicle: "atlas", algorithm: { type: algorithm }, policy: { type: "mlp", hidden: [64, 64] }, num_envs: 512, iterations, seed }, {}, age);
-  const noise = random(seed);
-  const start = Date.now() - age;
-  say(run, `Training ${algorithm} on atlas with 512 environments`, "info", start);
-  for (let i = 0; i < iterations; i++) {
-    run.metrics.push(trainingRow(i, pace, noise));
-    if (i % 10) continue;
-    run.snapshots.push(i);
-    say(run, `Iteration ${i}: success ${((run.metrics[i]!.eval_success as number) * 100).toFixed(0)} %, tilt ${(run.metrics[i]!.eval_tilt_rms_deg as number).toFixed(1)} deg`, "info", start + i * 1310);
-  }
-  const last = run.metrics.findLast((r) => r.eval_success !== undefined)!;
-  run.info.ended = iso(start + iterations * 1310);
-  run.info.summary = { success_rate: last.eval_success, tilt_rms_deg: last.eval_tilt_rms_deg, env_steps: iterations * 512 * 32, best_iteration: run.snapshots.at(-1) };
+  run.info.ended = iso(Date.now() - age + iterations * 1300);
+  run.info.summary = summaryOf(run.metrics);
   run.checkpoints = ["best.pt", "last.pt"];
-  run.artifacts = { "policy.json": JSON.stringify({ inputs: ["attitude_error", "body_rate"], hidden: [64, 64], outputs: 2 }, null, 1), "curves.csv": "iteration,loss\n0,4.5\n" };
 }
 
 function populate(): void {
-  finishedTraining("shac baseline", "shac", 38, 200, 27 * HOUR, 11);
-  finishedTraining("ppo 512 envs", "ppo", 95, 300, 25 * HOUR, 12);
-  finishedTraining("bptt long horizon", "bptt", 24, 120, 5 * HOUR, 13);
+  finishedTraining("shac baseline", { type: "shac" }, 200, 27 * HOUR);
+  finishedTraining("ppo 256 rockets", { type: "ppo" }, 300, 25 * HOUR);
+  finishedTraining("bptt short window", { type: "bptt", horizon: 32, learning_rate: 0.01 }, 120, 5 * HOUR);
 
   const flight = (name: string, vehicle: string, age: number, flights = 1) => {
     const { summary } = simulateFlight(analyze(VEHICLES[vehicle]!), 0);
@@ -94,17 +73,25 @@ function populate(): void {
   aero.info.ended = iso(Date.now() - 30 * HOUR + 14_000);
   for (let i = 0; i < 60; i++) aero.metrics.push({ iteration: i, wall_time: i * 0.2, residual: 10 ** (-i / 9), ca: 0.45 + 0.2 * Math.exp(-i / 8), cn: 0.36 * (1 - Math.exp(-i / 6)) });
 
-  const failed = addRun("train", "sac wide net", { name: "sac wide net", vehicle: "atlas", algorithm: { type: "sac" } }, { status: "failed", error: "CUDA out of memory. Tried to allocate 1.17 GiB", progress: 0.08, ended: iso(Date.now() - 50 * HOUR + 60_000) }, 50 * HOUR);
+  const failed = addRun("train", "sac wide net", { ...trainedOn({ name: "sac wide net", vehicle: "atlas", algorithm: { type: "sac" }, num_envs: 4096 }) }, { status: "failed", error: "CUDA out of memory. Tried to allocate 1.17 GiB", progress: 0.08, ended: iso(Date.now() - 50 * HOUR + 60_000) }, 50 * HOUR);
   say(failed, "Training sac on atlas with 4096 environments", "info", Date.now() - 50 * HOUR);
   say(failed, "CUDA out of memory. Tried to allocate 1.17 GiB", "error", Date.now() - 50 * HOUR + 60_000);
   failed.artifacts = { "traceback.txt": 'Traceback (most recent call last):\n  File "jobs.py", line 58, in execute\nRuntimeError: CUDA out of memory. Tried to allocate 1.17 GiB\n' };
 
-  const tune = addRun("tune", "pid gains", { name: "pid gains", vehicle: "atlas", method: "cma", iterations: 30 }, { summary: { cost: 0.412, kp: 1.12, ki: 0.21, kd: 0.244 }, ended: iso(Date.now() - 28 * HOUR + 95_000) }, 28 * HOUR);
-  const noise = random(5);
-  for (let i = 0; i < 30; i++) tune.metrics.push({ iteration: i, wall_time: i * 3.1, cost: 0.41 + 0.9 * Math.exp(-i / 6), kp: 1.12 - 0.3 * Math.exp(-i / 5), kd: 0.244 - 0.1 * Math.exp(-i / 5), sigma: 0.3 * Math.exp(-i / 9) * Math.exp(0.1 * noise.normal()) });
-  tune.info.status = "stopped";
+  const pid = { type: "pid", kp: 0.8, ki: 0.1, kd: 0.15 };
+  const breeze = { wind: { model: "power_law", speed: 2.5 }, turbulence: { model: "dryden", intensity: 0.15 } };
+  const tuning = completeJob<TuneSpec>("TuneSpec", VEHICLES.atlas!, { name: "pid gains", environment: breeze, controller: pid, estimator: { type: "mahony" }, iterations: 30 });
+  const { summary, comparison, row } = searchOf(tuning);
+  const tune = addRun("tune", tuning.name, { ...tuning }, { summary, ended: iso(Date.now() - 28 * HOUR + 95_000) }, 28 * HOUR);
+  for (let i = 0; i < 30; i++) tune.metrics.push(row(i, 30));
+  tune.artifacts = { "comparison.json": JSON.stringify(comparison) };
 
-  addRun("train", "shac gusts", { name: "shac gusts", vehicle: "atlas", algorithm: { type: "shac" }, iterations: 400 }, { status: "running", progress: 0, started: iso(Date.now() - 120_000) }, 125_000);
+  const contest = completeJob<EvaluationSpec>("EvaluationSpec", VEHICLES.atlas!, { name: "PID against LQR and INDI", environment: breeze, estimator: { type: "mahony" }, contenders: [{ name: "PID", controller: pid }, { name: "LQR", controller: { type: "lqr" } }, { name: "INDI", controller: { type: "indi" } }] });
+  const result = evaluationOf(contest);
+  const evaluate = addRun("evaluate", contest.name, { ...contest }, { summary: { flights: result.flights, best: "LQR", contenders: Object.fromEntries(result.contenders.map((c) => [c.name, { success_rate: c.held.rate }])) }, ended: iso(Date.now() - 26 * HOUR + 140_000) }, 26 * HOUR);
+  evaluate.artifacts = { "comparison.json": JSON.stringify(result) };
+
+  addRun("train", "shac gusts", { ...trainedOn({ name: "shac gusts", vehicle: "atlas", algorithm: { type: "shac" }, iterations: 400 }) }, { status: "running", progress: 0, started: iso(Date.now() - 120_000) }, 125_000);
 }
 
 populate();

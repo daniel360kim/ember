@@ -56,7 +56,13 @@ CHANNELS: dict[str, Channel] = {
     "nav_attitude_error": Channel("Estimator attitude error", "rad", "Navigation", **_DEG),
     "nav_altitude": Channel("Estimated altitude", "m", "Navigation"),
     "nav_vertical_speed": Channel("Estimated vertical speed", "m/s", "Navigation"),
+    "computer_state": Channel("State of the flight computer", "", "Navigation"),     # its place in Controller.states, so in deploy.firmware.STATES
 }
+
+
+#: Events of the flight computer: it enters a state, named in the detail; it orders the recovery devices to open. What it
+#: takes for the apogee may be something else. Their time comes from its own log, so there need not be a sample at it.
+COMPUTER_EVENTS = ("flight_computer", "release")
 
 
 @dataclass

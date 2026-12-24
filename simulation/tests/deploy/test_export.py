@@ -72,7 +72,7 @@ def test_a_run_becomes_code_with_its_history_on_top(store, quick):
 
 def test_cost_follows_the_stated_rule(tmp_path, quick, monkeypatch):
     monkeypatch.setattr(export, "find_compiler", lambda: None)
-    cost = export_policy(known(policy_of(PolicyNetSpec(hidden=[64, 64])), tmp_path)).report["cost"]
+    cost = export_policy(known(policy_of(PolicyNetSpec(hidden=[64, 64], observations=["attitude_error", "body_rate"])), tmp_path)).report["cost"]
     constants, multiply_adds, tanhs = (5 + 1) * 64 + (64 + 1) * 64 + (64 + 1) * 2, (5 + 64 + 2) * 64, 64 + 64 + 2
     assert cost["flash"] == 4 * constants + 3000 and cost["ram"] == 4 * constants + 4 * 128 + 20
     assert cost["operations"] == 2 * multiply_adds + 30 * tanhs

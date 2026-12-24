@@ -29,6 +29,12 @@ export function formatFixed(value: number | null | undefined, decimals: number):
   return Number(text) === 0 ? text.replace("-", "") : text;
 }
 
+/** Decimals for `formatFixed` with which the largest of these numbers has as many digits, so that they can be compared at a glance. */
+export function decimalsFor(values: readonly (number | null | undefined)[], digits = 3): number {
+  const largest = Math.max(0, ...values.map((v) => (Number.isFinite(v) ? Math.abs(v!) : 0)));
+  return largest === 0 ? 0 : Math.min(Math.max(digits - 1 - Math.floor(Math.log10(largest)), 0), digits + 1);
+}
+
 /** An SI value in its display unit, split so that the unit can be set smaller. */
 export function quantity(value: number | null | undefined, meta: UnitMeta, digits = 4): { value: string; unit: string } {
   const { unit, scale } = displayUnit(meta);

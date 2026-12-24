@@ -149,15 +149,15 @@
 /* --- flights of an evaluation ---------------------------------------------------------------- */
 
 .flights {
-  --least-plot: 84px;
+  --least-plot: 64px;
   display: grid;
-  grid-template-rows: minmax(min-content, 1.5fr) minmax(180px, 1fr);
+  grid-template-rows: minmax(min-content, 1.5fr) minmax(160px, 1fr);
   min-height: 100%;
 }
 
 .flightCharts {
   display: grid;
-  grid-template-rows: repeat(3, minmax(min-content, 1fr));
+  grid-template-rows: minmax(min-content, 0.75fr) minmax(min-content, 1.35fr) minmax(min-content, 1fr);
   gap: 2px;
   padding: 4px 0;
 }
@@ -474,7 +474,7 @@
   gap: 1px;
   padding: 7px 10px;
   border-radius: var(--radius);
-  background: rgb(11 14 20 / 0.6);
+  background: rgb(11 14 20 / 0.78);
   pointer-events: none;
 }
 
@@ -501,7 +501,7 @@
   width: 214px;
   padding: 5px;
   border-radius: var(--radius);
-  background: rgb(11 14 20 / 0.6);
+  background: rgb(11 14 20 / 0.78);
 }
 
 .colour label {
@@ -526,7 +526,7 @@
   width: 172px;
   padding: 4px 4px 8px 10px;
   border-radius: var(--radius);
-  background: rgb(11 14 20 / 0.6);
+  background: rgb(11 14 20 / 0.78);
   font-size: var(--fs-sm);
 }
 
@@ -577,6 +577,11 @@ div.pointed {
   padding: 0 var(--s3) 0 var(--s2);
   border-top: 1px solid var(--border-soft);
   background: var(--surface);
+}
+
+/* "Stop" is shorter than "Watch it learn". */
+.strip > button {
+  min-width: 122px;
 }
 
 .bars {
@@ -663,13 +668,6 @@ div.pointed {
   color: var(--text-dim);
   font-size: var(--fs-sm);
   line-height: 1.45;
-}
-
-.varied {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
-  gap: var(--s2);
 }
 
 .sees {

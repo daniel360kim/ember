@@ -5,8 +5,9 @@ Every cell holds 27 populations f_i of particles that move to one neighbour each
 speeds are measured, the covariance is relaxed toward its equilibrium at the rate set by the
 viscosity, and the populations are rebuilt as those of a Gaussian with these three. All cumulants
 of higher order are thereby zero, which is the cumulant method of Geier et al. (Comput. Math. Appl.
-70, 2015) with their rates at one. It is second-order accurate and stable at any Reynolds number.
-What the grid cannot carry is dissipated, helped by Smagorinsky's eddy viscosity.
+70, 2015) with their rates at one. It is second-order accurate and, unlike simpler collisions, keeps
+stable at high Reynolds numbers: what the grid cannot carry is dissipated, helped by Smagorinsky's
+eddy viscosity.
 
 **Nested grids.** Each finer box has half the cell size and takes two steps for one of the grid
 around it. Populations entering it are spread evenly over the eight cells that replace one, those

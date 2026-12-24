@@ -3,12 +3,13 @@ import { formatNumber, sentence } from "../../../lib/format";
 import { displayUnit, unitLabel } from "../../../lib/units";
 import { useCursor } from "../../../playback";
 import { Button, EmptyState, ErrorIcon, Notice, Readout, ReadoutRow, StatusDot } from "../../../ui";
-import { useLoops, type AnalysedLoop, type Drawn } from "../data";
+import { canSteer, useLoops, type AnalysedLoop, type Drawn } from "../data";
+import { NoSteering } from "../NoSteering";
 import styles from "../control.module.css";
 import { setDesign, usePage, type Setup } from "../page";
 import { BodeChart, PoleChart, StepChart } from "./LoopCharts";
 import { MarginCharts } from "./MarginCharts";
-import { factorOf, instantAt, MARGIN_LIST, marginAt, shortfall, toneOf } from "./margins";
+import { factorOf, instantAt, isWeak, MARGIN_LIST, marginAt, shortfall, toneOf } from "./margins";
 import { PhaseTable } from "./PhaseTable";
 import { moment, verdictOf } from "./verdict";
 
@@ -16,6 +17,7 @@ import { moment, verdictOf } from "./verdict";
 export function StabilityView({ setup, drawn }: { setup: Setup; drawn: readonly Drawn[] }) {
   const time = usePage((s) => s.time);
   const { present: { data, error, stale }, loops } = useLoops(drawn, time);
+  if (!canSteer(setup.design)) return <NoSteering design={setup.design} />;
   if (!data) {
     return (
       <EmptyState icon={error ? ErrorIcon : undefined} title={error ? "The loop could not be analysed" : "Working out the stability"}>
@@ -74,7 +76,7 @@ function Margins({ analysis, stale }: { analysis: LoopAnalysis; stale: boolean }
           return (
             <Readout
               key={m.id} label={m.label} hint={m.hint} stale={stale} value={value === Infinity ? "any" : formatNumber(value * scale, 2).replace("-", "−")}
-              unit={Number.isFinite(value) ? unitLabel(unit) : ""} status={Number.isNaN(value) ? "danger" : toneOf(m, value)} delta={factor !== null && Number.isFinite(value) ? `×${formatNumber(factor, 2)}` : undefined}
+              unit={Number.isFinite(value) ? unitLabel(unit) : ""} status={Number.isNaN(value) ? undefined : toneOf(m, value)} delta={factor !== null && Number.isFinite(value) ? `×${formatNumber(factor, 2)}` : undefined}
             />
           );
         })}
@@ -102,7 +104,13 @@ function Charts({ loops }: { loops: readonly AnalysedLoop[] }) {
         <div className={styles.poles}>
           <PoleChart loops={loops} />
         </div>
-        <div className={styles.budget}>{phase ? <PhaseTable phase={phase} /> : <EmptyState title="The nozzle does not answer at this moment" />}</div>
+        <div className={styles.budget}>
+          {phase && !isWeak(sweep, instantAt(sweep.time, time)) ? (
+            <PhaseTable phase={phase} />
+          ) : (
+            <EmptyState title={phase ? "Phase is not what is missing here" : "The nozzle does not answer at this moment"}>{phase && "The gains are too low to hold the rocket against the air. A quicker servo would not help."}</EmptyState>
+          )}
+        </div>
       </div>
     </div>
   );

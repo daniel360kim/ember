@@ -15,8 +15,9 @@ const vehicle = {
 const mission = (controller: string) => ({ controller: { type: controller }, guidance: { type: "vertical" }, launch: { mode: "rail" } }) as unknown as MissionSpec;
 
 /** Ten samples a second: a burn of 3 s, the top at 5 s, a landing at 10 s. */
-function flown({ controller = "pid", command = () => 0, alpha = () => 0, wind = 0, sink = 5, chute = true, margins = -2, lost = false }: {
+function flown({ controller = "pid", command = () => 0, alpha = () => 0, wind = 0, sink = 5, chute = true, margins = -2, lost = false, computer = [], opens = 5.5 }: {
   controller?: string; command?: (t: number) => number; alpha?: (t: number) => number; wind?: number; sink?: number; chute?: boolean; margins?: number; lost?: boolean;
+  computer?: [string, number, string?][]; opens?: number;
 } = {}): Flown {
   const time = Array.from({ length: 101 }, (_, i) => i / 10);
   const speed = time.map((t) => (t <= 3 ? 10 * t : t <= 5 ? 30 - 13 * (t - 3) : sink));
@@ -28,8 +29,8 @@ function flown({ controller = "pid", command = () => 0, alpha = () => 0, wind = 
       alpha: time.map(alpha), dynamic_pressure: speed.map((v) => 0.6 * v * v), load_factor: time.map(() => 10), wind: time.map(() => [wind, 0, 0]), ...(controller !== "none" && steering),
     },
     events: [
-      ["ignition", 0, "main"], ["liftoff", 0.1], ["rail_exit", 0.8], ["max_q", 3], ["max_speed", 3], ...(lost ? ([["lost_control", 2]] as [string, number][]) : []), ["burnout", 3.01, "main"], ["apogee", 5],
-      ...(chute ? ([["deploy", 5.5, "main chute"]] as [string, number, string][]) : []), ["landing", 10],
+      ...computer, ["ignition", 0, "main"], ["liftoff", 0.1], ["rail_exit", 0.8], ["max_q", 3], ["max_speed", 3], ...(lost ? ([["lost_control", 2]] as [string, number][]) : []), ["burnout", 3.01, "main"], ["apogee", 5],
+      ...(chute ? ([["deploy", opens, "main chute"]] as [string, number, string][]) : []), ["landing", 10],
     ],
     summary: { apogee: 60, apogee_time: 5, max_speed: 30, max_mach: 0.09, min_stability: margins, rail_exit_speed: 8, landing_speed: sink, landing_east: 40, landing_north: 0, drift: 40 },
   });
@@ -43,6 +44,32 @@ test("tells a flight as it happened, with neighbouring events in one line", () =
   const log = read(flown());
   expect(log.map((e) => e.title)).toEqual(["Ignition", "Liftoff", "Leaves the rail or rod", "Burnout at top speed", "Apogee", "Main chute opens", "Lands"]);
   expect(log.map((e) => e.remark).filter(Boolean)).toEqual(["Never more than 1.1° off vertical until here.", "40 m E of the pad."]);
+});
+
+/** The states of the flight computer until it releases the parachute, which it does a millisecond after it believes to be at the top. */
+const believing = (top: number): [string, number, string?][] => [
+  ["flight_computer", 0, "ARMED"], ["flight_computer", 0.3, "BOOST"], ["flight_computer", 3.169, "COAST"], ["flight_computer", top, "APOGEE"], ["flight_computer", top + 0.001, "DESCENT"], ["release", top + 0.001],
+];
+
+test("what the flight computer believes stands next to what happened", () => {
+  const log = read(flown({ controller: "firmware", computer: believing(5.3) }));
+  expect(log.map((e) => e.title)).toEqual([
+    "Ignition", "Liftoff", "Flight computer notices the launch", "Leaves the rail or rod", "Burnout at top speed", "Flight computer notices the burnout", "Apogee",
+    "Flight computer notices the apogee and releases the parachute", "Main chute opens", "Lands",
+  ]);
+  expect(log.filter((e) => e.title.startsWith("Flight computer")).every((e) => !e.remark && !e.short)).toBe(true);
+});
+
+test("a flight computer that takes the burnout for the apogee", () => {
+  const f = flown({ controller: "firmware", computer: believing(3.17), opens: 3.2 });
+  expect(entry(f, "Flight computer notices the burnout")!.title).toBe("Flight computer notices the burnout");
+  expect(entry(f, "Flight computer takes")).toMatchObject({
+    title: "Flight computer takes this for the apogee and releases the parachute", remark: "1.8 s too early, at 29 m/s.", tone: "danger", short: "taken for apogee",
+  });
+  expect(entry(f, "Main chute")).toMatchObject({ remark: "Opens at 27 m/s, 1.8 s before the apogee. A thin canopy may tear from 15 m/s on.", tone: "warn" });
+  const late = flown({ controller: "firmware", computer: [...believing(7.2).slice(0, 4), ["release", 7.6]] });
+  expect(entry(late, "Flight computer notices the apogee")).toMatchObject({ title: "Flight computer notices the apogee", remark: "2.2 s late.", tone: "warn" });
+  expect(entry(late, "Flight computer releases")).toMatchObject({ time: 7.6 });
 });
 
 test("a slow start in the wind", () => {
@@ -83,6 +110,7 @@ test("a hard landing comes with the canopy it takes", () => {
   expect(entry(flown({ sink: 6.5 }), "Lands")).toMatchObject({ tone: "warn", remark: "40 m E of the pad. Sinks at 6.5 m/s, where 4 to 5.5 are usual. 0.99 m of canopy instead of 0.76 m would bring it to 5." });
   expect(entry(flown({ sink: 9 }), "Lands")).toMatchObject({ tone: "danger" });
   expect(entry(flown({ chute: false }), "Lands")).toMatchObject({ tone: "danger", remark: "No parachute is open. 40 m E of the pad." });
+  expect(entry(flown({ chute: false, sink: 1.2 }), "Lands")).toMatchObject({ tone: "ok", remark: "Softly, on its motor. 40 m E of the pad." });
 });
 
 test("why control was lost", () => {
@@ -92,7 +120,9 @@ test("why control was lost", () => {
 });
 
 test("outcomes are those of the server", () => {
-  const of = (...names: string[]) => outcomeOf(names.map((name) => ({ name, time: 0, altitude: 0, speed: 0, detail: "" })));
+  const at = (speed: number, ...names: string[]) => outcomeOf(names.map((name) => ({ name, time: 0, altitude: 0, speed, detail: "" })));
+  const of = (...names: string[]) => at(20, ...names);
+  expect(at(1.5, "landing")).toBe("landed");
   expect([of("landing", "deploy"), of("landing"), of("lost_control", "landing", "deploy"), of("apogee"), of("timeout")]).toEqual(["landed", "ballistic", "lost_control", "ended", "timeout"]);
 });
 
@@ -100,6 +130,9 @@ test("the headline of a steered flight is about steering, that of another about 
   const ids = (f: Flown) => headlineOf(f, factsOf(f)).map((x) => x.id);
   expect(ids(flown())).toEqual(["apogee", "max_speed", "rail_exit_speed", "error", "nozzle", "landing_speed", "drift"]);
   expect(ids(flown({ controller: "none", margins: 2 }))).toContain("min_stability");
+  const torn = flown();
+  Object.assign(torn.flight.summary, { deployment_speed: 28, deployment_delay: -1.32 });
+  expect(headlineOf(torn, factsOf(torn)).find((x) => x.id === "deployment_speed")).toMatchObject({ value: "28", beside: "1.3 s early", status: "warn" });
   const apogee = headlineOf(flown(), factsOf(flown()))[0];
   expect(apogee).toMatchObject({ value: "60", unit: "m", beside: "at 5 s" });
 });

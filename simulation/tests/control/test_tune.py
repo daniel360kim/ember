@@ -179,8 +179,9 @@ def test_a_stopped_job_keeps_what_it_has_found(small, eager, tmp_path, monkeypat
 
 
 def test_the_starting_point_competes_but_only_within_the_bounds(small, monkeypatch):
-    """The costs of the finalists are made up: the start is the cheapest, then the last point, which is the second of two."""
-    for bounds, expected in (({}, 0.4), ({"kp": (0.5, 1.0)}, 0.6)):
+    """The costs of the finalists are made up: the starting point is the cheapest, and among the others the lowest kp.
+    With the starting point out of bounds that is the edge, where the search began."""
+    for bounds, expected, cost_after in (({}, 0.4, 1.0), ({"kp": (0.5, 1.0)}, 0.5, 1.5)):
         spec = specification(GENTLE, bounds=bounds)
         space, seen = Space(spec.controller, spec.bounds), []
 
@@ -201,7 +202,7 @@ def test_the_starting_point_competes_but_only_within_the_bounds(small, monkeypat
         names = len(space.names)
         path = [space.start, np.full(names, space.ranges["kp"].place(0.95)), np.full(names, space.ranges["kp"].place(0.6))]
         best, costs = tuning.run_off(spec, space, Judge(), path)
-        assert best.kp == pytest.approx(expected, rel=1e-3) and costs["before"] == 1.0 and costs["after"] == pytest.approx(1.0 if expected == 0.4 else 1.6, rel=1e-3)
+        assert best.kp == pytest.approx(expected, rel=1e-3) and costs == {"before": 1.0, "after": pytest.approx(cost_after, rel=1e-3)}
         assert len(seen[0]) == 6 and None in seen[0]
 
 

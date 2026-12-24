@@ -80,8 +80,8 @@ export class Playback {
   }
 
   private readonly advance = (now: number): void => {
-    // A long pause between frames means the tab was hidden; do not jump over it.
-    const elapsed = Math.min((now - this.last) / 1000, 0.1);
+    // A long pause between frames means the tab was hidden; do not jump over it. A frame may also have begun before `play` was called.
+    const elapsed = Math.min(Math.max(now - this.last, 0) / 1000, 0.1);
     this.last = now;
     const { time, start, end, loop } = this.store.getState();
     const next = time + elapsed * speedOf(this.store.getState());

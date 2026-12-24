@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect } from "react";
 import { runKind } from "../domain/run";
 import { saveVehicle } from "../domain/vehicle";
-import { PAGES } from "../pages/registry";
+import { pageOf, PAGES } from "../pages/registry";
 import { fetchVehicles } from "../state/catalog";
 import { connectRuns, onRunFinished, useRunsStore } from "../state/runs";
 import { useSettings } from "../state/settings";
@@ -127,7 +127,7 @@ function announceFinishedRuns() {
   return onRunFinished((run) => {
     if (currentRoute().args.includes(run.id)) return; // it is on screen, and says so itself
     const kind = runKind(run).label;
-    const action = run.kind === "flight" ? { label: "Show flight", run: () => navigate("fly", [run.id]) } : { label: "Show run", run: () => navigate("runs", [run.id]) };
+    const action = { label: `Show ${kind.toLowerCase()}`, run: () => navigate(pageOf(run), [run.id]) };
     if (run.status === "failed") toast.warning(`${kind} "${run.name}" failed`, { detail: run.error, action });
     else toast.success(`${kind} "${run.name}" ${run.status === "stopped" ? "stopped" : "finished"}`, { action });
   });

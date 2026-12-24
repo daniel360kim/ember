@@ -46,13 +46,21 @@ def test_the_range_of_stable_gains_ends_at_the_margins(smooth, around):
         assert stable_gains(trip) == pytest.approx((10 ** (-found["gain_reduction_db"] / 20), 10 ** (found["gain_margin_db"] / 20)), rel=2e-3)
 
 
-@pytest.mark.parametrize("scale", [6.0, 0.05])
-def test_an_unstable_loop_is_told_which_gains_would_do(smooth, around, scale):
-    trip = trip_of(around, pid(smooth, scale))
+def test_gains_that_are_too_strong_are_told_by_how_much(smooth, around):
+    trip = trip_of(around, pid(smooth, 6.0))
     low, high = stable_gains(trip)
-    assert not trip.scalars()["stable"] and (high < 1.0 if scale > 1.0 else low > 1.0)
-    for factor, stable in ((0.99 * low, False), (1.01 * low, True), (math.sqrt(low * high), True), (0.99 * high, True), (1.01 * high, False)):
-        assert trip_of(around, pid(smooth, scale * factor)).scalars()["stable"] is stable
+    assert not trip.scalars()["stable"] and high < 1.0
+    for factor, stable in ((0.99 * low, False), (1.01 * low, True), (0.99 * high, True), (1.01 * high, False)):
+        assert trip_of(around, pid(smooth, 6.0 * factor)).scalars()["stable"] is stable
+
+
+def test_gains_that_are_too_weak_are_told_by_how_much(smooth, around):
+    trip = trip_of(around, pid(smooth, 0.05))
+    low, high = stable_gains(trip)
+    assert not trip.scalars()["stable"] and low > 1.0
+    assert high == 16.0                                         # nobody looks beyond
+    for factor, stable in ((0.99 * low, False), (1.01 * low, True), (high, True)):
+        assert trip_of(around, pid(smooth, 0.05 * factor)).scalars()["stable"] is stable
 
 
 def test_nothing_makes_up_for_a_controller_that_does_not_steer(around):
@@ -69,13 +77,13 @@ def test_the_phase_budget_adds_up_to_the_margin(smooth, around):
 
 
 def test_taking_the_delay_away_gives_back_what_it_took(smooth):
-    """Of a rocket with half the delay, at the same frequency."""
-    quicker = atlas(spec=atlas_spec(backlash_deg=0.0, delay=0.5 * smooth.gimbal.delay))
+    quicker = atlas(spec=atlas_spec(backlash_deg=0.0, command_delay=0.0))
     before, after = (
         phase_budget(linearize_loop(v, loop_of(v, pid(v)), [CRUISE]), 0, v.gimbal, nozzle_delay(v)) for v in (smooth, quicker))
     won = after["delay"] - before["delay"]
-    assert won > 3.0 and after["margin"] - before["margin"] == pytest.approx(won, rel=0.35)      # the crossover moves a little, too
-    assert after["servo"] == pytest.approx(before["servo"], rel=0.1)
+    assert won == pytest.approx(math.degrees(0.01 * before["frequency"]), rel=1e-3)         # of a transport delay of 10 ms
+    assert after["margin"] - before["margin"] == pytest.approx(won, rel=0.02)
+    assert [after[name] for name in ("controller", "servo", "sampling")] == pytest.approx([before[name] for name in ("controller", "servo", "sampling")], rel=0.02)
 
 
 def test_there_is_no_budget_without_a_crossover(smooth, around):

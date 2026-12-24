@@ -1,6 +1,8 @@
 import { expect, test } from "vitest";
+import { Snapshot } from "../../../state/flights";
 import type { Policy } from "../data";
-import { isoline, lawAt, pidLaw, readLaw, remarksOn } from "./law";
+import { crowdOf } from "../gym/crowd";
+import { isoline, lawAt, pidLaw, readLaw, remarksOn, statesOf } from "./law";
 
 const AXIS = Float32Array.of(-0.2, -0.1, 0, 0.1, 0.2);
 
@@ -39,4 +41,24 @@ test("remarks: one weak side, gains that follow the burn, and nothing about a po
   expect(remarksOn(policyWith([0.6, 0.7, 0.8, 0.9, 1].map((kp): [number, number][] => [[kp, 0.15], [kp, 0.15]])))).toEqual([expect.stringMatching(/harder/)]);
   expect(remarksOn(policyWith(steady(-0.1, 0.4)))).toEqual([expect.stringMatching(/not learned/)]);
   expect(remarksOn(policyWith(steady(0.8, 0.8), [0, -0.04]))).toEqual([expect.stringMatching(/tilt of 2.3°/)]);
+});
+
+test("rockets are where they lean and turn, on the side they lean to", () => {
+  const time = Float32Array.from({ length: 6 }, (_, k) => 0.02 * k);
+  // One leans towards x, which is a turn about y, and falls further. The other leans towards y, a turn about -x, and gets up.
+  const about = (axis: number, angle: number) => [0, 1, 2].map((i) => (i === axis ? Math.sin(angle / 2) : 0)).concat(Math.cos(angle / 2));
+  const flat = (width: number) => new Float32Array(time.length * 2 * width);
+  const crowd = crowdOf(
+    new Snapshot({
+      header: { arrays: {} } as never,
+      arrays: {
+        time, position: flat(3), gimbal: flat(2), thrust: flat(1), alive: new Uint8Array(time.length * 2).fill(1), outcome: Uint8Array.of(1, 1),
+        quaternion: Float32Array.from([...time].flatMap((t) => [...about(1, 0.05 + 0.5 * t), ...about(0, -(0.1 - 0.2 * t))])),
+      },
+    }),
+  );
+  statesOf(crowd, 0, 0.06).forEach((value, i) => expect(value).toBeCloseTo([0.08, 0.5, 0, 0][i]!, 3));
+  statesOf(crowd, 1, 0.06).forEach((value, i) => expect(value).toBeCloseTo([0, 0, 0.088, -0.2][i]!, 3));
+  expect(statesOf(crowd, 0, 0.06)).toHaveLength(4);
+  expect(statesOf(crowd, 0, 0.5)).toEqual([]); // their flights are over
 });

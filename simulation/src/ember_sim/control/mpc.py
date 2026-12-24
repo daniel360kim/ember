@@ -67,7 +67,6 @@ if TYPE_CHECKING:
 
 BURN_KNOTS = 40         # linearisation points along the burn
 _SPACING = 0.04         # s between the instants for which planning is prepared
-_LEARNING = 2.0         # rad/s, bandwidth with which the misalignment is learnt; more of it costs delay margin
 _WEAKEST = 0.25         # least authority from which a misalignment is inferred, over its average in the burn
 _PENALTIES = 1.0, 3.0   # of ADMM on commands and on leads, over the weight of a command in the cost
 _RELAXATION = 1.6       # of ADMM: 1 is the plain method, and it converges below 2
@@ -87,17 +86,18 @@ class StateObserver(nn.Module):
     The memory is (servo observer, misalignment, body rate expected now, 1 if there is one).
     """
 
-    def __init__(self, model: LinearModel, steps: LinearModel, servo: ServoObserver, *, release: float):
+    def __init__(self, model: LinearModel, steps: LinearModel, servo: ServoObserver, *, release: float, bandwidth: float):
         """
         Args:
             model: continuous model of the burn.
             steps: the same from tick to tick, from :func:`tick_model`.
             release: s since the launch command, when the rocket is free to turn.
+            bandwidth: rad/s, with which the misalignment is learnt. More of it costs delay margin.
         """
         super().__init__()
         self.servo, self.release = servo, release
         self.memory_size = servo.memory_size + 5
-        self.share = 1.0 - math.exp(-_LEARNING * steps.dt)
+        self.share = 1.0 - math.exp(-bandwidth * steps.dt)
         nozzle = [[re.fullmatch(rf"(gimbal|pending\d+)_{axis}", name) is not None for name in steps.states] for axis in "xy"]
         self.register_buffer("nozzle", torch.as_tensor(nozzle, dtype=torch.float64))     # (2, n) which states are nozzle angles
         rate = steps.index(RATE)
@@ -109,11 +109,11 @@ class StateObserver(nn.Module):
         self.angle_per_rate = Table1D(steps.time, 1.0 / (steps.dt * authority))
 
     @classmethod
-    def of(cls, vehicle: "Vehicle", model: LinearModel, dt: float) -> "StateObserver":
+    def of(cls, vehicle: "Vehicle", model: LinearModel, dt: float, *, bandwidth: float) -> "StateObserver":
         """For a controller with the period ``dt`` and the continuous ``model`` of the burn of ``vehicle``."""
         delay = nozzle_delay(vehicle)
         servo = ServoObserver(model, vehicle.gimbal, dt=dt, delay=delay)
-        return cls(model, tick_model(model, delay, dt), servo, release=release_time(vehicle, dt))
+        return cls(model, tick_model(model, delay, dt), servo, release=release_time(vehicle, dt), bandwidth=bandwidth)
 
     def forward(self, nav: NavState, ref: Reference, memory: Tensor) -> tuple[Tensor, Tensor]:
         """The state (B, n), with nozzle angles counted from where the nozzle does nothing, and the misalignment (B, 2), rad."""
@@ -271,7 +271,7 @@ class MpcController(Controller):
     def from_spec(cls, spec: MpcSpec, vehicle: "Vehicle", *, dt: float) -> "MpcController":
         """A plan keeps each command for ``spec.dt``, rounded to ticks."""
         model, delay, hold = burn_model(vehicle, BURN_KNOTS), nozzle_delay(vehicle), max(1, round(spec.dt / dt))
-        observer = StateObserver.of(vehicle, model, dt)
+        observer = StateObserver.of(vehicle, model, dt, bandwidth=spec.disturbance_bandwidth)
         steps = tick_model(model, delay, dt, beyond=spec.horizon * hold)
         last = len(steps.time) - 1 - spec.horizon * hold
         instants = np.unique(np.append(np.arange(0, last, max(1, round(_SPACING / dt))), last))

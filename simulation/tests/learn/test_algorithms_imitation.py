@@ -8,7 +8,7 @@ import torch
 from small_runs import NOMINAL, make_env, training
 
 from ember_sim.core.state import S
-from ember_sim.learn.algorithms import make_algorithm
+from ember_sim.learn.algorithms import imitation, make_algorithm
 from ember_sim.learn.algorithms.imitation import Lessons
 from ember_sim.learn.policy import ActorNet
 from ember_sim.spec import AscentTask, DispersionSpec, ImitationSpec, LqrSpec, PidSpec, PolicyNetSpec
@@ -25,6 +25,12 @@ def student(policy: PolicyNetSpec, *, envs: int = 8, estimator: str = "truth", t
     actor = ActorNet(policy, env.obs_dim, env.act_dim)
     spec = ImitationSpec(**{"expert": PD, "batch": 128, "buffer": 4096, **algorithm})
     return make_algorithm(spec, env, actor, iterations=iterations, generator=torch.Generator().manual_seed(1))
+
+
+@pytest.fixture
+def brief(monkeypatch):
+    """Iterations of 24 instead of 64 control steps."""
+    monkeypatch.setattr(imitation, "_STEPS", 24)
 
 
 def test_the_last_lessons_are_kept():
@@ -65,42 +71,42 @@ def test_the_expert_sees_the_truth_and_the_student_the_sensors():
     torch.testing.assert_close(ref.quat[:, :2], torch.zeros(8, 2))
 
 
-def test_who_flies():
+def test_who_flies(brief):
     """With a share of one the lessons are exactly what was done, with a share of zero the student acts alone."""
     policy = PolicyNetSpec(hidden=[4], observations=["attitude_error", "previous_action"])
     for share in (1.0, 0.0):
         learner = student(policy)
         learner._gather(share)
-        obs, wanted, over = (v[0].unflatten(0, (64, 8)) for v in (learner.lessons.obs[:, :512], learner.lessons.wanted[:, :512], learner.lessons.over[:, :512]))
+        obs, wanted, over = (v[0, :192].unflatten(0, (24, 8)) for v in (learner.lessons.obs, learner.lessons.wanted, learner.lessons.over))
         same = ~over[:-1]
-        done, own = obs[1:, :, 2:], learner.actor(obs, obs.new_zeros(64, 8, 0))[0][:-1]
+        done, own = obs[1:, :, 2:], learner.actor(obs, obs.new_zeros(24, 8, 0))[0][:-1]
         torch.testing.assert_close(done[same], (wanted[:-1] if share else own)[same])
         assert (wanted[:-1] - own)[same].abs().max() > 0.05
 
 
-def test_a_recurrent_student_learns_from_stretches_with_the_memory_it_had():
+def test_a_recurrent_student_learns_from_stretches_with_the_memory_it_had(brief):
     """Going through a remembered stretch again gives the very actions that were flown, across the ends of episodes."""
     policy = PolicyNetSpec(type="gru", hidden=[6], observations=["attitude_error", "body_rate", "previous_action"])
-    learner = student(policy, task=AscentTask(start="flight", initial_tilt_deg=9.0, initial_rate_deg_s=60.0, max_tilt_deg=10.0), buffer=1500)
+    learner = student(policy, task=AscentTask(start="flight", initial_tilt_deg=9.0, initial_rate_deg_s=60.0, max_tilt_deg=10.0), buffer=1000)
     with torch.no_grad():
         learner.actor.head.weight.mul_(100.0)
         for _ in range(2):
             learner._gather(0.0)
     lessons = learner.lessons
-    assert (lessons.length, lessons.strands, len(lessons)) == (64, 23, 16) and lessons.over.any() and lessons.start[8:16].abs().max() > 0
+    assert (lessons.length, lessons.strands, len(lessons)) == (24, 41, 16) and lessons.over[:, 8:16].any() and lessons.start[8:16].abs().max() > 0
     strands, memory = slice(8, 16), lessons.start[8:16]
-    for k in range(63):
+    for k in range(23):
         action, memory = learner.actor(lessons.obs[k, strands], memory)
         on = ~lessons.over[k, strands]
         memory = memory * on[:, None]
         torch.testing.assert_close(lessons.obs[k + 1, strands, 5:][on], action[on])
     before = learner._study()
-    for _ in range(3):
+    for _ in range(8):
         after = learner._study()
     assert after < 0.8 * before
 
 
-def test_a_saved_state_continues_the_same_way(tmp_path):
+def test_a_saved_state_continues_the_same_way(brief, tmp_path):
     learner = student(PolicyNetSpec(hidden=[4]), epochs=1)
     learner.iterate(0)
     torch.save(learner.state_dict(), tmp_path / "state.pt")

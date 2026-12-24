@@ -1,13 +1,16 @@
 import { useState } from "react";
 import { api } from "../../../api/client";
-import { CONTROLLER_FOLDER, controllerText, type SavedDesign } from "../../../domain/controllers";
+import { CONTROLLER_FOLDER, type SavedDesign } from "../../../domain/controllers";
 import { otherColors, useOverlay } from "../../../domain/overlay";
+import { equal } from "../../../lib/equal";
 import { invalidate } from "../../../state/query";
+import { useRunsStore } from "../../../state/runs";
 import { useVehicle } from "../../../state/vehicle";
 import { Button, Checkbox, PlusIcon, tip, toast } from "../../../ui";
 import styles from "../control.module.css";
+import { canSteer } from "../data";
 import type { Design } from "../page";
-import { kindName } from "./kinds";
+import { designText, kindName } from "./kinds";
 
 interface OverlaysProps {
   saved: readonly SavedDesign[];
@@ -25,8 +28,12 @@ export function Overlays({ saved, design, current, changed }: OverlaysProps) {
   const [busy, setBusy] = useState(false);
   /** Saves the present gains under a name of their own, so that they can be compared with what comes next. */
   const keep = async () => {
+    const same = saved.find((s) => equal(s.controller, design.controller) && equal(s.estimator, design.estimator));
+    if (same) return lay(same.id, true);
     const vehicle = useVehicle.getState().id;
-    const name = nameFor(design, saved.map((s) => s.name));
+    const { controller } = design;
+    const training = controller.type === "policy" ? useRunsStore.getState().runs.find((r) => r.id === controller.checkpoint) : undefined;
+    const name = nameFor(training?.name ?? designText(controller), saved.map((s) => s.name));
     setBusy(true);
     try {
       const { id } = await api.controllers.create({ name, vehicle, ...design });
@@ -54,18 +61,17 @@ export function Overlays({ saved, design, current, changed }: OverlaysProps) {
           })}
         </ul>
       ) : (
-        <p className={styles.hint}>Keep the present gains, then change them: both stay in the charts.</p>
+        <p className={styles.hint}>Keep the present controller, then change it: both stay in the charts.</p>
       )}
-      <Button size="sm" icon={PlusIcon} busy={busy} onClick={() => void keep()}>
-        Keep these gains
+      <Button size="sm" icon={PlusIcon} busy={busy} disabled={!canSteer(design)} onClick={() => void keep()}>
+        Keep this controller
       </Button>
     </div>
   );
 }
 
-/** "PID 0.8 0.1 0.15", with a number if there is one already. */
-function nameFor({ controller }: Design, taken: readonly string[]): string {
-  const text = "kp" in controller ? controllerText(controller).replace(/^\S+/, kindName(controller)) : kindName(controller);
+/** With a number if there is one already. */
+function nameFor(text: string, taken: readonly string[]): string {
   let name = text;
   for (let n = 2; taken.includes(name); n++) name = `${text} (${n})`;
   return name;

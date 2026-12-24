@@ -1,3 +1,4 @@
+import { formatFixed, formatNumber } from "../../../lib/format";
 import { locate } from "../../../lib/sample";
 import type { Vec3 } from "../../../scene";
 import type { Snapshot } from "../../../state/flights";
@@ -93,7 +94,7 @@ const FADE = 0.4;
 /** Height at which a wreck comes to rest, m. */
 const RESTING = 0.05;
 
-export const endingOf = (outcome: number): Phase => (outcome === LOST ? "lost" : outcome === HELD ? "held" : "timeout");
+const endingOf = (outcome: number): Phase => (outcome === LOST ? "lost" : outcome === HELD ? "held" : "timeout");
 
 /** State of rocket `n` at a time of the common clock. Writes into `into`, because this runs a thousand times per frame. */
 export function stateAt(crowd: Crowd, n: number, time: number, into: RocketState): RocketState {
@@ -173,9 +174,17 @@ export function readChannel(crowd: Crowd, values: ArrayLike<number>, n: number, 
   return a + (values[(index + 1) * count + n]! - a) * fraction;
 }
 
+/** What becomes of rocket `n`: "lost at 1.24 s", "held to burnout" */
+export function endingText({ snapshot, end, landing }: Crowd, n: number): string {
+  const phase = endingOf(snapshot.outcome[n]!);
+  if (phase === "lost") return `${landing ? "crashes" : "lost"} at ${formatFixed(end[n]!, 2)} s`;
+  if (phase === "held") return landing ? "lands safely" : "held to burnout";
+  return `still in the air after ${formatNumber(end[n]!, 3)} s`;
+}
+
 // --- the crowd at one time -----------------------------------------------------------------------------
 
-export interface Tally {
+interface Tally {
   waiting: number;
   flying: number;
   lost: number;
