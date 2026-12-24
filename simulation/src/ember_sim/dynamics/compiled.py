@@ -65,7 +65,7 @@ import time
 import warnings
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Callable, Iterator, Sequence, Union
+from typing import Any, Callable, Iterator, Mapping, Sequence, Union
 
 import numpy as np
 import torch
@@ -1360,6 +1360,11 @@ def _compile(source: str, library: Path) -> None:
     raise _Unsupported(f"{compiler[0]} failed: " + next((line for line in run.stderr.splitlines() if "error" in line), run.stderr[:200]))
 
 
+def _fits(compiled_in: Mapping[str, float], numbers: Mapping[str, Any]) -> bool:
+    """Whether the numbers that are part of some code still have the same values, be they NaN."""
+    return all(repr(numbers.get(path)) == repr(v) for path, v in compiled_in.items())
+
+
 class _Library:
     """A C++ function that is looked up in the cache, or else written, compiled and added to it.
 
@@ -1369,6 +1374,7 @@ class _Library:
         numbers: the floats of the plant by path. Some may turn out to be compiled into the code.
         write: returns the C++ source, and the numbers that are compiled into it.
         load: makes a function of a library. With True as its second argument it checks it, too, and raises if it is not right.
+        freeze: called before the compiler starts. What ``write`` and ``load`` refer to must not change from then on.
 
     In the end there is either the function, ``loaded``, or the reason why there is none, ``failure``.
     """
@@ -1377,8 +1383,8 @@ class _Library:
     _writing = threading.Lock()                 # one writes at a time, first come, first served: writing is Python, and two would only wait for each other
 
     def __init__(self, folder: Path, kind: str, parts: Callable[[], Sequence[str | bytes]], numbers: dict[str, float],
-                 write: Callable[[], tuple[str, dict[str, float]]], load: Callable[[Path, bool], Any]):
-        self.folder, self.kind, self.parts, self.numbers, self.write, self.load = folder, kind, parts, numbers, write, load
+                 write: Callable[[], tuple[str, dict[str, float]]], load: Callable[[Path, bool], Any], freeze: Callable[[], None] = lambda: None):
+        self.folder, self.kind, self.parts, self.numbers, self.write, self.load, self.freeze = folder, kind, parts, numbers, write, load, freeze
         self.loaded: Any = None
         self.failure: Exception | None = None
         self.compiled_in: dict[str, float] = {}
@@ -1387,6 +1393,8 @@ class _Library:
     def obtain(self, *, background: bool) -> None:
         """Look the library up, and start building it if it is not there."""
         self._attempt(self._find)
+        if self.loaded is None and self.failure is None:
+            self._attempt(self.freeze)
         if self.loaded is None and self.failure is None:
             self.builder.start()
             if not background:
@@ -1404,7 +1412,7 @@ class _Library:
         for note in sorted(_private(self.folder).glob(f"{self.name}-*.json")):
             with contextlib.suppress(Exception):        # damaged, or no longer right: it will be built again
                 facts, library = json.loads(note.read_text()), note.with_suffix(".so")
-                if all(self.numbers.get(path) == v for path, v in facts["numbers"].items()) and _digest(library.read_bytes()) == facts["digest"]:
+                if _fits(facts["numbers"], self.numbers) and _digest(library.read_bytes()) == facts["digest"]:
                     known = str(library), facts["digest"]
                     loaded = self.load(library, known not in self._right)
                     self._right.add(known)
@@ -1639,7 +1647,7 @@ class CompiledFunctions:
             and return tensors, nested in dataclasses, dictionaries or tuples if they like.
         examples: the inputs of one call of each, nested in the same way, with a row for each rocket.
         sources: the code of what the functions use beyond the physics and the classes of the modules in ``thing``.
-        background: False waits for the compiler.
+        background: False waits for the compiler when a function is needed for the first time.
     """
 
     def __init__(self, kind: str, thing: nn.Module, functions: dict[str, Callable], examples: dict[str, Sequence[Any]], *,
@@ -1654,6 +1662,10 @@ class CompiledFunctions:
         self._look_up(_Parts(thing, self._dtype))
 
     def __getitem__(self, name: str) -> _Loaded | None:
+        if not _fits(self._library.compiled_in, self._parts.numbers):       # Python may take another branch
+            self._look_up(self._parts)
+        if not self._background:
+            self.wait()
         if self._library.loaded is None:
             return None
         function = self._library.loaded[name]
@@ -1672,6 +1684,8 @@ class CompiledFunctions:
     @property
     def failure(self) -> Exception | None:
         """Why there is no native code, if there will be none."""
+        if not self._background:
+            self.wait()
         return self._library.failure
 
     def wait(self) -> bool:
@@ -1682,10 +1696,9 @@ class CompiledFunctions:
 
     def refresh(self) -> None:
         """Read the numbers of the object again. If something else in it has changed, too, there will be other code."""
-        parts = _Parts(self._thing, self._dtype)
-        if parts.structure != self._parts.structure or any(parts.numbers[path] != v for path, v in self._library.compiled_in.items()):
-            self._look_up(parts)
-        self._parts = parts
+        before, self._parts = self._parts, _Parts(self._thing, self._dtype)
+        if self._parts.structure != before.structure:
+            self._look_up(self._parts)
 
     def _call(self, name: str) -> Callable[..., Any]:
         """A function in the form ``f(thing, *inputs)`` with (rows, width) tensors of real numbers for inputs."""
@@ -1693,8 +1706,14 @@ class CompiledFunctions:
         return lambda thing, *inputs: function(thing, *assemble(inputs))
 
     def _look_up(self, parts: _Parts) -> None:
+        described = parts
+
+        def freeze() -> None:
+            nonlocal parts
+            parts = _Parts(copy.deepcopy(self._thing), self._dtype)
+
         def hashed() -> list[str | bytes]:
-            return [*parts.structure, *(_source_of(type(m)) for m in self._thing.modules()), *self._nesting, *self._sources,
+            return [*described.structure, *(_source_of(type(m)) for m in self._thing.modules()), *self._nesting, *self._sources,
                     *(f"{f.__module__}.{f.__qualname__}" for f in self._functions.values()), *(_source_of(f) for f in self._functions.values())]
 
         def write() -> tuple[str, dict[str, float]]:
@@ -1704,13 +1723,13 @@ class CompiledFunctions:
             library, data = _open(path), _pointers(parts.data)
             loaded = {name: _Loaded(library, name, data, self._dtype, parts.data) for name in self._functions}
             for name, function in loaded.items() if check else ():
-                eager = lambda *inputs, name=name: [_as_rows(v, self._dtype) for v in flatten(self._call(name)(self._thing, *inputs))]  # noqa: E731
+                eager = lambda *inputs, name=name: [_as_rows(v, self._dtype) for v in flatten(self._call(name)(parts.thing, *inputs))]  # noqa: E731
                 _check(function, eager, _variations(self._examples[name]))
             return loaded
 
-        self._parts = parts
-        self._library = _Library(self._folder, self._kind, hashed, parts.floats, write, load)
-        self._library.obtain(background=self._background)
+        self._parts = described
+        self._library = _Library(self._folder, self._kind, hashed, described.floats, write, load, freeze)
+        self._library.obtain(background=True)
 
 
 class CompiledSource:
@@ -1725,11 +1744,14 @@ class CompiledSource:
         source = lanes(dtype) + source
         self._library = _Library(Path(cache_dir) if cache_dir is not None else default_cache_dir(), kind, lambda: [source], {},
                                  lambda: (source, {}), lambda path, check: _open(path))
-        self._library.obtain(background=background)
+        self._background = background
+        self._library.obtain(background=True)
 
     @property
     def library(self) -> ctypes.CDLL | None:
-        """None while it is being built, or if that is not possible."""
+        """None while it is being built, for which this waits unless it may happen in the background, or if that is not possible."""
+        if not self._background:
+            self.wait()
         return self._library.loaded
 
     def wait(self) -> bool:
