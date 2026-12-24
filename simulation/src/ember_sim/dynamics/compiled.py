@@ -1721,10 +1721,11 @@ class CompiledFunctions:
         self._look_up(_Parts(thing, self._dtype))
 
     def __getitem__(self, name: str) -> _Loaded | None:
-        if not _fits(self._library.compiled_in, self._parts.numbers):       # Python may take another branch
-            self._look_up(self._parts)
         if not self._background:
             self.wait()
+        if not _fits(self._library.compiled_in, self._parts.numbers):       # Python may take another branch
+            self._look_up(self._parts)
+            return self[name]
         if self._library.loaded is None:
             return None
         function = self._library.loaded[name]

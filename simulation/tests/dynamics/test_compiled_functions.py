@@ -119,21 +119,25 @@ def test_new_numbers_are_read_and_new_structure_gets_code_of_its_own(cache, buil
         assert fast["mix"] is not None and close(fast("mix", *given), mix(mixer, *given), 1e-13)
 
 
-def test_changes_while_the_compiler_is_at_work(tmp_path, monkeypatch):
+@pytest.mark.parametrize("background", [True, False])
+def test_changes_while_the_compiler_is_at_work(tmp_path, monkeypatch, background):
     """The first flight with a new controller may still be waiting for its code when somebody turns the gains for the next one."""
     compile_, go = compiled._compile, threading.Event()
     monkeypatch.setattr(compiled, "_compile", lambda *args: (go.wait(30), compile_(*args)))
     mixer, given = Mixer(friction=0.2), senses(6)
-    fast = CompiledFunctions("mix", mixer, {"mix": mix}, {"mix": senses(3)}, cache_dir=tmp_path)
-    assert fast["mix"] is None and close(fast("mix", *given), mix(mixer, *given), 0.0), "it runs as it is until then"
+    fast = CompiledFunctions("mix", mixer, {"mix": mix}, {"mix": senses(3)}, background=background, cache_dir=tmp_path)
+    if background:
+        assert fast["mix"] is None and close(fast("mix", *given), mix(mixer, *given), 0.0), "it runs as it is until then"
     mixer.gain = 2.0
     mixer.matrix.mul_(-1.0)
     mixer.friction = 0.0        # the code that is being built has it in
     fast.refresh()
     go.set()
     assert fast.wait()
-    assert fast["mix"] is None and close(fast("mix", *given), mix(mixer, *given), 0.0)
-    assert fast.wait() and fast["mix"] is not None and close(fast("mix", *given), mix(mixer, *given), 1e-13)
+    if background:
+        assert fast["mix"] is None and close(fast("mix", *given), mix(mixer, *given), 0.0)
+        assert fast.wait()
+    assert fast["mix"] is not None and close(fast("mix", *given), mix(mixer, *given), 1e-13)
 
 
 def restless(mixer: Mixer, senses: Senses, ep: EpisodeParams, noise: Tensor) -> Tensor:
