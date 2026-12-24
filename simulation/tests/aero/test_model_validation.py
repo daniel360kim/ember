@@ -246,7 +246,7 @@ def test_fins_ahead_of_a_steep_boattail(mach):
 ])
 def test_rockets_and_bodies_at_5_to_26_degrees(name, force, centre):
     """Normal force and centre of pressure below Mach 1 within ``force`` and ``centre`` calibres root mean square. With the drag of a long
-    cylinder from the nose on, the first three were off by 24, 18 and 60 percent: a laminar wake has to build up along the body.
+    cylinder from the nose on, the first three were off by 24, 18 and 56 percent: a laminar wake has to build up along the body.
     Between Reynolds numbers of 1.6 and 4.5e5, where separation turns turbulent, tunnels disagree by a factor of two and
     the model reads up to 45 percent high. The vortices of the body take lift from the fins; without them the centres of the
     Arcas Robin are 1.05 calibres off, too far aft. At roll 0 and beyond 12 deg they still are, because its fins stall sooner than this model says."""
