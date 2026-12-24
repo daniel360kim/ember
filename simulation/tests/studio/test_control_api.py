@@ -6,8 +6,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from ember_sim.core.memo import Memo
 from ember_sim.studio import container
-from ember_sim.studio.memo import Memo
 
 EXAMPLES = Path(__file__).parents[2] / "configs"
 #: Names of what is one number for each instant of the burn.

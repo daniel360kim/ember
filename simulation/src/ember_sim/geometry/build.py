@@ -9,7 +9,6 @@ from __future__ import annotations
 import itertools
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
-from functools import lru_cache
 from hashlib import file_digest
 from pathlib import Path
 from threading import Lock
@@ -17,6 +16,7 @@ from typing import TYPE_CHECKING, Callable, Iterable, Iterator, NamedTuple, Sequ
 
 import numpy as np
 
+from ..core.memo import Memo
 from ..spec.materials import FINISHES, resolve_material
 from ..spec.vehicle import BodyComponent, CadModel, FinSet, NoseCone, Part, Placement, Stage
 from .fins import fin_geometry, fin_set_mass, root_chord
@@ -345,23 +345,18 @@ class _Builder:
 # --- helpers ------------------------------------------------------------------------------
 
 
-@dataclass(frozen=True)
-class _CadSource:
-    """A CAD file and how to read it. Copies of a file in different folders are the same source."""
-
-    model: str                      # settings as JSON, with the bare name of the file
-    content: bytes                  # digest
-    folder: Path = field(compare=False)
+_kernel = Lock()        # it is not made for several threads
 
 
 def _read_here(model: CadModel, folder: Path) -> CadResult:
     from ..cad import cad_geometry  # loads a geometry kernel
 
-    return cad_geometry(model, base_dir=folder)
+    with _kernel:
+        return cad_geometry(model, base_dir=folder)
 
 
-_reading_cad = Lock()
 _reader: Callable[[CadModel, Path], CadResult] = _read_here
+_cad_files: Memo[CadResult | str] = Memo(4)
 
 
 @contextmanager
@@ -379,26 +374,25 @@ def read_cad(model: CadModel, base_dir: Path | None = None) -> CadResult:
     """``cad.cad_geometry``, which takes seconds, remembered until the file or the settings change.
 
     A vehicle is built anew after every edit, and few edits concern its CAD model. Threads that
-    ask for the same model at the same time share one reading. Do not modify the result.
+    ask for the same model at the same time share one reading, and those that ask for one that has
+    been read wait for nobody. Do not modify the result.
     """
     path = Path(base_dir or ".") / model.file
-    content = b""
-    if path.is_file():
-        with path.open("rb") as f:
-            content = file_digest(f, "sha256").digest()
-    source = _CadSource(model.model_copy(update={"file": path.name}).model_dump_json(), content, path.parent)
-    with _reading_cad:
-        result = _read_cad(source)
+    if not path.is_file():
+        raise FileNotFoundError(f"CAD file not found: {path}")
+    with path.open("rb") as f:
+        content = file_digest(f, "sha256").hexdigest()
+    model = model.model_copy(update={"file": path.name})        # copies of a file in different folders are the same
+    result = _cad_files.get(content + model.model_dump_json(), lambda: _read_cad(model, path.parent))
     if isinstance(result, str):
         raise ValueError(result)
     return result
 
 
-@lru_cache(maxsize=4)
-def _read_cad(source: _CadSource) -> CadResult | str:
+def _read_cad(model: CadModel, folder: Path) -> CadResult | str:
     """What is in the file, or what is wrong with it. To find that out can take minutes, too, so it is also remembered."""
     try:
-        return _reader(CadModel.model_validate_json(source.model), source.folder)
+        return _reader(model, folder)
     except ValueError as e:
         return str(e)
 

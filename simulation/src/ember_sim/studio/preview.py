@@ -17,13 +17,13 @@ from typing import TYPE_CHECKING, Callable
 
 import numpy as np
 
+from ..core.memo import Memo
 from ..loading import loading
 from ..runs import RunStore
 from ..spec import DispersionSpec, MissionSpec
 from . import container
 from .configs import buildable
 from .loops import located
-from .memo import Memo
 from .simulators import simulator, vehicle_key
 
 if TYPE_CHECKING:

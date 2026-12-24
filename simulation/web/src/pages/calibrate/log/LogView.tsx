@@ -13,7 +13,7 @@ import { changeSettings, chooseLog, type LogSettings } from "../page";
 import { liftoffText, namedDifference } from "../words";
 import { kindOf } from "../unknowns";
 import { ColumnTable } from "./ColumnTable";
-import { extentOf, peaksOf, signalCharts } from "./signals";
+import { extentOf, peaksOf, signalCharts, type SignalChart } from "./signals";
 
 interface LogViewProps {
   log: LogReading;
@@ -29,7 +29,8 @@ export function LogView({ log, settings, vehicle }: LogViewProps) {
   const analysis = useVehicle((s) => s.analysis);
   const burn = Math.max(0, ...(analysis?.motors ?? []).map((m) => m.burn_time));
   const table = log.preview.length > 0 && <ColumnTable log={log} how={settings.how} onChange={(how) => changeSettings(log.id, { how })} />;
-  const signals = Object.keys(log.signals).length > 0 && <Signals log={log} burn={burn} steered={isSteered(vehicle)} />;
+  const charts = useMemo(() => signalCharts(log), [log]);
+  const signals = charts.length > 0 && <Signals log={log} charts={charts} burn={burn} steered={isSteered(vehicle)} />;
   return (
     <div className={styles.log}>
       <header className={styles.head}>
@@ -45,7 +46,7 @@ export function LogView({ log, settings, vehicle }: LogViewProps) {
       </header>
       {log.simulated && <WhatWasPutIn log={log} />}
       {!log.problem && <Facts log={log} />}
-      {log.problem && <Notice tone="danger">{problemText(log.problem)}</Notice>}
+      {log.problem && <Notice tone="danger">{problemText(log.problem, charts.length > 0)}</Notice>}
       {log.notes.length > 0 && signals && <Notice>{log.notes.map((note) => sentence(note.text)).join(". ")}.</Notice>}
       <div className={styles.logBody}>
         {table && signals ? (
@@ -60,11 +61,11 @@ export function LogView({ log, settings, vehicle }: LogViewProps) {
   );
 }
 
-/** The server speaks of the fields of a configuration. On this page there are other ways to help. */
-function problemText({ key, text }: Note): string {
+/** The server speaks of the fields of a configuration. On this page there are other ways to help. `seen`: some of the signals are on screen. */
+function problemText({ key, text }: Note, seen: boolean): string {
   switch (key) {
     case "launch":
-      return "No launch was found: the log shows neither a climb nor a push. Correct what the columns are and their units, or read off when the signals start to change and set the liftoff by hand in the setup.";
+      return `No launch was found: the log shows neither a climb nor a push. Correct what the columns are and their units, or ${seen ? "read off when the signals start to change and " : ""}set the liftoff by hand in the setup.`;
     case "columns":
       return "The titles do not say enough about the columns. Say below which one is the time, and what the others are.";
     default:
@@ -105,10 +106,9 @@ function Facts({ log }: { log: LogReading }) {
 type Span = "burn" | "climb" | "all";
 
 /** `burn`: how long the motor should burn, s. A steered rocket is compared until then, any other one until the top. */
-function Signals({ log, burn, steered }: { log: LogReading; burn: number; steered: boolean }) {
+function Signals({ log, charts, burn, steered }: { log: LogReading; charts: SignalChart[]; burn: number; steered: boolean }) {
   const sync = useChartSync();
   const [chosen, choose] = useState<Span | null>(null);
-  const charts = useMemo(() => signalCharts(log), [log]);
   const launched = log.liftoff !== null;
   const [begin, end] = extentOf(log);
   const top = log.apogee === null ? end : log.apogee - (log.liftoff?.time ?? 0);

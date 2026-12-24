@@ -212,6 +212,19 @@ def test_a_motor_brings_its_thrust_curve_along(motor, root, tmp_path):
     assert mount.nozzle_exit_diameter == pytest.approx(ours.exit_diameter), "as Ember flies it, also where that is an estimate"
 
 
+def test_a_step_in_the_thrust_stays_one(root, tmp_path):
+    """Boost and sustain are a tenth of a millisecond apart, and OpenRocket counts in whole ones."""
+    motor = {**HOME_MADE, "time": [0.0, 0.01, 1.0, 1.0001, 20.0], "thrust": [0.0, 100.0, 100.0, 1.0, 1.0]}
+    path, _ = written(VehicleSpec.model_validate(sparrow(root, motors=[{"name": "main", "motor": motor}])), tmp_path)
+    assert resolve_motor(load_ork(path).stages[0].motors[0].motor).total_impulse == pytest.approx(118.5, rel=1e-3)
+
+
+def test_a_motor_without_a_name_gets_one(root, tmp_path):
+    """Whoever reads these files takes a mount whose motor has no designation for an empty one."""
+    path, _ = written(VehicleSpec.model_validate(sparrow(root, motors=[{"name": "main", "motor": {**HOME_MADE, "name": ""}}])), tmp_path)
+    assert [m.motor.name for m in load_ork(path).stages[0].motors] == ["unnamed"]
+
+
 def test_motors_of_a_kind_share_a_file(tmp_path):
     path, _ = written(two_stages(), tmp_path)
     assert len(engines(path)) == 1 and [m.motor.name for stage in load_ork(path).stages for m in stage.motors] == ["F15"] * 4

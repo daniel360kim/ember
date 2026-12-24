@@ -20,8 +20,8 @@ from functools import lru_cache, partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Iterator
 
+from ..core.memo import Memo
 from ..spec import MissionSpec, MotorFile, VehicleSpec
-from .memo import Memo
 
 if TYPE_CHECKING:
     from ..dynamics.compiled import CompiledPlant

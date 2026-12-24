@@ -31,3 +31,18 @@ test("points are reached with the arrow keys and picked with Enter, also after t
   await press("Enter");
   expect(picked).toHaveLength(2);
 });
+
+test("the mark stays on its point when new points stretch the axes", async () => {
+  const { ScatterChart } = await import("./ScatterChart");
+  const chart = (x: number[], y: number[]) => <ScatterChart title="Apogee" groups={[{ id: "all", label: "all", x, y }]} xLabel="Length" yLabel="Height" onPick={() => {}} />;
+  const { get, rerender } = await render(chart([1, 2, 3], [10, 30, 20]));
+  const press = (key: string) => act(async () => void get("[role=application]").dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })));
+  const mark = () => get("[style*=translate]").style.transform;
+
+  await act(async () => get("[role=application]").focus());
+  await rerender(chart([1, 2, 3, 30], [10, 30, 20, 400]));
+  const stretched = mark();
+  await press("ArrowLeft");
+  await press("ArrowRight");
+  expect(stretched).toBe(mark());
+});

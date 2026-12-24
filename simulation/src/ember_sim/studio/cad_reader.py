@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
 from ..spec.vehicle import CadModel
+from .spare import SIGKILL
 
 if TYPE_CHECKING:
     from multiprocessing.connection import Connection
@@ -53,11 +54,13 @@ class CadReader:
         self._process: Any = None
         self._pipe: Connection | None = None
         self._used = -math.inf
+        self._closed = False
 
     def __call__(self, model: CadModel, folder: Path) -> "CadResult":
         """
         Raises:
             ValueError: the file cannot be read, or not within reason.
+            OSError: it could not be read this time. The computer was too busy or short of memory.
             ImportError: there is no geometry kernel.
         """
         with self._busy:
@@ -72,7 +75,8 @@ class CadReader:
         """Somebody is choosing a file, so load what it takes to read one. Returns at once."""
         if self._busy.acquire(blocking=False):
             try:
-                self._start()
+                with suppress(OSError):     # the file will not be read either, and that says why
+                    self._start()
                 self._used = time.monotonic()
             finally:
                 self._busy.release()
@@ -87,21 +91,25 @@ class CadReader:
                 self._busy.release()
 
     def close(self) -> None:
-        """End the process, whatever it is doing."""
+        """End the process, whatever it is doing, and start no other for the files that wait."""
+        self._closed = True
         if process := self._process:
             process.kill()
 
     # -- internals ----------------------------------------------------------------------
 
     def _start(self) -> None:
+        if self._closed:
+            raise OSError("the server is shutting down")
         if self._process and self._process.is_alive():
             return
         self._end()
         context = get_context("spawn")      # a copy of the server would inherit locks that its threads hold
-        self._pipe, far_end = context.Pipe()
-        self._process = context.Process(target=_serve, args=(far_end, self._read), daemon=True)
-        self._process.start()
+        pipe, far_end = context.Pipe()
+        process = context.Process(target=_serve, args=(far_end, self._read), daemon=True)
+        process.start()
         far_end.close()
+        self._process, self._pipe = process, pipe
 
     def _end(self) -> None:
         if self._process:
@@ -118,12 +126,15 @@ class CadReader:
                 late, large = time.monotonic() > end, _memory(self._process.pid) > room
                 if late or large:
                     self._end()
-                    limit = f"{PATIENCE / 60:.0f} minutes" if late else f"{room / 1e9:.0f} GB of memory"
-                    return ValueError(f"{file} takes more than {limit} to read, so that was given up. Export only the parts that matter for shape and weight, or a coarser mesh")
+                    error, limit = (TimeoutError, f"{PATIENCE / 60:.0f} minutes") if late else (ValueError, f"{room / 1e9:.0f} GB of memory")
+                    return error(f"{file} takes more than {limit} to read, so that was given up. If it is not damaged, export only the parts that matter for shape and weight, or a coarser mesh")
             return self._pipe.recv()
         except (EOFError, OSError):
             self._process.join()
-            return ValueError(f"{file} cannot be read: the geometry kernel crashed on it ({_last_words(self._process.exitcode)}). Perhaps another export is sound, for instance as STL")
+            code = self._process.exitcode
+            if code == -SIGKILL:        # no fault of its own does that to a process
+                return OSError(f"{file} was not read: the program for CAD files was ended from outside, probably because the computer ran out of memory. Close other programs and try again")
+            return ValueError(f"{file} cannot be read: the geometry kernel crashed on it ({_last_words(code)}). Perhaps another export is sound, for instance as STL")
 
 
 def _room() -> float:

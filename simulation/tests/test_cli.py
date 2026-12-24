@@ -307,7 +307,8 @@ def test_doctor(ember, monkeypatch, tmp_path):
 
 @pytest.mark.slow
 def test_native_code_pays():
-    assert (said := re.fullmatch(r"works, and makes the flight of an example rocket (.*) times as fast", tools.native_code())) and float(said[1]) > 2.0
+    """As much as in the flights that people wait for. In one of a fraction of a second, what every flight costs anyway would hide most of it."""
+    assert (said := re.fullmatch(r"works, and makes the flight of an example rocket (.*) times as fast", tools.native_code())) and float(said[1]) > 6.0
 
 
 def test_without_a_command_the_choices_are_shown(ember):

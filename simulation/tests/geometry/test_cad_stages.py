@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 import trimesh
 
+from ember_sim.core.memo import Memo
 from ember_sim.geometry import TriMesh, build, build_geometry, component_meshes, skin_mesh
 from ember_sim.spec.vehicle import BodyTube, CadModel, FinSet, MassPart, MeasuredMass, NoseCone, Placement, Stage
 
@@ -37,7 +38,7 @@ def imported(folder):
 @pytest.fixture(autouse=True)
 def read_once(monkeypatch, imported):
     """Importing takes most of a second; every test here uses the same file."""
-    build._read_cad.cache_clear()
+    monkeypatch.setattr(build, "_cad_files", Memo(4))
     monkeypatch.setattr(cad, "cad_geometry", lambda model, base_dir: imported)
 
 
