@@ -290,23 +290,26 @@ flights](../src/ember_sim/validation/data/README.md)).
 | Flight | Impulse, found | Accelerometer | Burn, found | Accelerometer | Drag, found | Accelerometer | Apogee: recorded, vehicle file, calibrated (m) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | Genesis | 1.04 ± 0.06 | 1.02 | 1.12 ± 0.01 |  | 1.04 ± 0.04 | 1.02 | 2917, 2820, 2915 |
-| Halcyon | 0.96 ± 0.06 | 0.97 | 0.86 ± 0.04 | 0.86 | 0.70 ± 0.02 | 0.69 | 3471, 3296, 3470 |
+| Halcyon | 0.96 ± 0.05 | 0.97 | 0.87 ± 0.03 | 0.86 | 0.70 ± 0.05 | 0.69 | 3466, 3296, 3468 |
 | Hedy | 0.99 ± 0.05 | 1.02 | 1.01 ± 0.02 |  | 0.83 ± 0.14 | 0.81 | 5231, 4840, 5234 |
 | Lince | 1.00 ± 0.13 | 1.10 | 0.97 ± 0.04 |  | 1.26 ± 0.20 | 1.32 | 3588, 3904, 3591 |
 | Prometheus | 0.95 ± 0.02 | 0.99 | 1.00 ± 0.01 |  | 0.85 ± 0.06 | 0.83 | 3895, 3894, 3894 |
 
 All values are fractions of those in the vehicle file. Those that can be compared differ by less than one standard
-deviation, with 0.04 for the accelerometer's own errors (`tests/sysid/test_whole_flights.py`).
+deviation, with 0.04 for the accelerometer's own errors (`tests/sysid/test_whole_flights.py`). The comparison with
+Halcyon ends when its parachute opened, 5 m below the top.
 
-Nor does it find differences where there are none: in 24 simulated flights of Sparrow, half of them without an
-accelerometer, only mass, wind, lean and sensors differed from what the calibration was told, by their usual
-amounts. It called neither thrust nor drag different in any of them.
+Nor does it find more differences than it should where there are none: in 38 simulated flights of Sparrow, half of
+them without an accelerometer, only mass, wind, lean and sensors differed from what the calibration was told, by
+their usual amounts. It called the thrust of one and the drag of another different, both by a hair, where intervals
+of 95 percent may be wrong four times in 76, and the height of none.
 
 The original files of 13 flights, which RocketPy has under `data/rockets`, were also dropped as they are on the
 Calibrate page of the Studio. It reads them all without help. Heights whose title has no unit are taken to be in
 metres, which is right for these, and the page says so. Six flights have no accelerometer. Calibrated, they
-reach the recorded height within 1 percent, too, but what is found for thrust and drag is not to be relied on:
-for four of the six the page says that these parameters do not explain the climb, and that altimeters misread one.
+reach the recorded height within 0.2 percent, and Juno III within 1.1, but what is found for thrust and drag is
+not to be relied on: for four of the six the page says that these parameters do not explain the climb, and that
+altimeters misread one.
 
 ## The same drag in two simulators
 
