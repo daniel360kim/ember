@@ -775,6 +775,15 @@ def _is_plain(value: Any) -> bool:
     return value is None or isinstance(value, (bool, int, str, slice, enum.Enum, np.integer, np.bool_, torch.dtype))
 
 
+def _is_data(value: Any) -> bool:
+    """Plain values and floats, on their own or in tuples, lists and dataclasses within one another."""
+    if isinstance(value, (tuple, list)):
+        return all(map(_is_data, value))
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        return all(map(_is_data, vars(value).values()))
+    return isinstance(value, float) or _is_plain(value)
+
+
 def _describe(value: Any) -> str:
     """Everything there is to know about a plain value or an object made of them."""
     if isinstance(value, (tuple, list)):
@@ -836,10 +845,10 @@ def _separate(plant: nn.Module, number: Callable[[str, Tensor | float], Any], fi
         elif hasattr(value, "__dict__") and _is_plain(vars(value)):
             structure.append(f"{path}: {name} {vars(value)!r}")
             twin = value
-        elif isinstance(value, (tuple, list)) and all(isinstance(v, float) or _is_plain(v) for v in value):
+        elif isinstance(value, (tuple, list)) and _is_data(value):
             structure.append(f"{path}: {len(value)} values")
             twin = kind(replica(f"{path}[{k}]", v) for k, v in enumerate(value))
-        elif dataclasses.is_dataclass(value) and all(isinstance(v, float) or _is_plain(v) for v in vars(value).values()):
+        elif dataclasses.is_dataclass(value) and _is_data(value):
             structure.append(f"{path}: {name}")
             twin = object.__new__(kind)
             for attribute, v in attributes(path, vars(value)).items():
