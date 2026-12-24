@@ -6,7 +6,12 @@ import { drawNothing } from "../../../test/canvas";
 import { render } from "../../../test/render";
 import type { LogSettings } from "../page";
 
-beforeAll(() => drawNothing(800, 600));
+let LogView: (typeof import("./LogView"))["LogView"];
+
+beforeAll(async () => {
+  drawNothing(800, 600);
+  ({ LogView } = await import("./LogView")); // uPlot looks at the screen as it loads
+});
 
 const signal = (label: string, value: number[]): LogSignal => ({ label, unit: "", display_unit: "", display_scale: 1, group: "", source: label, rate: 1, noise: 0, time: value.map((_, i) => i), value });
 const log = (signals: Record<string, LogSignal>): LogReading => ({
@@ -14,7 +19,6 @@ const log = (signals: Record<string, LogSignal>): LogReading => ({
 });
 
 test("a log without a launch asks to read the liftoff off its signals, if there are any to be seen", async () => {
-  const { LogView } = await import("./LogView"); // uPlot looks at the screen as it loads
   const view = async (signals: Record<string, LogSignal>) => (await render(<LogView log={log(signals)} settings={{ how: { columns: {}, scales: {}, time_offset: null } } as unknown as LogSettings} vehicle={{ stages: [] } as unknown as VehicleSpec} />)).text();
   const seen = await view({ altitude: signal("Altitude", [0, 1, 0]) });
   expect(seen).toContain("read off when the signals start to change");
