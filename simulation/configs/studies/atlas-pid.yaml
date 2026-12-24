@@ -1,0 +1,15 @@
+# Better gains for the PID of the flight computer, found by evolution in some minutes.
+#
+#     ember tune configs/studies/atlas-pid.yaml
+#
+# Every candidate flies the same 64 boosts, which differ in everything that is not exactly known about a rocket and
+# its day. In the end the old and the new gains fly 200 others. `method: gradient` finds similar gains.
+name: atlas pid gains
+vehicle: atlas
+environment:
+  site: {name: home field, latitude_deg: 40.0, elevation: 200}
+  wind: {model: power_law, speed: 2.5, from_deg: 270}
+  turbulence: {model: dryden, intensity: 0.15}
+controller: {type: pid, kp: 0.8, ki: 0.1, kd: 0.15}
+flights: 64
+iterations: 30

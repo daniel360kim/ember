@@ -50,6 +50,8 @@ class MpcSpec(Spec):
     rate_max_deg_s: float = F(30.0, "Acceptable body rate", unit="deg/s", gt=0)
     gimbal_max_deg: float = F(3.0, "Acceptable deflection", unit="deg", gt=0)
     iterations: int = F(30, "Solver iterations per control step", ge=1, le=500)
+    disturbance_bandwidth: float = F(2.0, "How fast it learns what a crooked nozzle or a steady wind does; more of it costs delay margin, 0 learns nothing",
+                                     unit="rad/s", ge=0, advanced=True)
 
 
 class MppiSpec(Spec):
@@ -61,15 +63,20 @@ class MppiSpec(Spec):
     dt: float = F(0.03, "Step", unit="s", gt=0)
     noise_deg: float = F(1.5, "Exploration noise", unit="deg", gt=0)
     temperature: float = F(0.05, "Softmin temperature relative to the cost spread", gt=0)
+    tilt_max_deg: float = F(2.0, "Acceptable tilt error", unit="deg", gt=0)
+    rate_max_deg_s: float = F(30.0, "Acceptable body rate", unit="deg/s", gt=0)
+    gimbal_max_deg: float = F(3.0, "Acceptable deflection", unit="deg", gt=0)
+    disturbance_bandwidth: float = F(2.0, "How fast it learns what a crooked nozzle or a steady wind does; more of it costs delay margin, 0 learns nothing",
+                                     unit="rad/s", ge=0, advanced=True)
 
 
 class IndiSpec(Spec):
     """Incremental nonlinear dynamic inversion: uses measured angular acceleration instead of a model of the airframe."""
 
     type: Literal["indi"] = "indi"
-    attitude_bandwidth: float = F(4.0, "Attitude loop bandwidth", unit="rad/s", gt=0)
-    rate_bandwidth: float = F(12.0, "Rate loop bandwidth", unit="rad/s", gt=0)
-    filter_hz: float = F(20.0, "Angular-acceleration filter cut-off", unit="Hz", gt=0)
+    attitude_bandwidth: float = F(1.65, "Attitude loop bandwidth", unit="rad/s", gt=0)
+    rate_bandwidth: float = F(8.0, "Rate loop bandwidth", unit="rad/s", gt=0)
+    filter_hz: float = F(21.0, "Angular-acceleration filter cut-off", unit="Hz", gt=0)
 
 
 class PolicySpec(Spec):

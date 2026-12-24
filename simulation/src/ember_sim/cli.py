@@ -522,7 +522,7 @@ _UNITS = {
     **dict.fromkeys(["max_speed", "rail_exit_speed", "deployment_speed", "landing_speed"], ("m/s", 1.0)),
     **dict.fromkeys(["max_tilt", "max_alpha"], ("deg", math.pi / 180)),
     **dict.fromkeys(["min_stability", "max_stability"], ("calibers", 1.0)),
-    "max_acceleration": ("m/s^2", 1.0), "max_dynamic_pressure": ("Pa", 1.0), "success_rate": ("%", 0.01),
+    "max_acceleration": ("m/s^2", 1.0), "max_dynamic_pressure": ("Pa", 1.0), "success_rate": ("%", 0.01), "at_least": ("%", 0.01),
 }
 
 

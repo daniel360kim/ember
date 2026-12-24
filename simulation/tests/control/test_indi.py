@@ -48,7 +48,7 @@ def test_without_a_disturbance_only_the_wanted_acceleration_is_left():
     acceleration and the deflection are equally late, they cancel at every tick however hard the nozzle works,
     and what remains is a plain inversion. Any lag between the two would pass for a disturbance."""
     v = atlas(spec=atlas_spec(backlash_deg=0.0))
-    spec = IndiSpec()
+    spec = IndiSpec(attitude_bandwidth=4.0, rate_bandwidth=12.0)      # a lot of work for the nozzle
     controller, servo, ep = IndiController.from_spec(spec, v, dt=DT), v.plant.servo, nominal(1)
     chain = ActuatorChain(v.gimbal, dt=DT, compute_delay=v.spec.avionics.compute_delay)
     memory, line = controller.initial_memory(1, dtype=F64), chain.initial_memory(1, dtype=F64)

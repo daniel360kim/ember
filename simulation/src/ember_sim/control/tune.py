@@ -173,7 +173,7 @@ class Trials:
 
         task = AscentTask(start="pad", initial_tilt_deg=_TILT, guidance=spec.guidance)
         training = TrainingSpec(vehicle=spec.vehicle, environment=spec.environment, task=task, randomization=spec.dispersions, estimator=spec.estimator,
-                                num_envs=candidates * spec.flights, seed=spec.seed, device="cpu", algorithm=BpttSpec(), iterations=rounds)
+                                num_envs=candidates * spec.flights, seed=spec.seed, device="cpu", algorithm=BpttSpec(horizon=None), iterations=rounds)
         self.env = RocketVecEnv(training, base_dir=base_dir, autoreset=False)
         self.candidates, self.flights, self.base_dir = candidates, spec.flights, base_dir
 

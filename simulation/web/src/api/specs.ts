@@ -331,7 +331,7 @@ export interface EsSpec {
   variant: "cma" | "openai";
   /** Candidates per iteration */
   population: number;
-  /** Initial search radius */
+  /** Initial search radius; 'openai' never changes it and does better with 0.1 */
   sigma: number;
   /** Step size for 'openai' */
   learning_rate: number;
@@ -842,6 +842,8 @@ export interface MpcSpec {
   gimbal_max_deg: number;
   /** Solver iterations per control step */
   iterations: number;
+  /** How fast it learns what a crooked nozzle or a steady wind does; more of it costs delay margin, 0 learns nothing [rad/s] */
+  disturbance_bandwidth: number;
 }
 
 /** Sampling-based predictive control on the full nonlinear model. */
@@ -857,6 +859,14 @@ export interface MppiSpec {
   noise_deg: number;
   /** Softmin temperature relative to the cost spread */
   temperature: number;
+  /** Acceptable tilt error [deg] */
+  tilt_max_deg: number;
+  /** Acceptable body rate [deg/s] */
+  rate_max_deg_s: number;
+  /** Acceptable deflection [deg] */
+  gimbal_max_deg: number;
+  /** How fast it learns what a crooked nozzle or a steady wind does; more of it costs delay margin, 0 learns nothing [rad/s] */
+  disturbance_bandwidth: number;
 }
 
 export interface NoController {

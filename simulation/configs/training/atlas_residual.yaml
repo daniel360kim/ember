@@ -13,7 +13,7 @@ policy:
   action: residual
   residual_base: {type: pid, kp: 0.8, ki: 0.1, kd: 0.15}
   residual_scale: 0.3
-algorithm: {type: bptt, horizon: 32, learning_rate: 0.01}
+algorithm: {type: bptt}
 num_envs: 256
 iterations: 60
 eval_episodes: 256

@@ -17,12 +17,13 @@ from ember_sim.spec import AscentTask, DispersionSpec, EstimatorSpec, LandingTas
 F64 = torch.float64
 CONFIGS = Path(__file__).resolve().parents[2] / "configs"
 NOMINAL = DispersionSpec(enabled=False)
+TILT_AND_RATE = ["attitude_error", "body_rate"]
 
 
 def training(task: AscentTask | LandingTask | None = None, *, envs: int = 4, estimator: str = "truth", policy: PolicyNetSpec | None = None, **kw) -> TrainingSpec:
     return TrainingSpec(
         vehicle=load_vehicle(CONFIGS / "vehicles" / "atlas.yaml"), task=task or AscentTask(), num_envs=envs,
-        estimator=EstimatorSpec(type=estimator), policy=policy or PolicyNetSpec(), **kw)
+        estimator=EstimatorSpec(type=estimator), policy=policy or PolicyNetSpec(observations=TILT_AND_RATE), **kw)
 
 
 @functools.cache

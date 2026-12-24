@@ -91,7 +91,7 @@ def test_experience_with_every_algorithm(client, app, training):
     runs = [trained(app, training), trained(app, {**training, "algorithm": {"type": "ppo"}}), trained(app, training)]
     app.state.runs.create("train", "of another version", {"algorithm": "shac"})
     known = {name: [r["id"] for r in rows] for name, rows in client.get("/api/algorithms").json().items()}
-    assert set(known) == {"shac", "ppo"} and known["ppo"] == [runs[1].id] and set(known["shac"]) == {runs[0].id, runs[2].id}
+    assert set(known) == {"bptt", "ppo"} and known["ppo"] == [runs[1].id] and set(known["bptt"]) == {runs[0].id, runs[2].id}
     assert client.get("/api/algorithms").json()["ppo"] == [{"id": runs[1].id, "vehicle": "Atlas", "task": "ascent"}]
 
 
