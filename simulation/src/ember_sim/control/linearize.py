@@ -168,7 +168,9 @@ def _trimmed(plant: "Plant", out: PlantOutput, u: Tensor) -> Tensor:
     gain = out.thrust.force_b[:, 2:3] * lever / out.mass.inertia.diagonal(dim1=1, dim2=2)[:, :2] * plant.servo.travel.flip(1)
     turn = torch.stack([u[:, 1], -u[:, 0]], dim=-1)
     turn = (gain * turn - out.omega_dot[:, :2]) * gain / (gain**2 + _WEAK**2)
-    gimbal = torch.stack([-turn[:, 1], turn[:, 0]], dim=-1).clamp(-plant.servo.limit, plant.servo.limit)
+    # Strictly within the stops. A nozzle at its stop obeys only one way, and its derivative there would be that of a stuck one.
+    stop = (1.0 - 1e-9) * plant.servo.limit
+    gimbal = torch.stack([-turn[:, 1], turn[:, 0]], dim=-1).clamp(-stop, stop)
     return torch.cat([gimbal, u[:, 2:]], dim=-1)
 
 
