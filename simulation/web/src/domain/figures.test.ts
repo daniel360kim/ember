@@ -18,7 +18,7 @@ test("known figures have units, others are guessed from their name", () => {
 });
 
 test("the numbers of a batch are medians with their range, and never those of its nominal flight", () => {
-  const spread = { apogee: { p50: 91.94, p5: 74.31, p95: 104.87, mean: 90, std: 11 }, max_tilt: { p50: Math.PI / 60, p5: Math.PI / 90, p95: Math.PI / 18, mean: 1, std: 1 }, burnout_time: { p50: 3.4, p5: 3.4, p95: 3.4, mean: 3.4, std: 0 } };
+  const spread = { apogee: { p50: 91.94, p5: 74.31, p95: 104.87, mean: 90, std: 11 }, max_tilt: { p50: Math.PI / 60, p5: Math.PI / 90, p95: Math.PI / 18, mean: 1, std: 1 }, burnout_time: { p50: 3.4, p5: 3.4, p95: 3.4 + 1e-12, mean: 3.4, std: 1e-13 } };
   const shown = [
     { key: "flights", label: "Flights", text: "200" }, { key: "apogee", label: "Apogee", text: "91.94 m", range: "74.3 to 105 m" }, { key: "max_tilt", label: "Max tilt", text: "3°", range: "2 to 10°" },
     { key: "burnout_time", label: "Burnout time", text: "3.4 s" },

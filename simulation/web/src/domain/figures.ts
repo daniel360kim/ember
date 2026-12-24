@@ -50,20 +50,21 @@ export interface Result {
   key: string;
   label: string;
   text: string;
-  /** Of a batch, for which the median stands: where nine out of ten flights lie. Not there if they all have the same. */
+  /** Of a batch, for which the median stands: where nine out of ten flights lie. Not there if both ends read the same. */
   range?: string;
 }
 
 /** Everything in the summary of a run that can be shown as a single figure. */
 export function resultsOf(summary: Record<string, unknown>): Result[] {
-  const spread = (summary.spread ?? {}) as Record<string, Record<"p5" | "p50" | "p95" | "std", number>>;
+  const spread = (summary.spread ?? {}) as Record<string, Record<"p5" | "p50" | "p95", number>>;
   // Older batches also have the numbers and the outcome of their nominal flight here, and count flights that never landed as a success.
   const single = figuresIn(summary).filter((key) => !(key in spread) && !(summary.spread && ["outcome", "success_rate"].includes(key)));
   return [
     ...single.map((key) => ({ key, label: figureOf(key).label, text: formatFigure(key, summary[key]) })),
-    ...Object.entries(spread).map(([key, { p5, p50, p95, std }]) => {
+    ...Object.entries(spread).map(([key, { p5, p50, p95 }]) => {
       const { label, meta } = figureOf(key);
-      return { key, label, text: formatQuantity(p50, meta), ...(std > 0 && { range: `${quantity(p5, meta, 3).value} to ${formatQuantity(p95, meta, 3)}` }) };
+      const [low, high] = [quantity(p5, meta, 3).value, quantity(p95, meta, 3).value];
+      return { key, label, text: formatQuantity(p50, meta), ...(low !== high && { range: `${low} to ${formatQuantity(p95, meta, 3)}` }) };
     }),
   ];
 }
