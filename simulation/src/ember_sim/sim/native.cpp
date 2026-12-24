@@ -83,10 +83,9 @@ class Pilot {                           // one thread
   }
 
   void fly() {
-    for (;;) {
-      if (Clock::now() > deadline) { EACH if (row[l] >= 0) hand_back(l); return; }
-      if (!fill()) return;
+    while (fill()) {
       step();
+      if (Clock::now() > deadline) { EACH if (row[l] >= 0) hand_back(l); return; }
     }
   }
 

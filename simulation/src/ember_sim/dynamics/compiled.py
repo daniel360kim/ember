@@ -1123,7 +1123,8 @@ static inline V cos(V a) {
   ALONE V f(V a) { alignas(64) real x[W], y[W]; V r; EACH x[l] = a[l]; AT_ONCE y[l] = std::f(x[l]); EACH r[l] = y[l]; return r; }
 #define FUNCTION2(f) \
   ALONE V f(V a, V b) { alignas(64) real x[W], y[W], z[W]; V r; EACH x[l] = a[l]; EACH y[l] = b[l]; AT_ONCE z[l] = std::f(x[l], y[l]); EACH r[l] = z[l]; return r; }
-@FUNCTIONS@ FUNCTION2(atan2) FUNCTION2(pow)
+@FUNCTIONS@ FUNCTION2(atan2) FUNCTION2(pow) FUNCTION2(fmod)
+static inline V remainder(V a, V b) { const V r = fmod(a, b); return (r != 0) & ((r < 0) != (b < 0)) ? r + b : r; }        // with the sign of b
 
 static inline V gather(const real* table, I i) { V r; EACH r[l] = table[i[l]]; return r; }
 static inline I gather(const int64_t* table, I i) { I r; EACH r[l] = table[i[l]]; return r; }

@@ -67,7 +67,7 @@ def close(ours, theirs, tolerance):
         assert ours.keys() == theirs.keys()
         return all(close(ours[k], theirs[k], tolerance) for k in theirs)
     if isinstance(theirs, Tensor):
-        return ours.shape == theirs.shape and ours.dtype == theirs.dtype and torch.allclose(ours, theirs, rtol=tolerance, atol=tolerance)
+        return ours.shape == theirs.shape and ours.dtype == theirs.dtype and torch.allclose(ours, theirs, rtol=tolerance, atol=tolerance, equal_nan=True)
     if theirs is None:
         return ours is None
     parts = (lambda v: v) if isinstance(theirs, tuple) else lambda v: tuple(getattr(v, f.name) for f in dataclasses.fields(v))
@@ -140,6 +140,7 @@ def operators(mixer: Mixer, x: Tensor, y: Tensor, w: Tensor) -> dict:
     return {
         "lerp": torch.lerp(x, y, w), "lerp by a number": torch.lerp(x, y, 0.3), "lerp the long way": torch.lerp(x, y, 0.7),
         "addcmul": torch.addcmul(x, y, w), "addcmul scaled": torch.addcmul(x, y, w, value=-2.0), "sinc": torch.sinc(w), "round": torch.round(4.0 * w),
+        "remainder": torch.remainder(4.0 * x, 1.5), "negative remainder": torch.remainder(x, -w),
         "addmm": torch.addmm(x[:, :3], y, mixer.matrix, beta=0.5, alpha=3.0), "wide addmm": torch.addmm(x[:, :3], wide, mixer.matrix.repeat(16, 1)),
         "baddbmm": torch.baddbmm(pairs, pairs, y.unflatten(1, (2, 2)), beta=2.0, alpha=0.1),
     }

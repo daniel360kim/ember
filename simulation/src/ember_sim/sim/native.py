@@ -30,7 +30,7 @@ from torch import Tensor, nn
 
 from ..core.state import StateLayout
 from ..dynamics.compiled import CompiledFunctions, CompiledPlant, CompiledSource, assembler, flatten, held
-from .adaptive import _EVENT_TOL, _INNER_NODES, Event, Landing, _ahead, _attempt, _between, _clear_of_zero, _Run
+from .adaptive import _EVENT_TOL, _INNER_NODES, Event, Landing, _ahead, _between, _clear_of_zero, _Run, _stride
 
 _PATIENCE = 0.25        # s after which the driver comes back in any case, for a look at the time or the stop button
 _MOST_EVENTS = 64       # in one leg
@@ -56,11 +56,6 @@ class Laws(Protocol):
 
 
 # --- what is recorded ---------------------------------------------------------------------------------------
-
-
-def _stride(f: Any, *inputs: Tensor, **structure: Any) -> tuple[Tensor, ...]:
-    """A trial step, and everything that the plant says at its end."""
-    return (*_attempt(f, *inputs, **structure), *f.everything)
 
 
 def _next_stop(laws: Laws, t: Tensor, x: Tensor, ctx: Any) -> tuple[Tensor, Tensor, Tensor]:

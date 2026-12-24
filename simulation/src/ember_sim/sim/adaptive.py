@@ -197,7 +197,7 @@ class Solution:
     samples: Samples | None
     steps: Tensor           # (B,) accepted steps
     rejections: Tensor      # (B,) rejected steps
-    evaluations: int        # calls of the right-hand side, each on the whole batch
+    evaluations: int        # calls of the right-hand side, each on the whole batch; what a shortcut does counts as many as its slowest row needs
 
 
 class Shortcut(Protocol):
@@ -309,7 +309,7 @@ def integrate(
     if bool((t_end < t0).any()):
         raise ValueError("t_end lies before t0")
     finest = 50.0 * torch.finfo(x0.dtype).eps
-    if rtol < finest:
+    if rtol < finest and any(method.error):
         raise ValueError(f"rtol={rtol:g} is below what {x0.dtype} can resolve; use at least {finest:.2g} or integrate in float64")
     x0 = layout.project(x0) if layout is not None else x0
     watch = _EventWatch(events, t0, x0, ctx)
@@ -408,7 +408,8 @@ def _attempt(
 
     with torch.no_grad():
         ratios = _error_ratios(h * (k @ error_weights), x, y, rtol, atol, member, typical)
-        ratio = torch.where(ratios.isfinite(), ratios, math.inf).amax(-1, keepdim=True).clamp_min(1e-10)
+        sound = torch.cat([ratios, y, stages[-1]], dim=-1).isfinite().all(-1, keepdim=True)     # a method without an error estimate can still diverge
+        ratio = torch.where(sound, ratios.amax(-1, keepdim=True).clamp_min(1e-10), math.inf)
         good = ratio <= 1.0
         size = _SAFETY * ratio.pow(-_ALPHA)
         proposal = h * torch.where(good, (size * last_ratio.pow(_BETA)).clamp(_SHRINK, _GROW), size.clamp(_SHRINK, 1.0))
@@ -417,6 +418,11 @@ def _attempt(
         next_wanted = torch.where(active > 0.5, torch.minimum(proposal, dt_max), wanted)
         next_ratio = torch.where(good, ratio.clamp_min(1e-4), last_ratio)
     return h, end, before_end, slack, reaches.to(x.dtype), y, stages[-1], r2, r3, r4, ratio, next_wanted, next_ratio, *states
+
+
+def _stride(f: Any, *inputs: Tensor, **structure: Any) -> tuple[Tensor, ...]:
+    """What :func:`_attempt` returns, then everything that the plant says at the end of the step. For ``CompiledPlant.native``."""
+    return (*_attempt(f, *inputs, **structure), *f.everything)
 
 
 class _Step:
