@@ -103,7 +103,7 @@ def test_what_is_inside_has_to_stay_inside():
     (lambda wind: np.where(wind < 9.876, 10.0, 170.0), 9.876),                  # over at once
     (lambda wind: 0.5 * wind, 30.0), (lambda wind: 60.0 * wind, 0.5),           # beyond the strongest and below the weakest wind that is tried
 ])
-def test_the_strongest_wind_it_can_stand(sparrow, monkeypatch, lean, limit):
+def test_the_strongest_wind_it_withstands(sparrow, monkeypatch, lean, limit):
     """By formula. 30 degrees are allowed."""
     class Simulator:
         def fly(self, ep):
@@ -178,7 +178,7 @@ def test_the_best_design_and_the_price_of_a_limit(sparrow, formula):
 
 
 def test_more_of_a_goal_is_better(sparrow, monkeypatch):
-    """Longer fins let it stand more wind here, and cost height."""
+    """Longer fins let it withstand more wind here, and cost height."""
     monkeypatch.setattr(Bench, "measure", lambda self, values: ({"wind_limit": 5.0 + 50.0 * values[0], "apogee": 700.0 - 4000.0 * values[0]}, ""))
     study = optimize(study_of(sparrow, {SPAN: (0.03, 0.1)}, objective="maximize_wind", constraints=[{"metric": "apogee", "low": 500.0}], population=6))
     assert study.best.values[0] == pytest.approx(0.05, abs=1e-5) and study.prices()[0] == pytest.approx(50.0 / 4000.0, rel=1e-3)

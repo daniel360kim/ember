@@ -36,7 +36,7 @@ installation: your processor and your compiler have a share in every result.
 
 | In the Studio | On the command line | |
 | --- | --- | --- |
-| **Design** | `ember vehicle`, `ember optimize` | Build a rocket from parts, or start from a STEP or STL file or an OpenRocket design. Mass, balance and stability follow while you edit. A design study searches the dimensions with which it flies highest, or stands the most wind, and says what each limit costs. |
+| **Design** | `ember vehicle`, `ember optimize` | Build a rocket from parts, or start from a STEP or STL file or an OpenRocket design. Mass, balance and stability follow while you edit. A design study searches the dimensions with which it flies highest, or withstands the most wind, and says what each limit costs. |
 | **Aero** | `ember aero` | Drag, lift and centre of pressure at any angle, from an engineering model. For more, solve the flow around the actual shape: panel method, two built-in CFD solvers, or SU2. |
 | **Fly** | `ember fly` | One flight, replayed in 3D with everything measured on board, or hundreds with everything varied that nobody knows exactly: where do they land, how many are lost, and what is to blame? |
 | **Control** | `ember evaluate`, `ember tune` | PID, LQR, INDI, predictive control and trained policies on the same flights. Stability margins through the burn, and a search for better gains. |

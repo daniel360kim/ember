@@ -25,7 +25,7 @@ const RAD = Math.PI / 180;
 export const METRICS: Record<Metric, MetricInfo> = {
   apogee: { label: "Apogee", meta: { unit: "m" }, step: 1, hint: "Above the pad, in the nominal flight" },
   drift: { label: "Drift", meta: { unit: "m" }, step: 10, hint: "From the pad to where it lands" },
-  wind_limit: { label: "Wind it stands", meta: { unit: "m/s" }, step: 1, hint: "The strongest steady wind, 2 m above the ground, in which it stays within 30° of the vertical until burnout. With gusts and everything else that varies it is less" },
+  wind_limit: { label: "Wind it withstands", meta: { unit: "m/s" }, step: 1, hint: "The strongest steady wind, 2 m above the ground, in which it stays within 30° of the vertical until burnout. With gusts and everything else that varies it is less" },
   max_tilt: { label: "Largest tilt", meta: { unit: "rad", display_unit: "deg", display_scale: 1 / RAD }, step: RAD, hint: "Until burnout, in the wind of this study" },
   nozzle_use: { label: "Nozzle travel used", meta: { display_unit: "%", display_scale: 100 }, step: 0.1, hint: "What the nozzle needs of its travel at most, in the wind of this study. The rest is there for gusts" },
   min_stability: { label: "Least stability", meta: { unit: "cal" }, step: 0.1, hint: "How far the CG lies ahead of the CP in flight at least, in diameters" },
@@ -57,7 +57,7 @@ export const OBJECTIVES: Record<Objective, ObjectiveInfo> = {
   target_apogee: { label: "A certain apogee", metric: "apogee", more: "higher", less: "lower", gain: "take it * closer to the target" },
   minimize_mass: { label: "Lightest rocket", metric: "mass", more: "heavier", less: "lighter", gain: "make it * lighter" },
   minimize_drift: { label: "Least drift", metric: "drift", more: "more drift", less: "less drift", gain: "land it * closer to the pad" },
-  maximize_wind: { label: "Strongest wind it can stand", metric: "wind_limit", more: "more wind", less: "less wind", gain: "let it stand * more" },
+  maximize_wind: { label: "Strongest wind it withstands", metric: "wind_limit", more: "more wind", less: "less wind", gain: "let it withstand * more" },
 };
 
 // --- limits -----------------------------------------------------------------------------------------------
@@ -88,7 +88,7 @@ export const LIMITS: LimitKind[] = [
   limit("max_stability", "high", "Stability", () => 3, "A rocket that is too stable turns into the wind"),
   limit("thrust_to_weight", "low", "Thrust to weight", (_, steered) => (steered ? 1.5 : 5), "Average thrust over weight on the pad. 5 is a common rule for rockets that nothing steers"),
   limit("max_mach", "high", "Mach number", () => 0.8, "Beyond, the drag rises steeply"),
-  limit("wind_limit", "low", "Wind it stands", () => 9, `${METRICS.wind_limit.hint}. In more than 9 m/s nobody should launch`),
+  limit("wind_limit", "low", "Wind it withstands", () => 9, `${METRICS.wind_limit.hint}. In more than 9 m/s nobody should launch`),
   limit("nozzle_use", "high", "Nozzle travel used", () => 0.5, METRICS.nozzle_use.hint!),
   limit("max_tilt", "high", "Tilt", () => 5 * RAD, METRICS.max_tilt.hint!),
   limit("apogee", "low", "Apogee", () => null, METRICS.apogee.hint!),

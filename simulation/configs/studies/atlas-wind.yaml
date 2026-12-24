@@ -1,11 +1,11 @@
-# In how much wind does the Atlas still fly upright, and how much more would it stand with a longer tube and its battery further
+# In how much wind does the Atlas still fly upright, and how much more would it withstand with a longer tube and its battery further
 # up? A search in some minutes.
 #
 #     ember optimize configs/studies/atlas-wind.yaml
 #
 # A rocket without fins stands or falls with its nozzle. Every design flies in 64 winds, steered by an ideal autopilot, until the
 # strongest is found in which it stays within 30 degrees of the vertical until burnout. The wind is steady; in gusts and with
-# everything else that varies a rocket is lost earlier, but the design that stands more here stands more there, too.
+# everything else that varies a rocket is lost earlier, but the design that withstands more here does so there, too.
 name: atlas in the wind
 vehicle: atlas
 environment:
