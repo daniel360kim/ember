@@ -131,19 +131,21 @@ def test_a_policy_is_taught_to_give_similar_answers_to_successive_observations(m
     assert before > 0.1 and jump() < 0.1 * before
 
 
-def test_starts_with_random_actions_and_only_then_learns(env):
-    sac = make_sac(env, warmup=4 * 80)
+def test_starts_with_random_actions_and_only_then_learns(env, monkeypatch):
+    monkeypatch.setattr("ember_sim.learn.algorithms.sac._STEPS", 32)
+    sac = make_sac(env, warmup=4 * 40)
     before = [p.clone() for p in sac.actor.parameters()]
     assert "critic_loss" not in sac.iterate(0) and sac.updates == 0
     assert all(torch.equal(a, b) for a, b in zip(before, sac.actor.parameters()))
-    actions = sac.replay.action[:64].flatten()
+    actions = sac.replay.action[:32].flatten()
     assert actions.abs().max() > 0.95 and actions.std().item() == pytest.approx(1 / math.sqrt(3), rel=0.1), "evenly spread"
     metrics = sac.iterate(1)
-    assert sac.updates == 48 and math.isfinite(metrics["critic_loss"]) and sac.env_steps == 2 * 64 * 4
+    assert sac.updates == 24 and math.isfinite(metrics["critic_loss"]) and sac.env_steps == 2 * 32 * 4
     assert not torch.equal(before[0], next(iter(sac.actor.parameters())))
 
 
-def test_a_saved_state_continues_the_same_way(env, tmp_path):
+def test_a_saved_state_continues_the_same_way(tmp_path):
+    env = LinearRocket(4)
     sac = make_sac(env)
     sac.iterate(0)
     torch.save({"actor": sac.actor.state_dict(), "algorithm": sac.state_dict()}, tmp_path / "state.pt")

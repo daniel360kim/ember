@@ -7,7 +7,7 @@ about the simulator, the network or the cost has to be smooth.
 *Common random numbers.* All candidates of a generation fly the same episodes: the same rockets,
 starts and gusts. Otherwise the luck of the draw would decide more often than the policy, because
 costs differ far more between two flights than between two similar policies. Only the noise of the
-sensors is each rocket's own. It changes the cost of a flight 20 times less than the next flight does.
+sensors is each rocket's own. It changes the cost of a flight some 20 times less than another episode would.
 
 *Two variants.* :class:`CmaEs` learns the shape of the landscape and needs no tuning, but for n weights it
 takes a matrix of n^2 numbers and tens of n^2 candidates to learn it. That suits linear policies and
