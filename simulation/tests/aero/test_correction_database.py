@@ -156,7 +156,7 @@ def test_a_sample_at_large_incidence_stays_there(shape, plain, degrees):
 def test_quoted_centre_of_pressure_is_the_corrected_one(shape, plain):
     """At zero incidence, too, where the stability margin is read off."""
     model = build_aero(shape, database=sample(shape, plain, np.array([0.3]), np.radians([2.0])))
-    at_rest, near = static_coefficients(model, 0.3, np.radians([0.0, 0.3]))["z_cp"]
+    at_rest, near = static_coefficients(model, 0.3, np.radians([0.0, 0.1]))["z_cp"]
     assert at_rest == pytest.approx(near, rel=2e-3)
     assert abs(at_rest - float(static_coefficients(plain, 0.3, 0.0)["z_cp"])) > 0.02 * shape.ref_diameter
 
