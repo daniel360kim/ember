@@ -59,6 +59,9 @@ class AeroTables:
     mix_differing: np.ndarray | None = None   # (n, F)
     wash: np.ndarray | None = None            # (M, F, F), the wake columns; None if no fin stands behind another
     wake_reach: np.ndarray | None = None      # (F, F) square of the distance a wake has travelled, over half the span that shed it
+    of_set: np.ndarray | None = None          # (S, F) one where the fin belongs to the set, else zero
+    vortex_wash: np.ndarray | None = None     # (S, N) 1/m^2, ``interference.body_vortex_wash`` for strips ahead of the set, else zero
+    vortex_age: np.ndarray | None = None      # (S, N) square of the distance from the strip to the set, over what lets a vortex drift away
     brake_area: float | None = None           # m^2, drag area at full deployment
     cp_override: float | None = None
     # Kept for the static build-up shown in the Studio, not used at run time.

@@ -2,6 +2,7 @@
 the panel method. Tolerances are what the model achieves, not what one would wish."""
 
 from dataclasses import replace
+from functools import partial
 
 import numpy as np
 import pytest
@@ -9,7 +10,7 @@ from test_model_shapes import ARCAS_REYNOLDS, INCH, arcas_robin, basic_finner, f
 
 from ember_sim.aero import build_aero, drag_breakdown, flow, stability_breakdown, static_coefficients
 from ember_sim.aero.panel import PanelSystem
-from ember_sim.geometry.model import DragItem
+from ember_sim.geometry.model import DragItem, VehicleGeometry
 from ember_sim.spec.vehicle import AeroOptions
 
 
@@ -155,6 +156,45 @@ def test_arcas_robin(long, mach, slope, centre, tolerance):
         assert np.polyfit(alpha, cn, 1)[0] == pytest.approx(s, rel=tolerance), m
         cp = 100.0 * (1.0 - float(static_coefficients(model, m, 0.0)["z_cp"]) / g.length)
         assert cp == pytest.approx(x, abs=3.0 if tolerance < 0.1 else 7.0), m
+
+
+def cranfield() -> VehicleGeometry:
+    """A 60 mm rocket with four plate fins that reach 30 mm past its base (K. D. Harris and G. G. Appleby, College of
+    Aeronautics Note 29, 1955, second-hand). Its nose is drawn there but not dimensioned; this one gives the same side view."""
+    fins = fin_set(4, 3.25 * INCH, 1.55 * INCH, 1.7 * INCH, 1.7 * INCH, 1.175 * INCH, ahead=-1.17 * INCH, thickness=0.048 * INCH)
+    return rocket(7.0 * INCH, 2.35 * INCH, 12.81 * INCH, [fins])
+
+
+@pytest.mark.parametrize("shape, mach, reynolds, roll, measured, force, centre", [
+    (cranfield, 0.118, 1.6e5, 0.0, {10.0: (1.670, 6.51), 15.0: (2.559, 6.51), 17.4: (2.966, 6.52)}, 0.12, 0.25),
+    (cranfield, 0.118, 1.6e5, 45.0, {10.0: (1.577, 6.58), 15.0: (2.428, 6.49), 17.3: (2.862, 6.44)}, 0.11, 0.2),
+    (arcas_robin, 0.6, ARCAS_REYNOLDS, 0.0, {10.0: (2.81, 14.29), 15.0: (3.75, 13.56), 20.0: (5.00, 13.07)}, 0.10, 0.7),
+    (arcas_robin, 0.6, ARCAS_REYNOLDS, 45.0, {10.0: (2.50, 14.10), 15.0: (4.09, 13.87), 20.0: (5.57, 13.37)}, 0.10, 0.3),
+    (partial(arcas_robin, long=True), 0.6, ARCAS_REYNOLDS, 0.0, {10.0: (2.89, 18.41), 15.0: (4.09, 17.29), 20.0: (5.76, 16.35)}, 0.09, 1.1),
+    (partial(arcas_robin, long=True), 0.6, ARCAS_REYNOLDS, 45.0, {10.0: (2.72, 17.92), 15.0: (4.41, 17.60), 20.0: (6.44, 16.98)}, 0.14, 0.55),
+])
+def test_finned_rockets_at_10_to_20_degrees(shape, mach, reynolds, roll, measured, force, centre):
+    """Normal force coefficient and centre of pressure (calibres from the tip) of the Cranfield rocket and the Arcas Robin
+    (NASA TN D-4013), second-hand, within ``force`` and ``centre`` calibres root mean square. The vortices of the body take
+    lift from the fins; without them the centres of the Arcas are 0.6 to 1.5 calibres off, too far aft. At roll 0 and
+    beyond 12 deg they still are, because its fins stall sooner than this model says."""
+    g = shape()
+    alpha, (cn, x) = np.radians(list(measured)), np.array(list(measured.values())).T
+    c = static_coefficients(build_aero(g), mach, alpha, phi=np.radians(roll), reynolds=reynolds)
+    assert np.sqrt(np.mean((c["cn"] / cn - 1.0) ** 2)) < force
+    off = (g.length - c["z_cp"]) / g.ref_diameter - x
+    assert np.sqrt(np.mean(off**2)) < centre and off.min() > -0.2
+
+
+def test_body_vortices_leave_small_incidence_alone(finner):
+    """They grow with the square of the incidence, and in tail-first flight the fins are ahead of them."""
+    free = build_aero(basic_finner())
+    free.vortex_wash.zero_()
+    alpha = np.radians([0.5, 15.0, 165.0])
+    with_them, without = (static_coefficients(m, 0.1, alpha)["cn"] for m in (finner, free))
+    assert with_them[0] == pytest.approx(without[0], rel=2e-3)
+    assert 0.9 < with_them[1] / without[1] < 0.98
+    assert with_them[2] == without[2]
 
 
 def test_arcas_cant():

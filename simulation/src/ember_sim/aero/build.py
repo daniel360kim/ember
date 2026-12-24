@@ -14,7 +14,7 @@ from .database import AeroDatabase
 from .drag import DragPart, drag_parts
 from .fins import FinAero, fin_aero
 from .flow import smoothstep
-from .interference import wake_wash
+from .interference import body_vortex_wash, wake_wash
 from .model import AeroForces
 from .tables import FIN_CHANNELS, AeroTables, small_angle
 
@@ -29,6 +29,9 @@ _SEPARATION = (8.0, 12.0)
 #: line behind an equal one, 0.28, 0.47, 0.72 and 0.85 at 0, 4, 8 and 12 deg (C. E. Grigsby, NACA RM
 #: L52H05, 1952, second-hand, for a gap taken as 4 body diameters).
 _WAKE_DRIFT = 0.5
+#: A vortex from the body has half of its effect left after the air has moved this many body diameters across the body. A
+#: cylinder sheds one every 2.5 (Strouhal number 0.2) and a pair in 5; between 3 and 5 nothing else changes the results.
+_VORTEX_DRIFT = 4.0
 
 
 def build_aero(
@@ -135,6 +138,7 @@ def _tables(g: VehicleGeometry, options: AeroOptions, body: BodyAero, fins: list
     if fins:
         alike = _add_fins(t, fins, _rings(g.fins))
         _add_wakes(t, g.fins, [f for _, f in fins], alike)
+        _add_body_vortices(t, g.fins, [f for _, f in fins], body.profile.diameter)
     blocks = [
         _body_channels(body),
         *_drag_channels(g, options, parts),
@@ -232,6 +236,14 @@ def _add_fins(t: AeroTables, fins: list[tuple[str, FinAero]], rings: list[int]) 
     t.control_count = len(steered)
     t.mix_alike, t.mix_differing = alike[steered], (np.eye(len(each)) - alike)[steered]
     return alike
+
+
+def _add_body_vortices(t: AeroTables, shapes: list[FinGeometry], fins: list[FinAero], diameter: float) -> None:
+    """Let every fin set feel the vortices that leave the body ahead of it at incidence."""
+    distance = t.strip_z - np.array([[f.z_centroid] for f in fins])
+    wash = np.array([[body_vortex_wash(max(f.body_radius, 0.05 * f.span), f.span)] for f in shapes])
+    t.vortex_wash, t.vortex_age = np.where(distance > 0.0, wash, 0.0), (distance / (_VORTEX_DRIFT * diameter)) ** 2
+    t.of_set = np.repeat(np.eye(len(fins)), [f.count for f in fins], axis=1)
 
 
 def _add_wakes(t: AeroTables, shapes: list[FinGeometry], fins: list[FinAero], alike: np.ndarray) -> None:

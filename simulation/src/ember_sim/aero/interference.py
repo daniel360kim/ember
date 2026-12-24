@@ -14,6 +14,11 @@ from functools import lru_cache
 
 import numpy as np
 
+#: Where the two vortices lie that leave an inclined body, in body radii from its axis: so far to either side of the plane
+#: of incidence and so far to leeward. The first is a round number between 0.6 and 0.8, within which nothing depends on
+#: it; the second is where such a pair can rest behind a cylinder (Foeppl).
+_VORTEX = (0.7, 1.8)
+
 
 @dataclass(frozen=True)
 class CrossFlowFactors:
@@ -103,3 +108,30 @@ def wake_wash(radius: float, span_ahead: float, angles_ahead: np.ndarray, span_b
     core = 0.02 * min(span_ahead, span_behind)              # a real wake is not infinitely thin
     wash = (apart.conj() / (np.abs(apart) ** 2 + core**2) - 1.0 / inside).real @ shed @ weights / (2.0 * np.pi)
     return 0.5 * wash[..., 0], 0.5 * wash[..., 1]           # lift = rho V (integral of circulation) = rho V^2 / 2 slope alpha
+
+
+def body_vortex_wash(radius: float, span: float, points: int = 64, rolls: int = 72) -> float:
+    """What the separated flow of an inclined body takes from fins behind it, 1/m^2.
+
+    The force F that drags the body aside leaves as the momentum of a pair of vortices, 2 rho u G (y - y'), with their
+    distances y and y' of their images in the body from the plane of incidence. Between them the air flows back to
+    windward, so the fins meet less cross-flow. The result, times F / (rho / 2 u), is that loss. It is averaged over
+    the span as in ``wake_wash`` and over the roll angle: fins beside the body lose more than fins on
+    its lee side, a ring of three or more loses this.
+    """
+    side, lee = (radius * q for q in _VORTEX)
+    vortex = complex(lee, side)                             # the real axis points to leeward
+    image = radius**2 / vortex.conjugate()
+    t = 0.5 * np.pi * (np.arange(points) + 0.5) / points
+    loading = np.cos(t) ** 2 / np.sum(np.cos(t) ** 2)
+    roll = 2.0 * np.pi * (np.arange(rolls) + 0.5) / rolls
+    at = (radius + span * np.sin(t)) * np.exp(1j * roll[:, None])
+
+    def swirl(centre: complex) -> np.ndarray:
+        """Conjugate velocity around a vortex with a core of a fifth of the body radius, times 2 pi i over its circulation."""
+        apart = at - centre
+        return apart.conj() / (np.abs(apart) ** 2 + (0.2 * radius) ** 2)
+
+    flow = swirl(vortex) - swirl(vortex.conjugate()) - swirl(image) + swirl(image.conjugate())
+    across = np.imag(np.exp(1j * roll) * (flow @ loading) / 1j) / (2.0 * np.pi)
+    return float(across @ np.sin(roll) / (np.sin(roll) @ np.sin(roll)) / (4.0 * (side - image.imag)))
