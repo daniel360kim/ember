@@ -180,7 +180,7 @@ def _native_code() -> Iterator[Check]:
 
 
 def _batch() -> Iterator[Check]:
-    mission = _steered().model_copy(update={"estimator": EstimatorSpec(type="truth")})      # sensor noise is drawn for all flights together
+    mission = _steered().model_copy(update={"estimator": EstimatorSpec(type="truth")})      # sensor noise goes by the number of a flight, which is 0 alone
     many = sample_dispersions(usual_dispersions(_vehicle(mission).configurations[0].built.geometry), 6, seed=3)
     together, alone = _fly_mission(mission, many)[-1], _fly_mission(mission, many.index(slice(5, 6)))[0]
     yield Check("apogee of a flight among others", alone.summary["apogee"], together.summary["apogee"], "m", "the same flight alone", 1e-6)

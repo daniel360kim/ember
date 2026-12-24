@@ -5,11 +5,9 @@
     comparison = compare(EvaluationSpec.from_yaml(path), base_dir=path.parent)
     comparison.summary()["contenders"]["LQR"]["held_rate"]
 
-Flight n has the same episode parameters, gusts and starting tilt for every contender, and its sensors
-draw their noise from the same seed. So the contenders can be compared flight by flight, which tells
-two controllers apart with far fewer flights than two averages would. (A simulator draws the noise of a
-batch in one go. Once two contenders fly differently their rockets no longer get the same numbers. That
-typically moves the RMS tilt of a flight by 0.01 degrees, where flights differ from each other by a degree or two.)
+Flight n has the same episode parameters, gusts, starting tilt and noise of its sensors for every contender. So the
+contenders can be compared flight by flight, which tells two controllers apart with far fewer flights than two
+averages would.
 
 A flight counts as *held* if the nose stays within ``max_tilt_deg`` of where the guidance wants it while the rocket
 is under power, that is from leaving the pad or rail to burnout. All flights go on to
