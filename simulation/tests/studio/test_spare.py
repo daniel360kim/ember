@@ -129,6 +129,16 @@ def test_none_waits_without_a_reason(runner, store, monkeypatch):  # noqa: F811
     assert wait_for_spare(runner), "but now somebody is about to"
 
 
+def test_a_process_that_has_ended_is_left_alone(runner, monkeypatch):
+    """Its number may belong to somebody else by now."""
+    waiting = wait_for_spare(runner)
+    os.kill(waiting, signal.SIGKILL)
+    until(lambda: not alive(waiting))
+    monkeypatch.setattr(spare, "signal_group", lambda process, how: pytest.fail("it was signalled"))
+    runner.spare.retire(-1.0)
+    assert runner.spare.pid is None
+
+
 def test_it_ends_with_the_server(runner, store):  # noqa: F811
     waiting = wait_for_spare(runner)
     runner.close()

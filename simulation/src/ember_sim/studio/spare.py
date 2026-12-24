@@ -145,8 +145,10 @@ class Spare:
 
     def _end(self) -> None:
         process, self._process = self._process, None
-        if process:
+        if process is None:
+            return
+        if process.poll() is None:  # or its number may belong to somebody else by now
             signal_group(process, SIGKILL)
             process.wait()
-            with suppress(OSError):  # of what was still on its way to it
-                process.stdin.close()
+        with suppress(OSError):  # of what was still on its way to it
+            process.stdin.close()
