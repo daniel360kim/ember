@@ -1,6 +1,7 @@
 """The flight computer's code in the simulator, against its main.cpp and against what it should do."""
 
 import copy
+import os
 import re
 
 import numpy as np
@@ -258,7 +259,7 @@ def test_the_flight_computer_can_make_up_for_a_linkage_that_is_off(tmp_path):
 def test_the_firmware_is_found_and_its_absence_explained(tmp_path, monkeypatch):
     assert find_firmware() == FIRMWARE == find_firmware(FIRMWARE)
     assert firmware_status().problem is None and firmware_status().source == str(FIRMWARE)
-    with pytest.raises(FileNotFoundError, match="has no src/control/controller.h"):
+    with pytest.raises(FileNotFoundError, match="has no src.control.controller.h"):
         find_firmware(tmp_path)
     status = firmware_status(tmp_path)
     assert status.source is None and "is not the firmware" in status.problem
@@ -306,6 +307,8 @@ def test_libraries_are_kept_until_something_changes(tmp_path, monkeypatch):
     with pytest.raises(native.BuildError, match="nonsense"):
         build()
     assert len(list(first.path.parent.iterdir())) == 2, "nothing is left behind"
+    if os.name == "nt":
+        return      # who may write to a folder is not a matter of mode bits there
     first.path.parent.chmod(0o777)
     with pytest.raises(native.BuildError, match="chmod go-w"):
         build()

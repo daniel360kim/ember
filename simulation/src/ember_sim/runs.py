@@ -45,7 +45,7 @@ from typing import Any, Iterator, Literal, Mapping
 import numpy as np
 import yaml
 
-from .files import replace_file
+from .files import read_file, replace_file
 
 Status = Literal["queued", "running", "stopping", "done", "stopped", "failed"]
 FINAL = ("done", "stopped", "failed")
@@ -139,7 +139,7 @@ class Run:
 
     @property
     def info(self) -> dict[str, Any]:
-        return json.loads((self.path / "run.json").read_text(encoding="utf-8"))
+        return json.loads(read_file(self.path / "run.json"))
 
     def update(self, **fields: Any) -> dict[str, Any]:
         with _locked(self.path / "run.json"):

@@ -65,7 +65,8 @@ def test_a_job_that_dies_silently_is_marked_failed_with_its_last_output(runner, 
     runner.submit(run)
     info = ended(run)
     assert info["status"] == "failed"
-    assert "signal 9" in info["error"] and "memory" in info["error"] and "last words" in info["error"]
+    assert "last words" in info["error"]
+    assert os.name == "nt" or "signal 9" in info["error"] and "memory" in info["error"]      # Windows knows no signals, only exit codes
     assert run.messages()[-1]["level"] == "error"
 
 
@@ -160,4 +161,4 @@ def test_a_job_that_cannot_be_started_is_marked_failed(runner, store, monkeypatc
     monkeypatch.setattr(processes, "JOB_COMMAND", ("/no/such/program",))
     run = new_run(store, "succeed")
     runner.submit(run)
-    assert run.info["status"] == "failed" and "No such file" in run.info["error"]
+    assert run.info["status"] == "failed" and "cannot start a process for this job" in run.info["error"]

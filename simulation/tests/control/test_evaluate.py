@@ -208,6 +208,8 @@ def test_the_firmware_is_judged_by_its_steering(eager):  # noqa: F811
     firmware, pid = (e.judged[0] for e in comparison.entrants)
     assert (firmware.outcome, pid.outcome) == ("held", "held") and len(firmware.tilt) == len(pid.tilt)
     assert max(e.numbers["tilt_max_deg"] for e in (firmware, pid)) < 0.5
+    # They coast to within some metres: how soon the rocket turns over after burnout depends on a tenth of a degree.
+    assert firmware.numbers["apogee"] == pytest.approx(pid.numbers["apogee"], rel=0.1)
     assert comparison.report()["contenders"][0]["controller"]["opens_parachute"] is True, "the report names it as it was given"
 
 

@@ -7,6 +7,8 @@ For a computer that can be thrown away, such as the one that built the installer
 
 from __future__ import annotations
 
+import base64
+import io
 import json
 import os
 import subprocess
@@ -72,6 +74,16 @@ def ask(path: str, body=None):
     return json.loads(call(path, body))
 
 
+def show(picture: Path) -> None:
+    """Put a small copy into the log, for those who can read that and nothing else."""
+    from PIL import Image
+
+    small, out = Image.open(picture).convert("RGB"), io.BytesIO()
+    small.thumbnail((1100, 1100))
+    small.save(out, "JPEG", quality=55)
+    print(f"PICTURE {picture.stem} {base64.b64encode(out.getvalue()).decode()}", flush=True)
+
+
 def fly(name: str) -> tuple[dict, float]:
     begun = time.monotonic()
     spec = ask("vehicles/atlas")["spec"]
@@ -112,6 +124,7 @@ def main(setup: Path, pictures: Path) -> int:
         from PIL import ImageGrab
 
         ImageGrab.grab().save(pictures / "desktop.png")
+        show(pictures / "desktop.png")
 
     @step("first flight")
     def _():
@@ -149,11 +162,12 @@ def main(setup: Path, pictures: Path) -> int:
             browser = p.chromium.launch(channel="msedge")
             page = browser.new_page(viewport={"width": 1440, "height": 900})
             page.on("pageerror", lambda e: bad.append(str(e)[:200]))
-            page.on("console", lambda m: bad.append(m.text[:200]) if m.type == "error" else None)
+            page.on("response", lambda r: bad.append(f"{r.status} {r.request.method} {r.url}: {r.text()[:200]}") if r.status >= 400 else None)
             for name in PAGES:
                 page.goto(f"{address()}#/{name}")
                 page.wait_for_timeout(5000)
                 page.screenshot(path=pictures / f"{name or 'overview'}.png")
+                show(pictures / f"{name or 'overview'}.png")
             browser.close()
         assert not bad, bad
 
@@ -161,9 +175,9 @@ def main(setup: Path, pictures: Path) -> int:
 
     @step("it ends when its window is closed")
     def _():
-        subprocess.run(["taskkill", "/F", "/IM", "msedge.exe"], capture_output=True, check=False)
+        subprocess.run([r"C:\Windows\System32\taskkill.exe", "/F", "/IM", "msedge.exe"], capture_output=True, check=False)
         wait(lambda: address() is None, 90)
-        left = subprocess.run(["powershell", "-NoProfile", "-Command", f"(Get-Process | Where-Object Path -like '{APP}*').ProcessName"], capture_output=True, text=True, check=False)
+        left = subprocess.run([r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe", "-NoProfile", "-Command", f"(Get-Process | Where-Object Path -like '{APP}*').ProcessName"], capture_output=True, text=True, check=False)
         time.sleep(3)
         return left.stdout.split() or "nothing is left running"
 

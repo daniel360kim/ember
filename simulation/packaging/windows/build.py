@@ -25,8 +25,7 @@ PYTHON_SHA512 = "0e667928bb4f19573c6cd88f65133b2e07b243a5c716f335b56aa66bb9ec6f8
 # What only a developer needs. Without it the installation is a third smaller.
 SUPERFLUOUS = (
     "torch/include", "torch/share", "torch/test", "torch/lib/*.lib", "torch/lib/*.pdb", "torch/bin",
-    "gmsh*.lib", "**/tests", "ziglang/doc", "ziglang/lib/docs",
-    *(f"ziglang/lib/libc/{name}" for name in ("glibc", "musl", "wasi", "darwin", "freebsd", "netbsd", "openbsd")),
+    "gmsh*.lib", "*/tests", "*/*/tests", "ziglang/doc",     # the compiler needs even what seems to be for other systems
 )
 
 
@@ -41,7 +40,10 @@ def main(folder: Path) -> None:
     slim(packages)
     isolate(folder / "python")
     shutil.copytree(SIMULATION / "configs", folder / "examples")
+    for part in ("src", "include"):         # for flights in which the flight computer's own code steers
+        shutil.copytree(SIMULATION.parent / "firmware" / "flight_computer" / part, folder / "firmware" / "flight_computer" / part)
     shutil.copy(HERE / "ember.ico", folder)
+    try_compiler(python)
     # Modules are compiled now, not one after the other when the program is started for the first time.
     subprocess.run([python, "-m", "compileall", "-q", "-j", "0", packages], check=False)
     size = sum(f.stat().st_size for f in folder.rglob("*") if f.is_file())
@@ -80,6 +82,16 @@ def slim(packages: Path) -> None:
                 shutil.rmtree(path)
             elif path.exists():
                 path.unlink()
+
+
+def try_compiler(python: Path) -> None:
+    """Rather now than on the computer of somebody who cannot tell what is wrong."""
+    code = python.parent.parent / "try.cpp"
+    code.write_text('#include <cmath>\n#include <vector>\nextern "C" double f(double x) { return std::exp(std::vector<double>(3, x)[1]); }\n')
+    zig = python.parent / "Lib" / "site-packages" / "ziglang" / "zig.exe"
+    subprocess.run([zig, "c++", "-O3", "-shared", "-fPIC", "-march=native", code, "-o", code.with_suffix(".dll"), "-lm"], check=True)
+    for left in code.parent.glob("try.*"):
+        left.unlink()
 
 
 def isolate(python: Path) -> None:

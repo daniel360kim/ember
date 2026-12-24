@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from importlib.util import find_spec
 from typing import Any, Callable
 
+from ..deploy.native import find_compiler
+
 
 @dataclass(frozen=True)
 class Tool:
@@ -40,7 +42,7 @@ TOOLS = (
     Tool("cad", "STEP, STL and OBJ vehicles", "pip install 'ember-sim[cad]'", modules=("OCP", "trimesh", "manifold3d")),
     Tool("gmsh", "meshes for SU2", "pip install 'ember-sim[cfd]'", modules=("gmsh",)),
     Tool("su2", "RANS flow solutions", "conda create -n su2 -c conda-forge su2", search=_find_su2),
-    Tool("compiler", "flying the firmware's own controller", "install g++ or clang++", programs=("c++", "g++", "clang++")),
+    Tool("compiler", "fast flights, and flying the firmware's own controller", "install g++ or clang++", search=lambda: find_compiler() is not None),
     Tool("onnx", "policy export to ONNX", "pip install 'ember-sim[deploy]'", modules=("onnx", "onnxruntime")),
     Tool("gymnasium", "training with outside RL libraries", "pip install 'ember-sim[gym]'", modules=("gymnasium",)),
 )

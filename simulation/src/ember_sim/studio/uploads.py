@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import tempfile
@@ -32,4 +33,4 @@ def stored(upload: UploadFile, suffixes: Sequence[str]) -> Iterator[Path]:
         try:
             yield path
         except ConfigError as e:  # where it was stored means nothing to whoever sent it
-            raise ConfigError(e.detail.replace(f"{folder}/", ""), e.errors) from None
+            raise ConfigError(e.detail.replace(folder + os.sep, ""), e.errors) from None

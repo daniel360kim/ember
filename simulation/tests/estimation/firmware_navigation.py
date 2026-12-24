@@ -10,6 +10,8 @@ from pathlib import Path
 
 import numpy as np
 
+from ember_sim.deploy.native import self_contained
+
 FIRMWARE = Path(__file__).resolve().parents[3] / "firmware" / "flight_computer" / "src"
 COMPILER = shutil.which("g++")
 
@@ -69,7 +71,7 @@ class FirmwareNavigation:
         source, library = folder / "navigation.cpp", folder / "navigation.so"
         source.write_text(_HARNESS.replace("@BARO@", block.group(0)), encoding="utf-8")
         parts = [source, FIRMWARE / "control" / "attitude_filter.cpp", FIRMWARE / "drivers" / "bmp388_compensate.cpp"]
-        subprocess.run([COMPILER, "-std=c++17", "-O1", "-ffp-contract=off", "-shared", "-fPIC", f"-I{FIRMWARE}", *map(str, parts), "-o", str(library)], check=True)
+        subprocess.run([COMPILER, "-std=c++17", "-O1", "-ffp-contract=off", "-shared", "-fPIC", f"-I{FIRMWARE}", *map(str, parts), "-o", str(library), *self_contained([COMPILER])], check=True)
         self.lib = ctypes.CDLL(str(library))
         self.lib.filter_new.restype = ctypes.c_void_p
 
