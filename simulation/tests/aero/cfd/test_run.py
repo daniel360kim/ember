@@ -61,7 +61,7 @@ def test_history_and_info(solution, tmp_path):
     assert {len(v) for v in solution.history.values()} == {solution.info["steps"]}
     assert set(solution.history) == {"step", "residual", "ca", "cn", "cm"}
     assert any("qualitative" in w for w in solution.info["warnings"])
-    assert any("edges of the thin fins" in w for w in solution.info["warnings"])
+    assert any("edges of the thin fins" in n for n in solution.info["notes"]) and solution.info["estimated"] == ["edges", "base", "friction"]
     solution.save(tmp_path / "s.npz")
     again = FlowSolution.load(tmp_path / "s.npz")
     assert again.ca == solution.ca and again.info["cells"] == solution.info["cells"]

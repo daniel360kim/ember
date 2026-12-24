@@ -1,6 +1,6 @@
-import type { LoopAnalysis, LoopSweep } from "../../../api/types";
-import type { UnitMeta } from "../../../lib/units";
-import type { Tone } from "../../../ui";
+import type { LoopAnalysis, LoopSweep } from "../api/types";
+import type { UnitMeta } from "../lib/units";
+import type { Tone } from "../ui";
 
 /** What a loop can take before it goes unstable, and how much of it is enough. */
 

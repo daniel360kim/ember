@@ -1,10 +1,10 @@
 import { useMemo } from "react";
 import type { LoopSweep } from "../../../api/types";
 import { LineChart, useChartSync, type Limit, type LineSeries, type Marker } from "../../../charts";
+import { MARGINS } from "../../../domain/margins";
 import type { Playback } from "../../../playback";
 import { theme } from "../../../lib/theme";
 import type { AnalysedLoop, Drawn } from "../data";
-import { MARGINS } from "./margins";
 
 interface MarginChartsProps {
   /** That of the present controller first. */

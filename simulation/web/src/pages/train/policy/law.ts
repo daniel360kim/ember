@@ -1,6 +1,6 @@
+import type { Policy } from "../../../domain/training";
 import { formatNumber } from "../../../lib/format";
 import { locate } from "../../../lib/sample";
-import type { Policy } from "../data";
 import { blankState, stateAt, type Crowd } from "../gym/crowd";
 
 /** What a controller does about a tilt, as a picture: nozzle angle over tilt and tilt rate. */

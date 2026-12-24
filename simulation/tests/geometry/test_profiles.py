@@ -5,6 +5,7 @@ import pytest
 
 from ember_sim.geometry.massprops import revolved
 from ember_sim.geometry.shapes import nose_profile, resample, transition_profile
+from ember_sim.spec.vehicle import NoseCone, Transition
 
 L, R = 0.25, 0.04
 FAMILIES = [
@@ -123,3 +124,13 @@ def test_shapes_agree_with_rocketpy():
         x, r = nose_profile(shape, param, L, R)
         at = np.array([0.03, 0.1, 0.4, 0.8, 0.97]) * L
         np.testing.assert_allclose(np.interp(at, x, r), [theirs.y_nosecone.get_value_opt(a) for a in at], atol=1e-8)
+
+
+def test_a_power_series_may_not_end_in_a_flat_face():
+    """Below an exponent of 0.1 the lift at the rim of such a nose is wrong, at zero even its sign. Zero is an ordinary value for a Haack nose."""
+    nose, tail = dict(length=L, diameter=2 * R), dict(length=L, fore_diameter=2 * R, aft_diameter=R)
+    for component, size in ((NoseCone, nose), (Transition, tail)):
+        assert component(shape="power", shape_param=0.1, **size).shape_param == 0.1
+        assert component(shape="haack", shape_param=0.0, **size).shape_param == 0.0
+        with pytest.raises(ValueError, match="at least 0.1"):
+            component(shape="power", shape_param=0.05, **size)

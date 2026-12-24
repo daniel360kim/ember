@@ -2,10 +2,11 @@ import { useState } from "react";
 import type { RunInfo } from "../../api/types";
 import { navigate } from "../../app/router";
 import { RunStatusLabel } from "../../domain/run";
+import { resultOf, type Training } from "../../domain/training";
 import { isActive } from "../../state/runs";
 import { Button, FlyIcon, IconButton, Menu, MoreIcon, PlayIcon, RunsIcon, SlidersIcon, StopIcon, TrainIcon, TrashIcon, type MenuEntry } from "../../ui";
 import { deleteTraining, flyPolicy, resumeTraining, stopTraining } from "./actions";
-import { hasBudgetLeft, resultOf, type Training } from "./data";
+import { hasBudgetLeft } from "./data";
 import { startFrom, usePage, withoutVehicle } from "./page";
 import styles from "./train.module.css";
 

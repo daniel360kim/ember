@@ -1,111 +1,19 @@
 import { useMemo } from "react";
 import { api } from "../../api/client";
-import type { Container } from "../../api/emb1";
 import type { TrainingSpec, VehicleSpec } from "../../api/specs";
-import type { AlgorithmSpec, NetworkCost, RunInfo, TrainingCheck } from "../../api/types";
+import type { AlgorithmSpec, RunInfo, TrainingCheck } from "../../api/types";
+import { resultOf, type Figures, type TrainingResult } from "../../domain/training";
 import { useSettled } from "../../lib/dom";
-import type { MetricsTable } from "../../state/metrics";
 import { useLasting, useQuery, type Query } from "../../state/query";
 import { useRuns } from "../../state/runs";
 import { identity } from "../../state/vehicle";
 import type { TrainingSetup } from "./setup/training";
 
-/** Server data of this page. */
-
-// --- a run ---------------------------------------------------------------------------------------
-
-export type Training = TrainingSpec & { vehicle: VehicleSpec };
-
-/** What a run was started with. Its vehicle is always inline. */
-export const trainingOf = (config: Record<string, unknown> | undefined): Training | null => (config && typeof config.vehicle === "object" ? (config as unknown as Training) : null);
-
-/** What an evaluation measures. Tilts in degrees: of the largest one of each flight the mean and what 19 of 20 stay below, and the mean of the last one. */
-export interface Figures {
-  cost: number;
-  success_rate: number;
-  tilt_mean: number;
-  tilt_p95: number;
-  tilt_final: number;
-}
-
-/** What a training says about itself so far. Everything is missing until its first evaluation. */
-export interface TrainingResult {
-  best?: Figures & { iteration: number };
-  /** Others on the same flights. */
-  reference?: { unguided: Figures; pid: Figures };
-  iterations?: number;
-  env_steps?: number;
-  minutes?: number;
-}
-
-export const resultOf = (info: Pick<RunInfo, "summary">): TrainingResult => info.summary as TrainingResult;
-
-export interface Evaluation extends Figures {
-  iteration: number;
-  env_steps: number;
-  /** s of training until then. */
-  wall_time: number;
-}
-
-/** Time spent on a training until each of its rows, s. The clock of one that was continued starts at zero again. */
-export function timeSpent({ rows }: MetricsTable): number[] {
-  let [before, earlier] = [0, 0];
-  return rows.map(({ wall_time: at }) => {
-    if (typeof at !== "number") return NaN;
-    if (at < before) earlier += before;
-    before = at;
-    return earlier + at;
-  });
-}
-
-/** Every evaluation of a run, the first one before any training. */
-export function evaluationsOf(table: MetricsTable): Evaluation[] {
-  const spent = timeSpent(table);
-  return table.rows.flatMap((row, i): Evaluation[] => {
-    const read = (key: string) => (typeof row[key] === "number" ? row[key] : NaN);
-    if (typeof row.eval_cost !== "number") return [];
-    return [{
-      iteration: read("iteration"), env_steps: read("env_steps"), wall_time: spent[i]!, cost: row.eval_cost, success_rate: read("eval_success_rate"), tilt_mean: read("eval_tilt_mean"),
-      tilt_p95: read("eval_tilt_p95"), tilt_final: read("eval_tilt_final"),
-    }];
-  });
-}
+/** Server data of this page. What other pages know about trainings, too, is in domain/training.ts. */
 
 /** Whether a stopped or failed training has some of its budget left. One without a budget in time and steps ends with its iterations. */
 export function hasBudgetLeft(training: Pick<TrainingSpec, "iterations" | "max_env_steps" | "max_minutes">, { iterations = 0, env_steps = 0, minutes = 0 }: TrainingResult): boolean {
   return iterations < training.iterations && !(training.max_env_steps && env_steps >= training.max_env_steps) && !(training.max_minutes && minutes >= training.max_minutes);
-}
-
-// --- policies --------------------------------------------------------------------------------------------
-
-interface PolicyHeader {
-  checkpoint: string;
-  iteration: number | null;
-  inputs: string[];
-  sizes: number[];
-  weights: number;
-  period: number;
-  cost: NetworkCost;
-  /** Why the flight computer could not run it. */
-  obstacle: string | null;
-  /** rad */
-  gimbal_limit: number;
-  burn_time: number;
-  /** Of the PD controller that comes closest near upright, nozzle angle per tilt, and per tilt rate in s: [moment][axis]. */
-  gains: [number, number][][];
-  /** Tilt at which it leaves the nozzle centred, rad: [moment][axis]. Null if there is none. */
-  centre: (number | null)[][];
-  pid_gains: [number, number];
-}
-
-/** Size of a policy, and where it turns the nozzle. */
-export type Policy = Container<PolicyHeader>;
-
-export type Checkpoint = "best.pt" | "last.pt";
-
-/** `iteration`: the one the checkpoint is from, so that a newer one is loaded when there is one. */
-export function usePolicy(run: string, checkpoint: Checkpoint, iteration: number | null): Query<Policy> {
-  return useQuery(iteration === null ? null : `policy:${run}/${checkpoint}?${iteration}`, () => api.runs.policy<PolicyHeader>(run, checkpoint));
 }
 
 // --- before it starts ------------------------------------------------------------------------------------------

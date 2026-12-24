@@ -46,7 +46,7 @@ from ..geometry.model import MassItem, combine_mass
 from ..geometry.shapes import nose_profile, transition_profile
 from ..spec.materials import MATERIALS, Finish, MaterialRef, MaterialSpec
 from ..spec.vehicle import (
-    BodyComponent, BodyTube, Bulkhead, FinSet, Ignition, InnerTube, LaunchLug, MassPart, MeasuredMass, MotorMount, MotorRef, NoseCone,
+    LEAST_EXPONENT, BodyComponent, BodyTube, Bulkhead, FinSet, Ignition, InnerTube, LaunchLug, MassPart, MeasuredMass, MotorMount, MotorRef, NoseCone,
     NoseShape, Parachute, Part, Placement, Protuberance, RailButtons, RecoveryTrigger, Stage, Streamer, ThrustCurve, Transition, VehicleSpec,
 )
 
@@ -611,6 +611,9 @@ class _Importer:
                 self._warn(el, f"has the unknown shape {_text(el, 'shape')!r}; imported as a cone")
                 shape = "conical"
             param = self._optional(el, "shapeparameter") if shape in ("ogive", "power", "parabolic", "haack") else None
+            if shape == "power" and param is not None and param < LEAST_EXPONENT:
+                self._warn(el, f"ends in a flat face, a power series with the exponent {param:g}; imported with {LEAST_EXPONENT:g}")
+                param = LEAST_EXPONENT
             out.append(_Body(el, self._unique(_text(el, "name", el.tag)), x, length, fore, aft, wall, gap, shape, param))
             x += length
         return out

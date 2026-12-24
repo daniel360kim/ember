@@ -108,7 +108,7 @@ an export would report (see Deployment), `obstacle` why the flight computer coul
 
 | Method, path | Returns |
 | --- | --- |
-| `GET /api/aero/runs` | what every aero run was asked for and has found so far: `[{id, vehicle, geometry, ref_diameter, solver, machs, alphas_deg, phis_deg, altitude, power_on, solutions, samples, database}]`, with `error` for runs that cannot be read |
+| `GET /api/aero/runs` | what every aero run was asked for and has found so far: `[{id, vehicle, geometry, ref_diameter, solver, machs, alphas_deg, phis_deg, altitude, solutions, failures, samples, database}]`, with `error` for runs that cannot be read |
 | `GET /api/aero/databases` | the files in `<workspace>/configs/aero`: `[{id, file, modified, geometry, ref_diameter, description, samples}]`, with `error` for files that cannot be read |
 | `POST /api/aero/databases` | body `{run}`; copies the database of a run to `configs/aero/<run id>.json` and returns its entry. The vehicle outlives the run that way |
 
@@ -116,8 +116,8 @@ A sample is `{mach, alpha, phi, ca, cn, cm, cy, cl, cn_alpha, cp, reynolds, alti
 angles in rad, the convention of `aero/database.py` and null for what the source does not know. `viscous` is false for
 sources without friction and separation: the flight model adds these to such samples, so it does not pass through them.
 `solutions` are the samples of `artifacts/flow/<n>.npz` with `n`, `converged` and `warnings`; they appear while the solver
-works. `samples` is what the flight model would use, and `database` whether there is a file it can use. To fly with a
-database, a vehicle names its `file` in `aero.database`.
+works. `failures` are the conditions it could not solve, `{mach, alpha, phi, error}`. `samples` is what the flight model would
+use, and `database` whether there is a file it can use. To fly with a database, a vehicle names its `file` in `aero.database`.
 
 ## Motors and weather
 
@@ -240,8 +240,8 @@ steered, so parachutes open as the vehicle file says, whatever a contender of th
 | --- | --- |
 | `POST /api/deploy/export` | body `{run?, checkpoint?, target: "cpp"\|"onnx"\|"torchscript", class_name?}`; `{files: [{name, text or base64}], report}` |
 | `GET /api/deploy/firmware` | whether the flight computer's own code can fly here: `{source, compiler, problem}`; `problem` is null if it can |
-| `POST /api/deploy/rehearsal` | body `{run, flight?}`; that flight once more with the flight computer in charge, and what a flier should know about it: `{moments: [{state, time, altitude, speed}], problems, events, summary}` |
-| `POST /api/logs` | multipart flight log; `{path, columns, preview, guesses}` |
+| `POST /api/deploy/check` | body `{vehicle, controller?}`, the controller of the type `firmware`; what the flight computer does on the nominal climb of that vehicle: `{launch: {time, weakest_thrust, problem}, answers: [{toward, lean_deg, x_deg, y_deg, turn}]}` |
+| `POST /api/deploy/rehearsal` | body `{mission, flight?}` or `{run, flight?}`; *binary*: that flight with the flight computer in charge, as from a run, and watched until some seconds after the touchdown |
 
 `checkpoint` is a file name among the checkpoints of `run`, by default the best one, or without a run a `.pt` file in the
 workspace. An export takes some seconds, because the result flies next to the original first:
@@ -250,20 +250,64 @@ workspace. An export takes some seconds, because the result flies next to the or
 report = {
   target, policy: {policy, run, checkpoint, vehicle, network, observes, commands, guidance},     texts for people
   rate,                                                                                          Hz
-  parity: {flights: {states, largest_deg, rms_deg, command_deg}, random: {...}}, tolerance_deg,  against PyTorch
+  parity: {flights: {states, sequences, largest_deg, rms_deg, command_deg}, random: {...}},      against PyTorch: readings, and the flights they are from
+  tolerance_deg,
   cost: {flash, ram, operations, time, load, rule},                                              C++ only: bytes, bytes, per run, s per run, share of the processor
   launch: {time, weakest_thrust},                                                                C++ only: when the firmware notices the launch, and the share of the thrust it needs
+  install: {folder, main, edits: [{line, old, new}], existing},                                  C++ only: where the files go, what to change in main.cpp, which of them are there already
   interface: {period, gimbal_limit, inputs, initial_memory, ...},                                ONNX and TorchScript only; also in the metadata of the file
   notes: ["..."]                                                                                 what to look out for, most important first
 }
 ```
 
 `parity` is null without a compiler, and has no `flights` for a policy of unknown origin. `launch` is null in both cases, and
-while the firmware does not compile. A policy that needs what the flight computer cannot measure is refused with 422, and an
-export that computes something else than PyTorch with 500. A rehearsal needs a
-run of the kind `flight` whose controller is of the type `firmware` or `policy`. `moments` are the states that the flight
-computer enters (ARMED, BOOST, COAST, APOGEE, DESCENT, LANDED), `events` what really happened. The first one for a vehicle can
-take half a minute.
+while the firmware does not compile. Lines of `main.cpp` count from 1, `old` is null for a new one, which goes below that line, and
+`edits` is null when nobody can tell any more. A policy that needs what the flight computer cannot measure is refused with 422, and
+an export that computes something else than PyTorch with 500.
+
+The controller `firmware` takes the `policy` to put on board, by run id or file, and flies it as the C++ code that an export
+writes, in missions and batches as well as here. In a check, `launch.time` is null if the launch is not noticed, and `weakest_thrust`, the
+share of the nominal thrust that is needed, goes from 0.5 (or less) to 1.5 and is null if that is not enough. `answers` say for a
+lean toward `+x`, `-x`, `+y` and `-y` of the body where the firmware sends the nozzle, in its own signs, and what this adds to the
+lean, in rad/s^2: negative brings the rocket back.
+
+A rehearsal needs a controller of the type `firmware` or `policy`. Its header also has `problems`, sentences for a flier, and
+`moments: [{state, time, altitude, speed}]`, the states that the flight computer enters (ARMED, BOOST, COAST, APOGEE, DESCENT,
+LANDED). It takes some seconds, for a new kind of vehicle up to half a minute.
+
+## Flight logs
+
+They lie in `<workspace>/configs/logs`: tables of any altimeter and recordings of the Ember rocket. The id of a log is its file name.
+
+| Method, path | Returns |
+| --- | --- |
+| `GET /api/logs` | `[{id, path, modified, size, simulated}]` |
+| `POST /api/logs` | multipart file; 201 with the reading, or 422 if there is no way to read it. An upload never replaces another log |
+| `POST /api/logs/{id}` | body `{columns?, scales?, time_offset?}` as in a `CalibrationSpec`; the reading with these corrections |
+| `POST /api/logs/example` | body `{vehicle, environment?, launch?}`; flies that vehicle with a known difference, keeps what its instruments would have recorded, and returns the reading. Takes some seconds, for a new kind of vehicle up to half a minute |
+| `DELETE /api/logs/{id}` | moves the file to `.trash` |
+
+```
+reading = {
+  id, path,                                                     path: relative to the workspace, as `log` of a calibration takes it
+  columns, preview,                                             titles, and the first rows as they are in the file; no preview for a recording
+  guesses, scales,                                              what the columns probably are, {quantity: column} and {quantity: factor to SI}
+  signals: {quantity: {label, unit, display_unit, display_scale, group, source, rate, noise, time, value}},
+  liftoff: {time, uncertainty, method}, apogee,                 on the clock of the log, like the times of the signals
+  notes, problem,                                               what was assumed; why there are no signals, null if there are
+  quantities: {name: {label, unit, group}},                     what a column can be
+  simulated: {vehicle, parameters}                              of an example: the episode parameters that a calibration should find; null for real logs
+}
+```
+
+Signals are thinned out for a plot, the way down more than the climb. A job `calibrate` takes `path` as its `log`, and leaves
+`artifacts/calibration.json`; `Calibration.report` in `ember_sim/sysid/calibrate.py` describes it.
+
+## Design studies
+
+The job `optimize` renews `artifacts/designs.json` after every round of its search: every design that was tried with its metrics,
+which one is the best, and what each limit costs. `Study.report` in `ember_sim/optimize/design.py` describes it. The best design is
+in `artifacts/vehicle.yaml`, its flight and that of the vehicle as it was in `flights/1` and `flights/0`.
 
 ## Live updates
 

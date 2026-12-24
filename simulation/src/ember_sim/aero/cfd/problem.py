@@ -24,6 +24,7 @@ from .voxel import is_mirrored
 Solver = Literal["auto", "lbm", "euler"]
 
 LBM_FASTEST, EULER_SLOWEST, EULER_FASTEST = 0.3, 0.1, 5.0      # Mach numbers the solvers cover
+_FACETS = 480                   # around the body at most; what they cut off a circle is 0.003 of the finest cells allowed in a run
 
 
 @dataclass(frozen=True)
@@ -111,7 +112,7 @@ class Problem:
 
 def prepare(g: VehicleGeometry | TriMesh, case: CfdCase) -> Problem:
     bare = isinstance(g, TriMesh)
-    mesh = g if bare else skin_mesh(g, n_theta=24 * int(np.ceil(4.2 * case.cells_per_diameter / 24)))
+    mesh = g if bare else skin_mesh(g, n_theta=min(24 * int(np.ceil(4.2 * case.cells_per_diameter / 24)), _FACETS))
     shown = g if bare else skin_mesh(g)
     if len(mesh.faces) == 0:
         raise ValueError("the mesh has no triangles")

@@ -62,6 +62,10 @@ test("histogram bins have round edges and hold every value", () => {
   expect(histogram([5, 5, 5])).toEqual({ edges: [4.5, 5.5], counts: [3] });
   expect(histogram([20, 20.01]).counts).toEqual([2]);
   expect(histogram([NaN])).toEqual({ edges: [], counts: [] });
+  // The quartiles of two groups lie in different ones, so the distance between them says nothing about the groups.
+  const groups = histogram(Array.from({ length: 100 }, (_, i) => (i % 2 ? -1.2 : 0.2) + 0.1 * Math.sin(i)));
+  expect(groups.counts.length).toBeGreaterThanOrEqual(6);
+  expect(groups.counts.filter((count) => count === 0).length).toBeGreaterThanOrEqual(3);
 });
 
 test("a stacked series is drawn above the ones below it but read off by itself", () => {

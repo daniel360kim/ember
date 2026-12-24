@@ -55,7 +55,7 @@ class EulerRun:
         for e in tails:
             self._body = self._body[~e.has_behind(self._level.point[self._body], problem.spacing)]
         self.point, self.area = self._level.point[self._body], self._level.area[self._body]
-        self.warnings = ["the dead air behind the base is replaced by a cylinder, which does not pull at it"] if tails else []
+        self.notes = ["the dead air behind the base is replaced by a cylinder, which does not pull at it"] if tails else []
         self.residual = np.inf
 
     def advance(self) -> None:

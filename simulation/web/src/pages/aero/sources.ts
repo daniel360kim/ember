@@ -1,11 +1,11 @@
 import { useEffect, useMemo } from "react";
 import { api } from "../../api/client";
-import type { AeroSample } from "../../api/types";
+import type { AeroSample, RunInfo } from "../../api/types";
 import { assignSlots, slotColors, type Slots } from "../../domain/slots";
 import { setIn } from "../../lib/path";
 import { useVehicle, vehicle } from "../../state/vehicle";
-import { toast } from "../../ui";
-import type { Source } from "./curves";
+import { confirm, toast } from "../../ui";
+import { DEG, type Source } from "./curves";
 import { refreshDatabases, type FlowRun } from "./data";
 import { setPage, usePage } from "./page";
 import { SOURCE_COLORS } from "./readings";
@@ -66,13 +66,23 @@ export function toggleSource(id: string, on: boolean): void {
 
 // --- the database of the vehicle ------------------------------------------------------------------
 
+/** Largest angle of attack, in degrees, at which the flight model uses samples without friction (ATTACHED in ember_sim.aero.correction). */
+const ATTACHED = 5;
+
 /** What samples do to the flight model when it uses them. */
 export function effectOf(samples: readonly AeroSample[]): string {
-  if (!samples.some((s) => s.viscous)) return "Corrects the normal force and where it acts. Friction and separation are not in these samples, so the flight model adds its own and lies off them.";
+  if (!samples.some((s) => s.viscous)) {
+    const small = samples.some((s) => s.cn_alpha !== null && s.alpha * DEG <= ATTACHED);
+    if (!small) return `Changes nothing: without friction, samples count from 0.25 to ${ATTACHED}° only.`;
+    return `Corrects the normal force and where it acts, up to ${ATTACHED}°. Friction and separation are not in these samples, so the flight model adds its own and lies off them.`;
+  }
   const axial = samples.some((s) => s.viscous && s.ca !== null);
   const normal = samples.some((s) => s.cn_alpha !== null);
   return axial && normal ? "Corrects all forces." : axial ? "Corrects the axial force." : "Corrects the normal force and where it acts.";
 }
+
+/** What wind tunnels say about corrections of this kind for rockets of this kind (ember_sim.aero.advice). */
+export const adviceOf = ({ summary }: Pick<RunInfo, "summary">): { text: string; worse: boolean } | null => (summary.advice as { text: string; worse: boolean } | null | undefined) ?? null;
 
 /** Makes the vehicle fly with a database file, or with the built-in model alone. An edit like any other: it can be undone and has to be saved. */
 export function flyWith(file: string | null): void {
@@ -80,10 +90,12 @@ export function flyWith(file: string | null): void {
   if (draft) vehicle.edit(setIn(draft, ["aero", "database"], file), "aero.database");
 }
 
-/** Copies the result of a run to the workspace and makes the vehicle fly with it. Resolves to whether that worked. */
-export async function flyWithRun(run: string): Promise<boolean> {
+/** Copies the result of a run to the workspace and makes the vehicle fly with it. Asks first where that is likely to make things worse. Resolves to whether it flies with it now. */
+export async function flyWithRun(run: Pick<RunInfo, "id" | "summary">): Promise<boolean> {
+  const advice = adviceOf(run);
+  if (advice?.worse && !(await confirm({ title: "Fly with this correction?", message: advice.text, action: "Fly with it" }))) return false;
   try {
-    const { file } = await api.aero.keep(run);
+    const { file } = await api.aero.keep(run.id);
     refreshDatabases();
     flyWith(file);
     return true;

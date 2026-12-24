@@ -152,6 +152,13 @@ def test_transition_from_a_point_becomes_a_nose_cone(load):
     assert (body.type, body.shape, body.diameter) == ("nose_cone", "ogive", 0.1)
 
 
+def test_a_nose_with_a_flat_face_is_rounded(load):
+    """OpenRocket allows a power series with the exponent zero, which is a cylinder."""
+    spec = load(nose(shape="power", shapeparameter=0.0) + tube())
+    assert spec.stages[0].body[0].shape_param == 0.1
+    assert any("flat face" in w for w in spec.metadata["import_warnings"])
+
+
 def test_tube_without_length_still_holds_its_contents(load):
     """Designers use one to hang fins where there is no airframe."""
     fins = comp("ellipticalfinset", at("top", 0.0), name="Fins", fincount=3, rootchord=0.05, height=0.05, thickness=0.003)

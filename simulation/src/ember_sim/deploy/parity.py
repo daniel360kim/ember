@@ -97,10 +97,12 @@ def flight_recording(policy: PolicyController, spec: TrainingSpec, vehicle: "Veh
     The flights are those of the training, with its randomisation and starts, but seen through the
     sensors and the attitude filter that are on board.
     """
+    from ..dynamics.compiled import CompiledPlant
     from ..learn.env import RocketVecEnv
 
     spec = spec.model_copy(update={"num_envs": rows, "estimator": EstimatorSpec(type="mahony")})
     env = RocketVecEnv(spec, vehicle, device="cpu", dtype=torch.float64, compile=False, autoreset=False)
+    env.dynamics = CompiledPlant(env.plant)     # which flies without its native code until that is there
     env.interface = copy.deepcopy(policy.interface).double()
     actor = copy.deepcopy(policy.actor).double()
     recording = []
@@ -135,6 +137,7 @@ class Difference:
     """Between the nozzle angles that two controllers command for the same readings."""
 
     states: int                 # readings compared
+    sequences: int              # flights, or series of random readings, that they belong to
     largest_deg: float
     rms_deg: float
     command_deg: float          # RMS of the command itself, to compare with
@@ -156,4 +159,4 @@ def compare(policy: Controller, other: Controller, recording: Sequence[NavState]
             commands.append(torch.stack([u[:, :2] for u in given]).clamp(-limit, limit))
     ours, theirs = torch.rad2deg(torch.stack(commands, dim=1))
     rms = lambda v: float(v.square().mean().sqrt())  # noqa: E731
-    return Difference(rows * len(recording), float((ours - theirs).abs().max()), rms(ours - theirs), rms(ours))
+    return Difference(rows * len(recording), rows, float((ours - theirs).abs().max()), rms(ours - theirs), rms(ours))

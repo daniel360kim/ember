@@ -1,5 +1,5 @@
-import type { PolicyNetSpec } from "../../api/specs";
-import type { NetworkCost } from "../../api/types";
+import type { PolicyNetSpec } from "../api/specs";
+import type { NetworkCost } from "../api/types";
 
 /** What the application knows about the inside of a policy. */
 
@@ -51,10 +51,10 @@ const TICK = 1e-3;
 /** Bytes that can be spared of the fast memory, which holds 512 kB. */
 const MEMORY = 300_000;
 
-/** Why a network is too big for the flight computer; null if it is not. */
-export function sizeProblem({ time, ram }: Pick<NetworkCost, "time" | "ram">): { time: boolean; memory: boolean; text: string } | null {
+/** What of a network is too much for the flight computer; null if nothing is. `fatal`: it would not work, instead of leaving little room. */
+export function sizeProblem({ time, ram }: Pick<NetworkCost, "time" | "ram">): { time: boolean; memory: boolean; fatal: boolean; text: string } | null {
   const [slow, large] = [time > 0.5 * TICK, ram > MEMORY];
   if (!slow && !large) return null;
   const text = time > TICK ? "Too big for the flight computer: one command takes longer than a turn of its control loop, 1 ms." : slow ? "Big for the flight computer: one command takes more than half a turn of its control loop, 1 ms." : "Too big for the fast memory of the flight computer, which holds 512 kB for everything.";
-  return { time: slow, memory: large, text };
+  return { time: slow, memory: large, fatal: large || time > TICK, text };
 }

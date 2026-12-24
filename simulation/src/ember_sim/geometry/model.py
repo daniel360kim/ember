@@ -57,7 +57,8 @@ class BodySegment:
 
 @dataclass
 class FinGeometry:
-    """One set of identical fins. ``outline`` is (aft of root leading edge, outward)."""
+    """One set of identical fins. ``outline`` is (aft of root leading edge, outward), from there up the leading and down the
+    trailing edge. One that runs the other way around is turned."""
 
     name: str
     count: int
@@ -74,6 +75,11 @@ class FinGeometry:
     rotation: float = 0.0       # rad from body +x
     roughness: float = 60e-6
     control: FinControl | None = None
+
+    def __post_init__(self) -> None:
+        x, y = self.outline.T
+        if x @ np.roll(y, -1) > y @ np.roll(x, -1):
+            self.outline = np.roll(self.outline[::-1], 1, axis=0)
 
 
 @dataclass

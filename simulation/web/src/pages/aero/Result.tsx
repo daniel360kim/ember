@@ -1,5 +1,5 @@
 import type { AeroResult } from "../../api/types";
-import { formatNumber, humanize } from "../../lib/format";
+import { formatNumber, humanize, sentence } from "../../lib/format";
 import { Notice, Section } from "../../ui";
 import styles from "./aero.module.css";
 import { DEG } from "./curves";
@@ -31,7 +31,6 @@ export function Result({ flow, limits, cp, builtIn, force }: ResultProps) {
     { name: "Normal force", ours: plain(flow.cn), theirs: plain(other("cn")), digits: 3, scale: 1 },
     { name: "CP, mm from tail", ours: cp, theirs: tilted ? other("cp") : null, digits: 4, scale: 1000 },
   ];
-  const warnings = Array.isArray(flow.info.warnings) ? flow.info.warnings.map(String) : [];
   const failed = flow.info.converged === false;
   return (
     <div className={styles.result}>
@@ -56,17 +55,20 @@ export function Result({ flow, limits, cp, builtIn, force }: ResultProps) {
           ))}
         </tbody>
       </table>
-      <Drag parts={flow.parts} total={flow.ca} />
+      <Drag parts={flow.parts} total={flow.ca} estimated={texts(flow, "estimated")} />
       {force !== null && builtIn && <Newtons speed={flow.mach * builtIn.air.sound_speed} along={flow.ca === null ? null : flow.ca * force} across={tilted && flow.cn !== null ? flow.cn * force : null} />}
-      {warnings.map((warning) => (
+      {texts(flow, "warnings").map((warning) => (
         <Notice key={warning} tone="warn">
-          {warning.charAt(0).toUpperCase() + warning.slice(1)}
+          {sentence(warning)}
         </Notice>
       ))}
       {limits && <p className="dim">{limits}</p>}
     </div>
   );
 }
+
+/** A list of sentences or names that a solver gave with its solution. */
+const texts = (flow: Flow, key: "warnings" | "notes" | "estimated"): string[] => (Array.isArray(flow.info[key]) ? (flow.info[key] as unknown[]).map(String) : []);
 
 /** The forces a coefficient stands for, at the speed and altitude of the run. */
 function Newtons({ speed, along, across }: { speed: number; along: number | null; across: number | null }) {
@@ -89,15 +91,18 @@ function difference(ours: number | null, theirs: number | null, scale: number): 
   return `${text === "0" ? "" : d > 0 ? "+" : "−"}${text}${scale === 1 ? " %" : ""}`;
 }
 
-/** Where the axial force comes from, for solvers that know. */
-function Drag({ parts, total }: { parts: Record<string, number>; total: number | null }) {
+/** Where the axial force comes from, for solvers that know. `estimated` parts were not solved. */
+function Drag({ parts, total, estimated }: { parts: Record<string, number>; total: number | null; estimated: readonly string[] }) {
   const known = Object.entries(parts).filter(([, value]) => typeof value === "number");
   if (total === null || known.length < 2) return null;
   return (
     <dl className={styles.facts}>
       {known.map(([name, value]) => (
         <div key={name}>
-          <dt>{humanize(name)}</dt>
+          <dt>
+            {humanize(name)}
+            {estimated.includes(name) && ", from the built-in model"}
+          </dt>
           <dd className="num">{formatNumber(plain(value), 3)}</dd>
         </div>
       ))}
@@ -105,7 +110,7 @@ function Drag({ parts, total }: { parts: Record<string, number>; total: number |
   );
 }
 
-/** What the solver reports about its own work. */
+/** What the solver reports about its own work, and what it does without. */
 export function SolverFacts({ flow }: { flow: Flow }) {
   const facts = solverFacts(flow);
   if (facts.length === 0) return null;
@@ -119,6 +124,11 @@ export function SolverFacts({ flow }: { flow: Flow }) {
           </div>
         ))}
       </dl>
+      {texts(flow, "notes").map((note) => (
+        <p key={note} className={styles.solverNote}>
+          {sentence(note)}.
+        </p>
+      ))}
     </Section>
   );
 }

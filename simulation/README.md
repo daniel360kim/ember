@@ -30,13 +30,13 @@ there, what each missing part is good for and how to get it.
 
 | In the Studio | On the command line | |
 | --- | --- | --- |
-| **Design** | `ember vehicle` | Build a rocket from parts, or start from a STEP or STL file or an OpenRocket design. Mass, balance and stability follow while you edit. |
+| **Design** | `ember vehicle`, `ember optimize` | Build a rocket from parts, or start from a STEP or STL file or an OpenRocket design. Mass, balance and stability follow while you edit. A design study searches the dimensions with which it flies best, and says what each limit costs. |
 | **Aero** | `ember aero` | Drag, lift and centre of pressure at any angle, from an engineering model. For more, solve the flow around the actual shape: panel method, two built-in CFD solvers, or SU2. |
 | **Fly** | `ember fly` | One flight, replayed in 3D with everything measured on board, or hundreds with everything varied that nobody knows exactly: where do they land, how many are lost, and what is to blame? |
 | **Control** | `ember evaluate`, `ember tune` | PID, LQR, INDI, predictive control and trained policies on the same flights. Stability margins through the burn, and a search for better gains. |
 | **Train** | `ember train` | Six ways to learn a policy, with up to a thousand rockets in the air at once to watch. |
-| | `ember export` | A trained policy as C++ for the flight computer, checked against the original, or as ONNX. |
-| | `ember calibrate` | Fit the simulation to the log of a real flight. |
+| **Deploy** | `ember export` | A trained policy as C++ for the flight computer, checked against the original, or as ONNX. And flights in which the firmware decides everything: does it notice the launch, and when does it release the parachute? |
+| **Calibrate** | `ember calibrate` | What does a flight say about the rocket? Thrust, drag, gimbal and more from the log of an altimeter or of the flight computer, each with its uncertainty, and what the log cannot tell. |
 | **Runs** | `ember runs` | Every result with the settings that led to it. |
 
 Try these:
@@ -55,6 +55,18 @@ ember train configs/training/atlas_bptt.yaml
 
 ```bash
 ember evaluate configs/studies/atlas-controllers.yaml
+```
+
+```bash
+ember calibrate configs/studies/atlas-calibration.yaml
+```
+
+```bash
+ember optimize configs/studies/sparrow-fins.yaml
+```
+
+```bash
+ember aero configs/studies/sparrow-flow.yaml
 ```
 
 `--set` changes any setting without editing the file, for example `--set flights=50`.
@@ -148,6 +160,7 @@ envs = gymnasium.make_vec("ember_sim.learn.gym_env:Ember/Ascent-v0", num_envs=25
 | `configs/` | Example rockets, missions, trainings and studies. Start here. |
 | `docs/architecture.md` | Conventions, layers and the contracts between modules. Read it before changing code. |
 | `docs/validation.md` | The comparison with real flights, tunnels and other programs |
+| `docs/flow-solvers.md` | Which flow solver to use when, what it costs, and how far to trust it |
 | `docs/roadmap.md` | What would make sense next, and why |
 | `src/ember_sim/` | The package. Every module says at its top what it does and where its formulas come from. |
 | `web/` | The Studio's interface (React, TypeScript). Its built version is part of the package, so nobody needs Node to run it. |

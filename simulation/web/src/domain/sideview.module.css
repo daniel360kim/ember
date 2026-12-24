@@ -24,6 +24,14 @@
   stroke: var(--border-strong);
 }
 
+/* What is different in another vehicle. */
+.other {
+  fill: none;
+  stroke: var(--text-dim);
+  stroke-dasharray: 3 3;
+  pointer-events: none;
+}
+
 .clickable {
   cursor: pointer;
 }

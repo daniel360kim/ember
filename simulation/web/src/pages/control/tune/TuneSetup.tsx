@@ -1,5 +1,6 @@
 import type { JsonSchema, RunInfo } from "../../../api/types";
 import { CONTROLLERS } from "../../../domain/controllers";
+import { guessText } from "../../../domain/pace";
 import { RunList } from "../../../domain/RunList";
 import { formatNumber } from "../../../lib/format";
 import { useParameters } from "../../../state/catalog";
@@ -7,7 +8,7 @@ import { useVehicle } from "../../../state/vehicle";
 import { Button, Checkbox, Field, NumberField, Segmented, Slider, SlidersIcon, TextField, tip, useCommands } from "../../../ui";
 import styles from "../control.module.css";
 import { ConditionsForm } from "../jobs/ConditionsForm";
-import { guessText, useSearchPace } from "../jobs/pace";
+import { useSearchPace } from "../jobs/pace";
 import { useStart } from "../jobs/useStart";
 import { designText } from "../design/kinds";
 import { fieldName } from "../design/names";

@@ -4,6 +4,7 @@ import { href, navigate, useQueryParam } from "../../app/router";
 import { MAIN_COLOR, OTHER_COLORS, useOverlay } from "../../domain/overlay";
 import { RunProgress } from "../../domain/RunProgress";
 import type { Slots } from "../../domain/slots";
+import { evaluationsOf, resultOf, savedPolicies, trainingOf, type Training } from "../../domain/training";
 import { cx } from "../../lib/dom";
 import { sentence } from "../../lib/format";
 import { PlaybackBar, usePlayback, type Playback } from "../../playback";
@@ -12,7 +13,6 @@ import { usePrefetchedSnapshot, useSnapshot } from "../../state/flights";
 import { isActive, useMetrics, useRun, useRunLog, useRunsStore, useSnapshotList } from "../../state/runs";
 import { useRunVehicle } from "../../state/vehicle";
 import { Button, EmptyState, ErrorIcon, Notice, PlayIcon, Readout, ReadoutRow, SplitPane, TabPanel, Tabs, TrainIcon, useCommands } from "../../ui";
-import { evaluationsOf, resultOf, trainingOf, type Training } from "./data";
 import { headlineOf } from "./figures";
 import { crowdOf, type Crowd } from "./gym/crowd";
 import { useCursor } from "./gym/cursor";
@@ -136,7 +136,7 @@ function TrainingRun({ info, training }: { info: RunInfo; training: Training }) 
   const content: Record<TabId, () => ReactNode> = {
     learning: () => <Learning loaded={loaded} run={main} result={result} algorithm={training.algorithm.type} landing={landing} others={others} axis={axis} onAxis={setAxis} cursor={cursor} />,
     flights: () => (crowd ? <Flights crowd={crowd} playback={playback} selected={selected} onSelect={select} others={same} /> : <EmptyState title={loaded && flown.length === 0 ? "No flights yet" : "Loading the flights"} />),
-    policy: () => <PolicyView loaded={loaded} run={info} training={training} evaluations={{ "best.pt": evaluations.find((e) => e.iteration === best) ?? null, "last.pt": evaluations.at(-1) ?? null }} crowd={crowd} playback={playback} />,
+    policy: () => <PolicyView loaded={loaded} run={info} training={training} policies={savedPolicies(info, evaluations)} crowd={crowd} playback={playback} />,
     log: () => <Record loaded={loaded} evaluations={evaluations} best={best} shown={shown} onShow={show} log={log} live={active} landing={landing} />,
   };
   const narrow = innerWidth < 1180;

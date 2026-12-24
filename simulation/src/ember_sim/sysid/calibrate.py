@@ -39,6 +39,7 @@ _DRAWS = 100                # flights that show what is still possible after the
 _EXPECTED = 8               # iterations, for the progress bar
 _SURPRISING = 3.0           # times the usual spread
 _CONTRADICTION = 0.3        # of the force on the rocket; thrust and drag of a rocket that is as described are known better than that
+_CROOKED = 3.0              # departure from a straight line; at 2, intervals still held the truth in simulated flights of Sparrow
 _FAR = 1.96                 # standard deviations that hold 95 percent of a normal distribution
 _OF_THE_DAY = ("air", "launch")     # groups of parameters that say something about that launch, not about the rocket
 
@@ -113,7 +114,9 @@ class Calibration:
         ``apogee``
             As the instrument shows it: ``recorded``, ``before``, ``after``; and what is possible given the window, the median
             ``expected`` and the band ``low`` to ``high`` that holds 90 percent. Null if the record ends before.
-        ``log``, ``window``, ``horizon``, ``iterations``, ``converged``, ``bend``, ``notes``
+        ``log``, ``window``, ``horizon``, ``iterations``, ``converged``, ``notes``
+        ``bend``
+            How far the simulation departs from a straight line within the uncertainty, as a fraction of the change along it.
         """
         e, fit = self.experiment, self.fit
         n = len(self.estimates)
@@ -273,7 +276,7 @@ def _remarks(c: Calibration) -> list[str]:
                      "look for an error in the thrust curve, the masses, the shape or the record")
     if not c.fit.converged:
         notes.append("the fit has not converged; allow more iterations")
-    if c.bend > 0.5:
+    if c.bend > _CROOKED:
         notes.append("the simulation depends on the parameters in such a crooked way that the uncertainties are rough estimates only")
     return notes
 

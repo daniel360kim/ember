@@ -554,32 +554,6 @@
   height: 100%;
 }
 
-.jobHead {
-  display: flex;
-  align-items: center;
-  gap: var(--s3);
-  flex: none;
-  min-height: 44px;
-  padding: 0 var(--s3) 0 6px;
-}
-
-.jobHead h2 {
-  font-size: var(--fs-md);
-  font-weight: 600;
-}
-
-.jobActions {
-  display: flex;
-  align-items: center;
-  gap: var(--s2);
-  margin-left: auto;
-}
-
-.jobProgress {
-  flex: none;
-  padding: 0 var(--s4) var(--s3);
-}
-
 .outcome {
   display: flex;
   flex-wrap: wrap;

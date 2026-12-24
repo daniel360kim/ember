@@ -1,11 +1,12 @@
 import { useMemo, type DragEvent, type ReactNode } from "react";
-import { navigate, useQueryParam } from "../../app/router";
+import { navigate, useQueryParam, useRoute } from "../../app/router";
 import type { VehicleSpec } from "../../api/specs";
 import type { JsonSchema } from "../../api/types";
 import { SideView } from "../../domain/SideView";
 import { NoVehicle } from "../../domain/NoVehicle";
 import { deleteVehicle } from "../../domain/vehicle";
 import { useSchemas } from "../../state/catalog";
+import { useRun } from "../../state/runs";
 import { useVehicle, useVehicleMesh, vehicle } from "../../state/vehicle";
 import {
   Button, ChevronDownIcon, CopyIcon, DownloadIcon, FlyIcon, IconButton, Menu, MoreIcon, Page, RedoIcon, ResetIcon, SplitPane, TabPanel, Tabs, TrashIcon, UndoIcon, UploadIcon, type Tab,
@@ -31,13 +32,28 @@ import { componentAt, pathOfName, placeOf, serverName } from "./places";
 import { SaveAsDialog } from "./SaveAsDialog";
 import { useApply, useSelection } from "./selection";
 import { SteeringView } from "./SteeringView";
+import { Dimensions } from "./study/Dimensions";
+import { OpenDesign } from "./study/OpenDesign";
+import { StartStudy } from "./study/StartStudy";
+import { StudyForm } from "./study/StudyForm";
+import { StudyRun } from "./study/StudyRun";
 
-/** Shape, inside, motor and gimbal of the current vehicle. */
+/** Shape, inside, motor and gimbal of the current vehicle, and the search for better ones. */
 export default function DesignPage() {
+  const [run] = useRoute().args;
   const draft = useVehicle((s) => s.draft);
   const { data: schemas } = useSchemas();
+  if (run) return <StudyPage id={run} spec={draft} />;
   return draft && schemas ? <Editor spec={draft} schema={schemas.vehicle} /> : <Closed />;
 }
+
+const tabsOf = (spec: VehicleSpec): Tab<View>[] => [
+  { id: "model", label: "Model" },
+  { id: "mass", label: "Mass and balance" },
+  { id: "steering", label: "Thrust vectoring" },
+  ...(spec.stages.some((stage) => stage.cad) ? [{ id: "cad" as const, label: "CAD parts" }] : []),
+  { id: "study", label: "Design study" },
+];
 
 function Editor({ spec, schema }: { spec: VehicleSpec; schema: JsonSchema }) {
   const { dirty, analysis, analysing, errors, analysisError } = useVehicle();
@@ -58,22 +74,18 @@ function Editor({ spec, schema }: { spec: VehicleSpec; schema: JsonSchema }) {
   const candidate = site.mount && componentAt(spec, site.mount)!.name;
   const addSteering = () => addItem(PALETTE.find((item) => item.id === (candidate ? "gimbal" : "motor"))!, site, apply);
 
-  const tabs: Tab<View>[] = [
-    { id: "model", label: "Model" },
-    { id: "mass", label: "Mass and balance" },
-    { id: "steering", label: "Thrust vectoring" },
-    ...(spec.stages.some((stage) => stage.cad) ? [{ id: "cad" as const, label: "CAD parts" }] : []),
-  ];
+  const tabs = tabsOf(spec);
   const shown = tabs.find((tab) => tab.id === view)?.id ?? "model";
   const views: Record<View, () => ReactNode> = {
     model: () => <ModelView spec={spec} analysis={analysis} selected={marked} onSelect={pick} />,
     mass: () => <MassTable spec={spec} analysis={analysis} cadParts={cadParts} selected={selected} onSelect={select} />,
     steering: () => <SteeringView spec={spec} analysis={analysis} candidate={candidate} onAddGimbal={addSteering} />,
     cad: () => <CadView spec={spec} reports={reports} cadParts={cadParts} loading={analysing} selected={selected} onSelect={select} />,
+    study: () => <Dimensions spec={spec} schema={schema} selected={selected} />,
   };
   const narrow = innerWidth < 1180;
   return (
-    <Page title="Design" detail={<FileState />} actions={<Actions />}>
+    <Page title="Design" detail={<FileState />} actions={<Actions primary={shown === "study" && <StartStudy spec={spec} schema={schema} />} />}>
       <div className={styles.page} onDragOver={(event) => isFile(event) && event.preventDefault()} onDrop={dropFile}>
         <div className={styles.work}>
           <SplitPane id="design.tree" size={narrow ? 206 : 268} min={180} max={480}>
@@ -90,10 +102,14 @@ function Editor({ spec, schema }: { spec: VehicleSpec; schema: JsonSchema }) {
                 <Problems spec={spec} notes={notes} onSelect={select} />
                 <div className={styles.side}>{mesh && <SideView mesh={mesh} analysis={analysis} selected={marked} onSelect={pick} />}</div>
               </div>
-              <Inspector
-                spec={spec} schema={schema} analysis={analysis} stale={analysing} reports={reports} errors={errors} notes={notes.get(selected) ?? []}
-                selected={selected} onSelect={select} onEdit={apply} onShow={setView}
-              />
+              {shown === "study" ? (
+                <StudyForm spec={spec} schema={schema} />
+              ) : (
+                <Inspector
+                  spec={spec} schema={schema} analysis={analysis} stale={analysing} reports={reports} errors={errors} notes={notes.get(selected) ?? []}
+                  selected={selected} onSelect={select} onEdit={apply} onShow={setView}
+                />
+              )}
             </SplitPane>
           </SplitPane>
         </div>
@@ -102,6 +118,25 @@ function Editor({ spec, schema }: { spec: VehicleSpec; schema: JsonSchema }) {
       {dialog?.kind === "import" && <ImportDialog file={dialog.file} stage={placeOf(selected).stage} onSelect={select} />}
       {dialog?.kind === "save-as" && <SaveAsDialog spec={spec} onSaved={() => select(selected)} />}
       {dialog?.kind === "motor" && componentAt(spec, dialog.path) && <MotorDialog spec={spec} schema={schema} path={dialog.path} tab={dialog.tab} analysis={analysis} />}
+    </Page>
+  );
+}
+
+/** A study has the page to itself: the component tree and the inspector are about the open vehicle, which it only started from. */
+function StudyPage({ id, spec }: { id: string; spec: VehicleSpec | null }) {
+  const { info } = useRun(id);
+  return (
+    <Page title="Design" detail={spec && <FileState />} actions={info?.kind === "optimize" && <OpenDesign run={info} />}>
+      <div className={styles.page}>
+        {spec && (
+          <div className={styles.tabs}>
+            <Tabs label="Views of the vehicle" tabs={tabsOf(spec)} active="study" onChange={(view) => navigate("design", [], { view })} />
+          </div>
+        )}
+        <TabPanel className={styles.stage} label="Design study">
+          <StudyRun id={id} />
+        </TabPanel>
+      </div>
     </Page>
   );
 }
@@ -127,7 +162,8 @@ function FileState() {
   );
 }
 
-function Actions() {
+/** `primary` takes the place of the button that leads to the Fly page. */
+function Actions({ primary }: { primary: ReactNode }) {
   const id = useVehicle((s) => s.id);
   const name = useVehicle((s) => s.draft?.name ?? "");
   const dirty = useVehicle((s) => s.dirty);
@@ -160,11 +196,12 @@ function Actions() {
           { label: "Delete the vehicle", icon: TrashIcon, danger: true, disabled: id === null, onSelect: () => void deleteVehicle(id!, name) },
         ]}
       />
-      {hasPage("fly") && (
-        <Button variant="primary" icon={FlyIcon} onClick={() => navigate("fly")}>
-          Fly
-        </Button>
-      )}
+      {primary ||
+        (hasPage("fly") && (
+          <Button variant="primary" icon={FlyIcon} onClick={() => navigate("fly")}>
+            Fly
+          </Button>
+        ))}
     </>
   );
 }
