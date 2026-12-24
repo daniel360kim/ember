@@ -44,4 +44,5 @@ def test_an_example_log_is_a_flight_of_this_simulator(study, tmp_path):
     for name in ("altitude", "specific_force.z"):
         climb = kept[name].between(0.0, min(apogee_time(kept), apogee_time(now)))
         off = np.interp(climb.time, now[name].time, now[name].value) - climb.value
+        # Two draws of the same noise differ by 1.4 times its size.
         assert np.sqrt(np.mean(off**2)) < 2.0 * noise_level(kept[name]), f"{name} is {np.abs(off).max():.2g} off at most; make the logs again with {REMAKE}"
