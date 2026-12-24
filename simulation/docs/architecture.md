@@ -74,6 +74,27 @@ just slowly. What this asks of physics code:
 the same design as columns of one tensor. Domain randomization samples it, Monte Carlo
 disperses it, system identification differentiates with respect to it.
 
+## From a click to a picture
+
+Every long computation is a run: a directory (`runs.py`) and a process that works on it
+(`jobs.py`). The Studio only looks at the files, so runs started in a terminal appear in the
+browser as well. Loading torch takes a process longer than flying takes the rocket, so nothing
+that somebody waits for should start with it:
+
+- `studio/spare.py` keeps one process ahead that has loaded everything, flown a rehearsal and
+  waits to be told its run. Whatever a flight loads late or works out once per process belongs
+  into `sim.mission.prepare`. A process is only used if neither the code nor the environment
+  has changed since it was started. It is for flights and has one core (`studio/threads.py`);
+  batches and other heavy jobs start a process of their own with all of them. Its successor is
+  started when the flight is on screen, because loading torch would compete with both.
+- `studio/preview.py` flies the nominal flight in the server while the settings change.
+  `studio/simulators.py` keeps the compiled vehicles for it and for the trial flights of the
+  Control page, which take turns. What a new model of the plant needs to know about the vehicle
+  must therefore come from its specification or from the files that it names.
+- `studio/live.py` looks at young runs 25 times a second.
+- `loading.py` goes around the first import of torch in every program. It keeps the garbage
+  collector out of it, which would take as long again as a short flight.
+
 ## Module contracts
 
 ```python
@@ -97,6 +118,7 @@ cad_geometry(model: CadModel, *, base_dir: Path | None = None) -> CadResult
 # aero
 build_aero(g: VehicleGeometry, options: AeroOptions = ..., database: AeroDatabase | None = None) -> AeroModel
 static_coefficients(aero, mach, alpha, *, phi=0.0, altitude=0.0, exhaust_area=0.0) -> dict[str, ndarray]
+centre_doubt(g: VehicleGeometry) -> float     # calibres by which the centre of pressure, and so the static margin, may be off
 panel_database(g, machs, alphas, ...) -> AeroDatabase                   # each solver also returns FlowSolutions
 cfd.run_cfd(g: VehicleGeometry | TriMesh, case: CfdCase, ...) -> FlowSolution
 cfd.cfd_database(g, cases, ...) -> AeroDatabase                         # leaves out what diverged or did not settle, and says so
@@ -104,6 +126,7 @@ su2_database(g, cases, ...) -> AeroDatabase
 
 # sim
 compile_vehicle(spec, environment=None, launch=None, ...) -> Vehicle    # one Configuration per set of attached stages
+relocate(vehicle, environment=None, launch=None, ...) -> Vehicle        # the same in other air or on another rail, sharing all else
 adaptive.integrate(f, t0, x0, ctx, *, t_end, events, stops, ...)        # every row has its own clock and events
 build_loop(vehicle, *, estimator, guidance, controller, dt=None) -> ClosedLoop
 
@@ -123,7 +146,8 @@ algorithms.make_algorithm(spec, env, actor, *, iterations, generator) -> Algorit
 
 # deploy
 export_policy(source, target, *, vehicle, store, ...) -> Export         # C++ for the firmware, ONNX, TorchScript; checked against torch
-FirmwareController.from_spec(FirmwareSpec, vehicle, dt=...)             # controller type "firmware"
+FirmwareController.from_spec(FirmwareSpec, vehicle, dt=...)             # controller type "firmware", with its own PID or a policy on board
+check_launch(vehicle, library) / check_steering(vehicle, computer)      # when it notices the launch, and which way it answers a lean
 rehearse(mission, number=0, ...) -> Rehearsal                           # one flight, a policy on board if wanted, and what went wrong
 
 # validation
@@ -158,7 +182,9 @@ the parachute the trigger `never`.
 The firmware in the loop is compiled from the repository's own sources, including the sensor and
 control blocks cut out of `main.cpp`, so an edit there flies in the simulator without any copying.
 If `main.cpp` changes beyond what `deploy/flight_computer.cpp` can stand in for, building it fails
-with the reason.
+with the reason. `FirmwareSpec.policy` puts a trained policy on board: the C++ that an export writes flies
+in place of the PID. `firmware.activation` names the lines of `main.cpp` that this takes on the real
+board, and the tests compile a firmware with exactly these changes and compare the two.
 
 Sensors make noise only of the `noise` they are given, standard normal numbers or a generator to draw
 them from; `None` means noise-free. In a simulated flight these numbers follow from the seed, the
@@ -175,9 +201,11 @@ measured airframe mass: the mass model takes it out of the airframe and lets it 
 | --- | --- | --- | --- |
 | 0 | `aero/` engineering model | instant | Drag build-up, distributed normal force, any angle of attack, rate damping |
 | 1 | `aero/panel` | seconds | Subsonic normal force and centre of pressure of the actual shape |
-| 2 | `aero/cfd` | half a minute per condition | Flow from Mach 0.1 to 5 around any closed shape, no meshing. Without friction at flight speed, so friction, base drag and separation from smooth sides still come from level 0 |
-| 3 | `aero/su2` | hours | RANS drag with an external, validated solver |
+| 2 | `aero/cfd` | minutes per condition | Flow up to Mach 5 around any closed shape, no meshing. Without friction at flight speed, so friction, base drag and separation from smooth sides still come from level 0 |
+| 3 | `aero/su2` | minutes for a body flying straight, hours in three dimensions | RANS drag with an external, validated solver |
 
 The flight model always evaluates level 0, because it supplies rate damping and covers every
 flow angle. Higher levels are stored as an `AeroDatabase` and enter as a correction (database
 minus level 0 at the same condition) that fades out away from the sampled conditions.
+[flow-solvers.md](flow-solvers.md) says which solver to use when, and when a correction makes things
+worse. `aero/run.py` is the job behind the Aero page and `ember aero`.

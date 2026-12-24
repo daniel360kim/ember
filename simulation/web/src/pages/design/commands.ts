@@ -1,7 +1,7 @@
 import type { JsonSchema } from "../../api/types";
 import type { VehicleSpec } from "../../api/specs";
 import {
-  ArrowRightIcon, ChartIcon, CopyIcon, CubeIcon, DownloadIcon, FlameIcon, MotorIcon, PlusIcon, ResetIcon, TableIcon, UploadIcon, useCommands, type Command,
+  ArrowRightIcon, ChartIcon, CopyIcon, CubeIcon, DesignIcon, DownloadIcon, FlameIcon, MotorIcon, PlusIcon, ResetIcon, TableIcon, UploadIcon, useCommands, type Command,
 } from "../../ui";
 import { addItem, nodeActions, otherParents } from "./actions";
 import { openDialog, useDesign } from "./design";
@@ -11,7 +11,7 @@ import { iconOf } from "./kinds";
 import { PALETTE, siteAt, type Surroundings } from "./palette";
 import { nameOf } from "./places";
 
-export type View = "model" | "mass" | "steering" | "cad";
+export type View = "model" | "mass" | "steering" | "cad" | "study";
 
 interface DesignCommands {
   spec: VehicleSpec;
@@ -46,6 +46,7 @@ export function useDesignCommands({ spec, schema, selected, known, dirty, apply,
     { id: "design.model", section, title: "Show the model", icon: CubeIcon, run: () => show("model") },
     { id: "design.mass", section, title: "Show mass and balance", keywords: "weight cg table", icon: TableIcon, run: () => show("mass") },
     { id: "design.steering", section, title: "Show thrust vectoring", keywords: "gimbal tvc control authority gain", icon: ChartIcon, run: () => show("steering") },
+    { id: "design.study", section, title: "Search better dimensions", keywords: "optimize design study fins apogee", icon: DesignIcon, run: () => show("study") },
     { id: "design.import", section, title: "Import a vehicle or CAD file", keywords: "openrocket ork step stl open", icon: UploadIcon, keys: "mod+o", run: () => openDialog({ kind: "import" }) },
     ...EXPORTS.map(({ format, label }): Command => ({ id: `design.export.${format}`, section, title: `Export: ${label}`, keywords: "download", icon: DownloadIcon, run: () => void exportVehicle(format) })),
     { id: "design.save-as", section, title: "Save as another vehicle", keywords: "copy duplicate", icon: CopyIcon, keys: "mod+shift+s", run: () => openDialog({ kind: "save-as" }) },

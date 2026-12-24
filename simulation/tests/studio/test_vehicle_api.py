@@ -98,6 +98,7 @@ def test_analysis(analyze, vehicle):
     assert a["cp"] < a["cg"]["loaded"] < a["cg"]["empty"]
     for state in ("loaded", "empty"):
         assert a["stability"][state] == pytest.approx((a["cg"][state] - a["cp"]) / a["diameter"])
+    assert a["stability"]["doubt"] == 0.15, "calibres, of fins on a tube"
     ixx, iyy, izz = a["inertia"]["loaded"]
     assert ixx == pytest.approx(iyy, rel=1e-6) and izz < 0.1 * ixx
     motor = a["motors"][0]
@@ -117,6 +118,11 @@ def test_analysis_goes_on_without_a_motor(analyze, client, vehicle):
     assert client.get("/api/vehicles").json()[0]["mass"] is None  # not the mass without its motor
     v["stages"][0]["motors"] = []
     assert analyze(v)["warnings"] == []
+
+
+def test_nobody_doubts_a_centre_of_pressure_that_was_given(analyze, vehicle):
+    vehicle["aero"] = {**vehicle.get("aero", {}), "cp_override": 0.1}
+    assert analyze(vehicle)["stability"]["doubt"] is None
 
 
 def test_weighed_components_can_be_compared_with_the_computed_mass(analyze, vehicle):
@@ -169,8 +175,8 @@ def test_coefficients_with_a_database(client, app, workspace, vehicle):
     database.points = [AeroPoint(m, a, ca=0.9, cn=0.0, cm=0.0) for m in (0.1, 0.5) for a in (0.0, 0.07)]
     workspace.folder("aero").mkdir(parents=True)
     database.save(workspace.folder("aero") / "tunnel.json")
-    body = {"spec": vehicle, "machs": [0.3], "alphas_deg": [0]}
-    assert client.post("/api/vehicles/aero", json={**body, "database": "tunnel"}).json()["series"]["ca"][0][0] == pytest.approx(0.9, rel=0.02)
+    body = {"spec": vehicle, "machs": [0.5], "alphas_deg": [0]}        # one of the samples, which come back as they are
+    assert client.post("/api/vehicles/aero", json={**body, "database": "tunnel"}).json()["series"]["ca"][0][0] == pytest.approx(0.9, rel=1e-3)
     assert client.post("/api/vehicles/aero", json=body).json()["series"]["ca"][0][0] < 0.8
     assert client.post("/api/vehicles/aero", json={**body, "database": "../vehicles/x"}).status_code == 404
 
@@ -178,7 +184,7 @@ def test_coefficients_with_a_database(client, app, workspace, vehicle):
     r = client.post("/api/vehicles/aero", json={**body, "database": run.id})
     assert r.status_code == 404 and "no aerodynamic database" in r.json()["detail"]
     database.save(run.file("artifacts", "database.json"))
-    assert client.post("/api/vehicles/aero", json={**body, "database": run.id}).json()["series"]["ca"][0][0] == pytest.approx(0.9, rel=0.02)
+    assert client.post("/api/vehicles/aero", json={**body, "database": run.id}).json()["series"]["ca"][0][0] == pytest.approx(0.9, rel=1e-3)
 
     client.put("/api/vehicles/mine", json={"spec": vehicle})
     other = copy.deepcopy(vehicle)

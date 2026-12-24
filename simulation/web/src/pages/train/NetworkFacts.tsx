@@ -2,7 +2,7 @@ import type { PolicyNetSpec } from "../../api/specs";
 import type { TrainingCheck } from "../../api/types";
 import { formatNumber } from "../../lib/format";
 import { Notice, Readout, ReadoutRow, tip } from "../../ui";
-import { ACTIONS, FEATURES, inputsByFeature, sizeProblem } from "./network";
+import { ACTIONS, FEATURES, inputsByFeature, sizeProblem } from "../../domain/network";
 import styles from "./train.module.css";
 
 interface NetworkFactsProps {

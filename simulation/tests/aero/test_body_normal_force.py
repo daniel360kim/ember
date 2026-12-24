@@ -133,6 +133,19 @@ def test_body_at_large_incidence():
     assert np.abs(error).max() < 0.25 and abs(error.mean()) < 0.05
 
 
+def test_a_laminar_wake_builds_up_from_the_upstream_end():
+    """At small incidence it adds next to nothing, at large incidence most of the body is behind its onset. In tail-first
+    flight the nose is the downstream end."""
+    model = build_aero(plain_tube(0.1, 1.0))
+    attached = stability_breakdown(model, 0.1)["body"]["cn_alpha"][0]
+    alpha = np.radians([4.0, 25.0])
+    c = static_coefficients(model, 0.1, alpha, reynolds=1e5)
+    extra = c["cn"] - attached * np.sin(alpha) * np.cos(0.5 * alpha)
+    assert extra[0] < 0.03 * c["cn"][0] and extra[1] > 0.4 * c["cn"][1]
+    back = static_coefficients(model, 0.1, np.pi - alpha, reynolds=1e5)
+    assert float(c["z_cp"][1]) < 0.6 and float(back["z_cp"][1]) > 0.4
+
+
 @pytest.mark.parametrize("fineness, measured", [(5, 0.74), (10, 0.82), (20, 0.91), (40, 0.98)])
 def test_cylinder_across_the_wind(fineness, measured):
     """Finite circular cylinders below the critical Reynolds number (table in White, *Fluid

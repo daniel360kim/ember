@@ -42,10 +42,9 @@ def su2_database(
     solved: dict[Su2Case, FlowSolution] = {}
     left_out: list[str] = []
     todo = [(problem, case) for problem, members in _problems(g, cases, folder, options) for case in _sweep(members)]
-    for k, (problem, case) in enumerate(todo):
-        report = None if progress is None else lambda f, text: progress((k + f) / len(todo), text)  # noqa: B023  used before k changes
+    for problem, case in todo:
         try:
-            solution = solve(problem, case, report, should_stop, start_from=_nearest(solved, case, problem))
+            solution = solve(problem, case, progress, should_stop, start_from=_nearest(solved, case, problem))
         except Su2Error as e:
             left_out.append(str(e))
             continue

@@ -24,6 +24,19 @@ export function useSettled<T>(value: T, delay = 160): T {
   return settled;
 }
 
+/** A value at most every `delay` ms while it keeps changing, and always the last one. */
+export function usePaced<T>(value: T, delay: number): T {
+  const [paced, setPaced] = useState(value);
+  const latest = useLatest(value);
+  const waiting = !Object.is(value, paced);
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setTimeout(() => setPaced(latest.current), delay);
+    return () => clearTimeout(timer);
+  }, [waiting, delay, latest]);
+  return paced;
+}
+
 /** Size of an element in CSS pixels, null until it is laid out. */
 export function useSize(ref: RefObject<HTMLElement | null>): { width: number; height: number } | null {
   const [size, setSize] = useState<{ width: number; height: number } | null>(null);

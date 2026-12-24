@@ -28,6 +28,7 @@ export const isSteered = (vehicle: VehicleSpec): boolean => vehicle.stages.some(
 /** "PID 0.8 0.1 0.15": a controller with its gains, if it has some that people know by heart. */
 export function controllerText(controller: ControllerSpec): string {
   const { name } = CONTROLLERS[controller.type];
+  if (controller.type === "firmware" && controller.policy) return `${name} with a policy`;
   return "kp" in controller ? `${name} ${[controller.kp, controller.ki, controller.kd].map((gain) => formatNumber(gain, 3)).join(" ")}` : name;
 }
 
@@ -73,7 +74,7 @@ export const UNUSED_GUIDANCE: Record<GuidanceSpec["type"], string[]> = {
 
 export const CONTROL_LABELS = {
   "PidSpec.kp": "Kp, on tilt", "PidSpec.ki": "Ki, on its sum", "PidSpec.kd": "Kd, on rate", "FirmwareSpec.kp": "Kp, on tilt", "FirmwareSpec.ki": "Ki, on its sum", "FirmwareSpec.kd": "Kd, on rate",
-  "FirmwareSpec.opens_parachute": "Opens the parachute",
+  "FirmwareSpec.policy": "Policy on board", "FirmwareSpec.opens_parachute": "Opens the parachute",
   "PolicySpec.checkpoint": "Training", "EstimatorSpec.type": "Attitude from", "EstimatorSpec.rate": "Filter rate", "GuidanceSpec.type": "Hold", "GuidanceSpec.profile": "Attitudes", tilt_max_deg: "Tilt allowed",
   rate_max_deg_s: "Rate allowed", gimbal_max_deg: "Deflection allowed",
 };

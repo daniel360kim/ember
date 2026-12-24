@@ -1,0 +1,17 @@
+# The same as atlas-calibration.yaml for a rocket with fins and a common altimeter: motor and drag, from the altitude and the
+# acceleration in a CSV file.
+#
+#     ember calibrate configs/studies/sparrow-calibration.yaml
+#
+# Titles and units of the columns are recognised, whatever the altimeter calls them. If not, name them, for example
+#     columns: {time: "Time (s)", altitude: "Height"}
+#     scales: {altitude: 0.3048}                      # feet
+#
+# This is no real flight either. Put in: thrust -5 %, burn time +3 %, drag +12 %, and 1.3 m/s of wind that nobody has measured.
+name: sparrow calibration
+vehicle: sparrow
+log: ../logs/sparrow-simulated.csv
+environment:
+  wind: {model: none}
+launch: {mode: rail, rail_length: 1.8}
+parameters: [thrust_scale, burn_time_scale, ca_scale]

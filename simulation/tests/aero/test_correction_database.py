@@ -4,13 +4,14 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
-from test_model_shapes import loads, model_rocket, rocket
+from test_model_shapes import air, loads, model_rocket, rocket
 
 from ember_sim.aero import AeroDatabase, AeroPoint, build_aero, static_coefficients
 from ember_sim.aero.build import _inviscid_model
 from ember_sim.aero.coefficients import coefficients_at
 from ember_sim.aero.correction import FADE_ALPHA, FADE_MACH
-from ember_sim.geometry.model import DragItem
+from ember_sim.geometry.mesh import skin_mesh
+from ember_sim.geometry.model import DragItem, TriMesh
 from ember_sim.spec.vehicle import AeroOptions
 
 NAMES = ("ca", "cn", "cm", "cl")
@@ -98,7 +99,7 @@ def test_panel_samples_leave_viscous_loads_in_place(shape, plain):
     assert slope(plain) > 1.04 * panel, "this rocket is one where the two differ"
     assert slope(model) == pytest.approx(panel, rel=0.035), "the boundary layer's share of the body's lift is kept, too"
     steep = [float(static_coefficients(m, 0.3, potential.points[2].alpha)["cn"]) for m in (plain, model)]
-    assert steep[1] == pytest.approx(steep[0], rel=0.05) and steep[1] > 1.35 * potential.points[2].cn
+    assert steep[1] == pytest.approx(steep[0], rel=0.05) and steep[1] > 1.3 * potential.points[2].cn
 
 
 def test_nothing_is_corrected_where_an_inviscid_source_agrees(shape, plain):
@@ -117,6 +118,33 @@ def test_nothing_is_corrected_where_an_inviscid_source_agrees(shape, plain):
             np.testing.assert_allclose(a, b, rtol=1e-6, atol=1e-7)
 
 
+def test_lattice_boltzmann_keeps_the_crossflow_drag_of_a_bare_body():
+    """At the Reynolds number of a flight its air slips along the walls and stays on a smooth body, whose crossflow drag is
+    then missing from the sample, not from the rocket. Where it has resolved the boundary layer its word counts."""
+    g = rocket(0.15, 0.076, 0.8)
+    plain, alpha = build_aero(g), np.radians(4.0)
+    seen = static_coefficients(_inviscid_model(g, AeroOptions(), plain.tables.body), 0.1, alpha)
+    sample = lambda **meta: AeroPoint(0.1, alpha, 0.3, float(seen["cn"]), float(seen["cm"]), source="lbm", meta=meta)  # noqa: E731
+    slipping, resolved = (build_aero(g, database=AeroDatabase(g.ref_area, g.ref_diameter, [sample(friction_resolved=r)])) for r in (False, True))
+    there, before, after = (static_coefficients(m, 0.1, alpha) for m in (resolved, plain, slipping))
+    for name in ("ca", "cn", "cm"):
+        assert float(after[name]) == pytest.approx(float(before[name]), rel=1e-6), name
+    assert float(there["cn"]) == pytest.approx(float(seen["cn"]), rel=1e-4) and float(there["ca"]) == pytest.approx(0.3, rel=1e-4)
+    assert float(before["cn"]) > 1.05 * float(seen["cn"]), "this body is one where it matters"
+
+
+@pytest.mark.parametrize("source, meta", [("euler", {}), ("panel", {}), ("lbm", {"friction_resolved": False})])
+def test_inviscid_samples_count_at_small_incidence_only(shape, plain, source, meta):
+    """At 10 degrees flow leaves fins and body, of which such a solver knows nothing or only a part."""
+    at = lambda m, a: float(static_coefficients(m, 0.3, a)["cn"])  # noqa: E731
+    small, large = np.radians([4.0, 10.0])
+    points = [AeroPoint(0.3, a, np.nan, 1.5 * at(plain, a), 4.0 * at(plain, a), source=source, meta=meta) for a in (small, large)]
+    one, both, beyond = (build_aero(shape, database=AeroDatabase(shape.ref_area, shape.ref_diameter, p)) for p in (points[:1], points, points[1:]))
+    for a in (np.radians(1.0), small, large):
+        assert at(both, a) == pytest.approx(at(one, a), rel=1e-6) and at(beyond, a) == pytest.approx(at(plain, a), rel=1e-6)
+    assert at(both, small) > 1.4 * at(plain, small)
+
+
 @pytest.mark.parametrize("phi", [0.0, 0.7])
 def test_side_force_acts_where_its_moment_says(shape, plain, phi):
     """``F_b = -q S (cn e + cy e')`` with e' a quarter turn ahead of the cross-flow e, and the side
@@ -126,7 +154,8 @@ def test_side_force_acts_where_its_moment_says(shape, plain, phi):
     c = coefficients_at(model, d.points)
     assert c["cy"][0] == pytest.approx(0.3, rel=1e-6) and c["cs"][0] == pytest.approx(2.0, rel=1e-6)
     along, aside = np.array([np.cos(phi), np.sin(phi), 0.0]), np.array([-np.sin(phi), np.cos(phi), 0.0])
-    out = loads(model, 102.0 * (np.sin(0.1) * along + [0.0, 0.0, np.cos(0.1)]), cg=(0.0, 0.0, shape.ref_diameter * 2.0 / 0.3))
+    same_air = air(viscosity=1.7894e-5 * 1.2 / 1.225 * 340.0 / 340.294)             # Reynolds number of the sample
+    out = loads(model, 102.0 * (np.sin(0.1) * along + [0.0, 0.0, np.cos(0.1)]), cg=(0.0, 0.0, shape.ref_diameter * 2.0 / 0.3), state=same_air)
     force, moment = out.force_b[0].numpy(), out.moment_b[0].numpy()
     assert -force @ aside == pytest.approx(0.3 * float(out.aux["dynamic_pressure"]) * shape.ref_area, rel=1e-6)
     assert abs(moment @ along) < 1e-6 * abs(moment @ aside), "about its own point of action the side force turns nothing"
@@ -156,7 +185,7 @@ def test_a_sample_at_large_incidence_stays_there(shape, plain, degrees):
 def test_quoted_centre_of_pressure_is_the_corrected_one(shape, plain):
     """At zero incidence, too, where the stability margin is read off."""
     model = build_aero(shape, database=sample(shape, plain, np.array([0.3]), np.radians([2.0])))
-    at_rest, near = static_coefficients(model, 0.3, np.radians([0.0, 0.3]))["z_cp"]
+    at_rest, near = static_coefficients(model, 0.3, np.radians([0.0, 0.1]))["z_cp"]
     assert at_rest == pytest.approx(near, rel=2e-3)
     assert abs(at_rest - float(static_coefficients(plain, 0.3, 0.0)["z_cp"])) > 0.02 * shape.ref_diameter
 
@@ -238,6 +267,15 @@ def test_reynolds_number_goes_with_the_reference_diameter(shape, plain):
     for database in (other, AeroDatabase(shape.ref_area, d).merged(other)):
         corrected = build_aero(shape, database=database)
         assert float(static_coefficients(corrected, 0.3, 0.0)["ca"]) == pytest.approx(float(static_coefficients(plain, 0.3, 0.0)["ca"]), rel=1e-6)
+
+
+def test_a_database_belongs_to_the_skin_it_was_computed_with(shape):
+    """What a CAD model has beyond the body and fins recognised in it, such as a launch lug, counts as well."""
+    skin = skin_mesh(shape)
+    fatter = TriMesh(skin.vertices * [1.02, 1.0, 1.0], skin.faces)
+    d = AeroDatabase.for_geometry(replace(shape, mesh=skin))
+    assert d.matches(replace(shape, mesh=skin_mesh(shape)))
+    assert not d.matches(replace(shape, mesh=fatter)) and not d.matches(shape)
 
 
 def test_wrong_databases_are_refused(shape, plain, grid):

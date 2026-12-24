@@ -142,7 +142,7 @@ export interface Bins {
   counts: number[];
 }
 
-/** Equal bins with round edges; the count follows the spread of the data (Freedman-Diaconis). */
+/** Equal bins with round edges. Their width follows the spread of the data (Freedman-Diaconis), unless that is too coarse for values in separate groups (Sturges). */
 export function histogram(values: ArrayLike<number>): Bins {
   const sorted = Float64Array.from(Array.from(values).filter(Number.isFinite)).sort();
   const n = sorted.length;
@@ -154,7 +154,7 @@ export function histogram(values: ArrayLike<number>): Bins {
     return { edges: [min - half, max + half], counts: [n] };
   }
   const quartile = (q: number) => sorted[Math.round(q * (n - 1))]!;
-  const width = (2 * (quartile(0.75) - quartile(0.25))) / Math.cbrt(n) || (max - min) / 10;
+  const width = Math.min((2 * (quartile(0.75) - quartile(0.25))) / Math.cbrt(n) || (max - min) / 10, (max - min) / (1 + Math.log2(n)));
   const rough = Math.max(width, (max - min) / 60);
   const power = 10 ** Math.floor(Math.log10(rough));
   const away = (s: number) => Math.abs(Math.log(s / rough));

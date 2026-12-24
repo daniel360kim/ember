@@ -5,9 +5,11 @@ import type { MissionSpec, VehicleSpec } from "../../api/specs";
 import type { FlightBatch, RunInfo } from "../../api/types";
 import { OTHER_COLORS } from "../../domain/overlay";
 import type { Slots } from "../../domain/slots";
-import { useFlight, type Flight } from "../../state/flights";
-import { useLasting, useQuery, type Query } from "../../state/query";
-import { isActive, useGrowing, useRun } from "../../state/runs";
+import { fetchChannels } from "../../state/catalog";
+import { fetchFlight, useFlight, type Flight } from "../../state/flights";
+import { fetchQuery, useLasting, useQuery, type Query } from "../../state/query";
+import { hasEnded, isActive, useGrowing, useRun } from "../../state/runs";
+import { fetchRunVehicle } from "../../state/vehicle";
 import type { Drawn } from "./replay/charts";
 import type { Flown } from "./replay/facts";
 
@@ -52,6 +54,20 @@ export function useFlown(ref: FlightRef | null): { flown: Flown | null; info: Ru
   const mission = useMemo(() => missionOf(detail?.config), [detail === null]);
   const flown = useMemo(() => (flight.data && mission ? { flight: flight.data, vehicle: mission.vehicle, mission } : null), [flight.data, mission]);
   return { flown, info, error: error ?? flight.error };
+}
+
+/** ms; a flight that takes longer is waited for where its progress can be seen. Going there costs a computer without a graphics card a second or two. */
+const SHORT = 4000;
+
+/**
+ * Waits for a flight that has just been started and loads what its replay needs. Most are computed in less time than it takes
+ * to look at a picture of the pad meanwhile, so nothing is shown in between. What goes wrong here is reported by the replay.
+ * `left`: comes when nobody looks any more.
+ */
+export async function untilFlown(run: string, left: AbortSignal): Promise<void> {
+  const details = () => fetchQuery(`run:${run}`, () => api.runs.get(run));
+  const early = Promise.allSettled([fetchChannels(), details().then(({ config }) => fetchRunVehicle(missionOf(config)!.vehicle))]);
+  if (await hasEnded(run, SHORT, left)) await Promise.allSettled([early, details(), fetchFlight(run)]);
 }
 
 /** A flight next to the one on screen. */

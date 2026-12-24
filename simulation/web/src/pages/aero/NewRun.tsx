@@ -22,7 +22,7 @@ import {
 } from "./solvers";
 
 const LABELS = {
-  machs: "Mach numbers", alphas_deg: "Angles of attack", phis_deg: "Roll angles", power_on: "Motor burning", cells_per_diameter: "Cells across the body", max_steps: "Iteration limit",
+  machs: "Mach numbers", alphas_deg: "Angles of attack", phis_deg: "Roll angles", cells_per_diameter: "Cells across the body", max_steps: "Iteration limit",
   panels: "Panels", turbulence: "Turbulence model", ranks: "Processes", save_database: "Write a database",
 };
 
@@ -74,7 +74,7 @@ function Setup({ schema, top, start, runs }: SetupProps) {
   const solver = solverInfo(setup.solver);
   const config = runConfig(setup, draft.name);
   const missing = missingTools(solver, meta?.tools);
-  const problems = conditionProblems(solver, config);
+  const problems = conditionProblems(config);
   const errors = useMemo(() => [...problems, ...refused], [JSON.stringify(problems), refused]);
   const ready = !invalid && !busy && missing.length === 0 && problems.length === 0;
 

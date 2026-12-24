@@ -48,10 +48,9 @@ interface Settings {
   machs: number[];
   alphas_deg: number[];
   altitude: number;
-  power_on: boolean;
 }
 
-const settingsOf = (run: MockRun): Settings => ({ solver: "panel", machs: [0.1], alphas_deg: [0, 4], altitude: 0, power_on: false, ...run.config });
+const settingsOf = (run: MockRun): Settings => ({ solver: "panel", machs: [0.1], alphas_deg: [0, 4], altitude: 0, ...run.config });
 const conditionsOf = ({ machs, alphas_deg }: Settings) => machs.flatMap((mach) => alphas_deg.map((alphaDeg) => ({ mach, alphaDeg })));
 const vehicleOf = ({ config }: MockRun): VehicleSpec => (typeof config.vehicle === "string" ? (VEHICLES[config.vehicle] ?? VEHICLES.atlas!) : completeVehicle(config.vehicle as object));
 
@@ -66,22 +65,22 @@ function solve(run: MockRun, n: number): AeroSolution {
   const spec = vehicleOf(run);
   const source = sourceOf(settings.solver, mach);
   const [axial, normal] = FINDS[source]!;
-  const { ca, cn, cm, cp, cn_alpha } = coefficients(spec, mach, alphaDeg * RAD, settings.altitude, settings.power_on);
+  const { ca, cn, cm, cp, cn_alpha } = coefficients(spec, mach, alphaDeg * RAD, settings.altitude, false);
   return {
     n, mach, alpha: alphaDeg * RAD, phi: 0, ca: Number.isNaN(axial) ? null : axial * ca!, cn: normal * cn!, cm: normal * cm!, cy: 0, cl: 0,
-    cn_alpha: alphaDeg ? normal * cn_alpha! : null, cp: alphaDeg ? cp : null, reynolds: 1.6e5 * 10 * mach, altitude: settings.altitude, power_on: settings.power_on,
+    cn_alpha: alphaDeg ? normal * cn_alpha! : null, cp: alphaDeg ? cp : null, reynolds: 1.6e5 * 10 * mach, altitude: settings.altitude, power_on: false,
     source, viscous: source !== "panel" && source !== "euler", converged: true, warnings: source === "lbm" ? ["fewer than 24 cells across the body: qualitative"] : [],
   };
 }
 
 export function describe(run: MockRun): AeroRun {
-  const { solver, machs, alphas_deg, altitude, power_on } = settingsOf(run);
+  const { solver, machs, alphas_deg, altitude } = settingsOf(run);
   const spec = vehicleOf(run);
   const { geometry, diameter } = analyze(spec);
   const count = run.info.status === "done" ? machs.length * alphas_deg.length : Math.floor(run.metrics.length / ITERATIONS);
   const solutions = Array.from({ length: count }, (_, n) => solve(run, n));
   const database = run.info.status !== "running" && count > 0;
-  return { id: run.info.id, vehicle: spec.name, geometry, ref_diameter: diameter, solver, machs, alphas_deg, phis_deg: [0], altitude, power_on, solutions, samples: solutions, database };
+  return { id: run.info.id, vehicle: spec.name, geometry, ref_diameter: diameter, solver, machs, alphas_deg, phis_deg: [0], altitude, solutions, failures: [], samples: solutions, database };
 }
 
 /** The next iteration of a solver at work. */

@@ -31,12 +31,14 @@ test("runs keep their colours while others come and go", () => {
 });
 
 test("what a database does to the flight model depends on what its solver knows", () => {
-  const sample = (rest: Partial<AeroSample>) => ({ ca: null, cn_alpha: null, viscous: true, ...rest }) as AeroSample;
+  const sample = (rest: Partial<AeroSample>) => ({ alpha: 0.05, ca: null, cn_alpha: null, viscous: true, ...rest }) as AeroSample;
   expect(effectOf([sample({ ca: 0.4 }), sample({ ca: 0.4, cn_alpha: 2 })])).toBe("Corrects all forces.");
   expect(effectOf([sample({ ca: 0.4 })])).toBe("Corrects the axial force.");
   expect(effectOf([sample({ cn_alpha: 2 })])).toBe("Corrects the normal force and where it acts.");
   // An Euler solution has an axial force, but not one the flight model takes.
   expect(effectOf([sample({ ca: 0.2, cn_alpha: 2, viscous: false })])).toMatch(/^Corrects the normal force.*lies off them/);
+  // At larger angles real air leaves the body, of which such a solver knows nothing.
+  expect(effectOf([sample({ alpha: 0.2, cn_alpha: 2, viscous: false }), sample({ alpha: 0, ca: 0.2, viscous: false })])).toMatch(/^Changes nothing/);
 });
 
 test("the file of a database leads back to its run", () => {

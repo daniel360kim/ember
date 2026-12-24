@@ -9,6 +9,7 @@ from starlette.requests import HTTPConnection
 
 from ..runs import Run, RunStore
 from .live import RunIndex
+from .preview import Previews
 from .processes import JobRunner
 from .workspace import Workspace
 
@@ -29,10 +30,15 @@ def _jobs(connection: HTTPConnection) -> JobRunner:
     return connection.app.state.jobs
 
 
+def _previews(connection: HTTPConnection) -> Previews:
+    return connection.app.state.previews
+
+
 WorkspaceDep = Annotated[Workspace, Depends(_workspace)]
 StoreDep = Annotated[RunStore, Depends(_store)]
 IndexDep = Annotated[RunIndex, Depends(_index)]
 JobsDep = Annotated[JobRunner, Depends(_jobs)]
+PreviewsDep = Annotated[Previews, Depends(_previews)]
 
 
 def _run(run_id: str, store: StoreDep) -> Run:

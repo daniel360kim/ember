@@ -78,11 +78,15 @@ useCommands([{ id: "fly.start", section: "Fly", title: "Fly now", keys: "mod+ent
 ```
 
 Keep page styles in a CSS module inside the folder. Something two pages need goes to `src/domain` or lower. There
-are `NoVehicle` for a page without a vehicle, `SideView`, a drawing with CG, CP and gimbal pivot, `RunProgress` for
-a job at work, `LogView` for what it says, `RunList` for the earlier ones, `Presets` for settings kept in files, `controllers`, which
+are `NoVehicle` for a page without a vehicle, `SideView`, a drawing with CG, CP and gimbal pivot, also `against` another rocket, `RunProgress` for
+a job at work, `JobHead` for its name, its state and what can be done with it, `RunGate` for a run that may be gone or of another kind,
+`LogView` for what a job says, `RunList` for the earlier ones, `pace` for how long the next one will take, `Presets` for settings kept in files, `controllers`, which
 knows the kinds of controllers and those that were saved, and `slots`, which lets things keep their colour while others come and
 go. `useOverlay` keeps in the address which runs are laid over the one on screen, `changesBetween` and `changesText` put into words
 what sets two missions or trainings apart, `weather` has the words for the air, and `NozzlePad` shows where a nozzle points.
+`training` reads what a training was started with, its evaluations and its policies, `SavedPolicies` lets people choose one of them,
+`network` has the words for what a policy sees, and `exports` those for the files it becomes. `stability` turns a loop analysis into
+a verdict, and `margins` holds the margins it goes by.
 
 ## Visual rules
 
@@ -145,9 +149,13 @@ not write another conversion.
 - `useSchemas`, `useChannels`, `useParameters`, `useMaterials`, `useMeta`, `useVehicles` are lists that rarely change.
 - For anything else, `useQuery(key, load)` caches by key and shares requests; `invalidate(prefix)` refetches. When the
   key follows what somebody types, `useSettled(value, ms)` waits for a pause and `useLasting(query, owner)` keeps the
-  last answer on screen until the next one is there. `useInStep(key, load, owner)` follows a slider that is being
-  dragged: it asks for one thing at a time, always the newest, and says with `stale` when the answer is about an earlier
-  one. `useGrowing(key, run, load)` loads a result again and again to which a run is still adding.
+  last answer on screen until the next one is there.
+- For answers that should follow while a slider is still moving, `useInStep(key, load, owner)` asks for one thing at a time,
+  always the newest, and says with `stale` when the answer is about an earlier one. With a `patience` it also takes back a
+  request that has been overtaken. `usePaced(value, ms)` lets a change through now and then and the last one always. The
+  preview under the settings of the Fly page works with both: `api.preview(mission, signal)` returns the nominal flight, and
+  an aborted request stops it on the server.
+- `useGrowing(key, run, load)` loads a result again and again to which a run is still adding.
 
 Failed calls throw an `ApiError`; validation failures are in `error.errors` by path, ready for `SchemaForm`.
 Elsewhere, `placeName(document, path)` turns such a path into "Airframe: wall thickness", and `sentence(message)`

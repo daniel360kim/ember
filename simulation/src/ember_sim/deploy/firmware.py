@@ -19,6 +19,7 @@ whatever the rocket is doing.
 from __future__ import annotations
 
 import ctypes
+import math
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -29,7 +30,9 @@ import torch
 from torch import Tensor
 
 from ..control.base import Controller, NavState, Orders, Reference
-from ..control.linearize import reference_plant, require_gimbal, steered_window, vertical_flight
+from ..control.linearize import reference_plant, require_gimbal, rows, steered_window, vertical_flight
+from ..core.math3d import quat_exp
+from ..core.state import S
 from ..dynamics.interfaces import NEVER
 from ..spec.control import FirmwareSpec
 from .convention import ctrl_input, nozzle_command
@@ -144,6 +147,53 @@ def _parts_of_main(main: str, policy: CppSource | None) -> dict[str, str]:
     }
 
 
+# --- what a policy needs to steer the real one ----------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Edit:
+    """A change to main.cpp."""
+
+    line: int               # in the file as it is now, counted from 1
+    old: str | None         # what is there; None for a new line, which goes below it
+    new: str
+
+
+def activation(folder: Path, policy: CppSource) -> list[Edit]:
+    """What to change in ``main.cpp`` for an exported policy to steer, once its files lie in ``src/control``.
+
+    That is what the comment at the top of its header says, for the main.cpp there is. Nothing is left to do if this
+    class steers already.
+
+    Raises:
+        BuildError: main.cpp looks different from what this module knows.
+    """
+    text = (folder / "src" / "main.cpp").read_text(encoding="utf-8")
+    lines = text.splitlines()
+
+    def last(pattern: str) -> int:
+        """Number of the last line with a match."""
+        found = [n for n, line in enumerate(lines, start=1) if re.search(pattern, line)]
+        if not found:
+            raise BuildError(f"main.cpp of the firmware has been rearranged: no line of it matches {pattern!r} any more")
+        return found[-1]
+
+    if (steering := re.search(_STEERS, text)) is None:
+        raise BuildError(f"main.cpp of the firmware has been rearranged: nothing in it matches {_STEERS!r} any more")
+    now, known = steering[1], {name: kind for kind, name in re.findall(_CONTROLLERS, text, re.MULTILINE)}
+    ours = next((name for name, kind in known.items() if kind == policy.class_name), "g_policy" if "g_policy" not in known else f"g_{policy.stem}")
+    include, edits = f'#include "control/{policy.stem}.h"', []
+    if include not in lines:
+        edits.append(Edit(last(r'^#include "control/'), None, include))
+    if ours not in known:
+        edits.append(Edit(last(_CONTROLLERS), None, f"ctrl::{policy.class_name} {ours};"))
+    if ours != now:
+        for call in ("Reset()", "Update(ci, dt)"):
+            at = last(re.escape(f"{now}.{call}"))
+            edits.append(Edit(at, lines[at - 1], lines[at - 1].replace(f"{now}.{call}", f"{ours}.{call}")))
+    return sorted(edits, key=lambda edit: edit.line)
+
+
 class _Settings(ctypes.Structure):
     _fields_ = [("tick", ctypes.c_double), ("imu_rate", ctypes.c_double), ("baro_rate", ctypes.c_double), ("pid", ctypes.c_float * 3)]
 
@@ -190,11 +240,15 @@ class FirmwareController(Controller):
         self.memory_size = len(names)
 
     @classmethod
-    def from_spec(cls, spec: FirmwareSpec, vehicle: "Vehicle", *, dt: float, policy: CppSource | None = None) -> "FirmwareController":
-        """``policy`` steers as it would after its files have been added to the firmware."""
+    def from_spec(cls, spec: FirmwareSpec, vehicle: "Vehicle", *, dt: float) -> "FirmwareController":
+        """A policy that ``spec`` names steers as it would after its files have been added to the firmware."""
         require_gimbal(vehicle)
-        avionics = vehicle.spec.avionics
-        return cls(load_flight_computer(find_firmware(spec.source), policy), gains=(spec.kp, spec.ki, spec.kd), dt=dt,
+        avionics, folder, policy = vehicle.spec.avionics, find_firmware(spec.source), None
+        if spec.policy:
+            from .export import code_on_board       # which is built on this module
+
+            policy = code_on_board(spec.policy, vehicle, folder)
+        return cls(load_flight_computer(folder, policy), gains=(spec.kp, spec.ki, spec.kd), dt=dt,
                    imu_rate=avionics.imu.rate, baro_rate=avionics.barometer.rate, channels=vehicle.plant.controls.dim, opens_parachute=spec.opens_parachute)
 
     def forward(self, nav: NavState, ref: Reference, memory: Tensor) -> tuple[Tensor, Tensor]:
@@ -259,3 +313,58 @@ def check_launch(vehicle: "Vehicle", library: Library) -> LaunchCheck:
     fired = memory[:, computer.layout["entered"]][:, STATES.index("BOOST")]
     enough, nominal = shares[fired >= 0.0], float(fired[(shares[:, 0] - 1.0).abs().argmin()])
     return LaunchCheck(nominal if nominal >= 0.0 else None, float(enough.min()) if len(enough) else None)
+
+
+# --- does it push back? --------------------------------------------------------------------------------
+
+_LEAN = 3.0                 # deg
+_LEANS, _STAYS = 0.3, 0.3   # s to lean that far, and to stay there until the answer counts
+#: Rotations by which the nose leans toward an axis of the body.
+_SIDES = {"+x": (0.0, 1.0, 0.0), "-x": (0.0, -1.0, 0.0), "+y": (-1.0, 0.0, 0.0), "-y": (1.0, 0.0, 0.0)}
+
+
+@dataclass(frozen=True)
+class Answer:
+    """Where the flight computer sends the nozzle of a rocket that leans, and what that does to the rocket."""
+
+    toward: str             # one of the axes of the body, "+x" for example
+    lean_deg: float
+    x_deg: float            # as the firmware counts them, see pid_controller.h
+    y_deg: float
+    turn: float             # rad/s^2 that the lean adds to itself through the nozzle; negative if the rocket is brought back
+
+
+def check_steering(vehicle: "Vehicle", computer: FirmwareController) -> list[Answer]:
+    """Let the nominal rocket lean to each side in the middle of its burn, and put the answer of the flight computer into
+    the equations of motion.
+
+    The readings go through all of the firmware, from the launch on, because a policy may hold the attitude it had then
+    or look at the time. What the linkage of the real gimbal makes of the answer is not part of this.
+    """
+    dt, plant, middle = computer.dt, reference_plant(vehicle), float(np.mean(steered_window(vehicle)))
+    flight = vertical_flight(vehicle, np.arange(0.0, middle, dt))
+    with torch.no_grad():
+        force = plant.evaluate(flight.time, flight.state, flight.command, flight.ctx).specific_force_b
+    axes = torch.tensor([(0.0, 0.0, 0.0), *_SIDES.values()], dtype=torch.float64)      # one rocket stays upright, to compare with
+    lean, count = math.radians(_LEAN) * axes, len(axes)
+    leans, last = round(_LEANS / dt), len(force) - 1 - round(_STAYS / dt)
+    level, memory = quat_exp(torch.zeros_like(axes)), computer.initial_memory(count, dtype=axes.dtype)
+    for k in range(len(force)):
+        rate = lean / (leans * dt) if last - leans < k <= last else torch.zeros_like(axes)
+        same = lambda v: v[k:k + 1].expand(count, -1)  # noqa: E731
+        nav = NavState(same(flight.time), level, rate, same(force), same(flight.state[:, 2:3]), same(flight.state[:, S.VEL]), same(flight.state[:, S.POS]))
+        nozzle, memory = computer(nav, None, memory)
+
+    now = rows(flight, torch.full((count,), len(force) - 1))
+    state, straight = now.state.clone(), torch.zeros_like(nozzle)
+    state[:, S.QUAT] = quat_exp(lean)
+
+    def turned_by(angles: Tensor) -> Tensor:
+        """Angular acceleration (B, 3) with the nozzle at these ``angles``, which it has reached."""
+        state[:, S.GIMBAL] = angles[:, :2]
+        with torch.no_grad():
+            return plant.evaluate(now.time, state, angles, now.ctx).omega_dot
+
+    push = turned_by(nozzle) - turned_by(straight)
+    turn, sent = ((push - push[:1]) * axes).sum(-1), memory[:, computer.layout["slew"]]
+    return [Answer(side, _LEAN, *map(float, sent[i]), float(turn[i])) for i, side in enumerate(_SIDES, start=1)]

@@ -1,12 +1,12 @@
 /** Typed calls for every endpoint in docs/studio-api.md. Failures throw an ApiError. */
 
 import { decodeEmb1, type Container } from "./emb1";
-import type { Atmosphere, EnvironmentSpec, GrainMotor, MissionSpec, TrainingSpec, VehicleSpec } from "./specs";
+import type { Atmosphere, EnvironmentSpec, FirmwareSpec, GrainMotor, LaunchSpec, MissionSpec, TrainingSpec, VehicleSpec } from "./specs";
 import type {
-  AeroDatabaseFile, AeroRequest, AeroResult, AeroRun, Analysis, AtmosphereProfile, CadReport, ChannelInfo, ControllerSummary, DeployTarget, FieldError, FlightBatch, FlightHeader,
-  FlowHeader, GainSchedule, GrainMotorResult, ImportedWeather, LogRow, LoopAnalysis, LoopRequest, Materials, MeshComponent, Meta, MetricsRow, MissionSummary, MotorCurve,
-  MotorRef, MotorSummary, ParameterInfo, PolicyExport, Rows, RunDetail, RunInfo, RunKind, SavedController, Schemas, TrainingCheck, TrainingSummary, VehicleDocument,
-  VehicleImport, VehicleSummary,
+  AeroDatabaseFile, AeroRequest, AeroResult, AeroRun, Analysis, AtmosphereProfile, CadReport, ChannelInfo, ControllerSummary, DeployTarget, FieldError, FirmwareCheck,
+  FirmwareStatus, FlightBatch, FlightHeader, FlowHeader, GainSchedule, GrainMotorResult, HowToRead, ImportedWeather, LogFile, LogReading, LogRow, LoopAnalysis, LoopRequest, Materials,
+  MeshComponent, Meta, MetricsRow, MissionSummary, MotorCurve, MotorRef, MotorSummary, ParameterInfo, PolicyExport, RehearsalHeader, Rows, RunDetail, RunInfo, RunKind, SavedController,
+  Schemas, TrainingCheck, TrainingSummary, VehicleDocument, VehicleImport, VehicleSummary,
 } from "./types";
 
 export class ApiError extends Error {
@@ -208,6 +208,9 @@ export const api = {
     artifactText: async (run: string, path: string) => (await request(artifact(run, path))).text(),
   },
 
+  /** The nominal flight of a mission, computed in passing: a few channels, and the numbers it would have as a run. */
+  preview: (mission: MissionSpec, signal?: AbortSignal) => binary<FlightHeader>("preview", { method: "POST", body: mission, signal }),
+
   controllers: files<ControllerSummary, SavedController>("controllers"),
   control: {
     analyze: (body: LoopRequest) => json<LoopAnalysis>("control/analyze", { method: "POST", body }),
@@ -219,10 +222,19 @@ export const api = {
   deploy: {
     /** Takes some seconds, because the result flies next to the original first. */
     export: (body: { run?: string; checkpoint?: string; target: DeployTarget; class_name?: string }) => json<PolicyExport>("deploy/export", { method: "POST", body }),
+    firmware: () => json<FirmwareStatus>("deploy/firmware"),
+    check: (body: { vehicle: VehicleSpec; controller: FirmwareSpec }) => json<FirmwareCheck>("deploy/check", { method: "POST", body }),
+    /** One flight of a mission with the flight computer in charge, which its controller has to be. */
+    rehearse: (body: { mission: MissionSpec; flight?: number }) => binary<RehearsalHeader>("deploy/rehearsal", { method: "POST", body }),
   },
 
   logs: {
-    upload: (file: File) =>
-      json<{ path: string; columns: string[]; preview: unknown; guesses: Record<string, string> }>("logs", { method: "POST", body: upload(file) }),
+    list: () => json<LogFile[]>("logs"),
+    upload: (file: File) => json<LogReading>("logs", { method: "POST", body: upload(file) }),
+    /** A log that is there already. What `how` leaves out is guessed. */
+    read: (log: string, how: HowToRead) => json<LogReading>(`logs/${id(log)}`, { method: "POST", body: how }),
+    /** The log of a simulated flight that differs in a known way from what these say. */
+    example: (flight: { vehicle: VehicleSpec; environment?: EnvironmentSpec; launch?: LaunchSpec }) => json<LogReading>("logs/example", { method: "POST", body: flight }),
+    remove: async (log: string) => void (await request(`logs/${id(log)}`, { method: "DELETE" })),
   },
 };

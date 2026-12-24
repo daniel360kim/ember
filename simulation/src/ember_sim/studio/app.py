@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import os
 from contextlib import asynccontextmanager
-from importlib import import_module
 from pathlib import Path
 from typing import AsyncIterator
 
@@ -17,6 +16,7 @@ from ..runs import RunStore
 from .configs import ConfigError
 from .frontend import add_front_end
 from .live import RunIndex
+from .preview import Previews
 from .processes import JobConflict, JobRunner
 from .routes import routers
 from .security import BodyLimit, Guard
@@ -42,6 +42,7 @@ def create_app(
     store = runs if isinstance(runs, RunStore) else RunStore(runs or os.environ.get("EMBER_RUNS") or workspace.root / "runs")
     index = RunIndex(store)
     jobs = JobRunner(store, cwd=workspace.root, max_heavy=max_jobs)
+    previews = Previews(store)
 
     def sweep() -> None:
         jobs.sweep({run_id: entry.info for run_id, entry in index.scan().items()})
@@ -54,15 +55,15 @@ def create_app(
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         # The physics takes seconds to import. It loads while the browser opens, not when the user first needs it.
-        background = [asyncio.create_task(keep_sweeping()), asyncio.create_task(asyncio.to_thread(import_module, "ember_sim.aero"))]
+        previews.get_ready()
+        sweeping = asyncio.create_task(keep_sweeping())
         yield
-        for task in background:
-            task.cancel()
-        await asyncio.to_thread(jobs.close)
+        sweeping.cancel()
+        await asyncio.gather(asyncio.to_thread(jobs.close), asyncio.to_thread(previews.close))
 
     # The interactive documentation pages load scripts from the internet, so they stay off.
     app = FastAPI(title="Ember Studio", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
-    app.state.workspace, app.state.runs, app.state.index, app.state.jobs = workspace, store, index, jobs
+    app.state.workspace, app.state.runs, app.state.index, app.state.jobs, app.state.previews = workspace, store, index, jobs, previews
     app.add_middleware(BodyLimit)
     app.add_middleware(Guard, token=token)
     app.add_exception_handler(ConfigError, _config_error)

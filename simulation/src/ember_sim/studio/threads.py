@@ -1,8 +1,8 @@
-"""One core for the server, all of them for its jobs.
+"""One core for the server and for a single flight, all of them for heavy jobs.
 
-What the server computes while somebody edits a rocket are small matrices, on which a pool of
-threads gains nothing. On a computer that is busy training it loses a lot: threads waiting for
-each other to get a core turn 50 ms into seconds.
+What the server computes while somebody edits a rocket are small matrices, and so are those on the way to
+one flight. A pool of threads gains nothing on them. On a computer that is busy training it loses a lot:
+threads waiting for each other to get a core turn 50 ms into seconds.
 """
 
 from __future__ import annotations
@@ -22,6 +22,13 @@ def use_one_core() -> None:
             _ours.add(name)
 
 
-def environment_for_jobs() -> dict[str, str]:
-    """The environment as the user made it."""
-    return {name: value for name, value in os.environ.items() if name not in _ours}
+def use_all_cores() -> None:
+    """Take that back for the libraries that have not been loaded yet."""
+    while _ours:
+        del os.environ[_ours.pop()]
+
+
+def environment_for_jobs(*, heavy: bool) -> dict[str, str]:
+    """The environment as the user made it, and for a light job one core unless it says otherwise."""
+    users = {name: value for name, value in os.environ.items() if name not in _ours}
+    return users if heavy else {**dict.fromkeys(_VARIABLES, "1"), **users}

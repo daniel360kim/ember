@@ -9,6 +9,7 @@ from su2_shapes import cone_cylinder
 from ember_sim.aero.su2.case import FreeStream, Su2Case, Su2Options, flow_axes, to_body, to_flow
 from ember_sim.aero.su2.config import Reference, Wall, caveats, su2_config
 from ember_sim.aero.su2.install import Su2NotFound, find_su2
+from ember_sim.aero.su2.problem import WholeProblem
 
 G = cone_cylinder(10.0)
 WALLS = [Wall("wall0", ("wall0",), 2e-5), Wall("base", ("base",)), Wall("sting", ("sting",), counted=False)]
@@ -51,13 +52,36 @@ def test_boundary_conditions_and_what_counts_as_the_vehicle():
     assert inviscid["MARKER_EULER"] == "( wall0, base, sting )" and "MARKER_HEATFLUX" not in inviscid
 
 
+def test_time_steps_go_on_where_a_run_was_stopped():
+    case = Su2Case(0.5)
+    first, largest = (float(v) for v in entries(case)["CFL_ADAPT_PARAM"].strip("( )").split(",")[2:4])
+    assert float(entries(case)["CFL_NUMBER"]) == first and entries(case)["RESTART_SOL"] == "NO"
+    again = entries(case, start="start.dat")
+    assert again["RESTART_SOL"] == "YES" and again["SOLUTION_FILENAME"] == "start.dat" and first < float(again["CFL_NUMBER"]) < 100.0
+    assert float(entries(case, start="start.dat", cfl=300.0)["CFL_NUMBER"]) == 300.0
+    assert float(entries(case, start="start.dat", cfl=1e6)["CFL_NUMBER"]) == largest
+    assert float(entries(case, cfl=300.0)["CFL_NUMBER"]) == first, "the undisturbed stream needs small steps"
+
+
+def test_scheme_suits_the_mesh():
+    """Thin prisms need a central scheme; everything else is upwind, with limited gradients where there may be shocks."""
+    prisms = entries(Su2Case(0.3, solver="3d"), markers=("symmetry", "far"))
+    assert prisms["CONV_NUM_METHOD_FLOW"] == "JST" and prisms["MUSCL_FLOW"] == "NO" and "CENTRAL_INC_JACOBIAN_FIX_FACTOR" not in prisms
+    assert float(entries(Su2Case(0.1, solver="3d"), markers=("symmetry", "far"))["CENTRAL_INC_JACOBIAN_FIX_FACTOR"]) == 4.0
+    slow, fast = entries(Su2Case(0.5)), entries(Su2Case(1.5))
+    assert slow["CONV_NUM_METHOD_FLOW"] == fast["CONV_NUM_METHOD_FLOW"] == "ROE" and entries(Su2Case(0.1))["CONV_NUM_METHOD_FLOW"] == "FDS"
+    assert slow["SLOPE_LIMITER_FLOW"] == "NONE" != fast["SLOPE_LIMITER_FLOW"]
+    assert float(entries(Su2Case(0.5, solver="3d", turbulence="euler"), markers=("symmetry", "far"))["MUSCL_KAPPA_FLOW"]) == 0.5
+
+
 def test_known_defects_of_su2_are_reported():
     assert "WALL_ROUGHNESS" not in entries(Su2Case(0.5, turbulence="sa")), "it crashes SU2 8.5"
     messages = caveats(Su2Case(0.5, turbulence="sa"), WALLS, Su2Options())
     assert len(messages) == 2 and "smooth" in messages[0] and "convection" in messages[1]
     slow = Su2Case(0.1, turbulence="sa")
     assert entries(slow)["CONV_NUM_METHOD_TURB"] == "BOUNDED_SCALAR" and len(caveats(slow, WALLS, Su2Options(rough=False))) == 0
-    assert caveats(Su2Case(0.5), WALLS, Su2Options()) == []
+    assert caveats(Su2Case(0.5), WALLS, Su2Options()) == [] == caveats(Su2Case(0.5, solver="3d", turbulence="euler"), WALLS, Su2Options())
+    assert "drag" in caveats(Su2Case(0.5, solver="3d"), WALLS, Su2Options())[0]
 
 
 def test_impossible_cases_are_refused():
@@ -87,6 +111,11 @@ def test_flow_axes_follow_the_database_convention(phi):
     assert moment[1] == pytest.approx(0.8 * cn)
     spin_b = np.array([0.0, 0.0, 1.0])
     np.testing.assert_allclose(spin_b @ axes, [-1.0, 0.0, 0.0], atol=1e-14)
+    # A side force at that height has the moment cs = 0.8 cy.
+    found = dict(zip(("CMx", "CMy", "CMz"), moment))
+    for name, expected in (("cm", 0.8 * cn), ("cs", 0.8 * cy), ("cl", 0.0)):
+        column = WholeProblem.columns[name]
+        assert (-1.0 if column.startswith("-") else 1.0) * found[column.lstrip("-")] == pytest.approx(expected, abs=1e-14), name
 
 
 def test_points_convert_both_ways():

@@ -17,6 +17,7 @@ import json
 import math
 import os
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
@@ -24,10 +25,12 @@ import numpy as np
 import torch
 
 from ..core.params import EpisodeParams
+from ..dynamics.plant import Plant
 from ..runs import Run, json_safe
-from ..spec.mission import MissionSpec
+from ..spec import (BodyTube, EnvironmentSpec, EstimatorSpec, Gimbal, LaunchSpec, LqrSpec, MissionSpec, MotorMount, NoseCone, Parachute, SimulationSpec, Stage,
+                    Turbulence, VehicleSpec)
 from .dispersion import sample_dispersions
-from .flight import FlightSimulator, FlightStopped, Progress
+from .flight import FlightSimulator, FlightStopped, Progress, Rhs
 from .loop import ClosedLoop
 from .result import Flight
 from .statistics import GENTLE, HEADLINES, SUCCESSFUL, altitude_history, band_clock, batch_statistics, summary_row
@@ -104,11 +107,31 @@ def run_summary(rows: list[dict[str, Any]], statistics: dict[str, Any]) -> dict[
     return out
 
 
-def build_simulator(mission: MissionSpec, *, base_dir: str | Path | None = None) -> FlightSimulator:
+@lru_cache(maxsize=1)
+def prepare() -> None:
+    """Fly a small rocket for a moment, so that the next flight in this process starts at once.
+
+    This loads the modules that are only imported on the way to a flight or to the gains of its
+    controller, and works out the tables that all vehicles share. Once is enough: further calls do
+    nothing.
+    """
+    rocket = VehicleSpec(name="rehearsal", stages=[Stage(
+        body=[NoseCone(length=0.15, diameter=0.076), BodyTube(length=0.8, diameter=0.076)], parts=[Parachute(diameter=0.7)],
+        motors=[MotorMount(motor="Estes F15", gimbal=Gimbal(pivot=0.07))],
+    )])
+    mission = MissionSpec(
+        vehicle=rocket, environment=EnvironmentSpec(turbulence=Turbulence(model="dryden")), launch=LaunchSpec(mode="rail"),
+        controller=LqrSpec(), estimator=EstimatorSpec(type="mahony"), simulation=SimulationSpec(t_max=0.05),
+    )
+    sim = build_simulator(mission, native=False)
+    sim.fly(EpisodeParams.nominal(1, dtype=torch.float64))
+
+
+def build_simulator(mission: MissionSpec, *, base_dir: str | Path | None = None, native: bool = True) -> FlightSimulator:
     """The vehicle of a mission, its flight computer, and the simulator that flies them.
 
     On the CPU the plant is translated into native code. For a new kind of vehicle that takes some
-    seconds, during which it already flies with the plant as it is.
+    seconds, during which it already flies with the plant as it is; ``native=False`` leaves it at that.
     """
     from ..dynamics.compiled import CompiledPlant
 
@@ -116,7 +139,12 @@ def build_simulator(mission: MissionSpec, *, base_dir: str | Path | None = None)
     spec, folder = find_vehicle(mission.vehicle, base_dir)
     vehicle = compile_vehicle(spec, mission.environment, mission.launch, physics=s.physics, base_dir=folder)
     vehicle = vehicle.to(device=device, dtype=getattr(torch, s.dtype))
-    return FlightSimulator(vehicle, s, mission.launch, _flight_computer(mission, vehicle, base_dir), rhs=CompiledPlant if device.type == "cpu" else None)
+    return simulator_for(mission, vehicle, base_dir=base_dir, rhs=CompiledPlant if native and device.type == "cpu" else None)
+
+
+def simulator_for(mission: MissionSpec, vehicle: Vehicle, *, base_dir: str | Path | None = None, rhs: Callable[[Plant], Rhs] | None = None) -> FlightSimulator:
+    """The same for a vehicle that has been compiled for this mission already. ``rhs`` is that of :class:`FlightSimulator`."""
+    return FlightSimulator(vehicle, mission.simulation, mission.launch, _flight_computer(mission, vehicle, base_dir), rhs=rhs)
 
 
 def _flight_computer(mission: MissionSpec, vehicle: Vehicle, base_dir: str | Path | None) -> ClosedLoop | None:

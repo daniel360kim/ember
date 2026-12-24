@@ -7,14 +7,18 @@ import pytest
 import torch
 from deploy.altered import altered_firmware, change_main, firmware_with
 from deploy.firmware_main import ALTITUDE, CLIMB, NOZZLE, QUAT, RELEASED, SERVO, STATE, Board
-from deploy.policies import DT, F64, FIRMWARE, PAD, atlas, exported, needs_compiler
+from deploy.policies import DT, F64, FIRMWARE, PAD, atlas, exported, guidance, needs_compiler, steady_hand
 
 from ember_sim.control.analysis import loop_analysis
 from ember_sim.control.base import NavState, Reference
 from ember_sim.control.factory import build_controller
+from ember_sim.control.linearize import linearize, steered_window, vertical_flight
 from ember_sim.core.math3d import quat_conj, quat_exp, quat_from_euler, quat_log, quat_mul, quat_rotate_inv
 from ember_sim.deploy import firmware, native
-from ember_sim.deploy.firmware import STATES, FirmwareController, LaunchCheck, check_launch, find_firmware, firmware_status, load_flight_computer
+from ember_sim.deploy.cpp import Surroundings, write_cpp
+from ember_sim.deploy.firmware import (
+    STATES, FirmwareController, LaunchCheck, activation, check_launch, check_steering, find_firmware, firmware_status, load_flight_computer,
+)
 from ember_sim.dynamics.interfaces import NEVER
 from ember_sim.sim.vehicle import compile_vehicle
 from ember_sim.spec import FirmwareSpec, LaunchSpec, PidSpec
@@ -95,6 +99,27 @@ def test_a_policy_flies_before_it_is_installed_as_it_does_afterwards(tmp_path):
         load_flight_computer(installed, policy)
 
 
+def test_what_to_change_in_main_cpp_is_told_for_the_one_there_is(tmp_path):
+    """That these changes work is what the tests above are about, which make them."""
+    policy = exported("gru-rate")[2]
+    folder = altered_firmware(tmp_path / "firmware")
+    main = (folder / "src" / "main.cpp").read_text().splitlines()
+    include, declaration, reset, update = activation(folder, policy)
+    assert (include.old, include.new) == (None, '#include "control/policy_controller.h"') and "control/pid_controller.h" in main[include.line - 1]
+    assert (declaration.old, declaration.new) == (None, "ctrl::PolicyController g_policy;") and main[declaration.line - 1] == "ctrl::PidController g_controller;"
+    assert reset.old == main[reset.line - 1] and reset.new.strip() == "g_policy.Reset();"
+    assert update.old == main[update.line - 1] and update.new.strip() == "g_state.gimbal_cmd = g_policy.Update(ci, dt);"
+
+    installed = firmware_with(policy, tmp_path / "installed")
+    assert activation(installed, policy) == [], "an export of the same name replaces the files, and that is all"
+    second = activation(installed, exported("linear-pid", "SecondController")[2])
+    assert [edit.new.strip() for edit in second][1:] == [
+        "ctrl::SecondController g_second_controller;", "g_second_controller.Reset();", "g_state.gimbal_cmd = g_second_controller.Update(ci, dt);"]
+    change_main(folder, {"g_controller.Update(ci, dt)": "Steer(ci, dt)"})
+    with pytest.raises(native.BuildError, match="has been rearranged"):
+        activation(folder, policy)
+
+
 def test_rows_are_flight_computers_of_their_own():
     """Whoever is reordered, copied or restarted goes on as alone, in single precision, too."""
     t, quat, readings = made_up_flight()
@@ -170,6 +195,28 @@ def test_launch_check_warns(tmp_path):
     assert "does not notice the launch of this rocket (it takes 104% of the nominal thrust)" in LaunchCheck(None, 1.04).problem
     assert "only just notices the launch of this rocket (it takes 95% of the nominal thrust)" in LaunchCheck(0.4, 0.95).problem
     assert LaunchCheck(0.3, 0.6).problem is None
+
+
+# --- pushing back --------------------------------------------------------------------------------------------------
+
+
+def test_a_lean_to_any_side_is_pushed_back():
+    """By the PID, and by a policy only if it has learned to. The signs are those of pid_controller.h: a nozzle angle x_deg
+    turns the rocket about +y, which is a lean toward +x, and y_deg about +x, a lean toward -y."""
+    pid = check_steering(atlas(), FirmwareController.from_spec(FirmwareSpec(ki=0.0), atlas(), dt=DT))
+    assert [a.toward for a in pid] == ["+x", "-x", "+y", "-y"]
+    np.testing.assert_allclose([(a.x_deg, a.y_deg) for a in pid], 2.4 * np.array([(-1, 0), (1, 0), (0, 1), (0, -1)]), atol=0.01)
+    model = linearize(atlas().plant, vertical_flight(atlas(), [float(np.mean(steered_window(atlas())))]))
+    np.testing.assert_allclose([a.turn for a in pid], -np.radians(2.4) * model.authority()[0].mean(), rtol=0.03)
+
+    def policy(gain: float) -> list[float]:
+        code = write_cpp(steady_hand(gain=gain), Surroundings(guidance("launch_attitude")), class_name="Pushing")
+        computer = FirmwareController(load_flight_computer(FIRMWARE, code), gains=(0.0, 0.0, 0.0), dt=DT, imu_rate=1660.0, baro_rate=50.0)
+        return [a.turn for a in check_steering(atlas(), computer)]
+
+    pushed = np.array([a.turn for a in pid]) * np.tanh(2.4 / 5.0) / (2.4 / 5.0)     # less for the tanh at the end of a network
+    np.testing.assert_allclose(policy(0.8), pushed, rtol=0.01, err_msg="also if it holds the attitude it had at the launch")
+    np.testing.assert_allclose(policy(-0.8), -pushed, rtol=0.01, err_msg="a policy that pushes the rocket over is found out")
 
 
 # --- finding and building -------------------------------------------------------------------------------------------

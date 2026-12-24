@@ -2,7 +2,8 @@
 
 Each job is ``python -m ember_sim.jobs RUN_DIR`` in a process group of its own, and talks to
 the server only through its run directory. Heavy jobs beyond ``max_heavy`` wait their turn;
-a single flight does not queue behind a night of training.
+a single flight does not queue behind a night of training. So that a flight starts at once,
+one process is kept ahead that has loaded everything already; see ``spare.py``.
 
 When the server exits it ends its jobs: it asks politely, waits, then terminates what is
 left. A training run that should outlive the Studio belongs in a terminal (``ember train``),
@@ -21,12 +22,14 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
 
 from ..runs import FINAL, Run, RunStore
+from .spare import SIGKILL, Recipe, Spare, WaitingProcess, signal_group
 from .threads import environment_for_jobs
 
 logger = logging.getLogger(__name__)
@@ -35,8 +38,8 @@ JOB_COMMAND = (sys.executable, "-m", "ember_sim.jobs")
 OUTPUT = "output.txt"  # in artifacts/
 MAX_LIGHT = 4          # every process that has loaded torch takes about half a gigabyte
 GRACE = 5.0            # s between terminating a process and killing it
-
-_SIGKILL = getattr(signal, "SIGKILL", signal.SIGTERM)  # Windows has only one way to end a process
+IDLE = 600.0           # s without a flight after which no process is kept ahead any more
+FLYING, DRAWING = 5.0, 1.0  # s that the next process waits, at most for a flight to end and then for the browser to show it
 
 
 class JobConflict(Exception):
@@ -114,6 +117,7 @@ class JobRunner:
         self._limits = {True: max_heavy, False: MAX_LIGHT}
         self._jobs: dict[str, _Job] = {}  # waiting and running, oldest first
         self._changed = threading.Condition(threading.RLock())
+        self.spare = Spare()
         self._closing = False
 
     def submit(self, run: Run) -> None:
@@ -138,6 +142,10 @@ class JobRunner:
             run.update(status="queued", ended=None, error=None)
             self.submit(run)
 
+    def expect(self) -> None:
+        """Somebody is about to fly, by all appearances: have a process ready for it. Returns at once."""
+        threading.Thread(target=lambda: self.spare.prepare(self._recipe(heavy=False)), daemon=True).start()
+
     def stop(self, run: Run) -> None:
         """Ask the job to finish cleanly; when asked again, end it."""
         with self._changed:
@@ -157,7 +165,8 @@ class JobRunner:
                 settle(run, "Nobody answered")  # its process is gone, so nobody else will write the ending
 
     def sweep(self, infos: Mapping[str, Mapping[str, Any]]) -> None:
-        """Mark runs of this computer whose process died without a word, whoever started them."""
+        """Mark runs of this computer whose process died without a word, whoever started them. Meant to be called every few seconds."""
+        self.spare.retire(IDLE)
         for run_id, info in infos.items():
             if abandoned(info):
                 with self._changed:
@@ -166,6 +175,7 @@ class JobRunner:
 
     def close(self, patience: float = 10.0) -> None:
         """End everything this runner started, and keep it from starting more."""
+        self.spare.close()
         with self._changed:
             self._closing = True
             for run_id, job in list(self._jobs.items()):
@@ -189,27 +199,43 @@ class JobRunner:
             busy = sum(j.heavy == job.heavy and j.process is not None for j in self._jobs.values())
             if job.process is None and busy < self._limits[job.heavy]:
                 try:
-                    job.process = self._spawn(job.run)
+                    job.process = self._spawn(job.run, job.heavy)
                 except OSError as e:
                     del self._jobs[run_id]
                     job.run.fail(f"cannot start a process for this job: {e}")
                     continue
                 threading.Thread(target=self._watch, args=(job, job.process), daemon=True).start()
 
-    def _spawn(self, run: Run) -> subprocess.Popen:
+    def _recipe(self, *, heavy: bool) -> Recipe:
         import_path = [str(Path(__file__).parents[2]), os.environ.get("PYTHONPATH", "")]  # the child must run this very code
-        env = {**environment_for_jobs(), "PYTHONPATH": os.pathsep.join(filter(None, import_path)), "PYTHONUNBUFFERED": "1", "EMBER_RUNS": str(self.store.root)}
+        env = {**environment_for_jobs(heavy=heavy), "PYTHONPATH": os.pathsep.join(filter(None, import_path)), "PYTHONUNBUFFERED": "1", "EMBER_RUNS": str(self.store.root)}
+        return Recipe(JOB_COMMAND, self.cwd, env)
+
+    def _spawn(self, run: Run, heavy: bool) -> subprocess.Popen:
         self.cwd.mkdir(parents=True, exist_ok=True)
         run.update(progress_text="")
-        with open(run.file("artifacts", OUTPUT), "wb") as output:
-            return subprocess.Popen(
-                [*JOB_COMMAND, str(run.path)], cwd=self.cwd, env=env, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
-                start_new_session=True,  # Ctrl-C in the server's terminal must not reach jobs before the server has asked them to stop
-            )
+        recipe, output = self._recipe(heavy=heavy), run.file("artifacts", OUTPUT)
+        process = self.spare.take(recipe, run.path, output)
+        if process is None:
+            with open(output, "wb") as file:
+                process = subprocess.Popen([*recipe.command, str(run.path)], stdin=subprocess.DEVNULL, stdout=file, **recipe.options)
+        threading.Thread(target=self._replace, args=(run.id,), daemon=True).start()
+        return process
+
+    def _replace(self, run_id: str) -> None:
+        """Who flies once flies again, so have the next process ready. But loading it takes a core, which this flight and its picture need first."""
+        with self._changed:
+            self._changed.wait_for(lambda: run_id not in self._jobs, FLYING)
+        time.sleep(DRAWING)
+        self.spare.prepare(self._recipe(heavy=False))
 
     def _watch(self, job: _Job, process: subprocess.Popen) -> None:
         code = process.wait()
-        _signal_group(process, signal.SIGTERM)  # a solver it had started may still be running
+        signal_group(process, signal.SIGTERM)  # a solver it had started may still be running
+        output = job.run.path / "artifacts" / OUTPUT
+        if isinstance(process, WaitingProcess) and not output.exists():  # it did not live to see its run
+            with suppress(OSError):
+                output.write_bytes(process.last_words())
         with self._changed:
             del self._jobs[job.run.id]
             settle(job.run, _describe_exit(code))
@@ -221,22 +247,13 @@ class JobRunner:
 def _describe_exit(code: int) -> str:
     if code >= 0:
         return f"The job ended without recording a result (exit code {code})"
-    hint = ", which usually means that memory ran out" if -code == _SIGKILL else ""
+    hint = ", which usually means that memory ran out" if -code == SIGKILL else ""
     return f"The job was ended by signal {-code} ({signal.strsignal(-code)}){hint}"
 
 
 def _end(process: subprocess.Popen) -> None:
-    _signal_group(process, signal.SIGTERM)
+    signal_group(process, signal.SIGTERM)
     try:
         process.wait(GRACE)
     except subprocess.TimeoutExpired:
-        _signal_group(process, _SIGKILL)
-
-
-def _signal_group(process: subprocess.Popen, how: int) -> None:
-    """Signal a job and everything it started."""
-    if os.name == "nt":
-        process.terminate()
-        return
-    with suppress(ProcessLookupError, PermissionError):  # macOS says EPERM for a group that is only zombies
-        os.killpg(process.pid, how)
+        signal_group(process, SIGKILL)

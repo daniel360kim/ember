@@ -39,12 +39,12 @@ class FlowSolution:
     cl: float = 0.0
     cs: float = 0.0
     reynolds: float | None = None
-    ca_parts: dict[str, float] = field(default_factory=dict)   # "pressure", "friction", "base"
+    ca_parts: dict[str, float] = field(default_factory=dict)   # "pressure", "friction", "base", "edges" of fins thinner than 4 cells
     mesh: TriMesh | None = None
     cp: np.ndarray | None = None                                 # (faces,) pressure coefficient
     slices: list[FieldSlice] = field(default_factory=list)
     history: dict[str, np.ndarray] = field(default_factory=dict)  # convergence, equal lengths
-    info: dict = field(default_factory=dict)                      # grid size, seconds, converged, warnings
+    info: dict = field(default_factory=dict)                      # grid size, seconds, converged, warnings, notes, estimated: parts of ca from elsewhere
 
     def point(self) -> AeroPoint:
         return AeroPoint(self.mach, self.alpha, self.ca, self.cn, self.cm, self.phi, self.cy, self.cl, self.cs, self.reynolds,

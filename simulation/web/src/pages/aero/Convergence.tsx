@@ -10,9 +10,10 @@ import type { Flow } from "./flow";
 /** Residuals and coefficients over the iterations of a finished solution. */
 export function Convergence({ flow }: { flow: Flow }) {
   const table = useMemo(() => {
-    const names = Object.keys(flow.history);
-    const length = Math.max(0, ...names.map((n) => flow.history[n]!.length));
-    return new MetricsTable(Array.from({ length }, (_, i) => ({ iteration: i, ...Object.fromEntries(names.map((n) => [n, flow.history[n]![i] ?? null])) })));
+    const { step, ...measured } = flow.history;
+    const names = Object.keys(measured);
+    const length = Math.max(0, ...names.map((n) => measured[n]!.length));
+    return new MetricsTable(Array.from({ length }, (_, i) => ({ iteration: step?.[i] ?? i, ...Object.fromEntries(names.map((n) => [n, measured[n]![i] ?? null])) })));
   }, [flow]);
   if (table.rows.length === 0) {
     return (

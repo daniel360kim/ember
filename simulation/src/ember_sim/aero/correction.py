@@ -8,12 +8,14 @@ force of an inviscid panel method, is NaN in the sample and stays uncorrected.
 
 Samples of an inviscid solver are compared with the engineering model without its viscous parts.
 Otherwise the correction would take those away: the crossflow drag of the body, the vortex lift and
-stall of the fins, the widening of the body by its boundary layer.
+stall of the fins, the widening of the body by its boundary layer. They count at small incidence only.
+Beyond it air leaves the edges of the fins and the sides of the body. The panel method knows nothing of
+that, and the solvers on a grid develop a part of it by numerical error, which would count twice.
 """
 
 from __future__ import annotations
 
-from typing import Callable
+from typing import Any, Callable, Mapping
 
 import numpy as np
 import torch
@@ -26,6 +28,8 @@ from .flow import smoothstep
 #: ``AeroPoint.source`` of solvers that know neither friction nor separation. Their axial force is
 #: left out for that reason.
 INVISCID = ("panel", "euler", "su2-euler")
+#: Largest incidence at which such a sample counts.
+ATTACHED = np.radians(5.0)
 
 #: Distance beyond the last sample over which the correction dies out.
 FADE_ALPHA = np.radians(10.0)
@@ -75,11 +79,18 @@ class DatabaseCorrection(nn.Module):
         return np.stack([at_rest[:, 0], at_rest[:, 2] * self.ref_length])
 
 
+def is_inviscid(source: str, meta: Mapping[str, Any]) -> bool:
+    """Whether a sample knows neither friction nor separation. ``meta`` is that of an ``AeroPoint``: the lattice Boltzmann solver
+    resolves the boundary layer only at Reynolds numbers far below those of a flight, and says there whether it did."""
+    return source in INVISCID or meta.get("friction_resolved") is False
+
+
 def _baseline(points: list[AeroPoint], viscous: Baseline, inviscid: Baseline) -> dict[str, np.ndarray]:
-    """What the engineering model says to the same question: with or without viscosity, like the source."""
+    """What the engineering model says to the same question: with or without viscosity, like the source. NaN where it does not count."""
     full, attached = viscous(points), inviscid(points)
-    without = np.isin([p.source for p in points], INVISCID)
-    return {k: np.where(without, np.nan if k == "ca" else attached[k], full[k]) for k in full}
+    without = np.array([is_inviscid(p.source, p.meta) for p in points])
+    beyond = np.array([p.alpha for p in points]) > ATTACHED + 1e-6
+    return {k: np.where(without, np.where(beyond | (k == "ca"), np.nan, attached[k]), full[k]) for k in full}
 
 
 def _differences(database: AeroDatabase, ours: dict[str, np.ndarray]) -> np.ndarray:
@@ -164,8 +175,8 @@ def fit_correction(database: AeroDatabase, viscous: Baseline, inviscid: Baseline
     Works for a full grid, a single sweep or scattered points: samples are first joined along
     incidence at each Mach number, then across Mach number. Repeated samples, including several
     roll angles, are averaged. A sample is reproduced exactly unless another one lies within
-    0.005 of its Mach number, which makes the two one sweep, or its source is ``INVISCID``: then
-    what viscosity does is added to it.
+    0.005 of its Mach number, which makes the two one sweep, or it is inviscid: then what viscosity
+    does is added to it, and beyond ``ATTACHED`` it is left out.
 
     Args:
         viscous: coefficients of the engineering model as it flies.

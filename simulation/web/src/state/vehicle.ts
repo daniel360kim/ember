@@ -6,7 +6,7 @@ import type { VehicleSpec } from "../api/specs";
 import type { Analysis, FieldError, MeshComponent } from "../api/types";
 import { equal } from "../lib/equal";
 import { refreshVehicles } from "./catalog";
-import { useQuery } from "./query";
+import { fetchQuery, useQuery } from "./query";
 import { useSettings } from "./settings";
 
 /**
@@ -222,11 +222,19 @@ function toVehicleMesh({ header, arrays }: Container<{ components: MeshComponent
 
 /** Shape and stations of a vehicle as a run was made with it. Runs with the same vehicle share them. */
 export function useRunVehicle(vehicle: VehicleSpec | null): { mesh: VehicleMesh | null; analysis: Analysis | null; error: Error | null } {
-  const key = useMemo(() => vehicle && JSON.stringify(vehicle.stages), [vehicle]);
+  const key = useMemo(() => vehicle && shapeKey(vehicle), [vehicle]);
   const mesh = useQuery(key && `run-mesh:${key}`, () => loadMesh(vehicle!));
   const analysis = useQuery(key && `run-analysis:${key}`, () => api.vehicles.analyze(vehicle!));
   return { mesh: mesh.data, analysis: analysis.data, error: mesh.error ?? analysis.error };
 }
+
+/** The same outside a component, for a run that is about to be shown. */
+export async function fetchRunVehicle(vehicle: VehicleSpec): Promise<void> {
+  const key = shapeKey(vehicle);
+  await Promise.all([fetchQuery(`run-mesh:${key}`, () => loadMesh(vehicle)), fetchQuery(`run-analysis:${key}`, () => api.vehicles.analyze(vehicle))]);
+}
+
+const shapeKey = (vehicle: VehicleSpec): string => JSON.stringify(vehicle.stages);
 
 const identities = new WeakMap<object, number>();
 let identityCount = 0;

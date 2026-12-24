@@ -13,26 +13,41 @@ interface SideViewProps {
   analysis: Analysis | null;
   selected?: string | null;
   onSelect?: (name: string) => void;
+  /** Another vehicle to compare with. What looks different in it is drawn as a dashed outline, from the same tail and at a scale that suits both. */
+  against?: VehicleMesh | null;
 }
 
 const MARGIN = { left: 14, right: 22, top: 32, bottom: 40 };
 
 /** Rocket in side view, nose to the left, with its inside, centre of gravity and centre of pressure. */
-export function SideView({ mesh, analysis, selected, onSelect }: SideViewProps) {
+export function SideView({ mesh, analysis, selected, onSelect, against = null }: SideViewProps) {
   const host = useRef<HTMLDivElement>(null);
   const size = useSize(host);
-  const parts = useMemo(() => mesh.components.map((c) => ({ ...c, outlines: outlinesOf(c.vertices, c.faces) })).filter((p) => p.outlines.length > 0), [mesh]);
+  const parts = useMemo(() => partsOf(mesh), [mesh]);
+  const others = useMemo(() => (against ? partsOf(against).filter((o) => !o.internal && !parts.some((p) => p.name === o.name && sameShape(p, o))) : []), [against, parts]);
   return (
     <div ref={host} className={styles.view}>
-      {size && size.width > 0 && parts.length > 0 && <Drawing {...size} parts={parts} analysis={analysis} selected={selected} onSelect={onSelect} />}
+      {size && size.width > 0 && parts.length > 0 && <Drawing {...size} parts={parts} others={others} analysis={analysis} selected={selected} onSelect={onSelect} />}
     </div>
   );
 }
 
 type Part = VehicleMesh["components"][number] & { outlines: Outline[] };
 
-function Drawing({ width, height, parts, analysis, selected, onSelect }: { width: number; height: number; parts: Part[] } & Omit<SideViewProps, "mesh">) {
-  const pieces = parts.flatMap((p) => p.outlines);
+const partsOf = (mesh: VehicleMesh): Part[] => mesh.components.map((c) => ({ ...c, outlines: outlinesOf(c.vertices, c.faces) })).filter((p) => p.outlines.length > 0);
+
+const sameShape = (a: Part, b: Part): boolean => a.vertices.length === b.vertices.length && a.vertices.every((v, i) => Math.abs(v - b.vertices[i]!) < 1e-6);
+
+interface DrawingProps extends Omit<SideViewProps, "mesh" | "against"> {
+  width: number;
+  height: number;
+  parts: Part[];
+  /** Of the other vehicle, as far as they are different. */
+  others: Part[];
+}
+
+function Drawing({ width, height, parts, others, analysis, selected, onSelect }: DrawingProps) {
+  const pieces = [...parts, ...others].flatMap((p) => p.outlines);
   const tail = Math.min(...pieces.map((o) => o.z[0]!));
   const nose = Math.max(...pieces.map((o) => o.z.at(-1)!));
   const reach = Math.max(...pieces.flatMap((o) => [Math.max(...o.top), -Math.min(...o.bottom)]), 1e-6);
@@ -65,6 +80,7 @@ function Drawing({ width, height, parts, analysis, selected, onSelect }: { width
             />
           );
         })}
+      {others.length > 0 && <path d={others.flatMap((p) => p.outlines).map(path).join("")} className={styles.other} />}
       <Ruler tail={tail} nose={nose} x={x} y={middle + reach * scale + 10} />
       {analysis && <Marks analysis={analysis} x={x} y={middle} edge={middle - reach * scale - 12} width={width} />}
     </svg>

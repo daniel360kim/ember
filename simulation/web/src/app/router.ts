@@ -32,6 +32,13 @@ export function navigate(page: PageId, args?: string[], query?: Query): void {
   location.hash = href(page, args, query);
 }
 
+/** Aborts when the user goes elsewhere. Another choice within a page, as with `useQueryParam`, does not count. */
+export function leaving(): AbortSignal {
+  const left = new AbortController();
+  addEventListener("hashchange", () => left.abort(), { once: true });
+  return left.signal;
+}
+
 let current: { hash: string; route: Route } | null = null;
 const listeners = new Set<() => void>();
 

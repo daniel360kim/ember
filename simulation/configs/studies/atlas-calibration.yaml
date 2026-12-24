@@ -1,0 +1,20 @@
+# What does a flight say about the rocket? Here about the motor and the gimbal of the Atlas.
+#
+#     ember calibrate configs/studies/atlas-calibration.yaml
+#
+# The log is what the flight computer writes to its SD card. It is not a real flight: Ember has flown an Atlas that differs from
+# its file in a known way, and made a log of it with all the noise of the sensors. Thrust -5 %, burn time +3 %, drag +12 %, gimbal
+# zero +0.5 and -0.3 degrees, gimbal travel +12 and -6 %, and a wind of 1 m/s from the west and 0.8 m/s from the north that nobody
+# has measured. Every estimate comes with its uncertainty, and what one flight cannot tell stays close to the usual value.
+#
+# For a log of your own, put its path here and describe the day as well as you know it, for example
+#     environment:
+#       site: {elevation: 200}
+#       wind: {model: power_law, speed: 2.5, from_deg: 270}
+name: atlas calibration
+vehicle: atlas
+log: ../logs/atlas-simulated.bin
+environment:
+  wind: {model: none}
+launch: {mode: rail, rail_length: 1.8}
+parameters: [thrust_scale, burn_time_scale, gimbal_bias, gimbal_gain]

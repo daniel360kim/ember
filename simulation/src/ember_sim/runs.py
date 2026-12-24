@@ -17,7 +17,7 @@ terminal shows up live in the browser and nothing is lost when the server restar
             flights/<n>.npz   sim.result.Flight, 0 is the nominal one
             flights.json      {"flights": [summary, ...], "statistics": {...}}
             flow/<n>.npz      aero.solution.FlowSolution
-            flow.json         [one object per solution]
+            flow.json         [one object per condition, solved or not]
             database.json     aero.database.AeroDatabase
             output.txt        what a subprocess printed
         STOP            exists when someone asked the job to stop
@@ -26,11 +26,13 @@ terminal shows up live in the browser and nothing is lost when the server restar
 from __future__ import annotations
 
 import contextlib
+import importlib.util
 import json
 import math
 import os
 import platform
 import re
+import runpy
 import secrets
 import shutil
 import subprocess
@@ -46,6 +48,10 @@ import yaml
 Status = Literal["queued", "running", "stopping", "done", "stopped", "failed"]
 FINAL = ("done", "stopped", "failed")
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$")
+
+# A configuration is written once and read several times on the way to a flight. libyaml takes a tenth of the time.
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+_YAML_DUMPER = getattr(yaml, "CSafeDumper", yaml.SafeDumper)
 
 
 def _now() -> str:
@@ -98,14 +104,21 @@ def _locked(path: Path, patience: float = 5.0) -> Iterator[None]:
         lock.unlink(missing_ok=True)
 
 
-def _git_info() -> dict[str, Any]:
-    def git(*args: str) -> str:
-        return subprocess.run(["git", *args], cwd=Path(__file__).parent, capture_output=True, text=True, timeout=5, check=True).stdout.strip()
-
+def _git_info(folder: Path = Path(__file__).parent) -> dict[str, Any]:
+    """Which version of the source code this is; empty if it does not come from a repository."""
     try:
-        return {"commit": git("rev-parse", "HEAD"), "branch": git("rev-parse", "--abbrev-ref", "HEAD"), "dirty": bool(git("status", "--porcelain", "-uno"))}
+        status = subprocess.run(["git", "status", "--porcelain=v2", "--branch", "-uno"], cwd=folder, capture_output=True, text=True, timeout=5, check=True).stdout
     except (OSError, subprocess.SubprocessError):
         return {}
+    lines = status.splitlines()
+    facts = dict(line.removeprefix("# branch.").split(" ", 1) for line in lines if line.startswith("# branch."))
+    return {"commit": facts["oid"], "branch": facts["head"], "dirty": any(not line.startswith("#") for line in lines)}
+
+
+def _torch_version() -> str:
+    """Read from its file, because to load torch takes seconds in which nobody would know that a run has been made."""
+    folder = Path(importlib.util.find_spec("torch").origin).parent
+    return runpy.run_path(str(folder / "version.py"))["__version__"]
 
 
 class Run:
@@ -130,8 +143,7 @@ class Run:
 
     @property
     def config(self) -> dict[str, Any]:
-        loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)      # ten times as fast, if the package was built with it
-        return yaml.load((self.path / "config.yaml").read_text(encoding="utf-8"), loader) or {}     # noqa: S506  both are safe
+        return yaml.load((self.path / "config.yaml").read_text(encoding="utf-8"), Loader=_YAML_LOADER) or {}
 
     def start(self) -> None:
         self._started = time.monotonic()
@@ -214,13 +226,11 @@ class RunStore:
         path = self.root / run_id
         path.mkdir(parents=True)
         plain = config.model_dump(mode="json", by_alias=True) if hasattr(config, "model_dump") else json_safe(config)
-        (path / "config.yaml").write_text(yaml.safe_dump(plain, sort_keys=False, allow_unicode=True), encoding="utf-8")
-        import torch
-
+        (path / "config.yaml").write_text(yaml.dump(plain, Dumper=_YAML_DUMPER, sort_keys=False, allow_unicode=True), encoding="utf-8")
         info = {
             "id": run_id, "kind": kind, "name": name, "status": "queued", "created": _now(), "progress": 0.0,
             "summary": json_safe(dict(summary or {})), "git": _git_info(),
-            "versions": {"python": platform.python_version(), "torch": torch.__version__, "platform": platform.platform()},
+            "versions": {"python": platform.python_version(), "torch": _torch_version(), "platform": platform.platform()},
         }
         _write_atomic(path / "run.json", json.dumps(info, indent=1))
         return Run(path)

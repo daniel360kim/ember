@@ -1,4 +1,4 @@
-"""Jobs as real child processes; see toy_jobs.py for what they do."""
+"""Jobs as real child processes; see toy_jobs.py for what they do. Nothing may depend on whether the process was started for the job or waited for it."""
 
 import os
 import platform
@@ -6,7 +6,7 @@ import subprocess
 import sys
 
 import pytest
-from studio_support import until
+from studio_support import alive, until
 
 from ember_sim import jobs
 from ember_sim.runs import FINAL, RunStore
@@ -19,11 +19,20 @@ def store(workspace):
     return RunStore(workspace.root / "runs")
 
 
-@pytest.fixture
-def runner(store, workspace):
+@pytest.fixture(params=["new", "waiting"])
+def runner(request, store, workspace):
     runner = JobRunner(store, cwd=workspace.root, max_heavy=1)
+    if request.param == "waiting":
+        wait_for_spare(runner)
     yield runner
     runner.close(patience=1)
+
+
+def wait_for_spare(runner):
+    """Have a process that waits; returns its id."""
+    runner.cwd.mkdir(parents=True, exist_ok=True)
+    runner.expect()
+    return until(lambda: runner.spare.pid)
 
 
 def new_run(store, name, kind="flight", **config):
@@ -32,15 +41,6 @@ def new_run(store, name, kind="flight", **config):
 
 def ended(run):
     return until(lambda: run.info["status"] in FINAL and run.info)
-
-
-def alive(pid):
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    with open(f"/proc/{pid}/stat") as f:
-        return f.read().rpartition(")")[2].split()[0] != "Z"
 
 
 def test_success(runner, store):

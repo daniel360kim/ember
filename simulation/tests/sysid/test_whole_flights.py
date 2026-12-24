@@ -30,11 +30,11 @@ def test_a_finned_rocket_with_an_altimeter(tmp_path):
     top = result.apogee()
     assert abs(top["after"] / top["recorded"] - 1.0) < 0.005 < 0.03 < abs(top["before"] / top["recorded"] - 1.0)
     # A simulated rocket that is through earlier than the real one must not open its parachute while the two are still compared.
-    weak = np.zeros((1, len(result.experiment.unknowns)))
-    weak[0, 0] = -3.0
-    early = result.experiment.fly(weak)[0]
-    assert early.event("apogee").time < result.experiment.horizon and early.event("deploy") is None
-    assert result.experiment.whole_flights(weak)[0].event("deploy") is not None
+    draggy = np.zeros((1, len(result.experiment.unknowns)))
+    draggy[0, 1] = 6.0
+    early = result.experiment.fly(draggy)[0]
+    assert early.event("apogee").time < result.experiment.horizon - 0.5 and early.event("deploy") is None
+    assert result.experiment.whole_flights(draggy)[0].event("deploy") is not None
 
 
 def test_the_nozzle_of_atlas_from_the_log_of_its_flight_computer(tmp_path):

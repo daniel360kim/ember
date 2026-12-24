@@ -1,0 +1,47 @@
+import { useMemo } from "react";
+import { ApiError, api } from "../../../api/client";
+import type { MissionSpec, VehicleSpec } from "../../../api/specs";
+import { usePaced } from "../../../lib/dom";
+import { sentence } from "../../../lib/format";
+import { placeName } from "../../../lib/path";
+import { Flight } from "../../../state/flights";
+import { useInStep } from "../../../state/query";
+import { useVehicle } from "../../../state/vehicle";
+import { forVehicle, type Mission } from "./mission";
+
+/** ms between flights while settings keep changing, so that a number can be typed without one for every digit. */
+const PACE = 100;
+/** ms after which a flight is given up when its settings are no longer the present ones. A shorter one is shown on the way. */
+const PATIENCE = 250;
+
+/** What a flight with the settings on screen would be. */
+export interface Preview {
+  /** The last one that was flown for this vehicle; null before the first. */
+  flight: Flight | null;
+  /** The settings have changed since, and their flight is on its way. */
+  stale: boolean;
+  /** Why there is none with the present settings, in a sentence. */
+  problem: string | null;
+}
+
+/** Everything that decides the nominal flight. Another name or number of flights makes no difference to it. */
+export const nominalMission = (mission: Mission, vehicle: VehicleSpec): MissionSpec => ({ ...forVehicle(mission, vehicle), vehicle, name: "", flights: 1, dispersions: { enabled: false, parameters: {} } });
+
+/** Why the server refuses, with the place of the first mistake if it names one. */
+function reasonOf(error: Error, mission: MissionSpec): string {
+  const [first] = error instanceof ApiError ? error.errors : [];
+  return sentence(first?.path ? `${placeName(mission, first.path)}: ${first.message}` : error.message);
+}
+
+/** Flies as soon as the settings change. `ready`: they are complete and without mistakes. */
+export function usePreview(mission: Mission, vehicle: VehicleSpec, ready: boolean): Preview {
+  const id = useVehicle((s) => s.id);
+  const { type } = forVehicle(mission, vehicle).controller;
+  // It flies hundreds of short flights in its head for every step of a real one.
+  const slow = type === "mppi";
+  const wanted = useMemo(() => (ready && !slow ? nominalMission(mission, vehicle) : null), [mission, vehicle, ready, slow]);
+  const flown = usePaced(wanted, PACE);
+  const key = useMemo(() => flown && `preview:${JSON.stringify(flown)}`, [flown]);
+  const { data, error, stale } = useInStep(key, async (signal) => new Flight(await api.preview(flown!, signal)), id ?? "", PATIENCE);
+  return { flight: data, stale: stale || flown !== wanted, problem: slow ? "MPPI takes too long to be flown with every change." : error && flown && reasonOf(error, flown) };
+}

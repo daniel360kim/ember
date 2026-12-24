@@ -9,8 +9,8 @@ import torch
 from ember_sim.core.params import EpisodeParams
 from ember_sim.core.state import S
 from ember_sim.io.v1_yaml import load_vehicle
-from ember_sim.sim.vehicle import compass_direction, compile_vehicle
-from ember_sim.spec import Airbrakes, EnvironmentSpec, FinControl, LaunchSpec, ReactionWheel, Stage, VehicleSpec
+from ember_sim.sim.vehicle import compass_direction, compile_vehicle, relocate
+from ember_sim.spec import Airbrakes, EnvironmentSpec, FinControl, LaunchSpec, PhysicsOptions, ReactionWheel, Stage, VehicleSpec
 from ember_sim.spec.vehicle import BodyTube, FinSet, MotorMount, NoseCone, Structure
 
 F64 = torch.float64
@@ -93,6 +93,35 @@ def test_bending_is_followed_until_a_stage_drops_off():
     assert "flex" not in payload.layout
     glider = compile_vehicle(VehicleSpec(name="glider", stages=[top], structure=stiff)).plant
     assert "flex" in glider.layout, "a rocket may be flexible without any motor"
+
+
+def test_a_relocated_vehicle_is_the_one_compiled_there(atlas):
+    """With two stages and every optional subsystem, in the air and on the rail. The first one stays what it was."""
+    spec = finned(control=FinControl(), airbrakes=Airbrakes(area=1e-3, station=0.5), reaction_wheel=ReactionWheel(), structure=Structure(flexible=True, frequency_hz=33.0))
+    spec.stages.append(atlas.stages[0].model_copy(update={"name": "booster"}))
+    here = (EnvironmentSpec(), LaunchSpec(mode="pad"), PhysicsOptions())
+    there = (EnvironmentSpec(site={"elevation": 1500.0, "latitude_deg": 40.0}, wind={"model": "power_law", "speed": 6.0, "from_deg": 200.0},
+                             turbulence={"model": "dryden", "intensity": 0.2}),
+             LaunchSpec(mode="rail", rail_length=2.0, elevation_deg=80.0, azimuth_deg=30.0, rail_friction=0.1), PhysicsOptions(jet_damping=False))
+    vehicle = compile_vehicle(spec, here[0], here[1], physics=here[2])
+    for wanted, moved in ((there, relocate(vehicle, there[0], there[1], physics=there[2])), (here, vehicle)):
+        reference = compile_vehicle(spec, wanted[0], wanted[1], physics=wanted[2])
+        assert len(moved.configurations) == 2 and moved.warnings == reference.warnings and moved.spec is spec
+        for a, b in zip(moved.configurations, reference.configurations):
+            for on_rail in (0.0, 1.0):
+                t, x, u, ctx = conditions(b.plant)
+                ctx = ctx.replace(on_rail=ctx.on_rail * on_rail)
+                torch.testing.assert_close(a.plant(t, x, u, ctx), b.plant(t, x, u, ctx), rtol=0, atol=0)
+            assert (a.plant.guide is None) == (b.plant.guide is None)
+
+
+def conditions(plant, rows=8):
+    """Rockets somewhere over the site, in all attitudes, some of them still on the rail if there is one."""
+    generator = torch.Generator().manual_seed(1)
+    draw = lambda n, spread: spread * torch.randn(rows, n, generator=generator, dtype=F64)  # noqa: E731
+    quat = torch.nn.functional.normalize(draw(4, 1.0), dim=-1)
+    x = torch.cat([draw(2, 30.0), draw(1, 100.0).abs(), quat, draw(3, 20.0), draw(3, 1.0), draw(plant.layout.dim - S.OMEGA.stop, 0.05)], dim=-1)
+    return draw(1, 2.0).abs(), x, draw(plant.controls.dim, 0.05), plant.context(EpisodeParams.nominal(rows, dtype=F64), ignite=True)
 
 
 def test_launch_direction_is_a_compass_bearing(atlas):

@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import type { JsonSchema, RunInfo } from "../../../api/types";
 import { useSavedDesigns } from "../../../domain/controllers";
+import { guessText } from "../../../domain/pace";
 import { RunList } from "../../../domain/RunList";
 import { MOST_COMPARED } from "../../../domain/slots";
 import { formatNumber, plural } from "../../../lib/format";
@@ -11,7 +12,7 @@ import { Button, Checkbox, CompareIcon, Field, NumberField, TextField, tip, useC
 import styles from "../control.module.css";
 import { canSteer } from "../data";
 import { ConditionsForm } from "../jobs/ConditionsForm";
-import { guessText, useComparisonPace } from "../jobs/pace";
+import { useComparisonPace } from "../jobs/pace";
 import { useStart } from "../jobs/useStart";
 import { usePage, type Design } from "../page";
 import { compareConfig, comparisonName, entrantsFor, usualChoice, type CompareSettings, type Entrant, type EntrantGroup } from "./entrants";

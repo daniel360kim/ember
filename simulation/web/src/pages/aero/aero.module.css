@@ -461,6 +461,19 @@ section.part:not(:has(> header)) {
   color: var(--text-dim);
 }
 
+.worth {
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+}
+
+.solverNote {
+  margin-top: var(--s2);
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+}
+
 /* --- picture -------------------------------------------------------------------------------------- */
 
 .picture {

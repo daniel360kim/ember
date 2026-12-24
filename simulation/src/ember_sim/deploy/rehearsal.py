@@ -6,8 +6,8 @@
     r.moments       # ARMED at 0 s, BOOST at 0.29 s, COAST at 3.55 s, ...
     r.problems      # what a flier should know before trying this
 
-A mission with the controller 'firmware' flies in the same way. Here a trained policy can be on the flight
-computer, too, and the flight computer is watched until some seconds after touchdown.
+A mission with the controller 'firmware' flies in the same way. Here the flight computer is watched until some
+seconds after touchdown, so that it can notice the landing.
 """
 
 from __future__ import annotations
@@ -16,7 +16,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from ..control.factory import policy_source
 from ..dynamics.compiled import CompiledPlant
+from ..learn.policy import checkpoint_path
 from ..sim.assemble import build_loop
 from ..sim.dispersion import sample_dispersions
 from ..sim.flight import FlightSimulator
@@ -25,7 +27,6 @@ from ..sim.statistics import GENTLE
 from ..sim.vehicle import compile_vehicle, find_vehicle
 from ..spec.control import EstimatorSpec, FirmwareSpec, GuidanceSpec, PolicySpec
 from ..spec.mission import MissionSpec
-from .export import export_policy
 from .firmware import FirmwareController, check_launch
 
 if TYPE_CHECKING:
@@ -34,6 +35,7 @@ if TYPE_CHECKING:
 
 _ON_THE_GROUND = 12.0       # s for which the flight computer is watched after touchdown. It takes 5 to be sure of it, and may start over once
 _LATE = 0.25                # s, difference between two events that is worth a remark
+_UNSTEERED = 0.3            # s in free flight without steering that a rocket gets over
 
 
 @dataclass(frozen=True)
@@ -57,9 +59,9 @@ def rehearse(mission: MissionSpec, *, number: int = 0, store: "RunStore | None" 
     """Fly a mission with the flight computer in charge.
 
     Args:
-        mission: with a controller that runs on the flight computer, its own PID ('firmware') or a
-            trained 'policy', which is exported to C++ for this. Estimator and guidance do not count,
-            because the firmware brings its own.
+        mission: with a controller that runs on the flight computer: 'firmware', its own PID or a policy
+            on board, or a trained 'policy', which goes on board for this. Estimator and guidance do not
+            count, because the firmware brings its own.
         number: which flight of a Monte Carlo batch; 0 is the nominal one. It has the rocket, the weather and the sensor
             noise of that flight.
         store: where run ids are looked up; the default run folder when omitted.
@@ -68,7 +70,7 @@ def rehearse(mission: MissionSpec, *, number: int = 0, store: "RunStore | None" 
     design, folder = find_vehicle(mission.vehicle, base_dir)
     vehicle = compile_vehicle(design, mission.environment, mission.launch, physics=mission.simulation.physics, base_dir=folder)
     dt = 1.0 / design.avionics.control_rate
-    computer = _flight_computer(mission, vehicle, dt, store, base_dir=Path(base_dir or "."), vehicle_dir=folder)
+    computer = FirmwareController.from_spec(_on_board(mission, store, base_dir), vehicle, dt=dt)
     loop = build_loop(vehicle, estimator=EstimatorSpec(type="mahony"), guidance=GuidanceSpec(), controller=computer, dt=dt)
     settings = mission.simulation.model_copy(update={"stop": "landing", "dtype": "float64", "device": None})
     simulator = FlightSimulator(vehicle, settings, mission.launch, loop, rhs=CompiledPlant, ground_time=_ON_THE_GROUND)
@@ -82,16 +84,17 @@ def rehearse(mission: MissionSpec, *, number: int = 0, store: "RunStore | None" 
     return Rehearsal(flight, moments, problems)
 
 
-def _flight_computer(mission: MissionSpec, vehicle: "Vehicle", dt: float, store: "RunStore | None", *, base_dir: Path, vehicle_dir: Path) -> FirmwareController:
+def _on_board(mission: MissionSpec, store: "RunStore | None", base_dir: str | Path | None) -> FirmwareSpec:
+    """The flight computer that takes the place of the controller of a mission."""
     match mission.controller:
         case FirmwareSpec() as spec:
-            return FirmwareController.from_spec(spec.model_copy(update={"opens_parachute": True}), vehicle, dt=dt)
-        case PolicySpec(checkpoint=checkpoint):
-            file = base_dir / checkpoint
-            export = export_policy(file if file.is_file() else checkpoint, vehicle=vehicle.spec, store=store, base_dir=vehicle_dir, class_name="RehearsedPolicy")
-            return FirmwareController.from_spec(FirmwareSpec(), vehicle, dt=dt, policy=export.cpp)
+            policy = spec.policy
+        case PolicySpec(checkpoint=policy):
+            spec = FirmwareSpec()
         case other:
             raise ValueError(f"a {other.type!r} controller does not run on the flight computer; use 'firmware' for its own PID or a trained 'policy'")
+    located = policy and str(checkpoint_path(policy_source(policy, base_dir), store))
+    return spec.model_copy(update={"policy": located, "opens_parachute": True})
 
 
 def _problems(flight: Flight, moments: list[Moment], released: FlightEvent | None, parachutes: list[str]) -> list[str]:
@@ -103,6 +106,9 @@ def _problems(flight: Flight, moments: list[Moment], released: FlightEvent | Non
     problems = []
     if flight.event("lost_control"):
         problems.append("The rocket fell over while the motor burned")
+    free = flight.event("rail_exit") or flight.event("liftoff")
+    if free is not None and entered["BOOST"] - free.time > _UNSTEERED:
+        problems.append(f"The flight computer noticed the launch {entered['BOOST'] - free.time:.1f} s after the rocket was free. Until then nothing steered it")
     burnouts = [e.time for e in flight.events if e.name == "burnout"]
     if "COAST" in entered and burnouts and max(burnouts) - entered["COAST"] > _LATE:
         problems.append(f"The flight computer took the motor for burnt out {max(burnouts) - entered['COAST']:.1f} s too early")

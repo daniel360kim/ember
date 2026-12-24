@@ -107,6 +107,7 @@ class _Group:
         settings: logarithms of the strengths, of the correlation times (s), and of the noise of each channel.
         usual: the same as far as they are known beforehand.
         known: there is nothing to be learned about them.
+        edges: (n,) for each channel, what single values may be off by on top of the noise, because something jumps there.
     """
 
     processes: tuple[str, ...]
@@ -115,6 +116,7 @@ class _Group:
     settings: np.ndarray
     usual: np.ndarray
     known: bool
+    edges: tuple[np.ndarray, ...]
 
     @property
     def strengths(self) -> np.ndarray:
@@ -156,12 +158,17 @@ class ErrorModel:
 
     def __init__(self, dt: float, groups: Sequence[_Group], weights: np.ndarray, precision: np.ndarray):
         self.dt, self.groups = dt, tuple(groups)
-        self.weights = weights                  # (N,) of the values, less than one where the noise is unusually large
+        self.weights = weights                  # (N,) of the values, less than one where they are off by more than the noise
         self.precision = precision              # (P,) of the unknowns, which are normal around zero as long as nobody has seen the record
 
     @classmethod
-    def usual(cls, channels: Sequence[Channel], processes: Mapping[str, Process], dt: float, precision: np.ndarray, learned: "ErrorModel | None" = None) -> "ErrorModel":
-        """What to assume before any fit, or with the settings of a model that has already ``learned`` from the same record."""
+    def usual(cls, channels: Sequence[Channel], processes: Mapping[str, Process], dt: float, precision: np.ndarray, edges: Sequence[np.ndarray] | None = None,
+              learned: "ErrorModel | None" = None) -> "ErrorModel":
+        """What to assume before any fit, or with the settings of a model that has already ``learned`` from the same record.
+
+        ``edges`` are errors (n,) for each channel that single values have on top of the noise.
+        """
+        edges = [np.zeros(len(c.value)) for c in channels] if edges is None else edges
         first, groups, left = np.cumsum([0, *(len(c.value) for c in channels)]), [], list(range(len(channels)))
         while left:
             names, members = set(channels[left[0]].paths), []
@@ -175,10 +182,14 @@ class ErrorModel:
                             *(max(channels[k].noise, 1e-4 * np.ptp(channels[k].value), 1e-9) for k in members)])
             groups.append(_Group(acting, tuple(slice(first[k], first[k + 1]) for k in members),
                                  tuple(np.hstack([channels[k].paths.get(p, absent(channels[k])) for p in acting]) for k in members), usual, usual,
-                                 bool(acting) and all(processes[p].known for p in acting)))
-        if learned is None:
-            return cls(dt, groups, np.ones(first[-1]), precision)
-        return cls(dt, [replace(g, settings=old.settings) for g, old in zip(groups, learned.groups)], learned.weights, precision)
+                                 bool(acting) and all(processes[p].known for p in acting), tuple(edges[k] for k in members)))
+        if learned is not None:
+            return cls(dt, [replace(g, settings=old.settings) for g, old in zip(groups, learned.groups)], learned.weights, precision)
+        weights = np.ones(first[-1])
+        for g in groups:
+            for rows, noise, edge in zip(g.rows, g.noise, g.edges):
+                weights[rows] = noise**2 / (noise**2 + edge**2)
+        return cls(dt, groups, weights, precision)
 
     @property
     def settings(self) -> dict[str, tuple[float, float]]:
@@ -212,7 +223,7 @@ class ErrorModel:
         # The weights depend on the settings and the other way round. They come first, or the few values
         # at the end of a burn that takes a little longer would pass for a large error at all times.
         model = self._reweighted(both)
-        for _ in range(2):
+        for _ in range(1 if self._has_learned else 2):
             sums = [model._sums(g, both) for g in model.groups]
             for k in [k for k, g in enumerate(model.groups) if not g.known]:
                 others = [model._evidence(g, s) for i, (g, s) in enumerate(zip(model.groups, sums)) if i != k]
@@ -222,8 +233,21 @@ class ErrorModel:
             model = model._reweighted(both)
         return model
 
+    @property
+    def _has_learned(self) -> bool:
+        return any(g.settings is not g.usual for g in self.groups)
+
+    def expect(self, difference: np.ndarray, jacobian: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Mean (P,) and covariance (P, P) of the unknowns given the differences (N,), if the settings are right."""
+        both = np.column_stack([jacobian, difference])
+        return self._expected(sum(self._evidence(g, self._sums(g, both))[0] for g in self.groups))
+
+    def _expected(self, gram: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        covariance = np.linalg.inv(self._with_prior(gram[:-1, :-1]))
+        return covariance @ gram[:-1, -1], covariance
+
     def judge(self, difference: np.ndarray, jacobian: np.ndarray, *, draws: int = 200, seed: int = 0) -> tuple[np.ndarray, np.ndarray]:
-        """Mean (P,) and covariance (P, P) of the unknowns given the differences (N,).
+        """The same with the doubt about the settings.
 
         A single flight, ten or twenty times as long as an error lasts, shows the settings only roughly, so
         the result is averaged over all that are probable. They are drawn from the normal distribution
@@ -250,9 +274,7 @@ class ErrorModel:
             groups = [g if x is None else replace(g, settings=x[k]) for g, x in zip(self.groups, drawn)]
             parts = [e if x is None else self._evidence(g, s) for g, s, e, x in zip(groups, sums, evidence, drawn)]
             chance[k] = off[k] - self._surprise_of(parts) - sum(g.improbability() for g in groups)
-            gram = sum(part for part, _ in parts)
-            covariances[k] = np.linalg.inv(self._with_prior(gram[:-1, :-1]))
-            means[k] = covariances[k] @ gram[:-1, -1]
+            means[k], covariances[k] = self._expected(sum(part for part, _ in parts))
         share = np.exp(chance - chance.max())
         share /= share.sum()
         mean = share @ means
@@ -305,14 +327,15 @@ class ErrorModel:
         return replace(g, settings=min(results, key=lambda r: r.fun).x)
 
     def _reweighted(self, both: np.ndarray) -> "ErrorModel":
-        """Less weight for values whose noise would have to be much larger than usual."""
+        """Less weight for values at an edge, and for those whose noise would have to be much larger than usual."""
         gram = sum(self._evidence(g, self._sums(g, both))[0] for g in self.groups)
         left = both[:, -1] - both[:, :-1] @ np.linalg.solve(self._with_prior(gram[:-1, :-1]), gram[:-1, -1])
         courses, weights = self.explain(left[:, None]), self.weights.copy()
         for g in self.groups:
             together = np.concatenate([courses[p][:, 0] for p in g.processes])
-            for rows, path, usual in zip(g.rows, g.paths, g.noise):
-                weights[rows] = (FREEDOM + 1.0) / (FREEDOM + ((left[rows] - path @ together) / usual) ** 2)
+            for rows, path, noise, edge in zip(g.rows, g.paths, g.noise, g.edges):
+                variance = noise**2 + edge**2
+                weights[rows] = noise**2 / variance * (FREEDOM + 1.0) / (FREEDOM + (left[rows] - path @ together) ** 2 / variance)
         return ErrorModel(self.dt, self.groups, weights, self.precision)
 
     def _with_prior(self, information: np.ndarray) -> np.ndarray:
@@ -331,10 +354,11 @@ def _inverse_of_one(strength: float, time: float, dt: float, n: int) -> tuple[np
 
 
 def _curvature(f: Callable[[np.ndarray], float], x: np.ndarray, step: float = 0.1) -> np.ndarray:
-    """Second derivatives by central differences."""
-    n, e = len(x), step * np.eye(len(x))
-    out = np.zeros((n, n))
+    """Second derivatives from few values, good enough to choose settings that are worth looking at."""
+    n, e, here = len(x), step * np.eye(len(x)), f(x)
+    ahead, behind = (np.array([f(x + sign * d) for d in e]) for sign in (1.0, -1.0))
+    out = np.diag((ahead - 2.0 * here + behind) / step**2)
     for i in range(n):
-        for j in range(i + 1):
-            out[i, j] = out[j, i] = (f(x + e[i] + e[j]) - f(x + e[i] - e[j]) - f(x - e[i] + e[j]) + f(x - e[i] - e[j])) / (4.0 * step**2)
+        for j in range(i):
+            out[i, j] = out[j, i] = (f(x + e[i] + e[j]) - ahead[i] - ahead[j] + here) / step**2
     return out

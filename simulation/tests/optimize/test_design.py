@@ -102,7 +102,7 @@ def test_what_a_study_cannot_see_is_said(sparrow):
 def test_the_lightest_rocket_by_hand(sparrow):
     """Mass grows with the wall and the length of the tube, so the length ends at its limit and the wall at the edge of its range."""
     wall = "stages.0.body.1.wall_thickness"
-    study = optimize(study_of(sparrow, {TUBE: (0.3, 0.6), wall: (0.0004, 0.001)}, objective="minimize_mass", constraints=[{"metric": "length", "low": 0.55}], population=6, iterations=10))
+    study = optimize(study_of(sparrow, {TUBE: (0.3, 0.6), wall: (0.0004, 0.001)}, objective="minimize_mass", constraints=[{"metric": "length", "low": 0.55}], population=6, iterations=8))
     length, thickness = study.best.values
     nose = sparrow.stages[0].body[0].length
     assert length == pytest.approx(0.55 - nose, abs=2e-4) and thickness == pytest.approx(0.0004, abs=2e-6) and study.usable(study.best)

@@ -39,7 +39,7 @@ class LbmRun:
             problem.mesh, problem.spacing, margins, self._speed, flow, self._speed * cells_across / across, symmetric=problem.symmetric,
             slip=not self.friction_resolved, smagorinsky=0.0 if self.friction_resolved else _SMAGORINSKY, device=problem.device, dtype=problem.dtype)
         self.point, self.area = self._flow.walls.point, self._flow.walls.area * problem.spacing**2
-        self.warnings = [] if self.friction_resolved else [
+        self.notes = [] if self.friction_resolved else [
             f"at Reynolds number {across:.1e} the boundary layer is thinner than the cells: the air slips along the walls and separates only at edges, "
             "friction is that of a flat plate"]
         self.steps_per_call = self._flow.steps_per_advance

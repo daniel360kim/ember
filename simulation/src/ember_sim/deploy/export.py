@@ -26,7 +26,7 @@ from ..spec.training import AscentTask, LandingTask, TrainingSpec
 from ..spec.vehicle import VehicleSpec
 from .cpp import CppSource, NotExportable, Surroundings, write_cpp
 from .cpp_code import MARK
-from .firmware import LaunchCheck, check_launch, find_firmware, load_flight_computer
+from .firmware import LaunchCheck, activation, check_launch, find_firmware, load_flight_computer
 from .graph import GraphController, PolicyGraph, write_onnx, write_torchscript
 from .native import BuildError, find_compiler
 from .parity import CompiledPolicy, Difference, compare, flight_recording, random_recording
@@ -35,13 +35,14 @@ if TYPE_CHECKING:
     from ..control.base import Controller
     from ..sim.vehicle import Vehicle
 
-__all__ = ["Cost", "Export", "ExportError", "NotExportable", "Trained", "export_policy", "install", "load_trained"]
+__all__ = ["Cost", "Export", "ExportError", "NotExportable", "Trained", "code_on_board", "export_policy", "install", "load_trained"]
 
 Target = Literal["cpp", "onnx", "torchscript"]
 
 TOLERANCE = 0.01            # deg of nozzle angle; far above rounding errors in single precision, far below what a servo can do
 
 _NOTICED = 0.2              # s from the first thrust until the launch could be detected, for rockets where it never is
+_ON_BOARD = "RehearsedPolicy"   # name of a policy that is flown before it is installed, which the firmware does not have yet
 
 
 class ExportError(RuntimeError):
@@ -180,6 +181,19 @@ def export_policy(source: str | Path | Trained, target: Target = "cpp", *, vehic
     return Export(target, {"policy.onnx" if target == "onnx" else "policy.pt": data}, _report(trained, target, parity, interface=description))
 
 
+def code_on_board(source: str | Path, vehicle: "Vehicle", firmware: Path, *, store: RunStore | None = None) -> CppSource:
+    """The code that an export writes, to be flown in the simulator by the flight computer of ``vehicle``.
+
+    Nobody compares it with the original first, which takes longer than to fly it. What flies is the code itself.
+    """
+    path = checkpoint_path(source, store)
+    run = _run_around(path)
+    training = TrainingSpec.model_validate({**run.config, "vehicle": vehicle.spec}) if run else TrainingSpec(vehicle=vehicle.spec)
+    trained = Trained(load_policy(path, vehicle).double(), path, run, training, vehicle)
+    launch = check_launch(vehicle, load_flight_computer(firmware))
+    return write_cpp(trained.policy, _surroundings(trained, launch), class_name=_ON_BOARD)
+
+
 def _export_cpp(trained: Trained, class_name: str, firmware: Path) -> Export:
     compiler, about, period = find_compiler(), trained.about(), trained.policy.dt
     launch = obstacle = None
@@ -198,8 +212,18 @@ def _export_cpp(trained: Trained, class_name: str, firmware: Path) -> Export:
     lines = {**about, "rate": f"{1 / period:g} Hz", "costs": _in_words(cost), "checked": _verdict(parity), "written": date.today().isoformat()}
     # The same code once more, now that it is known what to say about it.
     final = write_cpp(trained.policy, surroundings, class_name=class_name, about=[(name.capitalize(), text) for name, text in lines.items()])
-    report = _report(trained, "cpp", parity, cost=cost, launch=launch, obstacle=obstacle)
+    report = _report(trained, "cpp", parity, cost=cost, launch=launch, obstacle=obstacle, install=_installation(firmware, final))
     return Export("cpp", {name: text.encode() for name, text in final.files.items()}, report, final)
+
+
+def _installation(firmware: Path, code: CppSource) -> dict[str, Any]:
+    """Where the files belong and what to change there, for somebody who does it by hand."""
+    folder = firmware / "src" / "control"
+    try:
+        edits = [asdict(edit) for edit in activation(firmware, code)]
+    except BuildError:      # the comment at the top of the header says it in general
+        edits = None
+    return {"folder": str(folder), "main": str(firmware / "src" / "main.cpp"), "edits": edits, "existing": [name for name in code.files if (folder / name).exists()]}
 
 
 def _surroundings(trained: Trained, launch: LaunchCheck | None) -> Surroundings:
@@ -229,12 +253,12 @@ def _compare(trained: Trained, other: "Controller", start_time: float = 0.0) -> 
 
 
 def _report(trained: Trained, target: Target, parity: dict[str, Difference] | None, *, cost: Cost | None = None, launch: LaunchCheck | None = None,
-            obstacle: str | None = None, interface: dict[str, Any] | None = None) -> dict[str, Any]:
+            obstacle: str | None = None, install: dict[str, Any] | None = None, interface: dict[str, Any] | None = None) -> dict[str, Any]:
     """``obstacle`` says what kept somebody from knowing about the ``launch``."""
     return {
         "target": target, "policy": trained.about(), "rate": 1.0 / trained.policy.dt,
         "parity": {name: asdict(d) for name, d in parity.items()} if parity else None, "tolerance_deg": TOLERANCE,
-        "cost": {**asdict(cost), "rule": Cost.RULE} if cost else None, "launch": asdict(launch) if launch else None, "interface": interface,
+        "cost": {**asdict(cost), "rule": Cost.RULE} if cost else None, "launch": asdict(launch) if launch else None, "install": install, "interface": interface,
         "notes": _notes(trained, target, parity, obstacle or (launch.problem if launch else None)),
     }
 

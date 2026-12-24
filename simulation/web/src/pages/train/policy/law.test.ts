@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
+import type { Policy } from "../../../domain/training";
 import { Snapshot } from "../../../state/flights";
-import type { Policy } from "../data";
 import { crowdOf } from "../gym/crowd";
 import { isoline, lawAt, pidLaw, readLaw, remarksOn, statesOf } from "./law";
 

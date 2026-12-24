@@ -181,13 +181,14 @@ def test_settings_that_cannot_work_are_refused_with_a_way_out():
 
 @pytest.mark.slow
 def test_evolves_a_linear_policy_that_flies():
-    """From one that loses every rocket. Without gradients, on nominal rockets that start in flight."""
+    """From one that loses nearly every rocket. Without gradients, on nominal rockets that start in flight. After half as many generations it depends
+    on the random start whether nine of ten rockets stay upright."""
     spec = training(AscentTask(start="flight", initial_tilt_deg=3.0), envs=128, estimator="noisy", policy=PolicyNetSpec(type="linear"))
     env = make_env(spec, compile=True)
     actor = ActorNet(spec.policy, env.obs_dim, env.act_dim)
-    es = make_algorithm(EsSpec(population=16, episodes=8, sigma=0.3), env, actor, iterations=15, generator=torch.Generator().manual_seed(0))
+    es = make_algorithm(EsSpec(population=16, episodes=8, sigma=0.3), env, actor, iterations=30, generator=torch.Generator().manual_seed(0))
     before = env.snapshot(actor, 64, seed=1)[0]
-    for i in range(15):
+    for i in range(30):
         es.iterate(i)
     after = env.snapshot(actor, 64, seed=1)[0]
     assert before["success"] < 0.6 and after["success"] > 0.9 and after["cost"] < 0.5 * before["cost"], (before, after)

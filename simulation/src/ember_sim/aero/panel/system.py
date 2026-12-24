@@ -49,6 +49,14 @@ MAX_ALPHA = np.radians(30.0)
 _SEPARATION = np.radians(10.0)      # beyond this the attached-flow assumption is doubtful
 
 
+def require_covered(mach: float, alpha: float = 0.0) -> None:
+    """Raises ``ValueError`` for a flow that is beyond linear theory. ``alpha`` in rad."""
+    if not 0.0 <= mach <= MAX_MACH:
+        raise ValueError(f"the panel method covers Mach 0 to {MAX_MACH}, not {mach}; use a CFD solver or the engineering model there")
+    if not 0.0 <= alpha <= MAX_ALPHA:
+        raise ValueError(f"the panel method covers angles of attack from 0 to {np.degrees(MAX_ALPHA):.0f} deg, not {np.degrees(alpha):.1f}")
+
+
 class PanelSystem:
     """The flow around one shape at one Mach number, for any angle of attack.
 
@@ -58,8 +66,7 @@ class PanelSystem:
 
     def __init__(self, g: VehicleGeometry, mach: float = 0.0, resolution: int = 2500):
         """``resolution`` is the approximate number of panels; memory is 8 bytes times its square."""
-        if not 0.0 <= mach <= MAX_MACH:
-            raise ValueError(f"the panel method covers Mach 0 to {MAX_MACH}, not {mach}; use a CFD solver or the engineering model there")
+        require_covered(mach)
         start = time.perf_counter()
         self.geometry, self.mach, self.beta = g, float(mach), float(np.sqrt(1.0 - mach**2))
         self._stretch = np.array([self.beta, self.beta, 1.0])
@@ -126,9 +133,7 @@ class PanelSystem:
         pressure on forebody and fins is in ``ca_parts`` for information. ``info`` splits the
         normal force into body and fins.
         """
-        if not 0.0 <= alpha <= MAX_ALPHA:
-            limit = np.degrees(MAX_ALPHA)
-            raise ValueError(f"the panel method covers angles of attack from 0 to {limit:.0f} deg, not {np.degrees(alpha):.1f}")
+        require_covered(self.mach, alpha)
         u = _onset(alpha, phi) * self._stretch
         skin_cp, points, force = self._skin_loads(u)
         body = self._coefficients(points, force, phi)

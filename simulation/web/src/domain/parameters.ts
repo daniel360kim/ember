@@ -1,6 +1,6 @@
 import type { Dispersion } from "../api/specs";
 import type { ParameterInfo } from "../api/types";
-import { humanize } from "../lib/format";
+import { formatQuantity, humanize } from "../lib/format";
 import type { UnitMeta } from "../lib/units";
 
 /** Units people think in; the registry of episode parameters lists only the stored ones. */
@@ -18,7 +18,7 @@ export const parameterGroup = (group: string): string => GROUPS[group] ?? humani
 
 /** What a parameter is about. The names in the registry also say how it is applied: "scale" multiplies, "offset" adds. */
 const LABELS: Record<string, string> = {
-  thrust_scale: "Thrust", burn_time_scale: "Burn time", propellant_mass_scale: "Propellant mass", thrust_misalign: "Thrust misalignment", gimbal_bias: "Gimbal zero", gimbal_tau_scale: "Servo lag", gimbal_rate_scale: "Servo speed",
+  thrust_scale: "Thrust", burn_time_scale: "Burn time", propellant_mass_scale: "Propellant mass", thrust_misalign: "Thrust misalignment", gimbal_bias: "Gimbal zero", gimbal_gain: "Gimbal travel", gimbal_tau_scale: "Servo lag", gimbal_rate_scale: "Servo speed",
   gimbal_backlash: "Gimbal free play", dry_mass_scale: "Airframe mass", inertia_scale: "Inertia", ca_scale: "Drag", cn_scale: "Normal force", damping_scale: "Aerodynamic damping", roll_moment_bias: "Roll moment",
   density_scale: "Air density", temperature_offset: "Air temperature", wind_scale: "Wind strength", wind_offset: "Extra wind", turbulence_scale: "Turbulence", gust_seed: "Pattern of gusts", chute_cd_scale: "Canopy drag",
   deploy_delay: "Opening delay", gyro_scale_error: "Gyro scale", accel_bias: "Accelerometer bias", imu_misalign: "IMU misalignment", baro_bias: "Barometer bias", sensor_noise_scale: "Sensor noise",
@@ -26,6 +26,20 @@ const LABELS: Record<string, string> = {
 
 /** Name of an episode parameter for people. */
 export const parameterLabel = (name: string): string => LABELS[name] ?? humanize(name);
+
+const AXES: Record<string, readonly string[]> = { wind_offset: ["east", "north", "up"] };
+const BODY_AXES = ["x", "y", "z"];
+
+/** What a value that holds for every flight changes: "Thrust -3.5 %", "Gimbal zero x +0.32°, y -0.11°". */
+export function correctionText(parameter: ParameterInfo, { low }: Dispersion): string {
+  const { name, size, unit, nominal } = parameter;
+  const factor = unit === "x";
+  const meta = factor ? { display_unit: "%", display_scale: 100 / nominal } : parameterUnit(parameter);
+  const values = Array.isArray(low) ? low : Array.from({ length: size }, () => low);
+  const changes = values.map((value, i) => ({ axis: size > 1 ? `${(AXES[name] ?? BODY_AXES)[i]} ` : "", change: value - nominal })).filter(({ change }) => Math.abs(change) > 1e-9);
+  const text = changes.map(({ axis, change }) => `${axis}${change > 0 ? "+" : ""}${formatQuantity(change, meta, 2)}`).join(", ");
+  return `${parameterLabel(name)} ${text || "as usual"}`;
+}
 
 /** Parameters by group, in the order of the registry. */
 export function parametersByGroup(parameters: readonly ParameterInfo[]): [string, ParameterInfo[]][] {

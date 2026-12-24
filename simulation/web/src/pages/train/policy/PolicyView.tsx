@@ -1,12 +1,12 @@
 import { useMemo, useState, type ReactNode } from "react";
 import type { RunInfo } from "../../../api/types";
 import { LineChart, type LineSeries } from "../../../charts";
+import { usePolicy, type Checkpoint, type Policy, type SavedPolicy, type Training } from "../../../domain/training";
 import { formatFixed, formatNumber, NO_VALUE, sentence } from "../../../lib/format";
 import { SERIES, theme } from "../../../lib/theme";
 import { usePlaybackState, type Playback } from "../../../playback";
 import { ColorBar } from "../../../scene";
 import { EmptyState, ErrorIcon, Segmented, tip } from "../../../ui";
-import { usePolicy, type Checkpoint, type Evaluation, type Policy, type Training } from "../data";
 import type { Crowd } from "../gym/crowd";
 import { NetworkFacts } from "../NetworkFacts";
 import styles from "../train.module.css";
@@ -19,21 +19,20 @@ interface PolicyViewProps {
   loaded: boolean;
   run: RunInfo;
   training: Training;
-  /** The evaluation each checkpoint comes from. */
-  evaluations: Record<Checkpoint, Evaluation | null>;
+  policies: Record<Checkpoint, SavedPolicy | null>;
   /** The flights on screen and their clock. */
   crowd: Crowd | null;
   playback: Playback;
 }
 
 /** What a trained policy does, what it takes, and what can be done with it. */
-export function PolicyView({ loaded, run, training, evaluations, crowd, playback }: PolicyViewProps) {
+export function PolicyView({ loaded, run, training, policies, crowd, playback }: PolicyViewProps) {
   const [checkpoint, choose] = useState<Checkpoint>("best.pt");
-  const missing = loaded && !evaluations[checkpoint];
-  const { data, error } = usePolicy(run.id, checkpoint, evaluations[checkpoint]?.iteration ?? null);
+  const missing = loaded && !policies[checkpoint];
+  const { data, error } = usePolicy(run.id, checkpoint, policies[checkpoint]?.iteration ?? null);
   return (
     <div className={styles.policy}>
-      <Checkpoints run={run} training={training} evaluations={evaluations} chosen={checkpoint} onChoose={choose} />
+      <Checkpoints run={run} training={training} policies={policies} chosen={checkpoint} onChoose={choose} />
       {data ? (
         <>
           {training.task.type === "ascent" && <ControlLaw policy={data} crowd={crowd} playback={playback} />}

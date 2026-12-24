@@ -154,13 +154,19 @@ def _studio(args: argparse.Namespace) -> int:
 
 
 def _job(args: argparse.Namespace) -> int:
+    from .studio.threads import use_all_cores, use_one_core
+
+    if args.kind == "flight":
+        use_one_core()  # before the next imports, which load numpy
     from .jobs import create_job, execute
     from .runs import FINAL
     from .studio.configs import load_job
-    from .studio.processes import claim
+    from .studio.processes import claim, is_heavy
 
     with _explained():
         spec = load_job(args.kind, args.config, args.overrides)
+    if is_heavy(args.kind, spec.model_dump()):
+        use_all_cores()  # for torch, which has not been loaded yet
     _use_motors_of(args.config)
     store = _store(args)
     os.environ["EMBER_RUNS"] = str(store.root)  # where the job looks up run ids in its configuration
@@ -363,11 +369,15 @@ def _runs_delete(args: argparse.Namespace) -> int:
 
 
 def _vehicle_info(args: argparse.Namespace) -> int:
+    from .studio.threads import use_one_core
+
+    use_one_core()  # before the next imports, which load numpy
+    from .loading import loading
     from .studio.analysis import Design
     from .studio.configs import buildable, read_vehicle
 
     _use_motors_of(args.file)
-    with _explained(), buildable():
+    with _explained(), buildable(), loading():
         spec = read_vehicle(args.file)
         a = Design(spec, args.file.resolve().parent).analysis()
     print(f"{spec.name}\n{spec.description}".rstrip() + "\n")
@@ -377,7 +387,8 @@ def _vehicle_info(args: argparse.Namespace) -> int:
         ["mass", f"{a['mass']['total']:.4g} kg, {a['mass']['propellant']:.4g} kg of it propellant"],
         ["centre of gravity", f"{a['cg']['loaded']:.4g} m from the tail, {a['cg']['empty']:.4g} m after burnout"],
         ["centre of pressure", f"{a['cp']:.4g} m from the tail"],
-        ["static margin", f"{a['stability']['loaded']:.3g} calibres, {a['stability']['empty']:.3g} after burnout"],
+        ["static margin", f"{a['stability']['loaded']:.3g} calibres, {a['stability']['empty']:.3g} after burnout"
+                          + (f"; uncertain by about {a['stability']['doubt']:.2g}" if a["stability"]["doubt"] else "")],
         ["thrust to weight", "no motor is lit at launch" if a["thrust_to_weight"] is None else f"{a['thrust_to_weight']:.3g}"],
     ])
     if a["motors"]:
@@ -436,8 +447,11 @@ def _print_warnings(warnings: Sequence[str]) -> None:
 
 
 def _export(args: argparse.Namespace) -> int:
-    from .deploy.export import export_policy, install
-    from .deploy.firmware import find_firmware
+    from .loading import loading
+
+    with loading():
+        from .deploy.export import export_policy, install
+        from .deploy.firmware import find_firmware
     from .studio.configs import read_vehicle
     from .studio.workspace import write_atomic
 
@@ -523,6 +537,7 @@ _UNITS = {
     **dict.fromkeys(["max_tilt", "max_alpha"], ("deg", math.pi / 180)),
     **dict.fromkeys(["min_stability", "max_stability"], ("calibers", 1.0)),
     "max_acceleration": ("m/s^2", 1.0), "max_dynamic_pressure": ("Pa", 1.0), "success_rate": ("%", 0.01), "at_least": ("%", 0.01),
+    **dict.fromkeys(["cp", "built-in cp"], ("m", 1.0)),
 }
 
 

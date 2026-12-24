@@ -1,7 +1,7 @@
 """Calisto flown by RocketPy (MIT, developed independently) and by Ember.
 
-Both get the same air, rail, thrust curve, masses, drag curve, normal-force slope and centre of
-pressure, so what is compared is the flight mechanics: equations of motion, variable mass, rail,
+Both get the same air, rail, thrust curve, masses, drag curve, normal-force slope, centre of
+pressure and damping, so what is compared is the flight mechanics: equations of motion, variable mass, rail,
 gravity and Coriolis, response to the wind, events and the descent under two parachutes.
 """
 
@@ -11,8 +11,9 @@ import numpy as np
 import pytest
 import torch
 
-from ember_sim.aero.database import AeroDatabase, AeroPoint
+from ember_sim.aero import AeroDatabase, AeroPoint, build_aero
 from ember_sim.core.params import EpisodeParams
+from ember_sim.core.types import AirState
 from ember_sim.geometry import build_geometry
 from ember_sim.io.v1_yaml import load_vehicle
 from ember_sim.sim.flight import FlightSimulator
@@ -49,19 +50,37 @@ def rocketpy_flight(curve):
     return rocket, rocketpy.Flight(rocket=rocket, environment=air, rail_length=RAIL, inclination=ELEVATION, heading=0.0, rtol=1e-8, atol=1e-8)
 
 
+def damping(rocket, aero) -> tuple[float, float]:
+    """Moment against a turn off the rail at 5 degrees of incidence, over the rate of the turn (N m s): RocketPy's and Ember's. Ember has
+    more, because its body adds to it, and the lift that fins induce on the body. No table of coefficients can change that."""
+    speed, sound, density, rate = 30.0, 335.0, 1.07, 0.05
+    cg, dry = float(rocket.center_of_mass(0)), float(rocket.center_of_dry_mass_position)
+    arms = sum(float(s.clalpha(speed / sound)) * (rocket.surfaces_cp_to_cdm[s].z + dry - cg) ** 2 for s, _ in rocket.aerodynamic_surfaces)
+    one, zero = torch.ones(2, 1, dtype=torch.float64), torch.zeros(2, 3, dtype=torch.float64)
+    air = AirState(density * one, 86e3 * one, 279.0 * one, sound * one, 1.75e-5 * one, zero, zero)
+    tilted, turning, centre = zero.clone(), zero.clone(), zero.clone()
+    tilted[:, 0], tilted[:, 2] = speed * math.sin(math.radians(5.0)), speed * math.cos(math.radians(5.0))
+    turning[:, 1], centre[:, 2] = torch.tensor([rate, -rate]), cg - TAIL
+    moment = aero.loads(air, tilted, turning, centre, EpisodeParams.nominal(2, dtype=torch.float64), exhaust_area=0.0 * one).moment_b[:, 1]
+    return 0.5 * density * speed * math.pi * rocket.radius**2 * arms, float(moment[1] - moment[0]) / (2.0 * rate)
+
+
 def ember_flight(spec, rocket):
     geometry = build_geometry(spec.stages).geometry
     database = AeroDatabase.for_geometry(geometry)
-    database.points = [AeroPoint(mach=m, alpha=0.0, ca=drag(m), cn=math.nan, cm=math.nan, source="table") for m in np.unique([*np.linspace(0, 1.3, 27), *MACH])]
+    here = {"altitude": SITE["elevation"], "source": "table"}        # with the Reynolds number of the launch, where the incidence is large
+    database.points = [AeroPoint(mach=m, alpha=0.0, ca=drag(m), cn=math.nan, cm=math.nan, **here) for m in np.unique([*np.linspace(0, 1.3, 27), *MACH])]
     for m in np.linspace(0.0, 0.95, 20):
         slope, cp = float(rocket.total_lift_coeff_der(m)), float(rocket.cp_position(m)) - TAIL
-        database.points += [AeroPoint(mach=m, alpha=a, ca=math.nan, cn=slope * a, cm=slope * a * cp / geometry.ref_diameter, source="table")
-                            for a in np.radians([0.5, 1.0, 2.0, 4.0, 8.0, 14.0])]
+        database.points += [AeroPoint(mach=m, alpha=a, ca=math.nan, cn=slope * a, cm=slope * a * cp / geometry.ref_diameter, **here)
+                            for a in np.radians([0.5, 1.0, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0, 14.0])]
     site = Site(latitude_deg=SITE["latitude"], longitude_deg=SITE["longitude"], elevation=SITE["elevation"])
     air = EnvironmentSpec(site=site, wind=Wind(model="constant", speed=WIND, from_deg=270))
     launch = LaunchSpec(mode="rail", rail_length=RAIL, elevation_deg=ELEVATION, azimuth_deg=0.0)
     vehicle = compile_vehicle(spec, air, launch, physics=PhysicsOptions(altitude_thrust=False, power_on_base_drag=False), database=database)
-    return FlightSimulator(vehicle, SimulationSpec(rtol=1e-4, atol=1e-5), launch).fly(EpisodeParams.nominal(1, dtype=torch.float64))[0]
+    theirs, own = damping(rocket, build_aero(geometry, spec.aero))
+    ep = EpisodeParams.nominal(1, dtype=torch.float64).replace(damping_scale=torch.full((1, 1), theirs / own, dtype=torch.float64))
+    return FlightSimulator(vehicle, SimulationSpec(rtol=1e-4, atol=1e-5), launch).fly(ep)[0]
 
 
 @pytest.mark.slow
@@ -69,6 +88,7 @@ def test_calisto_flies_as_in_rocketpy(root):
     spec = load_vehicle(root / "configs" / "vehicles" / "calisto.yaml")
     stage = spec.stages[0]
     stage.parts = [p for p in stage.parts if p.type != "rail_buttons"]     # their drag is off the axis
+    spec.aero.laminar_fraction = 0.0        # or thin air makes the nose laminar, and the drag curve is no longer the same
     rocket, theirs = rocketpy_flight(stage.motors[0].motor)
     ours = ember_flight(spec, rocket)
 

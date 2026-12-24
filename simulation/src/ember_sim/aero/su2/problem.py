@@ -40,6 +40,8 @@ class Problem:
 
     #: coefficient of ``aero.database`` -> column of SU2's history, with a minus sign if it is the opposite
     columns: ClassVar[dict[str, str]] = {}
+    #: coefficients that are not zero just because they are not computed
+    unknown: ClassVar[tuple[str, ...]] = ()
 
     @property
     def mesh_file(self) -> Path:
@@ -69,8 +71,8 @@ class Problem:
         last = {name: float(history[name][-1]) for name in self.columns if name != "ca"}
         return FlowSolution(
             source=case.source, mach=case.mach, alpha=case.alpha, phi=case.phi, ca=sum(parts.values()) if case.viscous else np.nan,
-            **{"cn": 0.0, "cm": 0.0, **last}, reynolds=FreeStream.of(case).reynolds(self.g.ref_diameter), ca_parts=parts,
-            mesh=mesh, cp=cp, slices=[self._slice(case, values)], history=history, info={**info, **self._facts(case, folder, solved)},
+            **{"cn": 0.0, "cm": 0.0, **dict.fromkeys(self.unknown, np.nan), **last}, reynolds=FreeStream.of(case).reynolds(self.g.ref_diameter), ca_parts=parts,
+            mesh=mesh, cp=cp, slices=[self._slice(case, values)], history={**history, "residual": 10.0 ** history["residual"]}, info={**info, **self._facts(case, folder, solved)},
         )
 
     def _skin_pressure(self, case: Su2Case, cp: np.ndarray):
@@ -109,6 +111,7 @@ class AxisymmetricProblem(Problem):
     """The body without fins, in its meridian plane."""
 
     columns = {"ca": "CFx"}
+    unknown = ("cl",)           # canted fins spin the vehicle in straight flight as well
 
     def _skin_pressure(self, case: Su2Case, cp: np.ndarray):
         return revolved_skin(self.mesh.points, self.skin, cp, self.g.length)
@@ -144,9 +147,9 @@ class SpaceProblem(Problem):
 
 
 class WholeProblem(SpaceProblem):
-    """Without a plane of symmetry there are a side force and a rolling moment too."""
+    """Without a plane of symmetry there are a side force with its moment and a rolling moment too."""
 
-    columns = {**SpaceProblem.columns, "cy": "CFy", "cl": "-CMx"}
+    columns = {**SpaceProblem.columns, "cy": "CFy", "cs": "-CMz", "cl": "-CMx"}
 
 
 # --- setting up -----------------------------------------------------------------------------------

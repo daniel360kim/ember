@@ -17,10 +17,13 @@ from typing import TYPE_CHECKING, Any, Optional, Union
 import numpy as np
 
 from ..runs import RunStore, json_safe
-from ..spec import ControllerSpec, EnvironmentSpec, EstimatorSpec, GuidanceSpec, MissionSpec, MppiSpec, Turbulence, VehicleSpec
+from ..spec import (
+    ControllerSpec, EnvironmentSpec, EstimatorSpec, FirmwareSpec, GuidanceSpec, MissionSpec, MppiSpec, PolicySpec, Turbulence, VehicleSpec,
+)
 from ..spec.base import F, Spec
 from .configs import ConfigError
 from .memo import Memo
+from .simulators import simulator
 
 if TYPE_CHECKING:
     from ..control.analysis import LoopModel, RoundTrip, Surroundings
@@ -140,6 +143,9 @@ def _controller(spec: LoopSpec, rocket: _Rocket, store: RunStore) -> tuple[str, 
     from ..control.factory import build_controller
 
     wanted, version = located(spec.controller, store), ""
+    if isinstance(wanted, FirmwareSpec) and wanted.policy:
+        # On board its memory is a heap of bytes, which has no slope. The network that was trained does the same.
+        wanted = PolicySpec(checkpoint=wanted.policy)
     if isinstance(wanted, MppiSpec):
         # In ordinary flight its samples change nothing: the regulator inside steers alone. So a few of them do for small motions.
         wanted = wanted.model_copy(update={"samples": 8})
@@ -152,11 +158,11 @@ def _controller(spec: LoopSpec, rocket: _Rocket, store: RunStore) -> tuple[str, 
 
 def located(controller: ControllerSpec, store: RunStore) -> ControllerSpec:
     """A policy named by its run gets the path of its checkpoint, because only the server knows its folder of runs."""
-    if controller.type != "policy":
-        return controller
     from ..learn.policy import checkpoint_path
 
-    return controller.model_copy(update={"checkpoint": str(checkpoint_path(controller.checkpoint, store))})
+    field = {"policy": "checkpoint", "firmware": "policy"}.get(controller.type)
+    name = field and getattr(controller, field)
+    return controller.model_copy(update={field: str(checkpoint_path(name, store))}) if name else controller
 
 
 # --- answers ---------------------------------------------------------------------------------------------
@@ -193,11 +199,10 @@ def gains(spec: LoopSpec, store: RunStore) -> dict[str, Any]:
 def fly(mission: MissionSpec, store: RunStore) -> "Flight":
     """The nominal flight of a mission, at once and without a run."""
     from ..core.params import EpisodeParams
-    from ..sim.mission import build_simulator
 
-    simulator = build_simulator(mission.model_copy(update={"controller": located(mission.controller, store)}))
-    like = simulator.vehicle.plant.mass.air_mass
-    return simulator.fly(EpisodeParams.nominal(1, device=like.device, dtype=like.dtype), seed=mission.seed)[0]
+    with simulator(mission.model_copy(update={"controller": located(mission.controller, store)})) as sim:
+        like = sim.vehicle.plant.mass.air_mass
+        return sim.fly(EpisodeParams.nominal(1, device=like.device, dtype=like.dtype), seed=mission.seed)[0]
 
 
 def compact(value: Any) -> Any:

@@ -88,7 +88,7 @@ def test_rows_are_independent(finned):
 
 
 def test_work_per_step_does_not_depend_on_the_rocket():
-    """No loops over fins or strips: the number of tensor operations is fixed, about 250 with fins."""
+    """No loops over fins or strips: the number of tensor operations is fixed, 294 with fins."""
     class Counter(TorchDispatchMode):
         calls = 0
 

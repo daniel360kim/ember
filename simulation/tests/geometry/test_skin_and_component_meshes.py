@@ -1,9 +1,12 @@
 """The closed skin handed to flow solvers, and the meshes for the viewer."""
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 import trimesh
 
+from ember_sim.aero import geometry_key
 from ember_sim.geometry import build_geometry, combine_mass, component_meshes, skin_mesh
 from ember_sim.geometry.fins import fin_set_mass
 from ember_sim.geometry.massprops import revolved
@@ -61,6 +64,17 @@ def test_skin_is_one_closed_solid_of_the_right_volume(fins, section):
     assert skin.volume - body == pytest.approx(fin, rel=0.03)
 
 
+@pytest.mark.parametrize("fins", ["trapezoid", "notched freeform", "on the boat-tail"])
+def test_an_outline_may_run_either_way_around(fins):
+    """Up the leading and down the trailing edge, or the other way."""
+    g = build_geometry([rocket(FinSet(**{**dict(name="fins", parent="tube", root_chord=0.1, span=0.05, thickness=0.003), **FINS[fins]}))]).geometry
+    turned = replace(g, fins=[replace(f, outline=np.roll(f.outline[::-1], 1, axis=0)) for f in g.fins])
+    assert not np.allclose(np.roll(g.fins[0].outline[::-1], 1, axis=0), g.fins[0].outline)
+    np.testing.assert_allclose(turned.fins[0].outline, g.fins[0].outline)
+    assert as_solid(skin_mesh(turned)).volume == pytest.approx(as_solid(skin_mesh(g)).volume, rel=1e-9)
+    assert geometry_key(turned) == geometry_key(g)
+
+
 @pytest.mark.parametrize("section", SECTIONS)
 @pytest.mark.parametrize("fins", FINS)
 def test_drawn_fins_are_closed_solids_that_end_on_the_body(fins, section):
@@ -73,7 +87,7 @@ def test_drawn_fins_are_closed_solids_that_end_on_the_body(fins, section):
 
 
 @pytest.mark.parametrize("shape, param", [
-    ("conical", None), ("ogive", 1.0), ("ogive", 0.4), ("elliptical", None), ("power", 0.0), ("power", 0.5), ("parabolic", 0.5), ("haack", 0.0), ("haack", 1.0),
+    ("conical", None), ("ogive", 1.0), ("ogive", 0.4), ("elliptical", None), ("power", 0.1), ("power", 0.5), ("parabolic", 0.5), ("haack", 0.0), ("haack", 1.0),
 ])
 def test_skin_and_components_of_every_profile_family(shape, param):
     stage = Stage(body=[

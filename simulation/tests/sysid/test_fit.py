@@ -133,6 +133,20 @@ def test_an_error_that_acts_like_an_unknown():
     assert 0.7 < np.sqrt(np.mean(np.square(errors))) < 1.35
 
 
+def test_a_jump_that_comes_a_little_early():
+    """The burn ends at another time than the unknown can say to a hundredth of a second. The jump then is off by a lot, but tells the time only roughly."""
+    time, noise = np.linspace(0.05, 9.95, 100), 0.05
+    burn = lambda q, late=0.0: 50.0 * np.clip((3.0 + 0.2 * q[:, :1] + late - time) / 0.1 + 0.5, 0.0, 1.0)  # noqa: E731
+    rng, errors, claimed = np.random.default_rng(0), [], []
+    for _ in range(20):
+        z, late = rng.standard_normal((1, 1)), 0.05 * rng.standard_normal()
+        channel = Channel("a", burn(z, late)[0] + noise * rng.standard_normal(100), noise, {"force": np.eye(100)}, timing=0.1 / 0.1)
+        f = fit(burn, [channel], {"force": Process(0.01, 1.0)}, 0.1, np.ones(1), low=np.array([-9.0]), high=np.array([9.0]))
+        errors.append((f.z - z[0]) / f.deviation)
+        claimed.append(0.2 * f.deviation[0])
+    assert 0.02 < np.median(claimed) < 0.1 and np.abs(errors).max() < 4.0 and np.sqrt(np.mean(np.square(errors))) < 1.4
+
+
 def test_the_covariance_is_what_the_formula_says():
     """Against matrices of full size, for settings that are given."""
     rng = np.random.default_rng(0)

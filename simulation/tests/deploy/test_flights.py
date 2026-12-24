@@ -11,6 +11,7 @@ from deploy.policies import CONFIGS, DT, F64, FIRMWARE, atlas_spec, guidance, ne
 from ember_sim.control.factory import build_controller
 from ember_sim.control.pid import PidController
 from ember_sim.core.params import EpisodeParams
+from ember_sim.deploy import rehearsal
 from ember_sim.deploy.cpp import Surroundings, write_cpp
 from ember_sim.deploy.firmware import STATES
 from ember_sim.deploy.parity import CompiledPolicy
@@ -20,6 +21,7 @@ from ember_sim.learn.policy import save_policy
 from ember_sim.sim.assemble import build_loop
 from ember_sim.sim.flight import FlightSimulator
 from ember_sim.sim.mission import run_mission
+from ember_sim.sim.statistics import GENTLE
 from ember_sim.sim.vehicle import compile_vehicle
 from ember_sim.spec import EnvironmentSpec, EstimatorSpec, FirmwareSpec, GuidanceSpec, LaunchSpec, LqrSpec, MissionSpec, PidSpec, PolicySpec, SimulationSpec, Wind
 
@@ -110,10 +112,13 @@ def test_flight_computer_takes_the_rocket_up_and_down(tmp_path, steering):
 
 @pytest.mark.slow
 def test_problems_are_named(tmp_path):
-    """A flight computer that sleeps through the launch, and one that takes the burnout for the apogee and never lands."""
+    """A flight computer that sleeps through the launch, one that wakes up late, and one that takes the burnout for the apogee and never lands."""
     r = rehearse(mission(FirmwareSpec(source=str(altered_firmware(tmp_path / "asleep", kDefaultAccelThresholdMps2=90)))))
     assert [m.state for m in r.moments] == ["ARMED"] and "did not notice the launch" in r.problems[0]
     assert r.flight.event("deploy") is None and r.flight.event("landing").speed > 15.0
+
+    r = rehearse(mission(FirmwareSpec(source=str(altered_firmware(tmp_path / "late", kDefaultAccelThresholdMps2=5, kDefaultHoldS=1.2)))))
+    assert any("Until then nothing steered it" in p for p in r.problems)
 
     sure = altered_firmware(tmp_path / "hasty", kDefaultAccelThresholdMps2=20, kDefaultHoldS=0.1, kDefaultVzThresholdMps=500, kDefaultWindowS=60)
     r = rehearse(mission(FirmwareSpec(source=str(sure))))
@@ -172,7 +177,8 @@ def test_a_batch_shows_when_the_parachutes_open(tmp_path):
     assert (ordered < -0.5).all() and np.ptp(mechanism) > 0.1 and len({f.event("release").time for f in flights}) == 4
     np.testing.assert_allclose(delay, ordered + mechanism, atol=1e-3)
     assert result.statistics["numbers"]["deployment_delay"]["max"] == delay.max() < 0.0
-    assert all(any("s before the apogee; a thin canopy may tear" in w for w in f.warnings) for f in flights)
+    fast = [row["deployment_speed"] > GENTLE for row in result.rows]
+    assert any(fast) and [any("s before the apogee; a thin canopy may tear" in w for w in f.warnings) for f in flights] == fast
 
 
 def test_a_flight_of_a_batch_is_rehearsed_with_its_own_sensor_noise(monkeypatch):
@@ -190,6 +196,21 @@ def test_a_flight_of_a_batch_is_rehearsed_with_its_own_sensor_noise(monkeypatch)
         with pytest.raises(Enough):
             rehearse(batch, number=number)
     assert asked == [(7, 0), (7, 1), (7, 2)], "what the simulator is given for these flights of a batch"
+
+
+def test_a_policy_flies_on_board_in_an_ordinary_mission(tmp_path):
+    """Named relative to the mission. It is the one that a rehearsal of the policy puts there, and steers from the launch detection on."""
+    save_policy(tmp_path / "steady.pt", steady_hand())
+    job = mission(FirmwareSpec(policy="steady.pt"))
+    job.simulation.stop = "burnout"
+    f, pid = run_mission(job, base_dir=tmp_path).nominal, run_mission(job.model_copy(update={"controller": FirmwareSpec()})).nominal
+    noticed = next(e.time for e in f.events if e.detail == "BOOST")
+    command = np.abs(np.degrees(f.data["gimbal_command"])).max(axis=1)
+    assert not command[f.time < noticed].any() and 0.3 < command[f.time > noticed].max() < 5.0
+    assert np.degrees(f.data["tilt"]).max() < 5.0 and f.data["tilt"][-1] != pid.data["tilt"][-1]
+
+    on_board = rehearsal._on_board(job.model_copy(update={"controller": PolicySpec(checkpoint="steady.pt")}), None, tmp_path)
+    assert on_board == rehearsal._on_board(job, None, tmp_path) == FirmwareSpec(policy=str(tmp_path / "steady.pt"))
 
 
 def test_only_what_runs_on_the_flight_computer_is_rehearsed():
