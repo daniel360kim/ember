@@ -156,10 +156,13 @@ class Run:
         self.update(status="running", started=_now(), pid=os.getpid(), host=platform.node())
 
     def progress(self, fraction: float, text: str = "") -> None:
-        self.update(progress=round(min(max(fraction, 0.0), 1.0), 4), progress_text=text)
+        """How much of the work is done, from 0 to 1. It stays once somebody has asked to stop: what follows is not the work any more but its end."""
+        done = {} if self.should_stop() else {"progress": round(min(max(fraction, 0.0), 1.0), 4)}
+        self.update(**done, progress_text=text)
 
     def finish(self, summary: Mapping[str, Any] | None = None) -> None:
-        self.update(status="stopped" if self.should_stop() else "done", ended=_now(), progress=1.0, summary=dict(summary or {}))
+        ending = {"status": "stopped"} if self.should_stop() else {"status": "done", "progress": 1.0}
+        self.update(**ending, ended=_now(), summary=dict(summary or {}))
 
     def fail(self, error: BaseException | str) -> None:
         self.message(str(error), "error")
