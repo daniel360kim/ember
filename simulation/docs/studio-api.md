@@ -193,6 +193,9 @@ are looked at every time. A client whose settings have changed meanwhile closes 
 aborting the request), and its flight is dropped. A flight that takes more than ten seconds of processor time is given
 up with 503. The first preview of a new kind of vehicle has to wait until its native code is built.
 
+The server flies previews with the code it was started with, while a run always has the code on the disk. After an edit
+of the simulator, start the Studio again to see it in previews, too.
+
 Whoever asks for previews is about to fly: the server then keeps a process ready, in which the next run starts at once.
 
 ## Control
