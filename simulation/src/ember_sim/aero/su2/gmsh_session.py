@@ -32,3 +32,8 @@ def gmsh_session():
             raise
         finally:
             gmsh.finalize()
+
+
+def outside(quantity: str, low: float, high: float) -> str:
+    """Expression for gmsh: how far a ``quantity`` is from the interval, 0 inside."""
+    return f"0.5 * (Fabs({quantity} - {low:.9g}) + Fabs({quantity} - {high:.9g}) - {high - low:.9g})"
