@@ -1,6 +1,6 @@
 import { api } from "../../../api/client";
 import type { DesignConstraint, OptimizationSpec, VehicleSpec } from "../../../api/specs";
-import type { Analysis, RunInfo } from "../../../api/types";
+import type { RunInfo } from "../../../api/types";
 import { decimalsFor, formatFixed, plural, sentence } from "../../../lib/format";
 import { displayUnit, unitLabel, type UnitMeta } from "../../../lib/units";
 import type { Query } from "../../../state/query";
@@ -179,14 +179,6 @@ export function remarksOf({ variables, designs, best, notes }: Study): { text: s
   const others = notes.filter((note) => !/ of its range,|^no design keeps all limits/.test(note)).map((note) => `${sentence(note)}.`);
   const texts = [edge, ...others].filter(Boolean);
   return texts.length > 0 ? { text: texts.join(" "), pressing: edge !== "" || others.some((note) => note.includes("not follow")) } : null;
-}
-
-/** Says which components reach past an end of a design, though they did not in the rocket as it was. The server does not check that. */
-export function sticksOut(before: Pick<Analysis, "stations" | "length">, after: Pick<Analysis, "stations" | "length">): string | null {
-  const past = ({ stations, length }: typeof before, name: string) => (stations[name] ? Math.max(-stations[name][0], stations[name][1] - length) : 0);
-  const out = Object.keys(after.stations).filter((name) => past(after, name) > 1e-3 && past(before, name) <= 1e-3);
-  const most = 1e3 * Math.max(...out.map((name) => past(after, name)));
-  return out.length > 0 ? `${upper(out.join(" and "))} no longer fit${out.length > 1 ? "" : "s"} in: ${out.length > 1 ? "they reach" : "it reaches"} up to ${most.toFixed(0)} mm past the end of this rocket.` : null;
 }
 
 // --- comparing designs -----------------------------------------------------------------------------------------

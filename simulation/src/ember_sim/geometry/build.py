@@ -22,7 +22,7 @@ from .fins import fin_geometry, fin_set_mass, root_chord
 from .massprops import cylinder, shell, tube_mass, with_mass
 from .mesh import BASE, joined_skin
 from .model import BodySegment, DragItem, FinGeometry, MassItem, RecoveryItem, TriMesh, VehicleGeometry, combine_mass
-from .parts import axial_length, bore, cylinders, drag_item, rail_side, recovery_item
+from .parts import Cylinder, axial_length, bore, cylinders, drag_item, rail_side, recovery_item
 from .shapes import DEFAULT_PARAM, component_profile, resample
 
 if TYPE_CHECKING:
@@ -30,6 +30,7 @@ if TYPE_CHECKING:
 
 SEGMENT_POINTS = 121  # samples along a curved segment; its volume is then within 5e-5 of the true shape
 _SLACK = 1e-4         # m, a mismatch smaller than this is not worth a warning
+_OVERHANG = 0.5       # calibres that a part may stick out of the tail; the motor tubes in OpenRocket's 16 example designs do by 0.2 at most
 
 Span = tuple[float, float]
 
@@ -106,6 +107,7 @@ class _Builder:
         self.recovery: list[RecoveryItem] = []
         self.stations: dict[str, Span] = {}
         self.warnings: list[str] = []
+        self.sticking_out: set[str] = set()         # parts that there is a warning about already
         self.cad_parts: dict[str, TriMesh] = {}
 
     def build(self) -> BuiltGeometry:
@@ -268,13 +270,11 @@ class _Builder:
         drag = drag_item(part, name, body)
         if drag is not None:
             self.drag_items.append(drag)
-        else:
-            centre, half = max(((float(np.hypot(*c.xy)), 0.5 * c.diameter) for c in body), key=sum)
-            reach = centre + half
-            room = float(self.geometry.radius(np.clip([z, fore], 0.0, self.geometry.length)).min())  # it may stick out aft
-            outside = centre > room >= centre - half - _SLACK       # against the wall, like a tube fin or the fillet of a fin
-            if reach > room + _SLACK and not outside:
-                self.warnings.append(f"{name!r}: reaches {_mm(reach)} from the axis, but the airframe around it only {_mm(room)}")
+        if overhang := self._overhang(z, fore):
+            self.warnings.append(f"{name!r}: {overhang}")
+            self.sticking_out.add(name)
+        elif drag is None:
+            self._check_room(name, body, float(self.geometry.radius(np.clip([z, fore], 0.0, self.geometry.length)).min()))
         if part.type == "bulkhead" and part.count > 1 and part.spacing < part.thickness:
             self.warnings.append(f"{name!r}: its {part.count} rings are in the same place; set 'spacing' to the distance between them")
         if part.type in ("parachute", "streamer"):
@@ -283,12 +283,28 @@ class _Builder:
         total = combine_mass(masses, name)
         return total if total.mass > 0.0 else replace(total, cg=np.mean([m.cg for m in masses], axis=0))
 
+    def _overhang(self, z: float, fore: float) -> str:
+        """Says how a part between two stations reaches past an end of the airframe; blank if it does so by no more than a motor tube may."""
+        length = self.geometry.length
+        if fore - z > length + _SLACK:
+            return f"is longer ({_mm(fore - z)}) than the whole airframe ({_mm(length)})"
+        if fore > length + _SLACK:
+            return f"reaches {_mm(fore - length)} past the front of the airframe"
+        return f"reaches {_mm(-z)} past the tail" if -z > _OVERHANG * self.geometry.ref_diameter else ""
+
+    def _check_room(self, name: str, body: Sequence[Cylinder], room: float) -> None:
+        """Whether a part has room in an airframe of the radius ``room``."""
+        centre, half = max(((float(np.hypot(*c.xy)), 0.5 * c.diameter) for c in body), key=sum)
+        outside = centre > room >= centre - half - _SLACK       # against the wall, like a tube fin or the fillet of a fin
+        if centre + half > room + _SLACK and not outside:
+            self.warnings.append(f"{name!r}: reaches {_mm(centre + half)} from the axis, but the airframe around it only {_mm(room)}")
+
     def _check_places(self, items: Iterable[MassItem]) -> None:
         for item in items:
             z, length = item.cg[2], self.geometry.length
-            if max(-z, z - length) > self.geometry.ref_diameter:
+            if item.name not in self.sticking_out and max(-z, z - length) > self.geometry.ref_diameter:
                 where = f"{_mm(-z)} behind the tail" if z < 0.0 else f"{_mm(z - length)} ahead of the nose"
-                self.warnings.append(f"{item.name!r}: its CG is {where}; check its placement and cg_override, which are in metres")
+                self.warnings.append(f"{item.name!r}: its CG is {where}; check its cg_override, which is in metres")
 
     # -- totals ----------------------------------------------------------------------
 

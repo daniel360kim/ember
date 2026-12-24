@@ -67,6 +67,7 @@ _FROM_THE_DRAWING = {"mass", "length", "thrust_to_weight"}      # metrics that n
 _FROM_THE_LANDING = {"landing_speed", "drift"}                  # and those that need all of it
 _ON_TARGET = 1e-4               # fraction of the wanted apogee that is close enough
 _NUDGE = 0.02                   # of its range, by which a variable is changed to see what it does
+_LOOSE = 1e-3                   # m that a part may stick out behind which did not before. The usual warning leaves more to motor tubes
 _WORTH_PROCESSES = 60.0         # s of work left; starting a process takes some five seconds and half a gigabyte
 _PROCESSES = 4                  # at most
 
@@ -150,7 +151,8 @@ class Bench:
         self.environment, self.launch = spec.environment, spec.launch
         self.variables = [Variable.of(self.original, v) for v in spec.variables]
         self.asked = {OBJECTIVES[spec.objective], *(c.metric for c in spec.constraints)}
-        self._known_warnings = {_without_numbers(w) for w in self.built(self.original).warnings}
+        before = self.built(self.original)
+        self._known_warnings, self._known_tails = {_without_numbers(w) for w in before.warnings}, _tails(before)
 
     def vehicle(self, values: Sequence[float]) -> VehicleSpec:
         return self.original.with_values({variable.path: value for variable, value in zip(self.variables, values)})
@@ -159,9 +161,8 @@ class Bench:
         """Metrics of a design, and why it is out of the question or a blank."""
         try:
             vehicle = self.built(self.vehicle(values))
-            fresh = [w for w in vehicle.warnings if _without_numbers(w) not in self._known_warnings]
-            if fresh:       # something does not fit together that did before
-                return {}, fresh[0]
+            if misfit := self._misfit(vehicle):
+                return {}, misfit
             metrics = _drawing_metrics(vehicle)
             if self.asked <= _FROM_THE_DRAWING:
                 return metrics, ""
@@ -174,6 +175,12 @@ class Bench:
         metrics.update({name: value for name, value in flight.summary.items() if math.isfinite(value)})
         missing = sorted(self.asked - metrics.keys())
         return metrics, f"{', '.join(missing)} cannot be told, the flight ended with {outcome(flight.events)!r}" if missing else ""
+
+    def _misfit(self, vehicle: Vehicle) -> str:
+        """What does not fit together though it did in the vehicle as it was. Blank if all does."""
+        fresh = [w for w in vehicle.warnings if _without_numbers(w) not in self._known_warnings]
+        out = [f"{name!r}: reaches {-1e3 * z:.1f} mm past the tail" for name, z in _tails(vehicle).items() if z < -_LOOSE <= self._known_tails[name]]
+        return next(iter(fresh + out), "")
 
     def fly(self, vehicle: Vehicle, stop: str) -> Flight:
         """The nominal flight."""
@@ -196,6 +203,11 @@ class Bench:
         if any(m.gimbal for stage in self.original.stages for m in stage.motors):
             notes.append("an ideal autopilot steers every design; fly the result with the real controller")
         return notes
+
+
+def _tails(vehicle: Vehicle) -> dict[str, float]:
+    """Stations of the rear ends of all components of the complete rocket, m."""
+    return {name: aft for name, (aft, _) in vehicle.configurations[0].built.stations.items()}
 
 
 def _drawing_metrics(vehicle: Vehicle) -> dict[str, float]:

@@ -88,6 +88,15 @@ def test_what_does_not_fit_together_is_out_of_the_question(sparrow):
     assert "root_chord" in bench.measure([-0.05])[1]
 
 
+def test_what_is_inside_has_to_stay_inside():
+    """The wiring of Atlas is 600 mm long and lies in the middle of a tube of 800 mm. In a design it may not even stick out by as
+    much as a motor tube may in a drawing."""
+    bench = Bench(study_of(VehicleSpec.from_yaml(CONFIGS / "vehicles" / "atlas.yaml"), {TUBE: (0.2, 0.9)}, objective="minimize_mass"))
+    assert [bench.measure([length])[1] for length in (0.6, 0.58, 0.5, 0.4)] == [
+        "", "'wiring and adhesive': reaches 10.0 mm past the tail", "'wiring and adhesive': reaches 50.0 mm past the tail",
+        "'wiring and adhesive': is longer (600.0 mm) than the whole airframe (550.0 mm)"]
+
+
 def test_what_a_study_cannot_see_is_said(sparrow):
     document = sparrow.model_dump(mode="json", by_alias=True)
     document["stages"][0]["measured"] = {"mass": 0.1, "cg": [0, 0, 0.3]}

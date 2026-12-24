@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { VehicleSpec } from "../../../api/specs";
-import { alike, axesOf, bestLine, limitText, outcomeOf, priceOf, remarksOf, ROUND, stateOf, sticksOut, summaryText, vehicleOf, type Design, type Study } from "./study";
+import { alike, axesOf, bestLine, limitText, outcomeOf, priceOf, remarksOf, ROUND, stateOf, summaryText, vehicleOf, type Design, type Study } from "./study";
 
 const plain = (text: string) => text.replaceAll("\u00a0", " ");
 const design = (iteration: number, span: number, apogee: number, stability: number, more: Partial<Design> = {}): Design => ({ iteration, values: [span], metrics: { apogee, min_stability: stability, mass: 0.2 }, usable: stability >= 1.5, problem: "", ...more });
@@ -71,13 +71,6 @@ test("remarks about the best design", () => {
   // Three fins are at the end of 3 to 6, and there is nothing to be said about that.
   const [span] = study().variables;
   expect(remarksOf(study({ variables: [{ ...span!, unit: "", low: 3, high: 6 }], designs: [design(0, 3, 1, 2)], best: 0 }))).toBeNull();
-});
-
-test("what no longer fits into a shorter tube is told", () => {
-  const before = { length: 0.95, stations: { tube: [0, 0.8], wiring: [0.1, 0.7], battery: [0.42, 0.48], frame: [-0.02, 0.04] } as Record<string, [number, number]> };
-  expect(sticksOut(before, before)).toBeNull();
-  expect(sticksOut(before, { length: 0.6, stations: { ...before.stations, tube: [0, 0.45], wiring: [-0.075, 0.525] } })).toBe("Wiring no longer fits in: it reaches up to 75 mm past the end of this rocket.");
-  expect(sticksOut(before, { length: 0.4, stations: { wiring: [-0.1, 0.5], battery: [0.38, 0.44] } })).toBe("Wiring and battery no longer fit in: they reach up to 100 mm past the end of this rocket.");
 });
 
 test("the best line holds for every demand, and climbs in steps with the rounds", () => {

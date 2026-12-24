@@ -110,15 +110,14 @@ def compile_vehicle(
         path = Path(spec.aero.database)
         database = AeroDatabase.load(path if path.is_absolute() or base is None else base / path)
     motors: dict[int, MotorData] = {}
-    configurations, warnings = [], []
+    configurations = []
     for attached in range(len(spec.stages), 0, -1):
         stages = spec.stages[:attached]
         guide = _guide(launch) if attached == len(spec.stages) else None
-        c, w = _configuration(spec, stages, environment, guide, motors, base, database, physics)
-        configurations.append(c)
-        warnings += [x for x in w if x not in warnings]
+        configurations.append(_configuration(spec, stages, environment, guide, motors, base, database, physics))
         database = None if attached > 1 else database  # a database describes the full stack only
-    return Vehicle(spec, configurations, warnings)
+    # What does not fit shows in the full stack. In the others, a motor that stood in the stage below seems to stick out.
+    return Vehicle(spec, configurations, list(configurations[0].built.warnings))
 
 
 def relocate(vehicle: Vehicle, environment=None, launch: LaunchSpec | None = None, *, physics: PhysicsOptions | None = None) -> Vehicle:
@@ -193,7 +192,7 @@ def _configuration(spec: VehicleSpec, stages: Sequence[Stage], environment, guid
         environment, bank, MassModel(built.airframe, bank, pivot, swing),
         aero=aero, servo=servo, guide=guide, modules=tuple(modules), options=physics,
     )
-    return Configuration(list(stages), built, mounts, plant, gimbal), list(built.warnings)
+    return Configuration(list(stages), built, mounts, plant, gimbal)
 
 
 def _bending(spec: VehicleSpec, stages: Sequence[Stage], built: BuiltGeometry, bank, aero, servo, pivot: float | None, swing: MassItem | None):

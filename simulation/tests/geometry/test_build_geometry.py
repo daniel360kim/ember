@@ -256,15 +256,18 @@ def test_colours_are_given_as_six_digits(color, valid):
 
 
 @pytest.mark.parametrize("part, text", [
-    (dict(placement=Placement(offset=-3.0)), "'box': its CG is 2950.0 mm behind the tail"),
-    (dict(placement=Placement(anchor="fore", offset=3.0)), "'box': its CG is 2950.0 mm ahead of the nose"),
-    (dict(cg_override=250.0), "'box': its CG is 249120.0 mm ahead of the nose"),
-    (dict(placement=Placement(offset=-0.05)), None),
+    (dict(placement=Placement(offset=-3.0)), "reaches 3000.0 mm past the tail"),
+    (dict(placement=Placement(offset=-0.031)), "reaches 31.0 mm past the tail"),
+    (dict(placement=Placement(offset=-0.029)), None),
+    (dict(parent="nose", placement=Placement(anchor="fore")), None),
+    (dict(parent="nose", placement=Placement(anchor="fore", offset=0.01)), "reaches 10.0 mm past the front of the airframe"),
+    (dict(length=0.9), "is longer (900.0 mm) than the whole airframe (880.0 mm)"),
+    (dict(cg_override=250.0), "its CG is 249120.0 mm ahead of the nose; check its cg_override, which is in metres"),
 ])
-def test_a_part_that_is_nowhere_near_the_rocket_is_pointed_out(part, text):
-    """Most often a length typed in millimetres."""
-    b = build(MassPart(name="box", parent="nose" if "fore" in str(part) else "tail", mass=0.1, length=0.1, **part))
-    assert [w for w in b.warnings if "its CG" in w] == ([] if text is None else [text + "; check its placement and cg_override, which are in metres"])
+def test_a_part_that_does_not_fit_into_the_rocket_is_pointed_out(part, text):
+    """Only motor tubes and the like may stick out of the tail a little, up to half a calibre."""
+    b = build(MassPart(**{"name": "box", "mass": 0.1, "length": 0.1, "parent": "tail", **part}))
+    assert b.warnings == ([] if text is None else [f"'box': {text}"])
 
 
 # --- warnings -----------------------------------------------------------------------------

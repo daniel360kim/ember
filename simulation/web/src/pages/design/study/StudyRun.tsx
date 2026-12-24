@@ -11,7 +11,7 @@ import { Comparison } from "./Comparison";
 import { DesignChart } from "./DesignChart";
 import { changeStudy, pick, settingsFrom, usePicked } from "./settings";
 import { Shapes, useShape } from "./Shapes";
-import { outcomeOf, remarksOf, sticksOut, useStudy, vehicleOf, type Study, type StudyConfig } from "./study";
+import { outcomeOf, remarksOf, useStudy, vehicleOf, type Study, type StudyConfig } from "./study";
 import styles from "./study.module.css";
 
 const toSetup = () => navigate("design", [], { view: "study" });
@@ -58,7 +58,6 @@ function Result({ run, study, config, active }: { run: RunInfo; study: Study; co
   const show = (next: number) => pick(run.id, next === study.best ? null : next);
   const vehicle = useMemo(() => vehicleOf(config, study, number), [config, number, study.designs[number]!.values.join()]);
   const [before, after] = [useShape(config.vehicle, `${run.id}:before`), useShape(vehicle, `${run.id}:after`)];
-  const loose = before?.analysis && after?.analysis ? sticksOut(before.analysis, after.analysis) : null;
   const remarks = active ? null : remarksOf(study);
   return (
     <>
@@ -67,11 +66,9 @@ function Result({ run, study, config, active }: { run: RunInfo; study: Study; co
           <strong>{title}</strong>
         </StatusDot>
         <p>{text}</p>
-        {(loose || remarks) && (
+        {remarks && (
           <div className={styles.remarks}>
-            <Notice tone={loose || remarks?.pressing ? "warn" : "neutral"}>
-              {loose} {remarks?.text}
-            </Notice>
+            <Notice tone={remarks.pressing ? "warn" : "neutral"}>{remarks.text}</Notice>
           </div>
         )}
       </div>
