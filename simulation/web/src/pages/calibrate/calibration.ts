@@ -1,6 +1,7 @@
 import { api } from "../../api/client";
 import type { CalibrationSpec, VehicleSpec } from "../../api/specs";
-import type { RunInfo } from "../../api/types";
+import type { Note, RunInfo } from "../../api/types";
+import { notesFrom } from "../../domain/notes";
 import { useQuery, type Query } from "../../state/query";
 import { useGrowing } from "../../state/runs";
 import type { UnitMeta } from "../../lib/units";
@@ -75,7 +76,7 @@ export interface Calibration {
   iterations: number;
   converged: boolean;
   bend: number;
-  notes: string[];
+  notes: Note[];
 }
 
 /** Recorded quantities in a few words, and in one or two. */
@@ -98,7 +99,9 @@ const FILE = "calibration.json";
 
 const load = async (run: string): Promise<Calibration | null> => {
   const { artifacts } = await api.runs.get(run); // to ask for a file that is not there yet would count as an error
-  return artifacts.includes(FILE) ? (JSON.parse(await api.runs.artifactText(run, FILE)) as Calibration) : null;
+  if (!artifacts.includes(FILE)) return null;
+  const result = JSON.parse(await api.runs.artifactText(run, FILE)) as Calibration;
+  return { ...result, notes: notesFrom(result.notes) };
 };
 
 /** The result of a calibration; null as long as there is none. */

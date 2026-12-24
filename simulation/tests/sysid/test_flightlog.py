@@ -60,7 +60,7 @@ def test_an_accelerometer_in_the_wrong_unit_is_pointed_out(tmp_path):
     t = np.arange(-2.0, 9.0, 0.02)
     height, force = climb(t)
     log = read_log(table(tmp_path / "log.csv", time=t, altitude=height, acceleration=force / 0.3048), {"time": "time", "altitude": "altitude", "specific_force.z": "acceleration"})
-    assert any("32.2 m/s^2 at rest" in note for note in log.notes)
+    assert any(note.key == "rest" and "32.2 m/s^2" in note.text for note in log.notes)
 
 
 def test_the_top_is_not_the_spike_of_the_ejection_charge(tmp_path):

@@ -27,9 +27,7 @@ and :meth:`Comparison.summary` as its summary.
 from __future__ import annotations
 
 import functools
-import json
 import math
-import os
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Iterator, Sequence
@@ -38,7 +36,7 @@ import numpy as np
 import torch
 
 from ..core.params import PARAMS, EpisodeParams, param_slice
-from ..runs import Run, Snapshot, json_safe
+from ..runs import Run, Snapshot
 from ..spec.control import FirmwareSpec
 from ..spec.jobs import Contender, EvaluationSpec
 from ..spec.simulation import SimulationSpec
@@ -426,19 +424,11 @@ def record(run: Run, comparison: Comparison, progress: "Progress") -> None:
     def keep_up() -> None:
         nonlocal written
         if comparison.flights >= 1.1 * written:     # not after each of hundreds of batches, because the file grows
-            _write(run, comparison)
+            run.save_json("comparison.json", comparison.report())
             written = comparison.flights
 
     comparison.fly(progress, run.should_stop, after_batch=keep_up)
     if comparison.flights:
-        _write(run, comparison)
+        run.save_json("comparison.json", comparison.report())
         for k in range(len(comparison.entrants)):
             comparison.snapshot(k).save(run.file("rollouts", f"{k}.npz"))
-
-
-def _write(run: Run, comparison: Comparison) -> None:
-    """In one step, because the Studio may be reading."""
-    path = run.file("artifacts", "comparison.json")
-    draft = path.with_suffix(".tmp")
-    draft.write_text(json.dumps(json_safe(comparison.report())), encoding="utf-8")
-    os.replace(draft, path)

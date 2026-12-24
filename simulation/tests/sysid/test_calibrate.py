@@ -115,7 +115,7 @@ def test_what_cannot_be_told_apart_is_named(rocket, tmp_path):
 def test_a_direction_that_the_altitude_does_not_show(rocket, tmp_path):
     result = calibrate(rocket(tmp_path, {"launch_tilt": [0.13, 0.0]}, noise=0.1)(["launch_tilt.x"], prior_strength=0.01, environment=WEATHER))
     assert abs(by_name(result)["launch_tilt.x"].value) == pytest.approx(0.13, abs=0.04)
-    assert any("the opposite value explains the record as well: launch_tilt.x" in note for note in result.notes)
+    assert any(note.key == "opposite" and "launch_tilt.x" in note.text for note in result.notes)
 
 
 def test_a_thrust_curve_of_another_shape_widens_the_uncertainty(rocket, tmp_path):
@@ -129,12 +129,12 @@ def test_a_strong_prior_keeps_the_usual_values(rocket, tmp_path):
     ask, gusty = rocket(tmp_path, {"thrust_scale": 1.07}), {"turbulence": {"model": "dryden", "sigma": 1.0}}
     free, held = (calibrate(ask(["thrust_scale"], prior_strength=s, environment=gusty)) for s in (0.0, 1e6))
     assert by_name(free)["thrust_scale"].value == pytest.approx(1.07, abs=0.02) and by_name(held)["thrust_scale"].value == pytest.approx(1.0, abs=1e-3)
-    assert any("turbulence is switched off" in note for note in free.notes)
+    assert "turbulence" in [note.key for note in free.notes]
 
 
 def test_unlikely_values_are_pointed_out(rocket, tmp_path):
     result = calibrate(rocket(tmp_path, {"thrust_scale": 1.35})(["thrust_scale"]))
-    assert any("thrust_scale" in note and "times its usual spread" in note for note in result.notes)
+    assert [note.text.split()[0] for note in result.notes if note.key == "unusual"] == ["thrust_scale"]
 
 
 def test_the_job_leaves_its_results_in_the_run(rocket, tmp_path):

@@ -51,6 +51,6 @@ export const logId = (path: string): string => path.split(/[/\\]/).at(-1)!;
 /** Why a calibration cannot start. */
 export function problemOf(log: LogReading | null, parameters: readonly string[]): string | null {
   if (!log) return "Open a flight log first";
-  if (log.problem) return "The log cannot be read yet";
+  if (log.problem) return log.problem.key === "launch" ? "Set when the rocket left, or correct the columns" : "The log cannot be read yet";
   return parameters.length === 0 ? "Choose something to estimate" : null;
 }

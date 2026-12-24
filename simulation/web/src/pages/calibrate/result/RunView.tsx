@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { api } from "../../../api/client";
-import type { LogReading, RunInfo } from "../../../api/types";
+import type { LogReading, Note, RunInfo } from "../../../api/types";
 import { navigate } from "../../../app/router";
 import { JobHead } from "../../../domain/JobHead";
 import { OTHER_COLORS, useOverlay } from "../../../domain/overlay";
@@ -150,22 +150,22 @@ function Result({ run, result, config }: { run: RunInfo; result: Calibration; co
   );
 }
 
-/** Of what the server remarks, only what is not said elsewhere on the page. */
-const SAID_ELSEWHERE = /times its usual spread away|has not converged/;
-/** Remarks that need more words for people who do not fit curves for a living. */
+/** Keys of remarks that stand next to the parameter they are about, or in the headline. */
+const SAID_ELSEWHERE = new Set(["unusual", "unfinished"]);
+/** Those that need more words for people who do not fit curves for a living. */
 const PLAINER: Record<string, string> = {
-  "crooked way": "Take the uncertainties as rough estimates. Within them the simulated flight does not change in step with these parameters, and they are computed as if it did",
+  crooked: "Take the uncertainties as rough estimates. Within them the simulated flight does not change in step with these parameters, and they are computed as if it did",
 };
-/** Remarks that ask for something to be done. */
-const PRESSING = /look for an error|its limit|opposite value/;
+/** Those that ask for something to be done. */
+const PRESSING = new Set(["contradiction", "limit", "opposite", "rest"]);
 
-function Notes({ notes }: { notes: readonly string[] }) {
-  const shown = notes.filter((note) => !SAID_ELSEWHERE.test(note));
+function Notes({ notes }: { notes: readonly Note[] }) {
+  const shown = notes.filter(({ key }) => !SAID_ELSEWHERE.has(key));
   if (shown.length === 0) return null;
   return (
-    <Notice tone={shown.some((note) => PRESSING.test(note)) ? "warn" : "neutral"}>
-      {shown.map((note) => (
-        <p key={note}>{Object.entries(PLAINER).find(([part]) => note.includes(part))?.[1] ?? sentence(withLabels(note))}.</p>
+    <Notice tone={shown.some(({ key }) => PRESSING.has(key)) ? "warn" : "neutral"}>
+      {shown.map(({ key, text }) => (
+        <p key={text}>{PLAINER[key] ?? sentence(withLabels(text))}.</p>
       ))}
     </Notice>
   );

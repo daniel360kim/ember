@@ -56,6 +56,14 @@ class NotALog(ValueError):
     """There is nothing in the file that could be read as a flight log, however its columns are assigned."""
 
 
+class UnclearColumns(ValueError):
+    """There is a table, but nothing says which column is what."""
+
+
+class NoLaunch(ValueError):
+    """There are signals, but none of them shows when the rocket left."""
+
+
 def check_name(name: str) -> str:
     """Refuse names that mean nothing, for example a misspelt one in ``CalibrationSpec.columns``."""
     if name.removeprefix(CLOCK) not in QUANTITIES:

@@ -204,6 +204,10 @@ class Run:
         p.parent.mkdir(parents=True, exist_ok=True)
         return p
 
+    def save_json(self, name: str, content: Any) -> None:
+        """Leave a result in ``artifacts/<name>``, in one step because the Studio may be reading."""
+        _write_atomic(self.file("artifacts", name), json.dumps(json_safe(content)))
+
     def checkpoints(self) -> list[str]:
         d = self.path / "checkpoints"
         return sorted(p.name for p in d.glob("*.pt")) if d.exists() else []

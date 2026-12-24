@@ -295,13 +295,17 @@ reading = {
   guesses, scales,                                              what the columns probably are, {quantity: column} and {quantity: factor to SI}
   signals: {quantity: {label, unit, display_unit, display_scale, group, source, rate, noise, time, value}},
   liftoff: {time, uncertainty, method}, apogee,                 on the clock of the log, like the times of the signals
-  notes, problem,                                               what was assumed; why there are no signals, null if there are
+  notes, problem,                                               what was assumed, [{key, text}]; and {key, text}, why it cannot be calibrated with yet, null if it can
   quantities: {name: {label, unit, group}},                     what a column can be
   simulated: {vehicle, parameters}                              of an example: the episode parameters that a calibration should find; null for real logs
 }
 ```
 
-Signals are thinned out for a plot, the way down more than the climb. A job `calibrate` takes `path` as its `log`, and leaves
+Signals are thinned out for a plot, the way down more than the climb. With the `problem` `launch` nobody can tell from them when the
+rocket left; they are there all the same, as the instruments show them, so that somebody can see it and say `time_offset`. With `columns`
+the titles do not say what is what. The keys of notes and problems are there for programs, and stay when a text changes.
+
+A job `calibrate` takes `path` as its `log`, and leaves
 `artifacts/calibration.json`; `Calibration.report` in `ember_sim/sysid/calibrate.py` describes it.
 
 ## Design studies

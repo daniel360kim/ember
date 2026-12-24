@@ -58,11 +58,25 @@ def test_what_is_uploaded_can_be_calibrated_with(client):
 def test_columns_chosen_by_hand(client):
     upload(client, "a.csv", "a,b,c\n" + "\n".join(f"{0.1 * k:.1f},{5 * max(k - 20, 0) ** 2 / 100:.3f},{k}" for k in range(80)))
     log = client.post("/api/logs/a.csv", json={}).json()
-    assert log["guesses"] == {} and log["signals"] == {} and "which column of a.csv is the time" in log["problem"] and log["notes"]
+    assert log["guesses"] == {} and log["signals"] == {} and log["problem"]["key"] == "columns" and "which column of a.csv is the time" in log["problem"]["text"]
+    assert [note["key"] for note in log["notes"]] == ["titles"]
     log = client.post("/api/logs/a.csv", json={"columns": {"time": "a", "altitude": "b"}, "time_offset": 2.0}).json()
     assert log["problem"] is None and log["liftoff"] == {"time": 2.0, "uncertainty": 0.0, "method": "as given"} and max(log["signals"]["altitude"]["value"]) == pytest.approx(174.05)
     assert log["notes"] == [], "what was guessed no longer matters"
-    assert "no column 'z'" in client.post("/api/logs/a.csv", json={"columns": {"time": "a", "altitude": "z"}}).json()["problem"]
+    assert "no column 'z'" in client.post("/api/logs/a.csv", json={"columns": {"time": "a", "altitude": "z"}}).json()["problem"]["text"]
+
+
+def test_a_log_without_a_launch_shows_its_signals(client):
+    """So that people can see where it is, and say so."""
+    t = np.arange(100.0, 160.0, 0.05)
+    log = upload(client, "bench.csv", "Time (s),Altitude,Accel (g)\n" + "".join(f"{a:.2f},{200 + 0.1 * (k % 2)},{1 + 0.3 * (a > 130)}\n" for k, a in enumerate(t))).json()
+    assert log["problem"]["key"] == "launch" and "neither a climb nor a push" in log["problem"]["text"] and log["liftoff"] is None and log["apogee"] is None
+    altitude, force = (log["signals"][name] for name in ("altitude", "specific_force.z"))
+    assert altitude["time"][0] == 100.0 and altitude["time"][-1] == pytest.approx(159.95) and len(altitude["time"]) == 600
+    assert altitude["value"][0] == 200.0 and max(force["value"]) == pytest.approx(1.3 * G0), "as the instruments show them"
+    assert [note["key"] for note in log["notes"]] == ["unit"], "what the units are matters here, too"
+    log = client.post("/api/logs/bench.csv", json={"time_offset": 130.0}).json()
+    assert log["problem"] is None and log["liftoff"]["time"] == 130.0 and log["signals"]["altitude"]["value"][0] == pytest.approx(0.0, abs=0.1)
 
 
 def test_recordings_of_the_rocket(client):

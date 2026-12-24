@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from ..core.constants import G0
+from ..core.notes import Note
 from .quantities import NotALog
 
 STATES = ("IDLE", "ARMED", "BOOST", "COAST", "APOGEE", "DESCENT", "LANDED", "ERROR")
@@ -46,7 +47,7 @@ class Recording:
 
     signals: dict[str, tuple[np.ndarray, np.ndarray]]
     states: list[tuple[str, float]]         # what the flight computer took the phase of flight to be, from when on
-    notes: list[str] = field(default_factory=list)
+    notes: list[Note] = field(default_factory=list)
 
 
 def recognises(start: bytes) -> bool:
@@ -74,7 +75,7 @@ def read_sd_log(data: bytes) -> Recording:
     records, notes = _continuous(_records(data))
     lost = int((np.diff(records["seq"]) - np.uint16(1)).sum())      # the counter wraps around, and so does the difference
     if lost:
-        notes.append(f"{lost} of {lost + len(records)} records are missing")
+        notes.append(Note("gaps", f"{lost} of {lost + len(records)} records are missing"))
     time = 1e-6 * (float(records["t_us"][0]) + np.append(0.0, np.cumsum(np.diff(records["t_us"]), dtype=float)))     # wraps after 71 minutes
     signals = {
         **_vector("specific_force", time, _ACCELEROMETER_STEP * records["accel"]),
@@ -103,7 +104,7 @@ def _records(data: bytes) -> np.ndarray:
     return np.concatenate(pieces)
 
 
-def _continuous(records: np.ndarray) -> tuple[np.ndarray, list[str]]:
+def _continuous(records: np.ndarray) -> tuple[np.ndarray, list[Note]]:
     """The log that starts at the beginning of the file.
 
     The firmware reserves 64 MB and cuts the file to its length only after landing. If the power went
@@ -116,7 +117,7 @@ def _continuous(records: np.ndarray) -> tuple[np.ndarray, list[str]]:
             kept.append(run)
     log = np.concatenate(kept)
     foreign = len(records) - len(log)
-    return log, [f"{foreign} records behind the end of the log belong to another recording"] if foreign else []
+    return log, [Note("foreign", f"{foreign} records behind the end of the log belong to another recording")] if foreign else []
 
 
 # --- the ground station -------------------------------------------------------------------
@@ -133,7 +134,7 @@ def read_telemetry(data: bytes) -> Recording:
     if len(restarts):
         parts = np.split(fast, restarts)
         fast = max(parts, key=lambda part: np.ptp(part["altitude"].astype(int)))
-        notes.append(f"the flight computer restarted {len(restarts)} times during the recording; the part with the highest climb is used")
+        notes.append(Note("restart", f"the flight computer restarted {len(restarts)} times during the recording; the part with the highest climb is used"))
     accel = np.frombuffer(b"".join(payload for kind, payload in frames if kind == _TELEM_IMU), _IMU)
     accel = accel[(accel["t_ms"] >= fast["t_ms"][0]) & (accel["t_ms"] <= fast["t_ms"][-1])]
     accel = accel[np.append(True, np.diff(accel["t_ms"].astype(int)) > 0)] if len(accel) else accel
@@ -149,7 +150,7 @@ def read_telemetry(data: bytes) -> Recording:
     return Recording(signals, _states(time, fast["state"]), notes)
 
 
-def _frames(data: bytes) -> tuple[list[tuple[int, bytes]], list[str]]:
+def _frames(data: bytes) -> tuple[list[tuple[int, bytes]], list[Note]]:
     """Type and payload of every frame. The recorder puts its own clock (4 bytes) and the length (2 bytes) in front of each."""
     frames, at, damaged = [], 0, 0
     while at + 6 <= len(data):
@@ -160,7 +161,7 @@ def _frames(data: bytes) -> tuple[list[tuple[int, bytes]], list[str]]:
             damaged += 1
         else:
             frames.append((body[1], body[3:]))
-    return frames, [f"{damaged} frames are damaged and left out"] if damaged else []
+    return frames, [Note("damaged", f"{damaged} frames are damaged and left out")] if damaged else []
 
 
 # --- shared -------------------------------------------------------------------------------

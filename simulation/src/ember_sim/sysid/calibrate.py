@@ -15,14 +15,14 @@ and a row of metrics per iteration: ``cost``, the parameters by name, and ``rms_
 
 from __future__ import annotations
 
-import json
 import math
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
 import numpy as np
 
+from ..core.notes import Note
 from ..core.param_defs import PARAM_INDEX
 from ..runs import Run, json_safe
 from ..sim.result import Flight
@@ -67,7 +67,7 @@ class Calibration:
     after: np.ndarray                   # with calibrated ones
     possible: np.ndarray                # (S, N) what they may have shown, given all that is still uncertain
     bend: float                         # how far the simulation departs from a straight line within the uncertainty, as a fraction of the change
-    notes: list[str] = field(default_factory=list)
+    notes: list[Note] = field(default_factory=list)
 
     @property
     def dispersions(self) -> DispersionSpec:
@@ -114,7 +114,9 @@ class Calibration:
         ``apogee``
             As the instrument shows it: ``recorded``, ``before``, ``after``; and what is possible given the window, the median
             ``expected`` and the band ``low`` to ``high`` that holds 90 percent. Null if the record ends before.
-        ``log``, ``window``, ``horizon``, ``iterations``, ``converged``, ``notes``
+        ``notes``
+            ``[{key, text}]``, what the user should know.
+        ``log``, ``window``, ``horizon``, ``iterations``, ``converged``
         ``bend``
             How far the simulation departs from a straight line within the uncertainty, as a fraction of the change along it.
         """
@@ -132,7 +134,8 @@ class Calibration:
             "errors": {name: {"strength": strength, "time": time} for name, (strength, time) in fit.errors.settings.items()},
             "apogee": self.apogee(),
             "log": {"name": e.log.name, "liftoff": vars(e.log.liftoff), "states": e.log.states},
-            "window": e.window, "horizon": e.horizon, "iterations": fit.iterations, "converged": fit.converged, "bend": self.bend, "notes": self.notes,
+            "window": e.window, "horizon": e.horizon, "iterations": fit.iterations, "converged": fit.converged, "bend": self.bend,
+            "notes": [asdict(note) for note in self.notes],
         })
 
     def _channels(self) -> list[dict[str, Any]]:
@@ -218,7 +221,7 @@ def _judge(e: Experiment, result: Fit, low: np.ndarray, high: np.ndarray) -> Cal
     best, mirrored_costs = float(result.costs(result.z, record - after[inside])), result.costs(mirrored, record - reflections[:, inside])
     ambiguous = [u.name for k, u in enumerate(e.episode) if abs(result.z[k]) > 1.0 and mirrored_costs[k] < best + 2.0]
     if ambiguous:
-        out.notes.append(f"the opposite value explains the record as well: {', '.join(ambiguous)}. The quantities in it do not show the direction")
+        out.notes.append(Note("opposite", f"the opposite value explains the record as well: {', '.join(ambiguous)}. The quantities in it do not show the direction"))
     out.notes += _remarks(out)
     return out
 
@@ -262,22 +265,23 @@ def _inseparable(e: Experiment, result: Fit) -> list[dict[str, Any]]:
     return groups
 
 
-def _remarks(c: Calibration) -> list[str]:
+def _remarks(c: Calibration) -> list[Note]:
     notes = []
     for e in c.estimates:
         low, high = e.unknown.bounds
         if e.z in (low, high) and low < high:
-            notes.append(f"{e.unknown.name} has run into its limit of {e.value:.3g}")
+            notes.append(Note("limit", f"{e.unknown.name} has run into its limit of {e.value:.3g}"))
         elif abs(e.z) > _SURPRISING:
-            notes.append(f"{e.unknown.name} = {e.value:.4g} is {abs(e.z):.1f} times its usual spread away from {e.unknown.usual:g}; look for an error in the vehicle file or in the record")
+            notes.append(Note("unusual", f"{e.unknown.name} = {e.value:.4g} is {abs(e.z):.1f} times its usual spread away from {e.unknown.usual:g}; "
+                                         "look for an error in the vehicle file or in the record"))
     unexplained, _ = c.fit.errors.settings.get("force", (0.0, 0.0))
     if unexplained > _CONTRADICTION:
-        notes.append(f"the forces on the rocket differ from the simulated ones by about {unexplained:.0%} at times, which none of these parameters can explain; "
-                     "look for an error in the thrust curve, the masses, the shape or the record")
+        notes.append(Note("contradiction", f"the forces on the rocket differ from the simulated ones by about {unexplained:.0%} at times, which none of these parameters can explain; "
+                                           "look for an error in the thrust curve, the masses, the shape or the record"))
     if not c.fit.converged:
-        notes.append("the fit has not converged; allow more iterations")
+        notes.append(Note("unfinished", "the fit has not converged; allow more iterations"))
     if c.bend > _CROOKED:
-        notes.append("the simulation depends on the parameters in such a crooked way that the uncertainties are rough estimates only")
+        notes.append(Note("crooked", "the simulation depends on the parameters in such a crooked way that the uncertainties are rough estimates only"))
     return notes
 
 
@@ -305,10 +309,10 @@ def run_job(run: Run) -> dict[str, Any]:
     result = calibrate(spec, progress=watch)
     run.progress(0.9, "flying the result")
     for note in result.notes:
-        run.message(note, "warning")
+        run.message(note.text, "warning")
     for group in result.inseparable:
         run.message(group["text"], "warning")
-    run.file("artifacts", "calibration.json").write_text(json.dumps(result.report()), encoding="utf-8")
+    run.save_json("calibration.json", result.report())
     result.dispersions.to_yaml(run.file("artifacts", "dispersions.yaml"))
     _save_flights(run, result.experiment.whole_flights(np.vstack([np.zeros_like(result.fit.z), result.fit.z])))
     return _summary(result)
@@ -318,7 +322,7 @@ def _save_flights(run: Run, flights: list[Flight]) -> None:
     for k, flight in enumerate(flights):
         flight.save(run.file("artifacts", "flights", f"{k}.npz"))
     content = {"flights": [summary_row(f) for f in flights], "statistics": {}, "saved": list(range(len(flights)))}
-    run.file("artifacts", "flights.json").write_text(json.dumps(json_safe(content)), encoding="utf-8")
+    run.save_json("flights.json", content)
 
 
 def _summary(c: Calibration) -> dict[str, Any]:

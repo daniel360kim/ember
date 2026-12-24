@@ -98,13 +98,13 @@ def test_damaged_logs(written):
     size = 44
     torn = data[:10 * size] + b"\x00\x01EL garbage" + data[10 * size:500 * size] + data[503 * size:1000 * size + 7]
     log = read_sd_log(torn)
-    assert len(log.signals["pressure"][0]) == 997 and log.notes == ["3 of 1000 records are missing"]
+    assert len(log.signals["pressure"][0]) == 997 and [note.text for note in log.notes] == ["3 of 1000 records are missing"]
     # The power went before the file was cut to its length: behind the log follows an older one.
     older = np.frombuffer(data, np.uint8).copy()
     records = older.reshape(-1, size)
     records[:, 4:8] = np.frombuffer(np.arange(100_000_000, 100_000_000 + len(records) * 1000, 1000, dtype="<u4").tobytes(), np.uint8).reshape(-1, 4)
     log = read_sd_log(data[:800 * size] + b"\xff" * 13 + older.tobytes())
-    assert len(log.signals["pressure"][0]) == 800 and "2000 records behind the end of the log belong to another recording" in log.notes
+    assert len(log.signals["pressure"][0]) == 800 and [note.text for note in log.notes] == ["2000 records behind the end of the log belong to another recording"]
     assert len(_records(b"xx" + data + b"EL")) == 2000
     with pytest.raises(NotALog, match="no record"):
         read_sd_log(b"EL and nothing more")
@@ -117,10 +117,10 @@ def test_damaged_and_interrupted_telemetry(written):
     broken = bytearray(data[:300 * pair])
     broken[10 * pair + 20] ^= 0xFF
     log = read_telemetry(bytes(broken[:-9]))
-    assert len(log.signals["altitude"][0]) == 299 and any("damaged" in note for note in log.notes)
+    assert len(log.signals["altitude"][0]) == 299 and "damaged" in [note.key for note in log.notes]
     # After a restart the clock of the flight computer begins again.
     log = read_telemetry(data[1500 * pair:] + data[:1000 * pair])
-    assert len(log.signals["altitude"][0]) in (500, 1000) and any("restarted 1 times" in note for note in log.notes)
+    assert len(log.signals["altitude"][0]) in (500, 1000) and any("restarted 1 times" in note.text for note in log.notes)
 
 
 def test_files_are_recognised_by_their_content(written, tmp_path):
