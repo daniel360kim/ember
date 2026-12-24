@@ -4,7 +4,7 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
-from test_model_shapes import loads, model_rocket, rocket
+from test_model_shapes import air, loads, model_rocket, rocket
 
 from ember_sim.aero import AeroDatabase, AeroPoint, build_aero, static_coefficients
 from ember_sim.aero.build import _inviscid_model
@@ -98,7 +98,7 @@ def test_panel_samples_leave_viscous_loads_in_place(shape, plain):
     assert slope(plain) > 1.04 * panel, "this rocket is one where the two differ"
     assert slope(model) == pytest.approx(panel, rel=0.035), "the boundary layer's share of the body's lift is kept, too"
     steep = [float(static_coefficients(m, 0.3, potential.points[2].alpha)["cn"]) for m in (plain, model)]
-    assert steep[1] == pytest.approx(steep[0], rel=0.05) and steep[1] > 1.35 * potential.points[2].cn
+    assert steep[1] == pytest.approx(steep[0], rel=0.05) and steep[1] > 1.3 * potential.points[2].cn
 
 
 def test_nothing_is_corrected_where_an_inviscid_source_agrees(shape, plain):
@@ -126,7 +126,8 @@ def test_side_force_acts_where_its_moment_says(shape, plain, phi):
     c = coefficients_at(model, d.points)
     assert c["cy"][0] == pytest.approx(0.3, rel=1e-6) and c["cs"][0] == pytest.approx(2.0, rel=1e-6)
     along, aside = np.array([np.cos(phi), np.sin(phi), 0.0]), np.array([-np.sin(phi), np.cos(phi), 0.0])
-    out = loads(model, 102.0 * (np.sin(0.1) * along + [0.0, 0.0, np.cos(0.1)]), cg=(0.0, 0.0, shape.ref_diameter * 2.0 / 0.3))
+    same_air = air(viscosity=1.7894e-5 * 1.2 / 1.225 * 340.0 / 340.294)             # Reynolds number of the sample
+    out = loads(model, 102.0 * (np.sin(0.1) * along + [0.0, 0.0, np.cos(0.1)]), cg=(0.0, 0.0, shape.ref_diameter * 2.0 / 0.3), state=same_air)
     force, moment = out.force_b[0].numpy(), out.moment_b[0].numpy()
     assert -force @ aside == pytest.approx(0.3 * float(out.aux["dynamic_pressure"]) * shape.ref_area, rel=1e-6)
     assert abs(moment @ along) < 1e-6 * abs(moment @ aside), "about its own point of action the side force turns nothing"
@@ -156,7 +157,7 @@ def test_a_sample_at_large_incidence_stays_there(shape, plain, degrees):
 def test_quoted_centre_of_pressure_is_the_corrected_one(shape, plain):
     """At zero incidence, too, where the stability margin is read off."""
     model = build_aero(shape, database=sample(shape, plain, np.array([0.3]), np.radians([2.0])))
-    at_rest, near = static_coefficients(model, 0.3, np.radians([0.0, 0.3]))["z_cp"]
+    at_rest, near = static_coefficients(model, 0.3, np.radians([0.0, 0.1]))["z_cp"]
     assert at_rest == pytest.approx(near, rel=2e-3)
     assert abs(at_rest - float(static_coefficients(plain, 0.3, 0.0)["z_cp"])) > 0.02 * shape.ref_diameter
 

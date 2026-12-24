@@ -231,15 +231,19 @@ def test_ember_and_openrocket_share_their_mechanics(openrocket):
 
 
 def test_the_measured_shapes_are_drawn_right():
-    """Lengths in calibres from the reports, and Ember close to the measurements as in tests/aero, where the shapes are drawn by hand."""
+    """Lengths in calibres from the reports, and Ember close to the measurements as in tests/aero, where most shapes are drawn by hand."""
     drawn = {t.name: build_geometry(t.spec.stages).geometry for t in campaign.TUNNEL}
     calibres = {name: g.length / g.ref_diameter for name, g in drawn.items()}
     assert calibres["Basic Finner"] == pytest.approx(10.0, abs=1e-3) and calibres["Arcas Robin"] == pytest.approx(40.95 / 2.25)
     assert calibres["Hart's flight model"] == pytest.approx(55.06 / 5.0) and calibres["Aerobee 350"] == pytest.approx(450.45 / 22.0)
-    allowed = {"slope": 0.13, "centre": 0.75, "drag": 0.09}
+    assert calibres["AEDC missiles, 3 sets of fins"] == pytest.approx(35.625 / 3.75) and calibres["Cranfield rocket, 3 sets of fins"] == pytest.approx(19.81 / 2.35)
+    drawn = {t.name: build_geometry(t.spec.stages).geometry for t in campaign.STEEP}
+    assert drawn["Hobby rocket, 44 mm"].length == pytest.approx(28 * 0.0254) and drawn["Hobby rocket, 44 mm"].ref_diameter == pytest.approx(1.75 * 0.0254)
+    allowed = {"slope": 0.13, "centre": 0.6, "drag": 0.09}
     for t in campaign.TUNNEL:
         ours = campaign._ember_coefficients(t)
-        for quantity, limit in allowed.items():
+        # Just above Mach 1 the AEDC missiles have less lift than linear theory; the fins of Stoney's models may have been laminar.
+        for quantity, limit in (allowed | {"slope": 0.2} if t.name.startswith("AEDC") else allowed | {"drag": 0.22} if t.name.startswith("Stoney") else allowed).items():
             measured = np.array(getattr(t, quantity))
             if len(measured):
                 assert len(measured) == len(t.mach)
@@ -273,21 +277,27 @@ def cells(table: str, row: str) -> list[str]:
 
 
 def test_tables_and_figures(made_up, tmp_path):
-    predictions = [dict.fromkeys(("ember", "openrocket", "rocketpy"), campaign._ember_coefficients(t)) for t in campaign.TUNNEL]
-    tables, figures = campaign.report(made_up, predictions)
+    three = ("ember", "openrocket", "rocketpy")
+    predictions = [dict.fromkeys(three, campaign._ember_coefficients(t)) for t in campaign.TUNNEL]
+    steep = [{who: {"force": k * np.array(t.force), "centre": np.array(t.centre) - 0.5 if t.centre else np.zeros(len(t.alpha))} for who, k in zip(three, (1.0, 1.1, 0.7))}
+             for t in campaign.STEEP]
+    tables, figures = campaign.report(made_up, predictions, steep)
     assert cells(tables["apogee"], "Genesis")[1:] == ["clean", "3051", "1.0", "+1.0", "+3.0", "+2.0", "+2.0"]
     assert cells(tables["apogee"], "**clean: mean size**")[-4:] == ["**1.0**", "**3.0**", "**2.0**", "**2.0**"]
     assert cells(tables["rivals"], "Apogee (%)")[1:] == ["Ember 1.0, OpenRocket 3.0", "10 of 10", "-2.0 (-2.0 to -2.0)", "yes"]
     assert cells(tables["surfaces"], "as assumed")[1:] == ["+1.0 ± 0.0", "+3.0 ± 0.0", "1.0", "3.0", "10 of 10"]
     assert cells(tables["mechanics"], "Astra")[1:] == ["+0.0", "+0.0", "-1.0", "+0.0", "-1.9"]
     assert "Camoes" not in tables["drag"] and "Hedy" in tables["drag"]
+    assert cells(tables["steep"], "Arcas Robin, 2 lengths")[1:] == ["0.6", "5.6", "10 to 20", "12", "0 (+0)", "10 (+10)", "30 (-30)", *["0.50 (-0.50)"] * 3]
+    assert cells(tables["steep"], "Cranfield body")[1:] == ["0.118", "1.6", "10 to 17.6", "3", "0 (+0)", "10 (+10)", "30 (-30)", "", "", ""]
+    assert cells(tables["tunnel"], "Stoney's flight models, 3 lengths")[1:4] == ["axial force (%)", "0.8 to 0.9", "6"], "shapes of one name share a row"
     assert all(len({line.count("|") for line in table.splitlines()}) == 1 for table in tables.values()), "every row has all its columns"
 
-    page = "text\n" + "".join(f"<!-- campaign: {name} -->\nold\n<!-- end -->\nmore\n" for name in tables)
+    page = "text\n" + "".join(f"<!-- campaign: {name} -->\nstale\n<!-- end -->\nmore\n" for name in tables)
     (tmp_path / "validation.md").write_text(page)
     campaign.write_report(tmp_path, tables, figures)
     written = (tmp_path / "validation.md").read_text()
-    assert "old" not in written and written.count("more") == len(tables) and all(table in written for table in tables.values())
+    assert "stale" not in written and written.count("more") == len(tables) and all(table in written for table in tables.values())
     assert {p.stem for p in (tmp_path / "figures").iterdir()} == {"apogee", "climb", "drag", "tunnel"}
     (tmp_path / "validation.md").write_text(written.replace("campaign: drift", "campaign: draft"))
     with pytest.raises(ValueError, match="has places for.* draft"):

@@ -220,7 +220,7 @@ def test_environment_and_flight_simulator_fly_the_same_policy():
     obs = env.reset(torch.Generator().manual_seed(2))
     start, ep = env.state.x[0], env.state.ctx.ep
     roll = 2.0 * math.atan2(float(start[5]), float(start[6]))
-    seconds, memory = 0.5, actor.initial_memory(1)
+    seconds, memory = 0.7, actor.initial_memory(1)
     with torch.no_grad():
         for _ in range(round(seconds / env.dt)):
             action, memory = actor(obs, memory)

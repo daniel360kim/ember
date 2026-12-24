@@ -104,7 +104,7 @@ class Design:
     # -- answers ------------------------------------------------------------------------
 
     def analysis(self) -> dict[str, Any]:
-        from ..aero import geometry_key, static_coefficients
+        from ..aero import centre_doubt, geometry_key, static_coefficients
 
         g, aero = self.geometry, self.aero()
         cp = float(static_coefficients(aero, QUOTED_MACH, 0.0)["z_cp"])
@@ -117,7 +117,8 @@ class Design:
             "mass": {"total": loaded.mass, "dry": loaded.mass - propellant, "propellant": propellant},
             "cg": {"loaded": loaded.cg, "empty": empty.cg},
             "cp": cp,
-            "stability": {"loaded": (loaded.cg - cp) / g.ref_diameter, "empty": (empty.cg - cp) / g.ref_diameter},
+            "stability": {"loaded": (loaded.cg - cp) / g.ref_diameter, "empty": (empty.cg - cp) / g.ref_diameter,
+                          "doubt": None if self.spec.aero.cp_override is not None else centre_doubt(g)},
             "inertia": {"loaded": loaded.inertia, "empty": empty.inertia},
             "thrust_to_weight": thrust / (loaded.mass * G0) if thrust else None,
             "motors": [

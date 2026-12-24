@@ -254,7 +254,7 @@ def test_runs_folder_can_be_chosen(ember, folder):
 
 def test_vehicle_info(ember, folder):
     code, out, _ = ember("vehicle", "info", "hopper.yaml")
-    assert code == 0 and "length              0.5 m" in out and "main   Estes F15  F" in out and "calibres" in out
+    assert code == 0 and "length              0.5 m" in out and "main   Estes F15  F" in out and "calibres" in out and "uncertain by about 0." in out
     code, _, err = ember("vehicle", "info", "hop.yaml")
     assert code == 1 and "not a vehicle file" in err
 

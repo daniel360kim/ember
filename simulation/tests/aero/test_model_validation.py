@@ -7,9 +7,11 @@ import numpy as np
 import pytest
 from test_model_shapes import ARCAS_REYNOLDS, INCH, arcas_robin, basic_finner, fin_set, loads, rocket
 
-from ember_sim.aero import build_aero, drag_breakdown, flow, stability_breakdown, static_coefficients
+from ember_sim.aero import build_aero, centre_doubt, drag_breakdown, flow, stability_breakdown, static_coefficients
 from ember_sim.aero.panel import PanelSystem
-from ember_sim.geometry.model import DragItem
+from ember_sim.geometry.model import DragItem, VehicleGeometry
+from ember_sim.spec.vehicle import AeroOptions
+from ember_sim.validation import campaign
 
 
 @pytest.fixture(scope="module")
@@ -71,8 +73,9 @@ def test_basic_finner_axial_force(finner):
     The model's square fins are taken out and the real ones put in by hand: single wedges, 8 percent
     thick at the blunt trailing edge, whose faces have Ackeret's drag (t/c)^2 / beta, and whose leading
     edge is a cylinder of radius 0.004 d under two thirds of the stagnation pressure. That edge is 4 to
-    13 percent of the total; without it the sum reads 6 to 16 percent low. What is still missing is of
-    the size of what cold walls add to friction in a range."""
+    13 percent of the total; without it the sum reads 6 to 16 percent low. A model in a range is also as cold as
+    the air, not as hot as the model of an insulated wall says, which raises its friction by Eckert's reference
+    temperature. Cones flown in such a range stayed laminar beyond the length of this nose (AEDC, second-hand)."""
     mach = np.array([1.077, 1.293, 1.832, 2.375, 2.718, 3.147])
     measured = np.array([0.863, 0.731, 0.585, 0.484, 0.435, 0.373])
     reynolds = np.array([7.15, 8.63, 12.2, 15.73, 17.8, 21.05]) * 1e6 / 10.0      # on the diameter
@@ -82,7 +85,9 @@ def test_basic_finner_axial_force(finner):
     trailing = 4 * 0.08 * calibres * np.interp(mach, [1.0, 1.1, 1.2, 1.4, 1.6, 2.0, 2.5, 3.0, 4.0], [0.50, 0.50, 0.45, 0.365, 0.30, 0.22, 0.16, 0.12, 0.07])
     faces = 4 * calibres * 0.08**2 / np.sqrt(mach**2 - 1.0 + 1.3 * 0.08 ** (2 / 3))
     leading = 4 * 0.008 * calibres * flow.stagnation_cp(mach) * 2.0 / 3.0
-    np.testing.assert_allclose(body + trailing + faces + leading, measured, rtol=0.06)
+    insulated, cold = (0.5 * (1.0 + wall) + 0.22 * 0.178 * mach**2 for wall in (1.0 + 0.178 * mach**2, 1.0))
+    walls = ((insulated / cold) ** 0.65 - 1.0) * sum(p["friction"] for p in parts.values())
+    np.testing.assert_allclose(body + trailing + faces + leading + walls, measured, rtol=0.06)
 
 
 def rate_derivative(model, mach, axis, cg):
@@ -134,23 +139,137 @@ def test_basic_finner_pitch_damping(finner):
     (False, [1.5, 1.8, 2.3, 2.96, 3.96, 4.63], [13.43, 11.99, 9.89, 8.77, 7.73, 7.55], [78.2, 76.0, 72.2, 67.0, 60.7, 56.5], 0.06),
     (True, [1.8, 2.3, 2.96, 3.96, 4.63], [11.83, 10.04, 8.84, 8.09, 7.97], [77.4, 72.0, 66.2, 59.5, 55.5], 0.06),
     # Below Mach 1 the fins carry less than theory says, from dead air over the boattail and from their sharp
-    # section, of which the model has a part; at Mach 1 they suddenly carry more. There the centres of the two
-    # models read 12 percent of the length apart, and only the short one is compared.
-    (False, [0.6, 0.8, 0.9, 0.95, 1.0, 1.2], [11.05, 9.92, 10.22, 11.88, 15.79, 15.42], [74.7, 70.9, 71.6, 76.5, 83.6, 85.2], 0.27),
-    (True, [0.6, 0.8, 0.9, 1.2], [11.17, 10.64, 11.80, 15.15], [76.8, 75.6, 76.2, 82.0], 0.27),
+    # section, of which the model has a part; at Mach 1 they suddenly carry more.
+    (False, [0.6, 0.8, 0.9, 0.95, 1.0, 1.2], [11.05, 9.92, 10.22, 11.88, 15.79, 15.42], [77.1, 74.5, 74.9, 77.3, 81.5, 81.8], 0.24),
+    (True, [0.6, 0.8, 0.9, 1.2], [11.17, 10.64, 11.80, 15.15], [77.4, 76.1, 76.5, 81.1], 0.17),
 ])
 def test_arcas_robin(long, mach, slope, centre, tolerance):
-    """Slope fitted over +-4 deg and centre of pressure in percent of the length from the tip,
-    NASA TN D-4013 and D-4014 (second-hand). A finned rocket with a boattail, supersonic: slope
-    within 6 percent and centre within 3 percent of the length."""
+    """Slope and centre of pressure in percent of the length from the tip, both fitted over +-4 deg up to Mach 1.2, NASA TN D-4013
+    and D-4014 (second-hand). A finned rocket with a boattail, supersonic: slope within 6 percent and centre within 3
+    percent of the length."""
     g = arcas_robin(long=long)
     model = build_aero(g)
     alpha = np.radians([-4.0, -2.0, 0.0, 2.0, 4.0])
     for m, s, x in zip(mach, slope, centre):
-        cn = np.sign(alpha) * static_coefficients(model, m, np.abs(alpha), reynolds=ARCAS_REYNOLDS)["cn"]
-        assert np.polyfit(alpha, cn, 1)[0] == pytest.approx(s, rel=tolerance), m
-        cp = 100.0 * (1.0 - float(static_coefficients(model, m, 0.0)["z_cp"]) / g.length)
-        assert cp == pytest.approx(x, abs=3.0 if tolerance < 0.1 else 7.0), m
+        c = static_coefficients(model, m, np.abs(alpha), reynolds=ARCAS_REYNOLDS)
+        force, moment = (np.polyfit(alpha, np.sign(alpha) * c[k], 1)[0] for k in ("cn", "cm"))
+        assert force == pytest.approx(s, rel=tolerance), m
+        cp = 100.0 * (1.0 - moment / force * g.ref_diameter / g.length)
+        assert cp == pytest.approx(x, abs=3.0 if tolerance < 0.1 else 3.5), m
+
+
+def plain_missile(fineness, nose, *fin, count=4, ahead=0.0, **shape) -> VehicleGeometry:
+    """An ogive, a tube and thin double-wedge fins (root, tip, span, sweep), polished, in units of the body diameter."""
+    fins = [fin_set(count, *fin, 0.5, ahead=ahead, thickness=0.04 * fin[0], section="double_wedge", roughness=2e-5)] if fin else []
+    return rocket(nose, 1.0, fineness - nose, fins, roughness=2e-5, **shape)
+
+
+def cranfield(span: float = 1.7) -> VehicleGeometry:
+    """A 60 mm rocket with four plate fins (span in inches) that reach 30 mm past its base (K. D. Harris and G. G. Appleby, College of
+    Aeronautics Note 29, 1955, second-hand). Its nose is drawn there but not dimensioned; this one gives the same side view."""
+    fins = [fin_set(4, 3.25 * INCH, (3.25 - span) * INCH, span * INCH, span * INCH, 1.175 * INCH, ahead=-1.17 * INCH, thickness=0.048 * INCH)]
+    return rocket(7.0 * INCH, 2.35 * INCH, 12.81 * INCH, fins if span else [])
+
+
+#: Slope and centre of pressure (diameters from the tip) of tunnel models by Mach number, fitted up to 4 deg if not told otherwise,
+#: second-hand, with the Reynolds number on the diameter. B3 and B4 with their fins F are from AEDC-TR-75-125; the parabola has the curvature of B3's secant ogive.
+#: A pair of fins across the flow stands 2.4 diameters ahead of the base of the missile in NASA TM-2001-210652.
+FINS_ON_A_TUBE = {
+    "B3 F15": (plain_missile(10.0, 2.0, 1.249, 0.624, 0.469, 0.624, shape="parabolic", parameter=0.64), 1.1e6, {0.59: (6.30, 6.56)}),
+    "B4 F13": (plain_missile(9.5, 2.5, 1.0, 0.5, 0.75, 0.5), 7.2e5, {0.80: (9.75, 7.35), 0.85: (9.85, 7.39), 0.92: (9.21, 7.38)}),
+    "B4 F16": (plain_missile(9.5, 2.5, 0.75, 0.75, 0.75, 0.0), 7.2e5, {0.80: (8.75, 7.17), 0.85: (8.87, 7.21), 0.92: (8.85, 7.30)}),
+    "fin 12": (plain_missile(12.0, 3.0, 2.0, 1.0, 1.5, 1.0, count=2, ahead=2.4), 6.7e5, {0.60: (25.8, 7.95), 0.90: (28.6, 7.96)}),
+    "fin 8": (plain_missile(12.0, 3.0, 2.0, 3e-4, 1.0, 2.0, count=2, ahead=2.4), 6.7e5, {0.60: (12.9, 7.70), 0.90: (13.8, 7.79)}),
+    "Cranfield": (cranfield(), 1.6e5, {0.118: (8.37, 6.37)}),
+    "Cranfield, 1.2 in": (cranfield(1.2), 1.6e5, {0.118: (6.60, 5.83)}),
+    "Cranfield, 0.83 in": (cranfield(0.83), 1.6e5, {0.118: (4.87, 5.03)}),
+    "Basic Finner": (basic_finner(), 7e5, {0.05: (13.9, 8.09), 0.5: (15.0, 8.14), 0.78: (16.1, 8.31), 0.92: (18.1, 8.36)}),
+}
+NO_FINS = {
+    "B3": (plain_missile(10.0, 2.0, shape="parabolic", parameter=0.64), 1.1e6, {0.59: (2.50, 2.60)}),
+    "B4": (plain_missile(9.5, 2.5), 7.2e5, {0.80: (2.57, 2.78), 0.92: (2.65, 2.89)}),
+    "12 long": (plain_missile(12.0, 3.0), 6.7e5, {0.60: (2.46, 2.88), 0.90: (2.59, 3.05)}),
+    "Cranfield": (cranfield(0.0), 1.6e5, {0.118: (2.01, 1.46)}),
+}
+FINS_ON_A_BOATTAIL = {
+    "Arcas Robin": (arcas_robin(), ARCAS_REYNOLDS, {0.6: (11.05, 14.03), 0.8: (9.92, 13.56), 0.9: (10.22, 13.63), 0.95: (11.88, 14.07)}),
+    "Arcas Robin, up to 2 deg": (arcas_robin(), ARCAS_REYNOLDS, {0.6: (np.nan, 13.72), 0.8: (np.nan, 12.92), 0.9: (np.nan, 13.07), 0.95: (np.nan, 13.92)}),
+    "Arcas Robin, long": (arcas_robin(long=True), ARCAS_REYNOLDS, {0.6: (11.17, 18.40), 0.8: (10.64, 18.09), 0.9: (11.80, 18.19)}),
+}
+
+
+def off_the_tunnel(rockets) -> dict[str, np.ndarray]:
+    """Relative error of the slope and error of the centre of pressure in diameters, by rocket (2, M)."""
+    out = {}
+    for name, (g, reynolds, readings) in rockets.items():
+        alpha, across = np.radians(np.linspace(0.0, 2.0 if "2 deg" in name else 4.0, 5)), 0.5 * np.pi if name.startswith("fin ") else 0.0
+        c = static_coefficients(build_aero(g), np.array(list(readings))[:, None], alpha, phi=across, reynolds=reynolds)
+        slope, centre = np.array(list(readings.values())).T
+        force, moment = c["cn"] @ alpha, c["cm"] @ alpha
+        out[name] = np.stack([force / (alpha @ alpha) / slope - 1.0, g.length / g.ref_diameter - moment / force - centre])
+    return out
+
+
+def test_finned_rockets_without_a_boattail_below_mach_one():
+    """The panel method, without a boundary layer, agrees with this model (``test_against_the_panel_method``) and so with these tunnels:
+    nothing takes lift from fins on a cylinder. The square fins F16 have 15 percent less than either says; nobody knows why."""
+    errors = off_the_tunnel(FINS_ON_A_TUBE)
+    assert all(np.abs(e[0]).max() < (0.16 if name == "B4 F16" else 0.12) for name, e in errors.items())
+    slope = np.concatenate([e[0] for name, e in errors.items() if name != "B4 F16"])
+    assert np.sqrt(np.mean(slope**2)) < 0.06 and abs(slope.mean()) < 0.03
+
+
+@pytest.mark.parametrize("rockets, most", [(FINS_ON_A_TUBE, 0.25), (FINS_ON_A_BOATTAIL, 1.35), (NO_FINS, 0.65)])
+def test_doubt_of_the_centre_of_pressure(rockets, most):
+    """Measured centres lie about as far from the model as ``centre_doubt`` says, on the root mean square and at most."""
+    off = {name: e[1] for name, e in off_the_tunnel(rockets).items()}
+    doubts = {centre_doubt(g) for g, *_ in rockets.values()}
+    every = np.concatenate(list(off.values()))
+    assert len(doubts) == 1 and np.sqrt(np.mean(every**2)) == pytest.approx(doubts.pop(), rel=0.25)
+    assert np.abs(every).max() < most
+
+
+@pytest.mark.parametrize("mach", [0.0, 0.6])
+def test_fins_ahead_of_a_steep_boattail(mach):
+    """Calisto, whose fins end a fifth of a diameter ahead of an 18 deg boat-tail, against the panel method. Potential flow
+    gives such a rocket the centre of pressure of this model within 0.15 diameters, and aft of it: the static margin is
+    no artefact of the fins' lift on the body beside them. RocketPy leaves that lift out and has it 1.4 calibres smaller."""
+    fins = fin_set(4, 0.12, 0.04, 0.1, 0.08, 0.0635, ahead=0.085)
+    slope, further_aft = against_panels(rocket(0.5583, 0.127, 1.9147, [fins], shape="haack", boattail=(0.06, 0.087)), mach)
+    assert slope == pytest.approx(1.0, abs=0.05)
+    assert -0.15 < further_aft < 0.02
+
+
+@pytest.mark.parametrize("name, force, centre", [
+    ("Body B3, laminar", 0.07, None), ("Ogive of TM X-3128, laminar", 0.14, None), ("Cranfield body", 0.35, None), ("Three bodies, turbulent", 0.05, None),
+    ("Arcas Robin without fins, 2 lengths", 0.15, 0.6), ("Cranfield rocket", 0.115, 0.22), ("Hobby rocket, 44 mm", 0.20, None), ("Arcas Robin, 2 lengths", 0.11, 0.75),
+])
+def test_rockets_and_bodies_at_5_to_26_degrees(name, force, centre):
+    """Normal force and centre of pressure below Mach 1 within ``force`` and ``centre`` calibres root mean square. With the drag of a long
+    cylinder from the nose on, the first three were off by 24, 18 and 56 percent: a laminar wake has to build up along the body.
+    Between Reynolds numbers of 1.6 and 4.5e5, where separation turns turbulent, tunnels disagree by a factor of two and
+    the model reads up to 45 percent high. The vortices of the body take lift from the fins; without them the centres of the
+    Arcas Robin are 1.05 calibres off, too far aft. At roll 0 and beyond 12 deg they still are, because its fins stall sooner than this model says."""
+    tests = [t for t in campaign.STEEP if t.name == name]
+    ours = [campaign._ember_at_an_angle(t) for t in tests]
+    ratio = np.concatenate([c["force"] / t.force for t, c in zip(tests, ours)])
+    assert np.sqrt(np.mean((ratio - 1.0) ** 2)) < force
+    if centre:
+        off = np.concatenate([c["centre"] - t.centre for t, c in zip(tests, ours)])
+        assert np.sqrt(np.mean(off**2)) < centre
+
+
+def test_body_vortices_act_in_slender_flow_only(finner):
+    """They grow with the square of the incidence and are gone when the air comes from the side, where nothing
+    trails toward the fins. In tail-first flight the fins are ahead of them."""
+    free = build_aero(basic_finner())
+    free.vortex_wash.zero_()
+    alpha = np.radians([0.5, 15.0, 85.0, 165.0])
+    with_them, without = (static_coefficients(m, 0.1, alpha)["cn"] for m in (finner, free))
+    assert with_them[0] == pytest.approx(without[0], rel=2e-3)
+    assert 0.9 < with_them[1] / without[1] < 0.98
+    assert with_them[2] == pytest.approx(without[2], rel=5e-3)
+    assert with_them[3] == without[3]
 
 
 def test_arcas_cant():
@@ -162,8 +281,8 @@ def test_arcas_cant():
 
 
 def test_arcas_axial_force():
-    """Axial force less that of the base, which the tunnel's sting disturbs."""
-    model = build_aero(arcas_robin())
+    """Axial force less that of the base, which the tunnel's sting disturbs. Grit behind the tip tripped the boundary layer."""
+    model = build_aero(arcas_robin(), AeroOptions(laminar_fraction=0.0))
     measured = {0.6: 0.299, 0.8: 0.330, 0.9: 0.420, 0.95: 0.568, 1.0: 0.686, 1.2: 0.594, 1.5: 0.493, 1.8: 0.426, 2.3: 0.333, 2.96: 0.264,
                 3.96: 0.206, 4.63: 0.185}
     mach = np.array(list(measured))

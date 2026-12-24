@@ -192,7 +192,7 @@ export function analyze(spec: VehicleSpec): Analysis {
     length, diameter, ref_area: (Math.PI * diameter ** 2) / 4, geometry: `${length.toFixed(4)}x${diameter.toFixed(4)}x${slope.toFixed(3)}`,
     mass: { total, dry: total - propellant, propellant },
     cg, cp,
-    stability: { loaded: margin(cg.loaded), empty: margin(cg.empty) },
+    stability: { loaded: margin(cg.loaded), empty: margin(cg.empty), doubt: spec.stages[0]!.parts.some((part) => part.type === "fin_set") ? 0.15 : 0.4 },
     inertia: { loaded: inertiaOf(loadedItems), empty: inertiaOf(dryItems) },
     thrust_to_weight: motors.length ? (motors.length * F15.average_thrust) / (total * 9.80665) : null,
     motors, items: loadedItems,

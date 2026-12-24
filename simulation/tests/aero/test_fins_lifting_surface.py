@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 from scipy.special import ellipe
-from test_model_shapes import fin_set, model_rocket
+from test_model_shapes import fin_set, model_rocket, rocket
 
 from ember_sim.aero.fins import fin_aero, mean_chord, outline_area, stall_angle
 from ember_sim.aero.interference import cross_flow_factors, finite_span
@@ -151,6 +151,26 @@ def test_outline_is_all_that_matters():
 def test_stall_angle_follows_the_measured_peaks():
     """Lift of thin wings peaks near 40, 23, 20 and 18 deg at aspect ratios 1, 1.5, 2 and 3 (second-hand)."""
     np.testing.assert_allclose(np.degrees([stall_angle(a) for a in (1.0, 1.5, 2.0, 3.0)]), [40.0, 23.0, 20.0, 18.0], atol=4.0)
+
+
+@pytest.mark.parametrize("aspect, taper, section, measured", [
+    (1.0, 1.0, "square", (1.25, 1.39, 1.54, 1.59)),              # beveled plate, NASA TR R-428
+    (1.5, 1.0, "square", (1.42, 1.42, 1.41, 0.99)),              # flat plates, NACA TM 798
+    (2.0, 1.0, "square", (1.30, 1.22, 1.02, 0.76)),
+    (1.33, 0.5, "double_wedge", (1.46, 1.58, 1.59, 1.40)),       # sharp clipped delta, NASA TM-2001-210652
+    (2.0, 0.5, "airfoil", (1.05, 1.17, 1.14, 0.97)),             # NACA 64A010 and 0005, NASA Memo 2-27-59A
+    (3.0, 0.5, "airfoil", (1.01, 0.98, 0.76, 0.54)),
+    (2.0, 1e-3, "airfoil", (1.03, 0.96, 1.11, 1.14)),
+])
+def test_wings_at_10_to_25_degrees(aspect, taper, section, measured):
+    """Normal force of a pair of fins without a body over its slope times the incidence, within 0.2 root mean square
+    (second-hand). Sharp wings of low aspect ratio gain half as much again before they stall, round-nosed ones little."""
+    root = 4.0 / aspect / (1.0 + taper)
+    pair = fin_set(2, root, taper * root, 1.0, (1.0 - taper) * root, 0.01, thickness=0.03 * root, section=section)
+    alpha = np.radians([0.2, 10.0, 15.0, 20.0, 25.0])
+    with_fins, bare = (static_coefficients(build_aero(rocket(0.05, 0.02, 6.0, fins)), 0.2, alpha, phi=0.5 * np.pi)["cn"] for fins in ([pair], []))
+    normal = with_fins - bare
+    assert np.sqrt(np.mean((normal[1:] / alpha[1:] / (normal[0] / alpha[0]) - measured) ** 2)) < 0.2
 
 
 def test_fin_across_the_wind_is_a_flat_plate():

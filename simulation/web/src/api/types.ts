@@ -166,8 +166,8 @@ export interface Analysis {
   mass: { total: number; dry: number; propellant: number };
   cg: LoadedEmpty;
   cp: number | null;
-  /** Static margin in calibres. */
-  stability: LoadedEmpty<number | null>;
+  /** Static margin in calibres, and how far off it may be: one standard deviation, null where the user has set the centre of pressure. */
+  stability: LoadedEmpty<number | null> & { doubt: number | null };
   inertia: LoadedEmpty<number[]>;
   thrust_to_weight: number | null;
   motors: AnalysisMotor[];

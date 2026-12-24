@@ -118,6 +118,7 @@ cad_geometry(model: CadModel, *, base_dir: Path | None = None) -> CadResult
 # aero
 build_aero(g: VehicleGeometry, options: AeroOptions = ..., database: AeroDatabase | None = None) -> AeroModel
 static_coefficients(aero, mach, alpha, *, phi=0.0, altitude=0.0, exhaust_area=0.0) -> dict[str, ndarray]
+centre_doubt(g: VehicleGeometry) -> float     # calibres by which the centre of pressure, and so the static margin, may be off
 panel_database(g, machs, alphas, ...) -> AeroDatabase                   # each solver also returns FlowSolutions
 cfd.run_cfd(g: VehicleGeometry | TriMesh, case: CfdCase, ...) -> FlowSolution
 cfd.cfd_database(g, cases, ...) -> AeroDatabase                         # leaves out what diverged or did not settle, and says so

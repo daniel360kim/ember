@@ -83,8 +83,9 @@ RocketPy, and says where Ember is worse. In short:
 
 - The flight mechanics agree with both programs. With the same drag curve, the apogee is within 0.6 percent on three of four
   flights.
-- The aerodynamics are clearly closer to wind tunnels than OpenRocket's above Mach 1, and about as good below.
-- On ten flights that allow a conclusion, the apogee is 4.6 percent off on average, OpenRocket's 5.5. That is too close to
+- The aerodynamics are clearly closer to wind tunnels than OpenRocket's above Mach 1 and at the large angles of attack at
+  which a gust catches a slow rocket, and about as good otherwise.
+- On ten flights that allow a conclusion, the apogee is 4.8 percent off on average, OpenRocket's 5.5. That is too close to
   call. What limits both is what nobody knew before the launch, such as the impulse of the motor and how smooth the paint was.
 - No recorded flight of a thrust-vectored rocket was available, so nothing proves Ember right about the kind of rocket
   it is made for. Your first flight log will be the best test there is.

@@ -27,8 +27,10 @@ _SUPERSONIC = (1.07, 1.12, 1.2, 1.3, 1.45, 1.65, 1.9, 2.3, 3.0, 4.0, 5.0)
 
 #: Vortex lift factor in ``C_N = K_p sin a cos a + K_v sin^2 a``. Polhamus's leading-edge
 #: suction analogy gives 3.1 to 3.4 for deltas and Lamar's extension 2.9 for a rectangle of
-#: aspect ratio 1 (NASA TN D-3767 and TR R-428, read second-hand).
-_VORTEX_LIFT = 2.9
+#: aspect ratio 1 (NASA TN D-3767 and TR R-428, read second-hand). That is for sharp edges. A round one keeps part of
+#: its suction: wings of aspect ratio 2 and 3 with round-nosed sections gained about half as much (NASA Memo 2-27-59A,
+#: second-hand).
+_VORTEX_LIFT = {"square": 2.9, "double_wedge": 2.9, "rounded": 1.45, "airfoil": 1.45}
 
 #: Slope of wings with sharp sections (double wedge, biconvex; 6 to 9 percent thick) over that of twins with
 #: round-nosed ones: mean of two pairs of delta wings (NACA RM L51F01) and one of rolling fins (RM L50B10),
@@ -185,7 +187,7 @@ def fin_aero(fin: FinGeometry, machs: np.ndarray, body_end: float, abreast: int 
         cant_gain=neighbours(ring.cant),
         pitch_gain=ring.deflection,
         roll_radius=roll / (slope * radius),
-        vortex=separated * area * _VORTEX_LIFT * (1.0 - supersonic),
+        vortex=separated * area * _VORTEX_LIFT[fin.section] * (1.0 - supersonic),
         broadside=separated * area * (front + rear),
         stall=np.sin(stall + (np.radians(45.0) - stall) * supersonic) if viscous else np.full(len(machs), 2.0),
         controlled=fin.control is not None,

@@ -45,8 +45,9 @@ class AeroTables:
     strip_z: np.ndarray           # (N,)
     strip_area: np.ndarray        # (N,)
     strip_tilt: np.ndarray        # (N,)
+    strip_reach: np.ndarray       # (2, N) distance of the strips from the tail and from the nose, over ``BodyAero.onset``
     crossflow_step: float         # cross-flow Mach number per row of ``crossflow``
-    crossflow: np.ndarray         # (C, 2) drag with turbulent separation, and what laminar separation adds
+    crossflow: np.ndarray         # (C, 4), the columns of ``body.crossflow_table``
     fin_count: int = 0
     control_count: int = 0
     fin_normal: np.ndarray | None = None      # (2, F)
@@ -58,6 +59,9 @@ class AeroTables:
     mix_differing: np.ndarray | None = None   # (n, F)
     wash: np.ndarray | None = None            # (M, F, F), the wake columns; None if no fin stands behind another
     wake_reach: np.ndarray | None = None      # (F, F) square of the distance a wake has travelled, over half the span that shed it
+    of_set: np.ndarray | None = None          # (S, F) one where the fin belongs to the set, else zero
+    vortex_wash: np.ndarray | None = None     # (S, N) 1/m^2, ``interference.body_vortex_wash`` for strips ahead of the set, else zero
+    vortex_age: np.ndarray | None = None      # (S, N) square of the distance from the strip to the set, over what lets a vortex drift away
     brake_area: float | None = None           # m^2, drag area at full deployment
     cp_override: float | None = None
     # Kept for the static build-up shown in the Studio, not used at run time.
