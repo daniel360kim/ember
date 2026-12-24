@@ -41,7 +41,7 @@ from dataclasses import dataclass, field, replace
 from functools import partial
 from importlib.util import find_spec
 from pathlib import Path
-from typing import Any, Callable, Iterable, Literal, Sequence
+from typing import Any, Callable, ClassVar, Iterable, Iterator, Literal, Sequence
 
 import numpy as np
 import torch
@@ -505,12 +505,22 @@ _INCH = 0.0254
 
 
 @dataclass(frozen=True)
-class Tunnel:
-    """A shape with measured coefficients, one entry per Mach number, empty where a quantity was not measured."""
+class Shape:
+    """A shape with measured coefficients. Several of one name share a row of their table."""
 
     name: str
     stage: dict[str, Any]           # of a VehicleSpec
     reynolds: float                 # on the diameter
+
+    @property
+    def spec(self) -> VehicleSpec:
+        return VehicleSpec.model_validate({"name": self.name, "stages": [self.stage]})
+
+
+@dataclass(frozen=True)
+class Tunnel(Shape):
+    """Coefficients at small angles of attack, one entry per Mach number, empty where a quantity was not measured."""
+
     mach: tuple[float, ...]
     slope: tuple[float, ...] = ()   # of the normal force, per radian
     centre: tuple[float, ...] = ()  # of pressure, calibres from the tip
@@ -518,24 +528,41 @@ class Tunnel:
     base: bool = True               # whether ``drag`` includes the base
     incidence: float = 4.0          # deg, up to which slope and centre were fitted
     tripped: bool = False           # whether the boundary layer was made turbulent behind the tip
+    roll: ClassVar[float] = 0.0
 
     @property
-    def spec(self) -> VehicleSpec:
-        return VehicleSpec.model_validate({"name": self.name, "stages": [self.stage]})
+    def angles(self) -> np.ndarray:
+        return np.radians(np.linspace(0.0, self.incidence, 5))
 
 
-def _shape(diameter: float, tube: float, nose: float | Sequence[tuple[float, float]], *, shape: str = "ogive",
+@dataclass(frozen=True)
+class Steep(Shape):
+    """The normal force, and in part where it acts, at larger angles of attack and one Mach number."""
+
+    mach: float
+    alpha: tuple[float, ...]        # deg
+    force: tuple[float, ...]        # coefficient
+    centre: tuple[float, ...] = ()  # of pressure, calibres from the tip
+    roll: float = 0.0               # deg, from a fin to the plane of the angle of attack
+
+    @property
+    def angles(self) -> np.ndarray:
+        return np.radians(self.alpha)
+
+
+def _shape(diameter: float, tube: float, nose: float | Sequence[tuple[float, float]], *, shape: str = "ogive", param: float | None = None,
            tail: tuple[float, float] | None = None, **fins: Any) -> dict[str, Any]:
     """A polished rocket, lengths in units of ``diameter`` in m.
 
-    ``nose`` is a length, or points (distance from the tip, diameter) of cones in a row; ``tail`` is
-    length and aft diameter of a cone. ``fins`` are fields of the fin set.
+    ``nose`` is a length, or points (distance from the tip, diameter) of cones and tubes in a row, of which the first has the
+    ``shape``; ``tail`` is length and aft diameter of a cone. ``fins`` are fields of the fin set.
     """
     d, skin = diameter, {"finish": "polished"}
     points = [(nose, 1.0)] if isinstance(nose, (int, float)) else list(nose)
-    body = [{"type": "nose_cone", "name": "nose", "shape": shape, "length": points[0][0] * d, "diameter": points[0][1] * d, **skin}]
-    body += [{"type": "transition", "name": f"nose {i}", "length": (x1 - x0) * d, "fore_diameter": a * d, "aft_diameter": b * d, **skin}
-             for i, ((x0, a), (x1, b)) in enumerate(zip(points, points[1:]), start=2)]
+    body = [{"type": "nose_cone", "name": "nose", "shape": shape, "shape_param": param, "length": points[0][0] * d, "diameter": points[0][1] * d, **skin}]
+    for i, ((x0, a), (x1, b)) in enumerate(zip(points, points[1:]), start=2):
+        piece = {"type": "body_tube", "diameter": b * d} if a == b else {"type": "transition", "fore_diameter": a * d, "aft_diameter": b * d}
+        body.append({**piece, "name": f"nose {i}", "length": (x1 - x0) * d, **skin})
     body.append({"type": "body_tube", "name": "tube", "length": tube * d, "diameter": d, **skin})
     if tail:
         body.append({"type": "transition", "name": "tail", "length": tail[0] * d, "fore_diameter": d, "aft_diameter": tail[1] * d, **skin})
@@ -544,13 +571,38 @@ def _shape(diameter: float, tube: float, nose: float | Sequence[tuple[float, flo
     return {"body": body, "parts": [{"type": "fin_set", "name": "fins", "parent": "tube", "placement": placement, **sizes, **skin}] if fins else []}
 
 
-def _arcas(length: float) -> dict[str, Any]:
+def _arcas(length: float, fins: bool = True) -> dict[str, Any]:
     """The Arcas Robin tunnel models, ``length`` inches long without the boattail. Eight cones make the nose."""
     radii = ((2.375, 0.414), (3.375, 0.554), (4.375, 0.688), (5.375, 0.804), (6.375, 0.908), (7.375, 0.988), (8.375, 1.062), (9.375, 1.125))
     nose = [(x / 2.25, 2.0 * r / 2.25) for x, r in radii]
-    return _shape(2.25 * _INCH, (length - 9.375) / 2.25, nose, shape="conical", tail=(1.81 / 2.25, 1.47 / 2.25), count=4, root_chord=3.38 / 2.25,
-                  tip_chord=2.165 / 2.25, span=2.103 / 2.25, sweep=1.215 / 2.25, thickness=0.13 / 2.25, section="double_wedge", ahead=(0.27 - 1.81) / 2.25)
+    four = {"count": 4, "root_chord": 3.38 / 2.25, "tip_chord": 2.165 / 2.25, "span": 2.103 / 2.25, "sweep": 1.215 / 2.25, "thickness": 0.13 / 2.25,
+            "section": "double_wedge", "ahead": (0.27 - 1.81) / 2.25}
+    return _shape(2.25 * _INCH, (length - 9.375) / 2.25, nose, shape="conical", tail=(1.81 / 2.25, 1.47 / 2.25), **four if fins else {})
 
+
+def _cranfield(span: float) -> dict[str, Any]:
+    """The rocket of College of Aeronautics Note 29 with four fins of this span in inches, which reach half a diameter past its base. Its nose
+    is only drawn there; this one gives the same side view."""
+    d = 2.35
+    fins = {"count": 4, "root_chord": 3.25 / d, "tip_chord": (3.25 - span) / d, "span": span / d, "sweep": span / d, "thickness": 0.048 / d,
+            "section": "square", "ahead": -1.17 / d}
+    return _shape(d * _INCH, 12.81 / d, 7.0 / d, **fins if span else {})
+
+
+def _aedc(tube: float, nose: float, root: float = 0.0, tip: float = 0.0, span: float = 0.0, sweep: float = 0.0, **shape: Any) -> dict[str, Any]:
+    """Bodies of AEDC-TR-75-125, with four sharp fins if they have a ``root``."""
+    fins = {"count": 4, "root_chord": root, "tip_chord": tip, "span": span, "sweep": sweep, "thickness": 0.04, "section": "double_wedge"}
+    return _shape(0.1, tube, nose, **shape, **fins if root else {})
+
+
+def _stoney(length: float) -> dict[str, Any]:
+    """Bodies with a parabolic nose and three thin swept fins, ``length`` in calibres. The section of the fins is not known here."""
+    return _shape(1.5 * _INCH, length - 7.13, 7.13, shape="parabolic", param=1.0, count=3, root_chord=1.85 / 1.5, tip_chord=1.85 / 1.5, span=1.75 / 1.5,
+                  sweep=1.75 / 1.5, thickness=0.05 / 1.5, section="rounded")
+
+
+_B3 = {"tube": 8.0, "nose": 2.0, "param": 0.657}        # its nose is an arc of 17 radii
+_MISSILES, _OGIVES = "AEDC missiles, 3 sets of fins", "Ogives on tubes, 5 bodies"
 
 #: The numbers were not read from the reports but from the reference files of the HPR Sim project
 #: (github.com/nrdptel/fusionspace-eridanus, MIT or Apache-2.0); tests/aero uses the same.
@@ -561,56 +613,112 @@ TUNNEL = (
            7e5, (0.05, 0.5, 0.78, 0.92, 1.077, 1.293, 1.832, 2.375, 2.718, 3.147),
            slope=(13.9, 15.0, 16.1, 18.1, 18.47, 18.27, 11.78, 10.52, 9.01, 8.69),
            centre=(8.09, 8.14, 8.31, 8.36, 8.35, 8.29, 7.87, 7.30, 7.19, 6.93), incidence=1.0),
-    # NASA TN D-4013 and D-4014.
+    # NASA TN D-4013 and D-4014. Up to Mach 1.2 slope and centre are fitted to the same points; the curves of the report, drawn through those
+    # within 2 deg, put the centre up to 0.7 calibres further forward.
     Tunnel("Arcas Robin", _arcas(39.14), 5.6e5, (0.6, 0.8, 0.9, 0.95, 1.0, 1.2, 1.5, 1.8, 2.3, 2.96),
            slope=(11.05, 9.92, 10.22, 11.88, 15.79, 15.42, 13.43, 11.99, 9.89, 8.77),
-           centre=(13.60, 12.90, 13.03, 13.92, 15.22, 15.51, 14.23, 13.83, 13.14, 12.19),
+           centre=(14.03, 13.56, 13.63, 14.07, 14.83, 14.89, 14.23, 13.83, 13.14, 12.19),
            drag=(0.299, 0.330, 0.420, 0.568, 0.686, 0.594, 0.493, 0.426, 0.333, 0.264), base=False, tripped=True),
     Tunnel("Arcas Robin, long", _arcas(51.69), 5.6e5, (0.6, 0.8, 0.9, 1.2, 1.8, 2.3, 2.96),
-           slope=(11.17, 10.64, 11.80, 15.15, 11.83, 10.04, 8.84), centre=(18.26, 17.98, 18.12, 19.50, 18.40, 17.12, 15.74), tripped=True),
-    # Flown without a sting by R. G. Hart.
+           slope=(11.17, 10.64, 11.80, 15.15, 11.83, 10.04, 8.84), centre=(18.40, 18.09, 18.19, 19.28, 18.40, 17.12, 15.74), tripped=True),
+    # AEDC-TR-75-125.
+    Tunnel(_MISSILES, _aedc(**_B3, root=1.249, tip=0.624, span=0.469, sweep=0.624), 1.1e6, (0.59,), slope=(6.30,), centre=(6.56,)),
+    Tunnel(_MISSILES, _aedc(7.0, 2.5, 1.0, 0.5, 0.75, 0.5), 7.2e5, (0.8, 0.85, 0.92, 0.94, 0.96, 0.98, 1.05, 1.1, 1.2, 1.3),
+           slope=(9.75, 9.85, 9.21, 10.32, 10.88, 11.00, 11.24, 11.23, 11.10, 10.03), centre=(7.35, 7.39, 7.38, 7.50, 7.55, 7.52, 7.52, 7.43, 7.31, 7.15)),
+    Tunnel(_MISSILES, _aedc(7.0, 2.5, 0.75, 0.75, 0.75, 0.0), 7.2e5, (0.8, 0.85, 0.92, 0.94, 0.96, 0.98, 1.05, 1.1, 1.2, 1.3),
+           slope=(8.75, 8.87, 8.85, 9.51, 9.75, 9.96, 10.59, 10.40, 10.48, 9.63), centre=(7.17, 7.21, 7.30, 7.38, 7.47, 7.49, 7.41, 7.34, 7.22, 7.04)),
+    # K. D. Harris and G. G. Appleby, College of Aeronautics Note 29, 1955.
+    *(Tunnel("Cranfield rocket, 3 sets of fins", _cranfield(span), 1.6e5, (0.118,), slope=(slope,), centre=(centre,))
+      for span, slope, centre in ((1.7, 8.37, 6.37), (1.2, 6.60, 5.83), (0.83, 4.87, 5.03))),
+    # Flown without a sting by R. G. Hart, and by W. E. Stoney from a helium gun (NACA RM L53I01).
     Tunnel("Hart's flight model",
            _shape(5.0 * _INCH, 37.56 / 5.0, 17.5 / 5.0, count=4, root_chord=8.38 / 5.0, tip_chord=1.38 / 5.0, span=1.4, sweep=1.4, thickness=0.091 / 5.0,
                   section="rounded", ahead=0.24 / 5.0),
            2.4e6, (0.8, 0.9, 1.0, 1.1, 1.2), drag=(0.333, 0.346, 0.473, 0.487, 0.453)),
+    *(Tunnel("Stoney's flight models, 3 lengths", _stoney(length), 8.8e5, (0.8, 0.9, 1.0, 1.1, 1.2), drag=drag)
+      for length, drag in ((8.91, (0.250, 0.249, 0.338, 0.350, 0.337)), (10.63, (0.273, 0.270, 0.336, 0.368, 0.356)), (12.13, (0.283, 0.277, 0.345, 0.373, 0.361)))),
+    # R. I. Henderson, Southampton, 1976. The nose is taken from the Army-Navy spinner.
+    Tunnel("Body held by magnets, 22 mm", _shape(0.022, 5.0, 2.0), 8.3e4, (0.17,), drag=(0.26,)),
     # J. S. and J. A. Barrowman, NARAM-8, 1966.
     Tunnel("Aerobee 350",
            _shape(22.0 * _INCH, 340.45 / 22.0, 5.0, count=4, root_chord=50.0 / 22.0, tip_chord=25.0 / 22.0, span=34.2 / 22.0, sweep=34.2 / 22.0,
                   thickness=0.036, section="airfoil"),
            1e7, (0.6,), centre=(394.0 / 22.0,), incidence=1.0),
-    # Bodies without fins, in three tunnels.
-    Tunnel("Ogive on a tube, 12 long", _shape(0.1, 9.0, 3.0), 6.7e5, (0.6, 0.9), slope=(2.46, 2.59), centre=(2.88, 3.05)),
-    Tunnel("Ogive on a tube, 9.5 long", _shape(0.1, 7.0, 2.5), 4.0e5, (0.8, 0.92), slope=(2.57, 2.65), centre=(2.78, 2.89)),
-    Tunnel("Ogive on a tube, 10.4 long", _shape(0.1, 7.4, 3.0), 1.0e6, (0.7, 0.9), slope=(2.31, 2.48), centre=(2.42, 2.70)),
+    # NASA TM-2001-210652, AEDC-TR-75-125 (two), one more tunnel, and Note 29.
+    Tunnel(_OGIVES, _shape(0.1, 9.0, 3.0), 6.7e5, (0.6, 0.9), slope=(2.46, 2.59), centre=(2.88, 3.05)),
+    Tunnel(_OGIVES, _aedc(7.0, 2.5), 7.2e5, (0.8, 0.92), slope=(2.57, 2.65), centre=(2.78, 2.89)),
+    Tunnel(_OGIVES, _aedc(**_B3), 1.1e6, (0.59,), slope=(2.50,), centre=(2.60,)),
+    Tunnel(_OGIVES, _shape(0.1, 7.4, 3.0), 1.0e6, (0.7, 0.9), slope=(2.31, 2.48), centre=(2.42, 2.70)),
+    Tunnel(_OGIVES, _cranfield(0.0), 1.6e5, (0.118,), slope=(2.01,), centre=(1.46,)),
 )
 
-Coefficients = dict[str, np.ndarray]    # "slope", "centre", "drag", each (M,)
+#: From the same reference files, with the 44 mm rocket of J. J. Hagerty's student paper of 1975, an Estes Omega with a Cineroc camera as its nose. Some
+#: went into the model of a body across the wind (``aero.body``): the turbulent bodies but for the Arcas Robin into its level, and the first two of all into
+#: where a laminar wake begins.
+STEEP = (
+    Steep("Body B3, laminar", _aedc(**_B3), 1.0e5, 0.59, (9.4, 11.4, 13.4, 15.4, 17.5, 19.5), (0.386, 0.623, 0.884, 1.148, 1.499, 1.760)),
+    Steep("Body B3, laminar", _aedc(**_B3), 1.33e5, 0.59, (9.4, 11.4, 13.4, 15.4, 17.5, 19.5), (0.473, 0.614, 0.827, 1.041, 1.393, 1.773)),
+    Steep("Ogive of TM X-3128, laminar", _shape(0.1, 7.0, 5.0), 2.2e5, 0.6, (10.0, 12.1, 14.1, 16.1, 20.1, 24.0, 26.2),
+          (0.641, 0.708, 0.925, 1.446, 2.289, 2.991, 3.552)),
+    Steep("Cranfield body", _cranfield(0.0), 1.6e5, 0.118, (10.0, 15.0, 17.6), (0.427, 0.642, 0.791)),
+    Steep("Three bodies, turbulent", _aedc(**_B3), 1.4e6, 0.59, (9.4, 11.4, 13.4, 15.4, 17.5, 19.5), (0.485, 0.623, 0.796, 0.976, 1.177, 1.389)),
+    Steep("Three bodies, turbulent", _shape(0.1, 7.0, 5.0), 6.5e5, 0.6, (12.1, 14.1, 16.1, 20.1, 24.0, 26.2), (0.720, 0.894, 1.061, 1.574, 2.077, 2.371)),
+    Steep("Three bodies, turbulent", _shape(0.1, 7.7, 3.0), 3.0e6, 0.3, (10.0, 12.0, 15.0, 17.5, 20.0, 24.0), (0.560, 0.715, 0.957, 1.194, 1.436, 2.000)),
+    Steep("Arcas Robin without fins, 2 lengths", _arcas(39.14, False), 5.6e5, 0.6, (10.0, 15.0, 20.0), (0.66, 1.31, 2.18), (5.71, 6.88, 7.82)),
+    Steep("Arcas Robin without fins, 2 lengths", _arcas(51.69, False), 5.6e5, 0.6, (10.0, 15.0, 20.0), (0.78, 1.60, 3.17), (7.43, 8.99, 11.16)),
+    Steep("Cranfield rocket", _cranfield(1.7), 1.6e5, 0.118, (10.0, 15.0, 17.4), (1.670, 2.559, 2.966), (6.51, 6.51, 6.52)),
+    Steep("Cranfield rocket", _cranfield(1.7), 1.6e5, 0.118, (10.0, 15.0, 17.3), (1.577, 2.428, 2.862), (6.58, 6.49, 6.44), roll=45.0),
+    Steep("Hobby rocket, 44 mm", _shape(1.625 * _INCH, 18.0 / 1.625, [(4.0 / 1.625, 1.75 / 1.625), (9.0 / 1.625, 1.75 / 1.625), (10.0 / 1.625, 1.0)], count=4,
+                                        root_chord=3.0 / 1.625, tip_chord=2.0 / 1.625, span=2.25 / 1.625, sweep=0.5 / 1.625, thickness=0.125 / 1.625,
+                                        section="rounded", ahead=5.0 / 1.625), 5.0e4, 0.05, (5.4, 9.4, 15.4, 23.4), (1.60, 2.96, 5.14, 8.30), roll=45.0),
+    Steep("Arcas Robin, 2 lengths", _arcas(39.14), 5.6e5, 0.6, (10.0, 15.0, 20.0), (2.81, 3.75, 5.00), (14.29, 13.56, 13.07)),
+    Steep("Arcas Robin, 2 lengths", _arcas(39.14), 5.6e5, 0.6, (10.0, 15.0, 20.0), (2.50, 4.09, 5.57), (14.10, 13.87, 13.37), roll=45.0),
+    Steep("Arcas Robin, 2 lengths", _arcas(51.69), 5.6e5, 0.6, (10.0, 15.0, 20.0), (2.89, 4.09, 5.76), (18.41, 17.29, 16.35)),
+    Steep("Arcas Robin, 2 lengths", _arcas(51.69), 5.6e5, 0.6, (10.0, 15.0, 20.0), (2.72, 4.41, 6.44), (17.92, 17.60, 16.98), roll=45.0),
+)
+
+Coefficients = dict[str, np.ndarray]    # "slope", "centre" and "drag", each (M,), of a Tunnel; "force" and "centre", each (A,), of a Steep
+Predictions = dict[str, Coefficients]   # by "ember", "openrocket" and "rocketpy"
 
 
-def tunnel_predictions(tests: Sequence[Tunnel], openrocket: OpenRocket) -> list[dict[str, Coefficients]]:
-    """What ``ember``, ``openrocket`` and ``rocketpy`` say about every test. RocketPy has no drag of its own."""
-    out = [{"ember": _ember_coefficients(t), "rocketpy": _rocketpy_coefficients(t)} for t in tests]
+def tunnel_predictions(tests: Sequence[Tunnel], openrocket: OpenRocket) -> list[Predictions]:
+    """What the three programs say about every test. RocketPy has no drag of its own."""
+    out = []
+    for t, sweep in zip(tests, _openrocket_sweeps(tests, openrocket)):
+        drag = {"drag": sweep["cd"][:, 0] - (0.0 if t.base else sweep["cd_base"][:, 0])}
+        out.append({"ember": _ember_coefficients(t), "openrocket": _fitted(t.angles, sweep["cn"], sweep["cm_nose"]) | drag, "rocketpy": _rocketpy_coefficients(t)})
+    return out
+
+
+def steep_predictions(tests: Sequence[Steep], openrocket: OpenRocket) -> list[Predictions]:
+    """Likewise at larger angles. In RocketPy's flights the force grows in proportion to the angle and acts at one place."""
+    out = []
+    for t, sweep in zip(tests, _openrocket_sweeps(tests, openrocket)):
+        linear, (cn,), (about_tip,) = _rocketpy_coefficients(t), sweep["cn"], sweep["cm_nose"]
+        out.append({"ember": _ember_at_an_angle(t), "openrocket": {"force": cn, "centre": about_tip / cn},
+                    "rocketpy": {"force": linear["slope"] * t.angles, "centre": np.repeat(linear["centre"], len(t.angles))}})
+    return out
+
+
+def _openrocket_sweeps(tests: Sequence[Tunnel | Steep], openrocket: OpenRocket) -> list[dict[str, np.ndarray]]:
+    """OpenRocket's own coefficients of every shape by Mach number and angle of attack (M, A)."""
     with tempfile.TemporaryDirectory(prefix="ember-campaign-") as folder:
         requests = []
         for i, t in enumerate(tests):
             save_ork(t.spec, design := Path(folder, f"{i}.ork"))
             d = build_geometry(t.spec.stages).geometry.ref_diameter
-            sweep = {"command": "aero", "file": str(design), "alpha": _angles(t).tolist(), "temperature": T_SL}
+            sweep = {"command": "aero", "file": str(design), "alpha": t.angles.tolist(), "theta": math.radians(t.roll), "temperature": T_SL}
             # One request for every Mach number, with the pressure that gives the Reynolds number of the test.
-            requests += [sweep | {"mach": [m], "pressure": t.reynolds * _VISCOSITY / (m * _SOUND * d) * R_AIR * T_SL} for m in t.mach]
+            requests += [sweep | {"mach": [m], "pressure": t.reynolds * _VISCOSITY / (m * _SOUND * d) * R_AIR * T_SL} for m in np.atleast_1d(t.mach).tolist()]
         answers = iter(openrocket.run(requests))
-    for t, predictions in zip(tests, out):
-        sweeps = [next(answers)["points"] for _ in t.mach]
-        cn, about_tip, cd, base = (np.array([[p[k] for p in s] for s in sweeps]) for k in ("cn", "cm_nose", "cd", "cd_base"))
-        predictions["openrocket"] = _fitted(_angles(t), cn, about_tip) | {"drag": cd[:, 0] - (0.0 if t.base else base[:, 0])}
+    out = []
+    for t in tests:
+        sweeps = [next(answers)["points"] for _ in np.atleast_1d(t.mach)]
+        out.append({k: np.array([[p[k] for p in s] for s in sweeps]) for k in ("cn", "cm_nose", "cd", "cd_base")})
     return out
 
 
 _SOUND, _VISCOSITY = 340.29, 1.789e-5       # m/s and Pa s, of air at the temperature T_SL
-
-
-def _angles(t: Tunnel) -> np.ndarray:
-    return np.radians(np.linspace(0.0, t.incidence, 5))
 
 
 def _fitted(alpha: np.ndarray, cn: np.ndarray, about_tip: np.ndarray) -> Coefficients:
@@ -621,20 +729,29 @@ def _fitted(alpha: np.ndarray, cn: np.ndarray, about_tip: np.ndarray) -> Coeffic
 def _ember_coefficients(t: Tunnel) -> Coefficients:
     g = build_geometry(t.spec.stages).geometry
     model, mach = build_aero(g, AeroOptions(laminar_fraction=0.0 if t.tripped else None)), np.array(t.mach)
-    c = static_coefficients(model, mach[:, None], _angles(t), reynolds=t.reynolds)
+    c = static_coefficients(model, mach[:, None], t.angles, reynolds=t.reynolds)
     drag = c["ca"][:, 0] - (0.0 if t.base else drag_breakdown(model, mach)["base"]["base"])
-    return _fitted(_angles(t), c["cn"], c["cn"] * g.length / g.ref_diameter - c["cm"]) | {"drag": drag}
+    return _fitted(t.angles, c["cn"], c["cn"] * g.length / g.ref_diameter - c["cm"]) | {"drag": drag}
 
 
-def _rocketpy_coefficients(t: Tunnel) -> Coefficients:
+def _ember_at_an_angle(t: Steep) -> Coefficients:
+    g = build_geometry(t.spec.stages).geometry
+    c = static_coefficients(build_aero(g), t.mach, t.angles, phi=math.radians(t.roll), reynolds=t.reynolds)
+    return {"force": c["cn"], "centre": (g.length - c["z_cp"]) / g.ref_diameter}
+
+
+def _rocketpy_coefficients(t: Tunnel | Steep) -> Coefficients:
+    """RocketPy has one ogive only, the tangent one, which takes the place of the nose of B3."""
     import rocketpy
 
-    built = build_geometry(t.spec.stages)
+    nose, *rest = t.stage["body"]
+    stages = VehicleSpec.model_validate({"name": t.name, "stages": [t.stage | {"body": [nose | {"shape_param": None}, *rest]}]}).stages
+    built = build_geometry(stages)
     g = built.geometry
     rocket = rocketpy.Rocket(radius=0.5 * g.ref_diameter, mass=1.0, inertia=(1.0, 1.0, 1.0), power_off_drag=0.0, power_on_drag=0.0,
                              center_of_mass_without_motor=0.0, coordinate_system_orientation="tail_to_nose")
-    rocketpy_oracle._add_surfaces(rocket, t.spec.stages[0], built)      # as for its flights
-    slope, station = (np.array([float(f(m)) for m in t.mach]) for f in (rocket.total_lift_coeff_der, rocket.cp_position))
+    rocketpy_oracle._add_surfaces(rocket, stages[0], built)      # as for its flights
+    slope, station = (np.array([float(f(m)) for m in np.atleast_1d(t.mach)]) for f in (rocket.total_lift_coeff_der, rocket.cp_position))
     return {"slope": slope, "centre": (g.length - station) / g.ref_diameter}
 
 
@@ -827,26 +944,61 @@ def doubt_table(evaluations: Sequence[Evaluation]) -> str:
     return _table(["Flight", *inputs], rows)
 
 
-def tunnel_table(tests: Sequence[Tunnel], predictions: Sequence[dict[str, Coefficients]]) -> str:
+def _by_name(tests: Sequence[Shape], predictions: Sequence[Predictions]) -> Iterator[tuple[list[Any], list[Predictions]]]:
+    """The tests that share a name, with what was predicted for them."""
+    for name in dict.fromkeys(t.name for t in tests):
+        some = [i for i, t in enumerate(tests) if t.name == name]
+        yield [tests[i] for i in some], [predictions[i] for i in some]
+
+
+def _span(values: np.ndarray) -> str:
+    return " to ".join(f"{v:g}" for v in dict.fromkeys((values.min(), values.max())))
+
+
+def tunnel_table(tests: Sequence[Tunnel], predictions: Sequence[Predictions]) -> str:
     """Root mean square errors, below Mach 1 and from there on."""
     rows = []
-    for t, by in zip(tests, predictions):
-        mach = np.array(t.mach)
-        for quantity, title in (("slope", "slope (%)"), ("centre", "centre of pressure (cal)"), ("drag", "axial force (%)" if t.base else "axial force without base (%)")):
-            measured = np.array(getattr(t, quantity))
+    for same, by in _by_name(tests, predictions):
+        mach = np.concatenate([t.mach for t in same])
+        for quantity, title in (("slope", "slope (%)"), ("centre", "centre of pressure (cal)"), ("drag", "axial force (%)" if same[0].base else "axial force without base (%)")):
+            measured = np.concatenate([getattr(t, quantity) for t in same])
             for some in (mach < 1.0, mach >= 1.0):
                 if len(measured) and some.any():
-                    span = " to ".join(f"{m:g}" for m in dict.fromkeys((mach[some].min(), mach[some].max())))
-                    rows.append([t.name, title, span, str(some.sum()), *(_off(by[who].get(quantity), measured, some, quantity) for who in _COLOURS)])
+                    errors = [_off([p[who].get(quantity) for p in by], measured, quantity) for who in _COLOURS]
+                    rows.append([same[0].name, title, _span(mach[some]), str(some.sum()), *("" if e is None else f"{_rms(e[some]):.{_digits(quantity)}f}" for e in errors)])
     return _table(["Shape", "Quantity", "Mach number", "Points", *map(_program, _COLOURS)], rows)
 
 
-def _off(predicted: np.ndarray | None, measured: np.ndarray, some: np.ndarray, quantity: str) -> str:
-    """Root mean square error of ``some`` entries: calibres for the centre of pressure, percent for the rest."""
-    if predicted is None:
-        return ""
-    error = predicted - measured if quantity == "centre" else _percent(predicted, measured)
-    return f"{np.sqrt(np.mean(error[some] ** 2)):.{2 if quantity == 'centre' else 0}f}"
+def steep_table(tests: Sequence[Steep], predictions: Sequence[Predictions]) -> str:
+    """Root mean square errors of force and centre of pressure at larger angles of attack, and the mean errors in brackets."""
+    rows = []
+    for same, by in _by_name(tests, predictions):
+        cells = []
+        for quantity in ("force", "centre"):
+            measured, digits = np.concatenate([getattr(t, quantity) for t in same]), _digits(quantity)
+            for who in _COLOURS if len(measured) else ():
+                error = _off([p[who][quantity] for p in by], measured, quantity)
+                cells.append(f"{_rms(error):.{digits}f} ({_signed(error.mean(), digits)})")
+        alpha = np.concatenate([t.alpha for t in same])
+        rows.append([same[0].name, _span(np.array([t.mach for t in same])), _span(np.array([t.reynolds for t in same]) / 1e5), _span(alpha), str(len(alpha)),
+                     *cells, *[""] * (2 * len(_COLOURS) - len(cells))])
+    return _table(["Shape", "Mach number", "Reynolds number, 10⁵", "Angle (°)", "Points", *(f"Force: {_program(who)} (%)" for who in _COLOURS),
+                   *(f"Centre: {_program(who)} (cal)" for who in _COLOURS)], rows)
+
+
+def _off(predicted: Sequence[np.ndarray | None], measured: np.ndarray, quantity: str) -> np.ndarray | None:
+    """Errors in calibres for the centre of pressure, in percent for the rest."""
+    if any(p is None for p in predicted):
+        return None
+    return np.concatenate(predicted) - measured if quantity == "centre" else _percent(np.concatenate(predicted), measured)
+
+
+def _rms(error: np.ndarray) -> float:
+    return float(np.sqrt(np.mean(error**2)))
+
+
+def _digits(quantity: str) -> int:
+    return 2 if quantity == "centre" else 0
 
 
 # --- figures --------------------------------------------------------------------------------------
@@ -927,7 +1079,7 @@ def drag_figure(evaluations: Sequence[Evaluation]) -> Any:
     return figure
 
 
-def tunnel_figure(tests: Sequence[Tunnel], predictions: Sequence[dict[str, Coefficients]]) -> Any:
+def tunnel_figure(tests: Sequence[Tunnel], predictions: Sequence[Predictions]) -> Any:
     """The two finned shapes with the most points."""
     figure, panels = _panels(2, 2, (8.0, 5.2), sharex=True)
     for column, t, by in zip(panels.T, tests[:2], predictions):
@@ -948,11 +1100,11 @@ _TABLES = {"apogee": apogee_table, "rivals": rival_table, "surfaces": surface_ta
 _SLOT = re.compile(r"(<!-- campaign: (\w+) -->\n).*?(\n<!-- end -->)", re.DOTALL)
 
 
-def report(evaluations: Sequence[Evaluation], tunnel: Sequence[dict[str, Coefficients]]) -> tuple[dict[str, str], dict[str, Any]]:
+def report(evaluations: Sequence[Evaluation], tunnel: Sequence[Predictions], steep: Sequence[Predictions]) -> tuple[dict[str, str], dict[str, Any]]:
     """The tables and figures of docs/validation.md by name."""
     from matplotlib import rc_context
 
-    tables = {name: table(evaluations) for name, table in _TABLES.items()} | {"tunnel": tunnel_table(TUNNEL, tunnel)}
+    tables = {name: table(evaluations) for name, table in _TABLES.items()} | {"tunnel": tunnel_table(TUNNEL, tunnel), "steep": steep_table(STEEP, steep)}
     with rc_context(_STYLE):
         figures = {"apogee": apogee_figure(evaluations), "climb": climb_figure(evaluations), "drag": drag_figure(evaluations), "tunnel": tunnel_figure(TUNNEL, tunnel)}
     return tables, figures
@@ -964,7 +1116,7 @@ def read_page(docs: Path) -> str:
     if not page.is_file():
         raise ValueError(f"{page} is missing; it comes with the source code of Ember. Name some flights to have their numbers printed instead")
     text = page.read_text(encoding="utf-8")
-    slots, tables = {name for _, name, _ in _SLOT.findall(text)}, {*_TABLES, "tunnel"}
+    slots, tables = {name for _, name, _ in _SLOT.findall(text)}, {*_TABLES, "tunnel", "steep"}
     if slots != tables:
         raise ValueError(f"{page} has places for {', '.join(sorted(slots)) or 'no tables'}, but the campaign makes {', '.join(sorted(tables))}")
     return text
@@ -999,7 +1151,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         print("", *(t for t in tables if t.count("\n") > 1), sep="\n\n")       # without those that have nothing to say
         return
     print("Wind tunnels")
-    write_report(DOCS, *report(evaluations, tunnel_predictions(TUNNEL, openrocket)))
+    write_report(DOCS, *report(evaluations, tunnel_predictions(TUNNEL, openrocket), steep_predictions(STEEP, openrocket)))
     print(f"Renewed {DOCS / 'validation.md'}. Its text quotes some of these numbers; read it again where a table has changed.")
 
 

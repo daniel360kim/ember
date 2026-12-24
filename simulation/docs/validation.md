@@ -376,6 +376,12 @@ lift of its boattails was set on the Arcas bodies without fins; and the lift tha
 boattail was chosen with the finned Arcas in view. By its source code the Basic Finner, the Aerobee and the ogives were
 not used. All values are second-hand, from the reference files of the HPR Sim project.
 
+### At large angles of attack
+
+<!-- campaign: steep -->
+
+<!-- end -->
+
 ## Other evidence, part by part
 
 The tests hold these limits; the numbers are those found when this page was written.

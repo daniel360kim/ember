@@ -140,11 +140,12 @@ def centre_doubt(g: VehicleGeometry) -> float:
     It is what wind tunnels say about rockets of the same kind (``tests/aero/test_model_validation.py`` has the readings):
 
     * 0.15 for fins on a tube;
-    * 0.35 for fins that stand on a boat-tail or end less than a diameter ahead of one, and then nearly always to the
-      unsafe side. Only the Arcas Robin was measured, with two bodies: at Mach 0.8 and 0.9 its centre lies 0.2 to 0.6
-      calibres ahead of the computed one. Potential flow does not explain it: the panel method gives even more lift to
-      fins on or ahead of a boat-tail. The boundary layer must take it, by an amount that nobody has measured on another shape. The model
-      therefore only withholds from the body the lift that would fall on dead air (``build._attached_behind``);
+    * 0.5 for fins that stand on a boat-tail or end less than a diameter ahead of one, and then nearly always to the
+      unsafe side. Only the Arcas Robin was measured: at Mach 0.8 and 0.9 its centre lies 0.2 to 0.6 calibres ahead of the
+      computed one over 4 deg of incidence, and 1.0 to 1.3 ahead over 2 deg. Potential flow does not explain it: the panel
+      method gives even more lift to fins on or ahead of a boat-tail. The boundary layer must take it, by an amount that nobody has
+      measured on another shape. So the model only withholds from the body the lift that would fall on dead air
+      (``build._attached_behind``);
     * 0.4 without fins, where the body has little lift and a small part of it far aft counts.
     """
     if not g.fins:
@@ -156,4 +157,4 @@ def centre_doubt(g: VehicleGeometry) -> float:
         radius = np.interp(np.linspace(front, front + fin.root_chord + p.diameter, 100), p.x, p.r)
         return bool(radius.min() < 0.98 * radius[0])
 
-    return 0.35 if any(map(by_a_boattail, g.fins)) else 0.15
+    return 0.5 if any(map(by_a_boattail, g.fins)) else 0.15
