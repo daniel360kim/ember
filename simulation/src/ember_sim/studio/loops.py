@@ -16,13 +16,13 @@ from typing import TYPE_CHECKING, Any, Optional, Union
 
 import numpy as np
 
+from ..core.memo import Memo
 from ..runs import RunStore, json_safe
 from ..spec import (
     ControllerSpec, EnvironmentSpec, EstimatorSpec, FirmwareSpec, GuidanceSpec, MissionSpec, MppiSpec, PolicySpec, Turbulence, VehicleSpec,
 )
 from ..spec.base import F, Spec
 from .configs import ConfigError
-from .memo import Memo
 from .simulators import simulator
 
 if TYPE_CHECKING:

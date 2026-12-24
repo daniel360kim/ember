@@ -49,3 +49,8 @@ def asks_for_everything(model, folder):
 
 def crash(model, folder):
     os.kill(os.getpid(), signal.SIGSEGV)
+
+
+def killed(model, folder):
+    """What Linux does to somebody when memory runs out."""
+    os.kill(os.getpid(), signal.SIGKILL)

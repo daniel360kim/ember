@@ -6,6 +6,8 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Event
+from types import SimpleNamespace
 
 import pytest
 import toy_readers
@@ -52,17 +54,19 @@ def test_a_missing_kernel_is_not(reader):
         read(reader, "no_kernel.step")
 
 
-@pytest.mark.parametrize("name, limits, said", [
-    ("slow.step", {"PATIENCE": 0.3}, "slow.step takes more than 0 minutes to read"), ("greedy.step", {"MEMORY": 0.4e9}, "greedy.step takes more than 0 GB of memory to read"),
-    ("crash.step", {}, "crashed on it .(signal 11, Segmentation fault|exit code 11)."),     # Windows knows no signals, only exit codes
+@pytest.mark.parametrize("name, limits, error, said", [
+    ("slow.step", {"PATIENCE": 0.3}, TimeoutError, "slow.step takes more than 0 minutes to read"),
+    ("greedy.step", {"MEMORY": 0.4e9}, ValueError, "greedy.step takes more than 0 GB of memory to read"),
+    ("crash.step", {}, ValueError, "crashed on it .(signal 11, Segmentation fault|exit code 11)."),     # Windows knows no signals, only exit codes
+    pytest.param("killed.step", {}, OSError, "killed.step was not read: .* ran out of memory", marks=pytest.mark.skipif(os.name == "nt", reason="there is no such signal")),
 ])
-def test_a_file_can_take_down_nothing_but_the_process(reader, monkeypatch, name, limits, said):
+def test_a_file_can_take_down_nothing_but_the_process(reader, monkeypatch, name, limits, error, said):
     before = read(reader, "fine.step")["pid"]
     for limit, value in limits.items():
         monkeypatch.setattr(cad_reader, limit, value)
     if "MEMORY" in limits and not cad_reader._memory(before):
         pytest.skip("nobody says here how much memory a process takes")
-    with pytest.raises(ValueError, match=said):
+    with pytest.raises(error, match=said):
         read(reader, name)
     monkeypatch.undo()
     until(lambda: not alive(before))
@@ -86,13 +90,30 @@ def test_it_comes_when_expected_and_goes_when_nobody_needs_it():
     reader.close()
 
 
+def test_a_process_that_could_not_start_is_tried_again(monkeypatch):
+    """Memory may have been short for a moment."""
+    def refuse(self):
+        raise OSError(12, "Cannot allocate memory")
+
+    reader = CadReader(toy_readers.read)
+    with monkeypatch.context() as short_of_memory:
+        short_of_memory.setattr("multiprocessing.context.SpawnProcess.start", refuse)
+        reader.expect()
+        with pytest.raises(OSError, match="Cannot allocate memory"):
+            read(reader, "fine.step")
+        reader.retire(after=-1.0)
+        reader.close()
+    assert read(reader, "fine.step")
+    reader.close()
+
+
 def test_closing_does_not_wait_for_a_file(reader):
     process = read(reader, "fine.step")["pid"]
     with ThreadPoolExecutor(1) as pool:
         reading = pool.submit(read, reader, "slow.step")
         time.sleep(0.2)
         reader.close()
-        with pytest.raises(ValueError, match="crashed on it"):
+        with pytest.raises((OSError, ValueError)):
             reading.result(timeout=10)
     assert not alive(process)
 
@@ -119,22 +140,64 @@ if __name__ == "__main__":
     until(lambda: not alive(waiting))
 
 
-def test_somebody_else_can_read_for_the_geometry(tmp_path):
-    """And what went wrong with a file is not tried again."""
-    asked = []
+@pytest.fixture
+def geometry(tmp_path):
+    """``read_cad`` as in the server, with toys for files; and the files that were read."""
+    read = []
 
-    def refuses(model, folder):
-        asked.append((model.file, folder))
-        raise ValueError("no")
+    def reader(model, folder):
+        read.append(model.file)
+        return toy_readers.read(model, folder)
 
-    (tmp_path / "a.stl").write_bytes(b"a")
-    with build.cad_read_by(refuses):
-        for _ in range(2):
-            with pytest.raises(ValueError, match="^no$"):
-                build.read_cad(CadModel(file="a.stl"), tmp_path)
-        assert asked == [("a.stl", tmp_path)]
-        (tmp_path / "a.stl").write_bytes(b"b")
-        with pytest.raises(ValueError):
-            build.read_cad(CadModel(file="a.stl"), tmp_path)
-        assert len(asked) == 2
+    def get(name, content=b""):
+        (tmp_path / name).write_bytes(content)
+        return build.read_cad(CadModel(file=name), tmp_path)
+
+    with build.cad_read_by(reader):
+        yield SimpleNamespace(get=get, read=read, folder=tmp_path)
     assert build._reader is build._read_here
+
+
+def test_what_is_wrong_with_a_file_is_remembered(geometry):
+    for content, times in ((b"a", 1), (b"a", 1), (b"b", 2)):
+        with pytest.raises(ValueError, match="^damaged.step is not a readable STEP file$"):
+            geometry.get("damaged.step", content)
+        assert len(geometry.read) == times
+
+
+def test_what_may_go_better_next_time_is_not(geometry, monkeypatch):
+    def late(model, folder):
+        raise TimeoutError("the computer was busy")
+
+    monkeypatch.setattr(toy_readers, "busy", late, raising=False)
+    with pytest.raises(OSError, match="the computer was busy"):
+        geometry.get("busy.step")
+    monkeypatch.setattr(toy_readers, "busy", toy_readers.fine)
+    assert geometry.get("busy.step")
+
+
+def test_a_file_that_is_not_there_is_no_work_for_a_reader(geometry):
+    with pytest.raises(FileNotFoundError, match="^CAD file not found: .*gone.step$"):
+        build.read_cad(CadModel(file="gone.step"), geometry.folder)
+    assert geometry.read == []
+
+
+def test_a_file_that_takes_long_holds_up_nobody_else(geometry, monkeypatch):
+    """The Studio goes on with the vehicle on screen while somebody imports another one."""
+    begun, over = Event(), Event()
+
+    def long(model, folder):
+        begun.set()
+        assert over.wait(10.0)
+        return toy_readers.fine(model, folder)
+
+    monkeypatch.setattr(toy_readers, "long", long, raising=False)
+    known = geometry.get("fine.step")
+    with ThreadPoolExecutor(1) as pool, ThreadPoolExecutor(1) as others:
+        reading = pool.submit(geometry.get, "long.step")
+        assert begun.wait(10.0)
+        try:
+            assert others.submit(geometry.get, "fine.step").result(5.0) is known
+        finally:
+            over.set()
+        assert reading.result(10.0)["model"].file == "long.step"

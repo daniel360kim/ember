@@ -15,13 +15,13 @@ import numpy as np
 import pytest
 from studio_support import serving, until
 
+from ember_sim.core.memo import Memo
 from ember_sim.dynamics import compiled
 from ember_sim.runs import RunStore
 from ember_sim.sim import vehicle as vehicle_module
 from ember_sim.sim.mission import run_mission
 from ember_sim.spec import MissionSpec, VehicleSpec
 from ember_sim.studio import container, preview, simulators
-from ember_sim.studio.memo import Memo
 
 ENG = """F1 29 114 6 0.06 0.1 Test
    0.0 {thrust}
