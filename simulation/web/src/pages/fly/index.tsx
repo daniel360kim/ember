@@ -2,7 +2,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { ApiError, api } from "../../api/client";
 import type { VehicleSpec } from "../../api/specs";
 import type { FieldError, JsonSchema } from "../../api/types";
-import { href, navigate, useRoute } from "../../app/router";
+import { href, leaving, navigate, useRoute } from "../../app/router";
 import { changesBetween, changesText, type Change } from "../../domain/changes";
 import { NoVehicle } from "../../domain/NoVehicle";
 import { plural } from "../../lib/format";
@@ -144,20 +144,21 @@ function useObstacle(vehicle: VehicleSpec): string | null {
   return vehicle.stages.every((stage) => stage.motors.length === 0) ? "The vehicle has no motor" : null;
 }
 
-/** Starts the flight and goes to where it can be watched. `open`: the flight on screen until then. `reason`: why it cannot start. */
+/** Starts the flight and goes to where it can be watched, unless the user has gone elsewhere meanwhile. `open`: the flight on screen until then. `reason`: why it cannot start. */
 function useFly(setup: Setup, vehicle: VehicleSpec, suggestion: string, open: FlightRef | null, reason: string | null) {
   const { query } = useRoute();
   const [busy, setBusy] = useState(false);
   const start = async () => {
     setBusy(true);
+    const left = leaving();
     const { mission } = setup;
     const config = { ...forVehicle(mission, vehicle), name: mission.name.trim() || suggestion, vehicle };
     try {
       const { id } = await api.runs.create("flight", config);
-      if (mission.flights === 1) await untilFlown(id);
       if (mission.name) setMission(setup, { ...mission, name: "" });
       usePage.setState((s) => ({ fresh: id, before: open ? { ...s.before, [id]: refText(open) } : s.before }));
-      navigate("fly", [id], { with: query.with });
+      if (mission.flights === 1) await untilFlown(id, left);
+      if (!left.aborted) navigate("fly", [id], { with: query.with });
     } catch (error) {
       const errors: FieldError[] = error instanceof ApiError ? error.errors : [];
       usePage.setState({ refused: errors });

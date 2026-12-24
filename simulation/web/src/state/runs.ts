@@ -57,7 +57,10 @@ export async function refreshRuns(): Promise<void> {
 type FinishListener = (run: RunInfo, before: RunStatus) => void;
 const finishListeners = new Set<FinishListener>();
 
-/** Called when a run this browser saw running reaches its end. */
+/** Runs that somebody waits for with `hasEnded`. */
+const awaited = new Set<string>();
+
+/** Called when a run this browser saw running reaches its end, unless a page waits for it and shows it anyway. */
 export function onRunFinished(listener: FinishListener): () => void {
   finishListeners.add(listener);
   return () => finishListeners.delete(listener);
@@ -65,10 +68,11 @@ export function onRunFinished(listener: FinishListener): () => void {
 
 function applyRun(info: RunInfo): void {
   const before = useRunsStore.getState().runs.find((r) => r.id === info.id);
+  const expected = awaited.has(info.id); // no longer so once those who wait have heard of it
   useRunsStore.setState((s) => ({ runs: upsertRun(s.runs, info) }));
   if (before && before.status !== info.status) {
     invalidate(`run:${info.id}`); // checkpoints and artifacts may have appeared
-    if (isActive(before) && !isActive(info)) finishListeners.forEach((listener) => listener(info, before.status));
+    if (isActive(before) && !isActive(info) && !expected) finishListeners.forEach((listener) => listener(info, before.status));
   }
 }
 
@@ -79,20 +83,25 @@ function applyRemoved(id: string): void {
   });
 }
 
-/** Resolves as soon as a run has ended, to true, or after `patience` ms to false. */
-export function hasEnded(id: string, patience: number): Promise<boolean> {
+/** Resolves as soon as a run has ended, to true, or to false after `patience` ms or when the signal comes. */
+export function hasEnded(id: string, patience: number, signal: AbortSignal): Promise<boolean> {
   return new Promise((resolve) => {
     const look = () => {
       const run = useRunsStore.getState().runs.find((r) => r.id === id);
       if (run && !isActive(run)) answer(true);
     };
-    const stop = useRunsStore.subscribe(look);
-    const timer = setTimeout(() => answer(false), patience);
+    const giveUp = () => answer(false);
     const answer = (over: boolean) => {
       stop();
       clearTimeout(timer);
+      signal.removeEventListener("abort", giveUp);
+      awaited.delete(id);
       resolve(over);
     };
+    const stop = useRunsStore.subscribe(look);
+    const timer = setTimeout(giveUp, patience);
+    signal.addEventListener("abort", giveUp);
+    awaited.add(id);
     look();
   });
 }

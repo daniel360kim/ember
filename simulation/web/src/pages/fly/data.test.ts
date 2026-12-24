@@ -9,8 +9,10 @@ const run = (status: RunInfo["status"]): RunInfo => ({ id: "hop", created: "2026
 const tell = (status: RunInfo["status"]) => useRunsStore.setState((s) => ({ runs: upsertRun(s.runs, run(status)) }));
 
 let loaded: string[];
+let left: AbortController;
 beforeEach(() => {
   vi.useFakeTimers();
+  left = new AbortController();
   loaded = [];
   const answer = <T>(name: string, value: T) => async () => (loaded.push(name), value);
   vi.spyOn(api.runs, "get").mockImplementation(answer("details", { config: { vehicle: { stages: [] } } } as unknown as RunDetail));
@@ -24,7 +26,7 @@ afterEach(() => vi.useRealTimers());
 
 test("a quick flight is shown when everything about it is there", async () => {
   const done = vi.fn();
-  void untilFlown("hop").then(done);
+  void untilFlown("hop", left.signal).then(done);
   tell("running");
   await vi.advanceTimersByTimeAsync(300);
   expect(loaded.toSorted()).toEqual(["analysis", "channels", "details", "mesh"]);
@@ -37,7 +39,7 @@ test("a quick flight is shown when everything about it is there", async () => {
 
 test("nobody waits long for one that takes its time", async () => {
   const done = vi.fn();
-  void untilFlown("hop").then(done);
+  void untilFlown("hop", left.signal).then(done);
   tell("running");
   await vi.advanceTimersByTimeAsync(1900);
   expect(done).not.toHaveBeenCalled();
@@ -46,8 +48,20 @@ test("nobody waits long for one that takes its time", async () => {
   expect(loaded).not.toContain("flight");
 });
 
+test("nothing is loaded for somebody who has gone", async () => {
+  const done = vi.fn();
+  void untilFlown("hop", left.signal).then(done);
+  tell("running");
+  left.abort();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(done).toHaveBeenCalled();
+  tell("done");
+  await vi.advanceTimersByTimeAsync(0);
+  expect(loaded).not.toContain("flight");
+});
+
 test("a flight that failed is shown as well, for its reasons", async () => {
   vi.spyOn(api.runs, "flight").mockRejectedValue(new Error("there is no flight 0"));
   tell("failed");
-  await expect(untilFlown("hop")).resolves.toBeUndefined();
+  await expect(untilFlown("hop", left.signal)).resolves.toBeUndefined();
 });

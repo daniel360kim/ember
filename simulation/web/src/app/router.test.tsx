@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { beforeEach, expect, test } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 import { click, render } from "../test/render";
-import { href, navigate, parseRoute, useQueryParam, useRoute } from "./router";
+import { href, leaving, navigate, parseRoute, useQueryParam, useRoute } from "./router";
 
 beforeEach(() => history.replaceState(null, "", "#/"));
 
@@ -34,4 +34,14 @@ test("components follow the address, and query changes add no history", async ()
   expect(history.length).toBe(steps);
   await click(view.get("button"));
   expect(location.hash).toBe("#/runs/r1");
+});
+
+test("another tab is still the same place, another page is not", async () => {
+  const view = await render(<Probe />);
+  const left = leaving();
+  await click(view.get("button"));
+  expect(location.hash).toBe("#/overview?tab=log");
+  expect(left.aborted).toBe(false);
+  navigate("runs");
+  await vi.waitFor(() => expect(left.aborted).toBe(true));
 });

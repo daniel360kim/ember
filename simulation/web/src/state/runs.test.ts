@@ -2,7 +2,7 @@
 import { afterEach, expect, test, vi } from "vitest";
 import type { RunInfo } from "../api/types";
 import { MetricsTable } from "./metrics";
-import { appendRows, connectRuns, onRunFinished, refreshRuns, upsertRun, useRunsStore } from "./runs";
+import { appendRows, connectRuns, hasEnded, onRunFinished, refreshRuns, upsertRun, useRunsStore } from "./runs";
 
 const run = (id: string, created: string, status: RunInfo["status"] = "done"): RunInfo => ({
   id, created, status, kind: "train", name: id, progress: 1, summary: {},
@@ -86,6 +86,26 @@ test("a live run fills holes, and its end is announced once", async () => {
   Socket.last.push({ type: "removed", id: "r" });
   expect(useRunsStore.getState().runs).toEqual([]);
   expect(useRunsStore.getState().streams).toEqual({});
+  stopListening();
+  disconnect();
+});
+
+test("the end of a run is no news as long as somebody waits for it", async () => {
+  const runs = ["seen", "missed", "left"].map((id) => run(id, "2026-01-01", "running"));
+  vi.stubGlobal("WebSocket", Socket);
+  vi.stubGlobal("fetch", async () => Response.json({}, { status: 501 }));
+  useRunsStore.setState({ runs });
+  const finished: string[] = [];
+  const stopListening = onRunFinished((r) => finished.push(r.id));
+  const disconnect = connectRuns();
+  const here = new AbortController();
+  const gone = new AbortController();
+  const waits = [hasEnded("seen", 60_000, here.signal), hasEnded("missed", 0, here.signal), hasEnded("left", 60_000, gone.signal)];
+  gone.abort();
+  await expect(Promise.all(waits.slice(1))).resolves.toEqual([false, false]);
+  for (const info of runs) Socket.last.push({ type: "run", info: { ...info, status: "done" } });
+  await expect(waits[0]).resolves.toBe(true);
+  expect(finished).toEqual(["missed", "left"]);
   stopListening();
   disconnect();
 });

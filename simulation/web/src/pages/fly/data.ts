@@ -62,11 +62,12 @@ const SHORT = 2000;
 /**
  * Waits for a flight that has just been started and loads what its replay needs. Most are computed in less time than it takes
  * to look at a picture of the pad meanwhile, so nothing is shown in between. What goes wrong here is reported by the replay.
+ * `left`: comes when nobody looks any more.
  */
-export async function untilFlown(run: string): Promise<void> {
+export async function untilFlown(run: string, left: AbortSignal): Promise<void> {
   const details = () => fetchQuery(`run:${run}`, () => api.runs.get(run));
   const early = Promise.allSettled([fetchChannels(), details().then(({ config }) => fetchRunVehicle(missionOf(config)!.vehicle))]);
-  if (await hasEnded(run, SHORT)) await Promise.allSettled([early, details(), fetchFlight(run)]);
+  if (await hasEnded(run, SHORT, left)) await Promise.allSettled([early, details(), fetchFlight(run)]);
 }
 
 /** A flight next to the one on screen. */
