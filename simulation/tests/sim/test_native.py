@@ -210,3 +210,14 @@ def test_fixed_steps_and_single_precision(cache):
     assert rough.t.dtype == rough.samples.x.dtype == F32 and rough.ctx.ticks.tolist() == ours.ctx.ticks.tolist()
     np.testing.assert_allclose(rough.t, ours.t, atol=1e-5)
     np.testing.assert_allclose(rough.x[:, 2], ours.x[:, 2], atol=1e-3)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("compiler", ["g++", "clang++"])
+def test_every_compiler_will_do(compiler, tmp_path, monkeypatch):
+    """Without OpenMP, which that of a Mac does not have."""
+    if not shutil.which(compiler):
+        pytest.skip(f"there is no {compiler}")
+    monkeypatch.setenv("CXX", compiler)
+    with native_threads_only(2):
+        test_everything_that_happens_is_known_beforehand(4, True, tmp_path)

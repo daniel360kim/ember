@@ -158,6 +158,15 @@ def differentiate(function, plant, rows):
     return dict(zip(("t", "x", "u", "parameters", "t_ignite", "t_deploy", "fill_time"), gradients))
 
 
+def test_the_attitude_on_the_pad(atlas):
+    """Where the state derivative is needed to balance the rocket, it comes from native code."""
+    plant, fast = atlas
+    ctx = conditions(plant, 5)[3]
+    with without_the_eager_plant(fast):
+        ours = fast.launch_state(ctx, 0.3)
+    assert_same({"x": ours}, {"x": plant.launch_state(ctx, 0.3)})
+
+
 def test_gradients_are_those_of_autograd(small):
     plant, fast = small
     ours, eager = native(fast, lambda: differentiate(fast.evaluate, plant, 40)), differentiate(plant.evaluate, plant, 40)
