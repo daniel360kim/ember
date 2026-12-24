@@ -6,6 +6,7 @@ import { ApiError, api } from "../../../api/client";
 import type { Container } from "../../../api/emb1";
 import type { MissionSpec, VehicleSpec } from "../../../api/specs";
 import type { FlightHeader, JsonSchema } from "../../../api/types";
+import { useVehicle } from "../../../state/vehicle";
 import { render } from "../../../test/render";
 import { defaultMission, type Mission } from "./mission";
 import { PreviewLine } from "./PreviewLine";
@@ -123,6 +124,34 @@ test("why there is no preview is said in its place", async () => {
   await wait(500);
   expect(text()).toContain("MPPI takes too long");
   expect(flights).toEqual([]);
+});
+
+test("a vehicle keeps its preview when it is saved", async () => {
+  useVehicle.setState({ id: null });
+  const { text } = await render(<Page />);
+  await wait(200);
+  await act(async () => useVehicle.setState({ id: "atlas" }));
+  await wait(200);
+  expect(text()).toContain("Apogee250m");
+  expect(flights.length).toBe(1);
+});
+
+test("a vehicle never gets the numbers of the one that was open before", async () => {
+  useVehicle.setState({ id: "atlas" });
+  duration = 200;
+  const { text } = await render(<Page />);
+  await blow(4);
+  await wait(190); // the first flight is still under way, and the second one waits for it
+  await act(async () => (useVehicle.setState({ id: "sparrow" }), change({ seed: 1000 + seed })));
+  duration = 60;
+  await wait(90);
+  duration = 2000;
+  for (let t = 0; t < 1500; t += 50) {
+    await wait(50);
+    expect(text()).toContain("Apogee—");
+  }
+  await wait(1000);
+  expect(text()).toContain("Apogee400m");
 });
 
 test("nothing is flown while the settings have a mistake", async () => {

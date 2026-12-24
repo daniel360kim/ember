@@ -122,7 +122,7 @@ export function useInStep<T>(key: string | null, load: (signal: AbortSignal) => 
     return () => clearTimeout(timer);
   }, [key, asked, loading, patience]);
   const { data, error, ...rest } = useLasting(query, asked.owner);
-  const mine = key !== null && asked.owner === owner;
+  const mine = key !== null && (asked.key === key || asked.owner === owner);
   return { ...rest, data: mine ? data : null, error: mine ? error : null, stale: key !== asked.key || loading };
 }
 

@@ -39,9 +39,10 @@ export function usePreview(mission: Mission, vehicle: VehicleSpec, ready: boolea
   const { type } = forVehicle(mission, vehicle).controller;
   // It flies hundreds of short flights in its head for every step of a real one.
   const slow = type === "mppi";
-  const wanted = useMemo(() => (ready && !slow ? nominalMission(mission, vehicle) : null), [mission, vehicle, ready, slow]);
+  const wanted = useMemo(() => (ready && !slow ? { id, mission: nominalMission(mission, vehicle) } : null), [id, mission, vehicle, ready, slow]);
   const flown = usePaced(wanted, PACE);
-  const key = useMemo(() => flown && `preview:${JSON.stringify(flown)}`, [flown]);
-  const { data, error, stale } = useInStep(key, async (signal) => new Flight(await api.preview(flown!, signal)), id ?? "", PATIENCE);
-  return { flight: data, stale: stale || flown !== wanted, problem: slow ? "MPPI takes too long to be flown with every change." : error && flown && reasonOf(error, flown) };
+  const key = useMemo(() => flown && `preview:${JSON.stringify(flown.mission)}`, [flown]);
+  const { data, error, stale } = useInStep(key, async (signal) => new Flight(await api.preview(flown!.mission, signal)), flown?.id ?? "", PATIENCE);
+  const flight = flown?.id === id ? data : null;
+  return { flight, stale: stale || flown !== wanted, problem: slow ? "MPPI takes too long to be flown with every change." : error && flown && reasonOf(error, flown.mission) };
 }

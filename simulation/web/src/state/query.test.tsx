@@ -104,3 +104,12 @@ test("never shows the answer of one owner under the name of another", async () =
   await view.rerender(<Follow id={null} owner="MPPI" />);
   expect(view.text().startsWith("-|-")).toBe(true);
 });
+
+test("an answer to the very question is right for every owner", async () => {
+  const load = vi.fn(async () => "the same");
+  const Ask = ({ owner }: { owner: string }) => <p>{useInStep("step/same", load, owner).data ?? "-"}</p>;
+  const view = await render(<Ask owner="not saved yet" />);
+  await view.rerender(<Ask owner="saved" />);
+  expect(view.text()).toBe("the same");
+  expect(load).toHaveBeenCalledTimes(1);
+});
