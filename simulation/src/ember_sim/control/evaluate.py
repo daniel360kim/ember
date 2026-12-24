@@ -219,13 +219,14 @@ class Comparison:
         total, done = self.spec.flights, 0
         tell = progress or (lambda fraction, text: None)
 
-        def fly(entrant: Entrant, parameters: EpisodeParams, seed: int, text: str) -> list["Flight"]:
+        def fly(entrant: Entrant, parameters: EpisodeParams, numbers: Sequence[int], text: str) -> list["Flight"]:
+            """The flights with these numbers, which are also those of the noise in their sensors."""
             nonlocal done
 
             def report(fraction: float, _: str) -> None:
                 tell((done + fraction * parameters.batch) / self._work(), f"{entrant.name}, {text}")
 
-            flights = entrant.simulator.fly(parameters, seed=seed, progress=report, should_stop=should_stop)
+            flights = entrant.simulator.fly(parameters, seed=self.spec.seed, numbers=numbers, progress=report, should_stop=should_stop)
             done += parameters.batch
             return flights
 
@@ -233,14 +234,15 @@ class Comparison:
             for first in range(0, total, _BATCH):
                 last = min(first + _BATCH, total)
                 for entrant in self.entrants:
-                    flights = fly(entrant, self.parameters.index(slice(first, last)), self.spec.seed + first, f"flights {first + 1} to {last} of {total}")
+                    flights = fly(entrant, self.parameters.index(slice(first, last)), range(first, last), f"flights {first + 1} to {last} of {total}")
                     entrant.judged += map(self._judge, flights)
                     entrant.shown += flights[: _SHOWN - len(entrant.shown)]
                 if after_batch is not None:
                     after_batch()
             for entrant in self.entrants:
                 if len(entrant.examined()) and self.varied:
-                    self.causes[entrant.name] = self._causes(entrant, fly(entrant, self._mended(entrant), self.spec.seed, "looking into the flights that were lost"))
+                    again = fly(entrant, self._mended(entrant), entrant.examined().repeat(len(self.varied)), "looking into the flights that were lost")
+                    self.causes[entrant.name] = self._causes(entrant, again)
         except FlightStopped:
             pass
 

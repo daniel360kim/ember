@@ -56,6 +56,16 @@ def test_a_steered_rocket_needs_no_correction_any_more():
     assert np.abs(lean(plain) - lean(old)).max() > 0.01
 
 
+def test_a_change_says_what_stood_there():
+    """Relative to that a calibration has found what it did. A flight of a vehicle that says something else by now cannot be corrected by it."""
+    spec = mission("atlas-hop").vehicle.with_values({"aero.drag_factor": 1.1})
+    changes = {c.path: c for c in vehicle_changes(compile_vehicle(spec), {"ca_scale": [1.2], "thrust_scale": [0.95], "gimbal_gain": [1.0, 1.1]})}
+    drag, motor, travel = (changes[path] for path in ("aero.drag_factor", "stages.0.motors.0.motor", "stages.0.motors.0.gimbal.travel"))
+    assert (drag.before, drag.value) == (1.1, 1.32) and motor.before == "Estes F15" and (travel.before, travel.value) == ([1.0, 1.0], [1.0, 1.1])
+    again, = vehicle_changes(compile_vehicle(spec.with_values({motor.path: motor.value})), {"burn_time_scale": [1.02]})
+    assert again.before == motor.value
+
+
 def test_what_has_no_place_in_the_file_is_left_out():
     vehicle = compile_vehicle(mission("sparrow-drift").vehicle)
     assert not list(vehicle_changes(vehicle, {"wind_offset": [1.0, 0.0, 0.0], "dry_mass_scale": [1.05], "cp_shift": [0.01], "gimbal_gain": [1.1, 1.0]}))

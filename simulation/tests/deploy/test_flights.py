@@ -1,5 +1,7 @@
 """Whole flights: the exported policy against the trained one, and the flight computer in charge of everything."""
 
+from functools import partial
+
 import numpy as np
 import pytest
 import torch
@@ -14,7 +16,7 @@ from ember_sim.deploy.cpp import Surroundings, write_cpp
 from ember_sim.deploy.firmware import STATES
 from ember_sim.deploy.parity import CompiledPolicy
 from ember_sim.deploy.rehearsal import rehearse
-from ember_sim.dynamics.compiled import CompiledPlant
+from ember_sim.dynamics.compiled import CompiledPlant, native_threads_only
 from ember_sim.learn.policy import save_policy
 from ember_sim.sim.assemble import build_loop
 from ember_sim.sim.flight import FlightSimulator
@@ -41,9 +43,9 @@ def boost():
     vehicle = compile_vehicle(atlas_spec(), air, launch)
     ep = EpisodeParams.nominal(1, dtype=F64).replace(launch_tilt=torch.tensor([[0.0175, -0.01]], dtype=F64))
 
-    def fly(controller):
+    def fly(controller, rhs=CompiledPlant):
         loop = build_loop(vehicle, estimator=EstimatorSpec(type="mahony"), guidance=GuidanceSpec(), controller=controller, dt=DT)
-        return FlightSimulator(vehicle, SimulationSpec(stop="burnout", output_rate=100.0), launch, loop, rhs=CompiledPlant).fly(ep, seed=3)[0].data
+        return FlightSimulator(vehicle, SimulationSpec(stop="burnout", output_rate=100.0), launch, loop, rhs=rhs).fly(ep, seed=3)[0].data
 
     fly.vehicle = vehicle
     return fly
@@ -60,12 +62,31 @@ def test_exported_policy_flies_the_flight_of_the_original(boost):
 
 
 @pytest.mark.slow
+def test_the_firmware_flies_in_native_code(boost):
+    """It is called from there at every tick, on several threads. The flights are those in which Python calls it, with every state
+    that it goes through and its order to open the parachute."""
+    ep, flights = EpisodeParams.nominal(12, dtype=F64).replace(launch_tilt=torch.linspace(-0.02, 0.02, 24, dtype=F64).reshape(12, 2)), []
+    for rhs, rows in ((partial(CompiledPlant, background=False), slice(None)), (lambda plant: CompiledPlant(plant).__call__, slice(0, 12, 5))):
+        loop = build_loop(boost.vehicle, estimator=EstimatorSpec(type="mahony"), guidance=GuidanceSpec(), dt=DT,
+                          controller=build_controller(FirmwareSpec(), boost.vehicle, dt=DT))
+        sim = FlightSimulator(boost.vehicle, SimulationSpec(stop="time", t_max=7.0, output_rate=50.0), LaunchSpec(mode="pad"), loop, rhs=rhs)
+        with native_threads_only(3):
+            flights.append(sim.fly(ep.index(rows), seed=3, numbers=range(12)[rows]))
+        assert sim.bodies[0].legs is None or sim.bodies[0].legs.ticks.failure is None
+    for ours, theirs in zip(flights[0][::5], flights[1], strict=True):
+        assert [(e.name, e.detail) for e in ours.events] == [(e.name, e.detail) for e in theirs.events] and ours.event("release") is not None
+        np.testing.assert_allclose([e.time for e in ours.events], [e.time for e in theirs.events], atol=1e-6)
+        for name in ("position", "gimbal_command", "computer_state"):
+            np.testing.assert_allclose(ours.data[name], theirs.data[name], atol=1e-5, err_msg=name)
+
+
+@pytest.mark.slow
 def test_the_pid_of_the_firmware_commands_what_that_of_the_simulator_does(boost, tmp_path, monkeypatch):
     """For the readings of one flight, from the moment on at which the firmware has noticed the launch. What is left between
     them are sensor noise in two different filters and a derivative over one millisecond instead of ten."""
     pid, seen, forward = build_controller(PidSpec(), boost.vehicle, dt=DT), [], PidController.forward
     monkeypatch.setattr(PidController, "forward", lambda self, nav, ref, memory: seen.append((nav, ref)) or forward(self, nav, ref, memory))
-    boost(pid)
+    boost(pid, rhs=lambda plant: partial(CompiledPlant(plant)))         # only the plant in native code, because nobody can watch a controller there
     monkeypatch.undo()
 
     source = altered_firmware(tmp_path / "firmware", kDefaultAccelThresholdMps2=20, kDefaultHoldS=0.1)
@@ -179,21 +200,21 @@ def test_a_batch_shows_when_the_parachutes_open(tmp_path):
     assert any(fast) and [any("s before the apogee; a thin canopy may tear" in w for w in f.warnings) for f in flights] == fast
 
 
-def test_every_flight_of_a_batch_has_its_own_sensor_noise(monkeypatch):
+def test_a_flight_of_a_batch_is_rehearsed_with_its_own_sensor_noise(monkeypatch):
     """Whether the parachute opens at the right time depends on it."""
     class Enough(Exception):
         pass
 
-    def fly(self, ep, *, seed):
-        seeds.append(seed)
+    def fly(self, ep, *, seed, numbers):
+        asked.append((seed, *numbers))
         raise Enough
 
-    seeds = []
+    asked, batch = [], mission(FirmwareSpec()).model_copy(update={"seed": 7})
     monkeypatch.setattr(FlightSimulator, "fly", fly)
     for number in range(3):
         with pytest.raises(Enough):
-            rehearse(mission(FirmwareSpec()), number=number)
-    assert len(set(seeds)) == 3
+            rehearse(batch, number=number)
+    assert asked == [(7, 0), (7, 1), (7, 2)], "what the simulator is given for these flights of a batch"
 
 
 def test_a_policy_flies_on_board_in_an_ordinary_mission(tmp_path):

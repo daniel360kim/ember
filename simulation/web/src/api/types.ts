@@ -196,6 +196,8 @@ export interface Steering {
   aero: number[];
   /** N m per degree of deflection. */
   gimbal: number[];
+  /** Deflection before a stop: the limit, or less for a nozzle that leans while its servos stand in the middle. */
+  reach_deg: number;
   /** Airspeed at the end of the burn; null for a motor that is not lit on the pad. */
   top_speed: number | null;
   /** Where both moments are equal; null when that is far beyond the top speed. */

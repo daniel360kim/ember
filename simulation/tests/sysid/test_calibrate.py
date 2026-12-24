@@ -20,7 +20,7 @@ from ember_sim.runs import RunStore
 from ember_sim.sim.dispersion import sample_dispersions
 from ember_sim.sim.result import Flight
 from ember_sim.sim.vehicle import compile_vehicle
-from ember_sim.spec import CalibrationSpec, MissionSpec, VehicleSpec
+from ember_sim.spec import CalibrationSpec, MissionSpec, SimulationSpec, VehicleSpec
 from ember_sim.spec.vehicle import ThrustCurve
 from ember_sim.sysid.calibrate import _chance, _remarks, calibrate
 from ember_sim.sysid.experiment import Experiment
@@ -93,6 +93,17 @@ def test_how_high_the_rocket_was_is_not_what_the_altimeter_shows(rocket, tmp_pat
     top = calibrate(rocket(tmp_path, {"thrust_scale": 1.05}, real=real, accelerometer=0.02)(["thrust_scale"])).apogee()
     assert top["recorded"] == pytest.approx(0.96 * real.top, rel=0.01) and top["after"] == pytest.approx(top["recorded"], rel=0.01)
     assert top["flown"] == pytest.approx(real.top, rel=0.015)
+
+
+@pytest.mark.parametrize("noise", [0.0, 0.5])
+@pytest.mark.parametrize("before, seen", [(0.7, False), (0.0, True), (-1.5, True)])
+def test_a_record_shows_the_apogee_only_if_the_rocket_gets_there(rocket, tmp_path, before, seen, noise):
+    """One that ends on the way up has a highest sample, too, at its end or, with noise, shortly before that."""
+    real = PointMass()
+    whole = real.fly(EpisodeParams.nominal(1, dtype=torch.float64))[0]
+    real.settings = SimulationSpec(t_max=whole.summary["apogee_time"] - before)
+    top = calibrate(rocket(tmp_path, {}, real=real, noise=noise)(["thrust_scale"])).apogee()
+    assert (top is not None) == seen and (not seen or top["recorded"] == pytest.approx(whole.summary["apogee"], abs=2.0))
 
 
 def test_a_parachute_that_opens_early_ends_the_comparison(rocket, tmp_path):

@@ -20,12 +20,15 @@ class Measurement:
 
 
 class SensorSuite(nn.Module):
-    """``meas, memory = sensors(t, out, x, ep, memory, generator)``.
+    """``meas, memory = sensors(t, out, x, ep, memory, noise)``.
 
-    ``memory`` is one ``(B, n)`` tensor (filters, bias drift, sample clocks).
+    ``memory`` is one ``(B, n)`` tensor (filters, bias drift, sample clocks). ``noise`` holds (B, ``draws``)
+    standard normal numbers, or is a generator to draw them from. It is the only source of randomness;
+    None stands for sensors without noise.
     """
 
     memory_size: int = 0
+    draws: int = 0          # random numbers per row and tick
 
     def initial_memory(self, out: PlantOutput, x: Tensor, ep: EpisodeParams) -> Tensor:
         return x.new_zeros(x.shape[0], self.memory_size)
@@ -35,12 +38,12 @@ class SensorSuite(nn.Module):
         return self(t, out, x, ep, memory)[0]
 
     def forward(self, t: Tensor, out: PlantOutput, x: Tensor, ep: EpisodeParams, memory: Tensor,
-                generator: torch.Generator | None = None) -> tuple[Measurement, Tensor]:
+                noise: Tensor | torch.Generator | None = None) -> tuple[Measurement, Tensor]:
         raise NotImplementedError
 
 
 class IdealSensors(SensorSuite):
     """No noise, no lag, IMU at the centre of mass."""
 
-    def forward(self, t, out, x, ep, memory, generator=None):
+    def forward(self, t, out, x, ep, memory, noise=None):
         return Measurement(x[:, 10:13], out.specific_force_b, out.air.pressure, torch.ones_like(t)), memory

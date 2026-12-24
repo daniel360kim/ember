@@ -2,10 +2,12 @@
 
 import math
 
+import numpy as np
 import pytest
 
 from ember_sim import cli
 from ember_sim.core.types import AirState
+from ember_sim.sim.result import Flight
 from ember_sim.validation import selfcheck
 from ember_sim.validation.selfcheck import Check
 
@@ -32,6 +34,20 @@ def test_a_little_less_gravity_is_noticed(monkeypatch):
 
     monkeypatch.setattr(selfcheck._SameEverywhere, "sample", light)
     assert not any(c.passed for c in selfcheck._without_air())
+
+
+def test_the_flight_among_others_is_the_one_that_flies_alone(monkeypatch):
+    """With a formula in place of the flights, which the next test makes."""
+    batches = []
+
+    def fly(mission, ep):
+        batches.append(ep.data.numpy())
+        return [Flight(np.zeros(1), {}, [], {"apogee": 100.0 + float(row.sum())}) for row in ep.data]
+
+    monkeypatch.setattr(selfcheck, "_fly_mission", fly)
+    check, = selfcheck._batch()
+    many, one = batches
+    assert check.passed and len(np.unique(many, axis=0)) == len(many) == 6 and (one == many[5]).all()
 
 
 @pytest.mark.slow

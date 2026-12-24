@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import io
 import json
+import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -90,8 +92,18 @@ class Flight:
         return next((e for e in self.events if e.name == name), None)
 
     def save(self, path: str | Path) -> None:
+        """Write a file that ``np.load`` can read. Channels are kept in single precision.
+
+        Those that rest for long, like the thrust after burnout, are compressed to a fifth. To a compressor the digits of
+        the others are noise: it would spend longer on them than a batch of flights takes, and save a tenth.
+        """
         head = {"events": [e.__dict__ for e in self.events], "summary": self.summary, "parameters": self.parameters, "warnings": self.warnings}
-        np.savez_compressed(path, head=json.dumps(head), time=self.time, **{f"d_{k}": np.asarray(v, np.float32) for k, v in self.data.items()})
+        channels = {f"d_{k}": np.ascontiguousarray(v, np.float32) for k, v in self.data.items()}
+        with zipfile.ZipFile(path, "w") as file:
+            for name, values in {"head": np.array(json.dumps(head)), "time": self.time, **channels}.items():
+                content = io.BytesIO()
+                np.lib.format.write_array(content, values, allow_pickle=False)
+                file.writestr(f"{name}.npy", content.getbuffer(), zipfile.ZIP_DEFLATED if name in channels and _rests(values) else zipfile.ZIP_STORED)
 
     @classmethod
     def load(cls, path: str | Path) -> "Flight":
@@ -99,3 +111,10 @@ class Flight:
             head = json.loads(str(z["head"]))
             return cls(z["time"], {k[2:]: z[k] for k in z.files if k.startswith("d_")}, [FlightEvent(**e) for e in head["events"]],
                        head["summary"], head["parameters"], head["warnings"])
+
+
+def _rests(values: np.ndarray) -> bool:
+    """Whether a channel mostly repeats its previous value, be it NaN."""
+    bits = values.view(np.int32)
+    same = bits[1:] == bits[:-1]
+    return 2 * np.count_nonzero(same) > same.size

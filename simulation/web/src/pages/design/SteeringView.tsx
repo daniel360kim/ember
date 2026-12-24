@@ -46,14 +46,14 @@ export function SteeringView({ spec, analysis, candidate, onAddGimbal }: Steerin
       </EmptyState>
     );
   }
-  return <Authority analysis={analysis} limit={mount.gimbal.limit_deg} />;
+  return <Authority analysis={analysis} />;
 }
 
-function Authority({ analysis, limit }: { analysis: Analysis; limit: number }) {
+function Authority({ analysis }: { analysis: Analysis }) {
   const steering = analysis.steering!;
   const stale = useVehicle((s) => s.analysing);
   const [wind, setWind] = useState(5);
-  const { speed, top_speed: top, balance_speed: balance } = steering;
+  const { speed, reach_deg: reach, top_speed: top, balance_speed: balance } = steering;
   const { tone, title, advice } = verdict(steering);
   const needed = useMemo(() => gainNeeded(steering), [steering]);
   // Where the air turns the rocket back by itself, there is nothing to hold.
@@ -68,10 +68,10 @@ function Authority({ analysis, limit }: { analysis: Analysis; limit: number }) {
     return [
       ...moments,
       { id: "gain", label: "Gain needed", y: needed, unit: GAIN, color: AIR },
-      { id: "held", label: `Angle of attack held by ${formatNumber(limit)}° of gimbal`, y: angleHeld(steering, limit).map(readable), unit: ANGLE, color: GIMBAL },
+      { id: "held", label: `Angle of attack held by ${formatNumber(reach, 3)}° of gimbal`, y: angleHeld(steering).map(readable), unit: ANGLE, color: GIMBAL },
       { id: "wind", label: `in ${formatNumber(wind)} m/s of side wind`, y: windAngle(speed, wind).map(readable), unit: ANGLE, color: AIR },
     ];
-  }, [steering, limit, wind, speed, needed, unstable]);
+  }, [steering, reach, wind, speed, needed, unstable]);
   const markers = useMemo((): Marker[] => [
     ...(top !== null ? [{ x: top, label: "burnout" }] : []),
     ...(balance !== null && balance <= speed.at(-1)! ? [{ x: balance, label: "equal" }] : []),
@@ -93,7 +93,7 @@ function Authority({ analysis, limit }: { analysis: Analysis; limit: number }) {
         <div className={styles.wind}>
           <Field label="Side wind">{(id) => <NumberField id={id} size="sm" value={wind} min={0} max={50} meta={SPEED} onChange={(v) => setWind(v ?? 0)} />}</Field>
           <p className={styles.hint}>
-            {windText(wind, windLimit(steering, limit, wind), top)} Moments are about the centre of gravity, with the mass and thrust the rocket has when it first gets that fast.
+            {windText(wind, windLimit(steering, wind), top)} Moments are about the centre of gravity, with the mass and thrust the rocket has when it first gets that fast.
           </p>
         </div>
       )}

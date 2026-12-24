@@ -15,7 +15,7 @@ from flight_vehicles import VACUUM, chute, motor, stage, vehicle
 
 import ember_sim.sim.mission as mission_module
 from ember_sim import jobs
-from ember_sim.core.param_defs import PARAM_INDEX
+from ember_sim.core.params import PARAM_INDEX, EpisodeParams
 from ember_sim.dynamics import compiled
 from ember_sim.runs import RunStore
 from ember_sim.sim.dispersion import sample_dispersions
@@ -23,7 +23,8 @@ from ember_sim.sim.flight import FlightSimulator
 from ember_sim.sim.mission import build_simulator, dispersions_of, run_mission
 from ember_sim.sim.result import Flight
 from ember_sim.sim.statistics import HEADLINES
-from ember_sim.spec import DispersionSpec, EstimatorSpec, LaunchSpec, MissionSpec, PidSpec, SimulationSpec
+from ember_sim.spec import DispersionSpec, EstimatorSpec, LaunchSpec, MissionSpec, PidSpec, SimulationSpec, VehicleSpec
+from ember_sim.spec.vehicle import Structure
 from ember_sim.studio.configs import load_job
 
 
@@ -163,6 +164,20 @@ def test_canopies_that_open_too_fast_are_counted(tmp_path):
     nominal, batch = (next(m["text"] for m in run.messages() if start in m["text"]) for start in ("nominal flight", "3 of 3"))
     assert "'charge' opens at 2" in nominal and "s before the apogee; a thin canopy may tear from 15 m/s on" in nominal
     assert batch.startswith("3 of 3 flights open their first recovery device at more than 15 m/s") and batch.endswith("3 of them before the apogee")
+
+
+def test_the_airframe_bends_only_for_a_flight_computer(root):
+    """It is stiff, so following its vibration takes much longer than the flight, and nothing else feels it."""
+    spec = VehicleSpec.from_yaml(root / "configs" / "vehicles" / "sparrow.yaml")
+    spec = spec.model_copy(update={"structure": Structure(flexible=True)})
+    alone, watched = (build_simulator(MissionSpec(vehicle=spec, estimator=EstimatorSpec(type=name)), native=False) for name in ("truth", "mahony"))
+    assert "flex" not in alone.bodies[0].plant.layout and "flex" in watched.bodies[0].plant.layout
+
+
+def test_a_delay_there_is_no_room_for_is_refused(root):
+    sim = build_simulator(MissionSpec.from_yaml(root / "configs" / "missions" / "atlas-hop.yaml"), base_dir=root / "configs" / "missions", native=False)
+    with pytest.raises(ValueError, match="no room for a control_delay of 0.08 s, only for 0.05 s"):
+        sim.fly(EpisodeParams.nominal(1, dtype=torch.float64).replace(control_delay=0.08))
 
 
 def test_the_flight_computer_runs_only_when_there_is_something_to_do(root):

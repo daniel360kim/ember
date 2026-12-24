@@ -27,8 +27,8 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from functools import lru_cache
-from typing import Any, Callable, Sequence
+from functools import cached_property, lru_cache
+from typing import Any, Callable, Protocol, Sequence
 
 import numpy as np
 import torch
@@ -140,12 +140,52 @@ class EventLog:
 
 @dataclass
 class Samples:
-    """Uniform-rate output on a grid that starts at each row's ``t0``, or at ``sample_from``."""
+    """Uniform-rate output on a grid that starts at each row's ``t0``, or at ``sample_from``.
 
-    t: Tensor               # (N, B) s
-    x: Tensor               # (N, B, n); rows that have ended repeat their final state
-    observed: Tensor        # (N, B, m) what ``observe`` returned, m = 0 without it
-    alive: Tensor           # (N, B) bool, false once a row has ended
+    It is kept as a list, in which rows that ended early take no space, and laid out on the grid
+    when asked for ``t``, ``x``, ``observed`` or ``alive``.
+    """
+
+    first: Tensor           # (B, 1) s, time of the first sample
+    period: float           # s
+    index: Tensor           # (S,) position on the grid
+    row: Tensor             # (S,)
+    states: Tensor          # (S, n)
+    extras: Tensor          # (S, m) what ``observe`` returned, m = 0 without it
+    count: Tensor           # (B, 1) samples of each row
+    final: tuple[Tensor, Tensor]    # (B, n) and (B, m), at the end of each row
+
+    @property
+    def times(self) -> Tensor:
+        """(S,) s"""
+        return self.first[self.row, 0] + self.index.to(self.first) * self.period
+
+    @cached_property
+    def _clock(self) -> Tensor:
+        return torch.arange(int(self.count.max()), dtype=self.first.dtype, device=self.first.device).unsqueeze(-1)
+
+    @cached_property
+    def t(self) -> Tensor:
+        """(N, B) s"""
+        return self.first.T + self._clock * self.period
+
+    @cached_property
+    def x(self) -> Tensor:
+        """(N, B, n); rows that have ended repeat their final state."""
+        return self._laid_out(self.states, self.final[0])
+
+    @cached_property
+    def observed(self) -> Tensor:
+        """(N, B, m)"""
+        return self._laid_out(self.extras, self.final[1])
+
+    @cached_property
+    def alive(self) -> Tensor:
+        """(N, B) bool, false once a row has ended."""
+        return self._clock < self.count.T
+
+    def _laid_out(self, values: Tensor, final: Tensor) -> Tensor:
+        return final.expand(len(self._clock), *final.shape).index_put((self.index, self.row), values)
 
 
 @dataclass
@@ -157,7 +197,25 @@ class Solution:
     samples: Samples | None
     steps: Tensor           # (B,) accepted steps
     rejections: Tensor      # (B,) rejected steps
-    evaluations: int        # calls of the right-hand side, each on the whole batch
+    evaluations: int        # calls of the right-hand side, each on the whole batch; what a shortcut does counts as many as its slowest row needs
+
+
+class Shortcut(Protocol):
+    """Takes rows through many steps at once, like ``sim.native.NativeLeg``."""
+
+    def fly(self, run: "_Run") -> "Landing | None":
+        """Move every unfinished row of ``run`` to where Python has to deal with something, as if by :meth:`_Run.step`. None if it cannot (yet)."""
+
+
+@dataclass
+class Landing:
+    """Why a :class:`Shortcut` has handed rows back. Those without any mark can go on where they are."""
+
+    landed: Tensor          # (B, 1) bool, on a stop that a handler has to see
+    hit: Tensor             # (B, K) bool, which of the stops these are
+    fired: Tensor           # (B, E) bool, events that have just happened
+    ended: Tensor           # (B, 1) bool, at the end of the integration or on a terminal event
+    odd: Tensor             # (B, 1) bool, where the next step has to be taken in Python, because something is wrong
 
 
 def next_tick(t: Tensor, period: float) -> Tensor:
@@ -187,6 +245,7 @@ def integrate(
     observe: Callable[[Tensor, Tensor, Any], Tensor] | None = None,
     max_steps: int = 1_000_000,
     method: Method = DOPRI5,
+    shortcut: Shortcut | None = None,
 ) -> Solution:
     """Integrate ``x' = f(t, x, ctx)`` from ``t0`` to ``t_end`` or a terminal event, row by row.
 
@@ -236,6 +295,7 @@ def integrate(
             live in the context.
         max_steps: give up after this many trial steps.
         method: ``DOPRI5``, or ``RK4`` for fixed steps of ``dt_max``, whatever the tolerance.
+        shortcut: does many steps at once where it can. It must come to the same results.
 
     Raises:
         IntegrationError: the tolerance cannot be met with any step, an event function rests at
@@ -249,18 +309,20 @@ def integrate(
     if bool((t_end < t0).any()):
         raise ValueError("t_end lies before t0")
     finest = 50.0 * torch.finfo(x0.dtype).eps
-    if rtol < finest:
+    if rtol < finest and any(method.error):
         raise ValueError(f"rtol={rtol:g} is below what {x0.dtype} can resolve; use at least {finest:.2g} or integrate in float64")
     x0 = layout.project(x0) if layout is not None else x0
     watch = _EventWatch(events, t0, x0, ctx)
     sampler = _Sampler(t0 if sample_from is None else _column(sample_from, x0), sample_dt, observe) if sample_dt is not None else None
     run = _Run(f, t0, x0, ctx, t_end, min(dt0, dt_max), (rtol, atol, dt_max), layout, watch, sampler, stops, on_stop, on_event, method)
-    for _ in range(max_steps):
-        if bool(run.done.all()):
-            break
-        run.advance()
-    if not bool(run.done.all()):
-        raise run.failure(~run.done, f"no end after {max_steps} steps")
+    while not bool(run.done.all()):
+        if bool((exhausted := ~run.done & (run.tries >= max_steps)).any()):
+            raise run.failure(exhausted, f"no end after {max_steps} steps")
+        landing = shortcut.fly(run) if shortcut is not None else None
+        if landing is None:
+            run.step()
+        else:
+            run.land(landing)
     return run.solution()
 
 
@@ -270,6 +332,12 @@ def integrate(
 def _resolution(t: Tensor) -> Tensor:
     """Instants closer than this many seconds are the same instant: a few rounding errors of the clock."""
     return 16.0 * torch.finfo(t.dtype).eps * t.detach().abs().clamp_min(1.0)
+
+
+def _ahead(t: Tensor, pending: Tensor) -> tuple[Tensor, Tensor]:
+    """Just after ``t``, and the first of the instants ``pending`` (B, K) that is later than that, infinite if there is none."""
+    just_after = t + _resolution(t)
+    return just_after, torch.where(pending > just_after, pending, math.inf).amin(-1, keepdim=True)
 
 
 def _column(value: Tensor | float, like: Tensor) -> Tensor:
@@ -340,7 +408,8 @@ def _attempt(
 
     with torch.no_grad():
         ratios = _error_ratios(h * (k @ error_weights), x, y, rtol, atol, member, typical)
-        ratio = torch.where(ratios.isfinite(), ratios, math.inf).amax(-1, keepdim=True).clamp_min(1e-10)
+        sound = torch.cat([ratios, y, stages[-1]], dim=-1).isfinite().all(-1, keepdim=True)     # a method without an error estimate can still diverge
+        ratio = torch.where(sound, ratios.amax(-1, keepdim=True).clamp_min(1e-10), math.inf)
         good = ratio <= 1.0
         size = _SAFETY * ratio.pow(-_ALPHA)
         proposal = h * torch.where(good, (size * last_ratio.pow(_BETA)).clamp(_SHRINK, _GROW), size.clamp(_SHRINK, 1.0))
@@ -349,6 +418,11 @@ def _attempt(
         next_wanted = torch.where(active > 0.5, torch.minimum(proposal, dt_max), wanted)
         next_ratio = torch.where(good, ratio.clamp_min(1e-4), last_ratio)
     return h, end, before_end, slack, reaches.to(x.dtype), y, stages[-1], r2, r3, r4, ratio, next_wanted, next_ratio, *states
+
+
+def _stride(f: Any, *inputs: Tensor, **structure: Any) -> tuple[Tensor, ...]:
+    """What :func:`_attempt` returns, then everything that the plant says at the end of the step. For ``CompiledPlant.native``."""
+    return (*_attempt(f, *inputs, **structure), *f.everything)
 
 
 class _Step:
@@ -387,7 +461,7 @@ class _Run:
         self.structure = dict(method=method, layout=layout, inside=_INNER_NODES if watch.events else ())
         self.limits = [torch.full_like(t0, v) for v in limits]      # rtol, atol, dt_max
         self.t, self.x, self.ctx, self.t_end = t0, x0, ctx, t_end
-        self.wanted = torch.full_like(t0, dt0)          # step the controller wants next
+        self.wanted = torch.full_like(t0, dt0)          # step the controller wants next, s
         self.last_ratio = torch.full_like(t0, 1e-4)
         self.k1 = torch.zeros_like(x0)
         self.stale: Tensor | None = torch.ones_like(t0, dtype=torch.bool)   # rows whose k1 does not belong to (t, x, ctx) yet
@@ -399,11 +473,27 @@ class _Run:
         self.done = self.done | rows
         self.active = (~self.done).to(self.t.dtype)
 
-    def advance(self) -> None:
+    def land(self, landing: Landing) -> None:
+        """Go on from where a shortcut has taken the rows."""
+        if bool(landing.ended.any()):
+            self._finish(landing.ended)
+        if bool(landing.landed.any()):
+            self._handle(landing.landed, landing.hit, landing.fired)
+        elif bool(landing.fired.any()):
+            self._handle(None, None, landing.fired)
+        if bool(landing.odd.any()):
+            waiting, last_ratio = ~(self.done | landing.odd), self.last_ratio
+            self._finish(waiting)
+            self.step()
+            self.last_ratio = torch.where(waiting, last_ratio, self.last_ratio)
+            self.done = self.done & ~waiting
+            self._finish(torch.zeros_like(waiting))
+
+    def step(self) -> None:
         """Try a step on every unfinished row; accept, cut short or reject it row by row."""
-        just_after = self.t + _resolution(self.t)
-        pending = self.stops(self.t, self.ctx) if self.stops is not None else None
-        step = self._try(just_after, pending)
+        pending = self.stops(self.t, self.ctx) if self.stops is not None else self.t_end
+        just_after, stop = _ahead(self.t, pending)
+        step = self._try(just_after, torch.minimum(self.t_end, stop))
         accepted = (step.ratio <= 1.0) & ~self.done
         self.wanted, self.last_ratio, self.tries = step.next_wanted, step.next_ratio, self.tries + self.active
         everyone = bool(accepted.all())     # the usual case, in which nothing has to be merged row by row
@@ -428,7 +518,7 @@ class _Run:
         if bool(ended.any()):
             self._finish(ended)
         landed = accepted & whole & step.reaches & ~self.done
-        if pending is not None and bool(landed.any()):
+        if self.stops is not None and bool(landed.any()):
             self._handle(landed, landed & (pending > just_after) & (pending <= self.t + step.slack), fired)
         elif fired is not None:
             self._handle(None, None, fired)
@@ -437,11 +527,8 @@ class _Run:
         self.evaluations += 1
         return self.f(t, x, self.ctx)
 
-    def _try(self, just_after: Tensor, pending: Tensor | None) -> _Step:
-        """A step from here toward the next of the ``pending`` stops of each row."""
-        stop = self.t_end
-        if pending is not None:
-            stop = torch.minimum(stop, torch.where(pending > just_after, pending, math.inf).amin(-1, keepdim=True))
+    def _try(self, just_after: Tensor, stop: Tensor) -> _Step:
+        """A step from here toward the next ``stop`` of each row."""
         if self.stale is not None:
             self.k1 = torch.where(self.stale, self._rhs(just_after, self.x), self.k1)
             self.stale = None
@@ -486,7 +573,8 @@ class _Run:
                 self.x = torch.where(hit, x, self.x)
             self._finish(self.watch.ends(fired))
             self.watch.restart(just_after, self.x, self.ctx, hit)
-        self.stale = (hit if landed is None else landed | hit) & ~self.done
+        elsewhere = (hit if landed is None else landed | hit) & ~self.done
+        self.stale = elsewhere if self.stale is None else self.stale | elsewhere
 
     def solution(self) -> Solution:
         samples = self.sampler.result(self.t, self.x, self.ctx) if self.sampler is not None else None
@@ -531,15 +619,10 @@ class _Run:
         return ", ".join(names[i] for i in indices)
 
 
-def _stays_clear_of_zero(g: Tensor) -> bool:
-    """Whether no function (N, B, E) can have touched zero between its values: all have the same sign, and
-    none is so close to zero that the parabola through it and its neighbours could reach it.
-
-    In numpy, which takes a fraction of torch's time for so few numbers. This is asked after every step.
-    """
-    v = g.cpu().numpy()
-    one_sided = (v > 0).all(axis=0) | (v < 0).all(axis=0)
-    return bool(one_sided.all() and (np.abs(v[1:-1]) >= 0.25 * np.abs(v[2:] - v[:-2])).all())
+def _clear_of_zero(g: Any) -> Any:
+    """Which of the functions (N, B, E), an array or a tensor, cannot have touched zero between their values: all have the same sign,
+    and none is so close to zero that the parabola through it and its neighbours could reach it."""
+    return ((g > 0).all(0) | (g < 0).all(0)) & (abs(g[1:-1]) >= 0.25 * abs(g[2:] - g[:-2])).all(0)
 
 
 class _EventWatch:
@@ -577,7 +660,7 @@ class _EventWatch:
             inner = [self._evaluate(step.time(n), x, ctx) for n, x in zip(_INNER_NODES, step.inside)]
             end = self._evaluate(step.before_end, step.x1, ctx)
             g = torch.stack([self.values, *inner, end])
-            if _stays_clear_of_zero(g):
+            if _clear_of_zero(g.cpu().numpy()).all():       # numpy takes a fraction of torch's time for so few numbers
                 self.values = torch.where(accepted, end, self.values)
                 return None
             self.resting = accepted & (self.values == 0) & (end == 0)
@@ -692,17 +775,15 @@ class _Sampler:
             x = step.states(theta)
             seen = x[..., :0] if self.observe is None else torch.stack([self.observe(at[:, j:j + 1], x[:, j], ctx) for j in range(len(offsets))], dim=1)
             row, j = due.nonzero(as_tuple=True)
-            self.records.append(((self.count[row, 0] + offsets[j]).long(), row, x[row, j], seen[row, j]))
-            self.count = self.count + due.sum(-1, keepdim=True)
-            self.next = self.first + self.count * self.period
+            self.add(self.count + due.sum(-1, keepdim=True), (self.count[row, 0] + offsets[j]).long(), row, x[row, j], seen[row, j])
+
+    def add(self, count: Tensor, *records: Tensor) -> None:
+        """Take over samples, given by position on the grid (S,), row, state and observation. ``count`` (B, 1) are those of each row by now."""
+        self.records.append(records)
+        self.count, self.next = count, self.first + count * self.period
 
     def result(self, t: Tensor, x: Tensor, ctx: Any) -> Samples:
-        """Samples on the common grid; rows that ended early are filled up with their final state."""
-        n = int(self.count.max())
-        clock = torch.arange(n, dtype=t.dtype, device=t.device).unsqueeze(-1)
-        final = self.observe(t, x, ctx) if self.observe is not None else x[:, :0]
-        x, seen = x.expand(n, *x.shape), final.expand(n, *final.shape)
-        if self.records:
-            index, row, states, extras = (torch.cat(c) for c in zip(*self.records))
-            x, seen = x.index_put((index, row), states), seen.index_put((index, row), extras)
-        return Samples(self.first.T + clock * self.period, x, seen, clock < self.count.T)
+        final = x, self.observe(t, x, ctx) if self.observe is not None else x[:, :0]
+        nothing = torch.zeros(0, dtype=torch.long, device=t.device)
+        columns = zip((nothing, nothing, *(v[:0] for v in final)), *self.records)
+        return Samples(self.first, self.period, *(torch.cat(c) for c in columns), self.count, final)

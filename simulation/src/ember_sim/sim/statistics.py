@@ -283,7 +283,10 @@ def altitude_bands(clock: np.ndarray, altitudes: np.ndarray) -> dict[str, list[f
     changes = np.flatnonzero((np.abs(np.diff(altitudes, axis=1)) > 0).any(0))
     end = changes[-1] + 2 if len(changes) else len(clock)
     shown = np.flatnonzero(np.isfinite(altitudes[:, :end]).any(0))
-    bands = np.nanpercentile(altitudes[:, shown], PERCENTILES, axis=0)
+    ordered, bands = np.sort(altitudes[:, shown], axis=0), np.empty((len(PERCENTILES), len(shown)))     # NaN comes last
+    known = np.isfinite(ordered).sum(0)
+    for count in np.unique(known):      # all instants at which so many are known in one go; np.nanpercentile takes them one by one
+        bands[:, known == count] = np.percentile(ordered[:count, known == count], PERCENTILES, axis=0)
     return {"time": clock[shown].tolist(), "nominal": altitudes[0, shown].tolist(), **{f"p{p}": band.tolist() for p, band in zip(PERCENTILES, bands)}}
 
 

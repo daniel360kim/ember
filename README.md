@@ -159,7 +159,7 @@ pip install -e ".[all]"
 ember studio
 ```
 
-The application opens in the browser. [simulation/README.md](simulation/README.md) says what is in it, and how to do the same from the command line and from Python. A C++ compiler makes flights more than ten times faster; `ember doctor` tells whether one was found.
+The application opens in the browser. [simulation/README.md](simulation/README.md) says what is in it, and how to do the same from the command line and from Python. A C++ compiler makes flights a hundred times faster; `ember doctor` tells whether one was found.
 
 ### Train the neural controller through the physics
 

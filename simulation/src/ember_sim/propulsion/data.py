@@ -315,11 +315,21 @@ def curve_of(motor: MotorData) -> ThrustCurve:
 
 
 def _corners(time: np.ndarray, value: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Without the samples that lie on a straight line between their neighbours, such as those of :func:`subdivide`."""
-    slope = np.diff(value) / np.diff(time)
-    bends = np.abs(np.diff(slope)) > 1e-6 * np.abs(slope).max()
-    kept = np.concatenate([[True], bends, [True]])
-    return time[kept], value[kept]
+    """So many of the samples that straight lines between them pass all others within 1e-5 of the largest value (Douglas and Peucker, 1973).
+
+    Next to its neighbours alone a sample tells nothing: a curve that was recorded finely enough is straight everywhere.
+    """
+    kept, spans = {0, len(time) - 1}, [(0, len(time) - 1)]
+    while spans:
+        first, last = spans.pop()
+        between = slice(first, last + 1)
+        off = np.abs(np.interp(time[between], time[[first, last]], value[[first, last]]) - value[between])
+        farthest = first + int(off.argmax())
+        if off.max() > 1e-5 * np.abs(value).max():
+            kept.add(farthest)
+            spans += [(first, farthest), (farthest, last)]
+    chosen = sorted(kept)
+    return time[chosen], value[chosen]
 
 
 def motor_from_spec(spec: ThrustCurve, exit_diameter: float | None = None, **about) -> MotorData:

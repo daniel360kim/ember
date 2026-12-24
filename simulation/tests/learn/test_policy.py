@@ -1,7 +1,9 @@
 """Networks, what goes into them and comes out, and flying them outside the environment."""
 
 import math
+import shutil
 from dataclasses import replace
+from functools import partial
 
 import numpy as np
 import pytest
@@ -22,10 +24,12 @@ from ember_sim.learn.observations import FEATURES, INTEGRAL_LIMIT, Observer
 from ember_sim.learn.policy import ActorNet, IgnitionRule, LandingBurn, PolicyController, PolicyInterface, build_interface, load_policy, save_policy, vehicle_facts
 from ember_sim.runs import RunStore
 from ember_sim.sim.assemble import build_loop
+from ember_sim.sim.flight import FlightSimulator
 from ember_sim.sim.mission import run_mission
 from ember_sim.sim.vehicle import compile_vehicle
 from ember_sim.spec import (
-    AscentTask, Dispersion, DispersionSpec, LandingTask, LaunchSpec, LqrSpec, MissionSpec, PidSpec, PolicyNetSpec, PolicySpec, SimulationSpec,
+    AscentTask, Dispersion, DispersionSpec, EstimatorSpec, GuidanceSpec, LandingTask, LaunchSpec, LqrSpec, MissionSpec, PidSpec, PolicyNetSpec, PolicySpec,
+    SimulationSpec,
 )
 
 DT = 0.01
@@ -263,6 +267,36 @@ def test_a_landing_policy_flies_a_mission_as_in_training(tmp_path, monkeypatch):
         np.testing.assert_allclose(flight.data[channel][at], theirs[:, part], atol=apart, err_msg=channel)
     speeds = [float(-s.x[0, 9]) for s in states[-2:]]
     assert min(speeds) - 0.005 < -flight.data["vertical_speed"][-1] < max(speeds) + 0.005 and max(speeds) < 2.0
+
+
+@pytest.mark.slow
+@pytest.mark.skipif(not (shutil.which("g++") or shutil.which("clang++")), reason="needs a C++ compiler")
+@pytest.mark.parametrize("task, policy", [
+    (AscentTask(), PolicyNetSpec(type="gru", hidden=[16, 8], history=2)),
+    (LandingTask(altitude=(8.0, 9.0), descent_speed=(9.0, 10.0), ignition_authority=0.2), PolicyNetSpec(type="linear", observations=TILT_AND_RATE)),
+], ids=["ascent", "landing"])
+def test_a_network_steers_in_native_code(task, policy, tmp_path):
+    """Its flights are those in which torch works out every tick, with the ignition that it orders, but take a tenth of the time."""
+    env = make_env(training(task, policy=policy), dtype=F64)
+    spec, launch = env.spec.vehicle.model_copy(deep=True), LaunchSpec(mode="pad")
+    if task.type == "landing":
+        spec.stages[0].motors[0].ignition.event = "command"
+        next(p for p in spec.stages[0].parts if p.type == "parachute").trigger.event = "never"
+        launch = LaunchSpec(mode="free", height=8.0, velocity=(0.0, 0.0, -9.5))
+    vehicle, native = compile_vehicle(spec, launch=launch), partial(compiled.CompiledPlant, background=False, cache_dir=tmp_path)
+    controller = env.controller(steady_pilot(env) if policy.type == "linear" else lively_actor(env))
+    loop = build_loop(vehicle, estimator=EstimatorSpec(type="mahony"), guidance=GuidanceSpec(), controller=controller, dt=DT)
+    settings = SimulationSpec(stop="landing" if task.type == "landing" else "burnout")
+    fast, slow = (FlightSimulator(vehicle, settings, launch, loop, rhs=rhs) for rhs in (native, lambda plant: native(plant).__call__))
+    ep = EpisodeParams.nominal(3, dtype=F64).replace(thrust_scale=torch.tensor([[1.0], [1.02], [0.97]]),
+                                                     gimbal_bias=torch.tensor([[0.0, 0.0], [0.004, 0.0], [0.0, -0.003]]))
+    for a, b in zip(fast.fly(ep, seed=2), slow.fly(ep, seed=2)):
+        assert [e.name for e in a.events] == [e.name for e in b.events] and "ignition" in [e.name for e in a.events]
+        np.testing.assert_allclose([e.time for e in a.events], [e.time for e in b.events], atol=1e-6)
+        np.testing.assert_allclose(a.data["position"], b.data["position"], atol=1e-5)
+        np.testing.assert_allclose(a.data["gimbal_command"], b.data["gimbal_command"], atol=1e-5)
+        assert np.nanmax(np.abs(a.data["gimbal_command"])) > 1e-3
+    assert fast.bodies[0].legs.ticks.failure is None
 
 
 # --- files -------------------------------------------------------------------------------------------------

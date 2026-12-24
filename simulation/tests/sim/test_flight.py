@@ -19,14 +19,16 @@ from ember_sim.core.math3d import quat_error, quat_exp, quat_mul, quat_rotate
 from ember_sim.dynamics.interfaces import NEVER
 from ember_sim.dynamics.plant import Plant
 from ember_sim.estimation.base import TruthEstimator
+from ember_sim.estimation.mahony import MahonyEstimator
 from ember_sim.geometry import build_geometry
+from ember_sim.sensors.avionics import AvionicsSensors
 from ember_sim.sensors.base import IdealSensors
 from ember_sim.sim.adaptive import RK4, IntegrationError, integrate
 from ember_sim.sim.flight import FlightStopped
 from ember_sim.sim.loop import ActuatorChain, ClosedLoop
 from ember_sim.sim.result import CHANNELS
 from ember_sim.spec import AeroOptions, LaunchSpec, PhysicsOptions
-from ember_sim.spec.vehicle import Gimbal, Ignition, ReactionWheel
+from ember_sim.spec.vehicle import Avionics, Gimbal, Ignition, ReactionWheel
 
 
 def names(flight):
@@ -436,8 +438,8 @@ def test_the_flight_computer_steers_until_burnout(monkeypatch):
     np.testing.assert_allclose(d["attitude_error"][:burnt], d["tilt"][:burnt], atol=0.02)      # the reference is as old as the last tick
     assert np.abs(d["nav_altitude"][:burnt] - d["altitude"][:burnt]).max() < 0.01 * d["speed"].max() + 1e-9
     assert np.isnan(d["attitude_error"][burnt:]).all() and np.isnan(d["gimbal_command"][burnt:]).all() and np.isfinite(d["gimbal"]).all()
-    # Besides the integrator: the launch attitude, the search for liftoff (3), one look at the start and one at the channels of every leg.
-    assert len(calls) == sum(evaluations) + 1 + 3 + 2 * len(evaluations), "the sensors read what the integrator has just worked out"
+    # Besides the integrator: the launch attitude, the search for liftoff (3), one look at the start of every leg, the channels.
+    assert len(calls) == sum(evaluations) + 1 + 3 + len(evaluations) + 1, "the sensors read what the integrator has just worked out"
     assert len(evaluations) == 3 and evaluations[2] < 700, "servos at rest let the integrator take long steps on the way down"
 
 
@@ -514,6 +516,23 @@ def test_a_filter_that_has_lost_the_heading_points_the_nose_no_worse():
         np.testing.assert_allclose(d["attitude_error"][burning], expected, atol=1e-5)
         np.testing.assert_allclose(d["nav_tilt_error"][burning], 0.0, atol=1e-5)
         np.testing.assert_allclose(d["nav_attitude_error"][burning], 0.2, atol=1e-5)
+
+
+def test_any_flight_of_a_batch_can_be_flown_again_alone():
+    """With all its sensor noise, which belongs to its number and not to its place in the batch."""
+    gimbal, avionics = Gimbal(pivot=0.05, limit_deg=8), Avionics()
+    v = vehicle(stage(motors=[motor(burn=0.4, gimbal=gimbal)]))
+    loop = ClosedLoop(sensors=AvionicsSensors(avionics, dt=0.01), estimator=MahonyEstimator(dt=0.01), guidance=HoldVertical(),
+                      chain=ActuatorChain(gimbal), controller=Pd())
+    sim, ep = simulator(v, loop=loop, rtol=1e-5, atol=1e-6, stop="burnout"), nominal(3, launch_tilt=0.03)
+    batch = sim.fly(ep, seed=4, numbers=[16, 17, 18])
+    alone = sim.fly(ep.index([1]), seed=4, numbers=[17])[0]
+    for name in ("time", "position", "gimbal_command", "nav_attitude_error"):
+        ours, theirs = (f.time if name == "time" else f.data[name] for f in (alone, batch[1]))
+        np.testing.assert_allclose(ours, theirs, atol=1e-10, err_msg=name)
+    assert np.abs(batch[0].data["gimbal_command"][5] - batch[1].data["gimbal_command"][5]).max() > 1e-6, "every flight has noise of its own"
+    with pytest.raises(ValueError, match="2 flight numbers for 3 flights"):
+        sim.fly(ep, numbers=[1, 2])
 
 
 def test_a_wheel_is_driven_until_the_parachute_opens():

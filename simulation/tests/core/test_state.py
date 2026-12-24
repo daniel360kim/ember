@@ -61,6 +61,8 @@ def test_parameters_are_views_of_one_tensor():
     mixed = ep.where(torch.tensor([True, False, False, True]), changed)
     assert mixed.ca_scale[:, 0].tolist() == [1.0, 1.0, 1.0, 4.0]
     assert torch.equal(EpisodeParams.from_dict(changed.to_dict(1), 4, dtype=F64).data[1], changed.data[1])
+    usual = ep.to_dict()
+    assert changed.differing() == [{k: v for k, v in changed.to_dict(row).items() if v != usual[k]} for row in range(changed.batch)]
     with pytest.raises(AttributeError):
         ep.thrust
     with pytest.raises(KeyError, match="unknown episode parameter 'thrust'"):

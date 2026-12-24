@@ -125,8 +125,8 @@ class Calibration:
             What nobody has asked for and is taken as the vehicle and the weather say, but with a doubt of one ``spread``, which is
             part of the uncertainties above.
         ``vehicle``
-            ``[{path, value, parameters}]``: what has to stand where in the vehicle file for a simulation to need no correction by these
-            parameters. Those that are named nowhere here have no place in it.
+            ``[{path, before, value, parameters}]``: what has to stand where in the vehicle file, and what stood there, for a simulation to
+            need no correction by these parameters. Those that are named nowhere here have no place in it.
         ``correlations``
             Matrix over the parameters, given the record. Near 1 or -1 two of them can hardly be told apart.
         ``inseparable``

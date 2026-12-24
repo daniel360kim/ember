@@ -3,7 +3,7 @@ import type { VehicleSpec } from "../../../api/specs";
 import type { ParameterInfo, RunInfo } from "../../../api/types";
 import { fixed } from "../../../domain/parameters";
 import type { ParameterEstimate } from "../../calibrate/calibration";
-import { calibrationsOf, correctionsFor } from "./rocket";
+import { calibrationsOf, correctionsFor, differences } from "./rocket";
 
 const parameters = [
   { name: "thrust_scale", group: "motor", size: 1, nominal: 1 }, { name: "ca_scale", group: "aero", size: 1, nominal: 1 }, { name: "wind_offset", group: "air", size: 3, nominal: 0 }, { name: "launch_tilt", group: "launch", size: 2, nominal: 0 },
@@ -28,4 +28,15 @@ test("what the vehicle has taken over is not corrected as well", () => {
   expect(correctionsFor(before, result, parameters)).toEqual({ thrust_scale: fixed(0.95), ca_scale: fixed(1.2) });
   expect(correctionsFor({ ...before, aero: { ...before.aero, drag_factor: 1.2 } }, result, parameters)).toEqual({ thrust_scale: fixed(0.95) });
   expect(correctionsFor(before, { parameters: result.parameters }, parameters)).toHaveProperty("ca_scale");
+});
+
+test("what makes the rocket of a calibration different is said, and what is left out", () => {
+  const drag = { path: "aero.drag_factor", before: 1, value: 1.2, parameters: ["ca_scale"] };
+  const having = (drag_factor: number) => ({ aero: { drag_factor } }) as VehicleSpec;
+  const estimate = { name: "ca_scale", parameter: "ca_scale", component: 0, value: 1.2, usual: 1, unit: "x", deviation: 0.01, of_the_day: false } as ParameterEstimate;
+  const known = [{ ...parameters[1]!, unit: "x" }];
+  const told = (factor: number) => differences(having(factor), { parameters: [estimate], vehicle: [drag] }, known).replaceAll("\u00a0", " ");
+  expect(told(1)).toBe("Drag +20 %, as this calibration has found.");
+  expect(told(1.2)).toBe("The file has all that this calibration has found.");
+  expect(told(1.3)).toBe("Without drag: the file says something else there by now than it did for this calibration.");
 });

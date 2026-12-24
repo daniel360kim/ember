@@ -128,6 +128,17 @@ def test_precision_of_the_vehicle():
     torch.testing.assert_close(single.double(), double, rtol=1e-6, atol=1e-9)
 
 
+def test_no_flight_gets_a_longer_delay_than_there_is_room_for():
+    with pytest.raises(ValueError, match="control_delay can be 0.05 s at most"):
+        spec(control_delay=dict(low=0.0, high=0.08))
+    with pytest.raises(ValueError, match="control_delay can be 0.05 s at most"):
+        spec(control_delay=dict(low=0.06, distribution="fixed"))
+    with pytest.raises(ValueError, match="control_delay can be 0.05 s at most"):
+        spec(control_delay=dict(low=0.0, high=0.04, nominal=0.06))
+    delays = sample_dispersions(spec(control_delay=dict(low=0.03, high=0.05, distribution="normal")), 1000).control_delay
+    assert float(delays.max()) == 0.05 and int((delays == 0.05).sum()) < 50, "the few draws beyond stop there"
+
+
 @pytest.mark.parametrize("bad, message", [
     (dict(low=0.9), "needs 'high'"), (dict(low=1.1, high=0.9), "below 'low'"), (dict(low=[0.9, 0.9], high=1.1), "2 values, but the parameter has 1"),
 ])

@@ -11,8 +11,8 @@ from ember_sim.core.param_defs import param_slice
 from ember_sim.core.params import EpisodeParams
 from ember_sim.sim.result import Flight, FlightEvent
 from ember_sim.sim.statistics import (
-    HEADLINES, altitude_history, band_clock, batch_statistics, derived_events, headline_numbers, influences, landing_pattern, outcome, summary_row,
-    wilson_interval,
+    HEADLINES, PERCENTILES, altitude_bands, altitude_history, band_clock, batch_statistics, derived_events, headline_numbers, influences, landing_pattern, outcome,
+    summary_row, wilson_interval,
 )
 
 
@@ -217,6 +217,33 @@ def test_nobody_lands_safely_in_flights_that_end_before():
     out = batch_statistics([summary_row(f) for f in flights], p, clock, np.array([altitude_history(f, clock) for f in flights]))
     assert out["outcomes"] == {"ended": 40 - weak.sum(), "lost_control": weak.sum()} and not {"landed_rate", "landed_interval"} & out.keys()
     assert out["influences"]["went_well"][0]["parameter"] == "thrust_scale" and out["influences"]["went_well"][0]["correlation"] > 0.5
+
+
+def test_bands_leave_out_flights_that_are_over():
+    """Against numpy's own percentiles of what is known, instant by instant."""
+    clock, rng = np.arange(40.0), np.random.default_rng(2)
+    altitudes = rng.normal(100.0, 10.0, (30, 40))
+    altitudes[np.arange(40.0) > rng.integers(1, 60, (30, 1))] = np.nan
+    altitudes[0] = np.nan                       # one that never flew
+    bands = altitude_bands(clock, altitudes)
+    for share in PERCENTILES:
+        np.testing.assert_allclose(bands[f"p{share}"], np.nanpercentile(altitudes, share, axis=0), rtol=1e-12)
+
+
+def test_a_flight_survives_its_file(tmp_path):
+    """Channels that move, rest, are missing or empty all come back as they were, in single precision."""
+    t = np.linspace(0.0, 3.0, 3001)
+    data = {"position": np.sin(np.outer(t, [1.0, 2.0, 3.0])), "thrust": np.where(t < 1.0, 10.0 + t, 0.0), "nav_altitude": np.where(t < 1.0, t, np.nan)}
+    for n in (3001, 1, 0):
+        flight = Flight(t[:n], {k: v[:n] for k, v in data.items()}, [event("apogee", 1.5, 1.0, 2.0)], {"apogee": 1.0}, {"thrust_scale": 1.1}, ["one"])
+        flight.save(tmp_path / f"{n}.npz")
+        again = Flight.load(tmp_path / f"{n}.npz")
+        assert (again.events, again.summary, again.parameters, again.warnings) == (flight.events, flight.summary, flight.parameters, flight.warnings)
+        np.testing.assert_array_equal(again.time, flight.time)
+        assert again.data.keys() == data.keys()
+        for name, values in flight.data.items():
+            np.testing.assert_array_equal(again.data[name], values.astype(np.float32))
+    assert (tmp_path / "3001.npz").stat().st_size < 3001 * (8 + 4 * 3 + 4), "what rests takes little room"
 
 
 def test_altitude_after_the_end_of_a_flight():

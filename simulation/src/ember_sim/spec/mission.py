@@ -22,6 +22,11 @@ class Dispersion(Spec):
     high: Optional[Union[float, list[float]]] = F(None, "Upper bound; ignored for 'fixed'")
     nominal: Optional[Union[float, list[float]]] = F(None, "Value in the nominal flight, ignored for 'fixed'; blank leaves that as the vehicle and the weather say")
 
+    @property
+    def numbers(self) -> list[float]:
+        """All that it names."""
+        return [v for given in (self.low, self.high, self.nominal) if given is not None for v in (given if isinstance(given, list) else [given])]
+
 
 class DispersionSpec(Spec):
     """What varies between flights. Keys are the names in ``core.param_defs.PARAMS``."""
@@ -32,9 +37,12 @@ class DispersionSpec(Spec):
     @field_validator("parameters")
     @classmethod
     def _known(cls, v: dict[str, Dispersion]) -> dict[str, Dispersion]:
-        for name in v:
+        for name, d in v.items():
             if name not in PARAM_INDEX:
                 raise ValueError(f"unknown episode parameter {name!r}; known: {', '.join(PARAM_INDEX)}")
+            p = PARAM_INDEX[name]
+            if p.largest is not None and max(d.numbers) > p.largest:
+                raise ValueError(f"{name} can be {p.largest:g} {p.unit} at most, because the simulator has no room for more")
         return v
 
     @property
