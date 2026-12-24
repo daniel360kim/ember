@@ -137,7 +137,7 @@ export function ScatterChart(props: ScatterChartProps) {
   };
 
   useEffect(() => {
-    plot.current?.setScale("x", { min: 0, max: 1 }); // the limits come from `limits`; this only makes uPlot ask again
+    plot.current?.batch((u: uPlot) => u.setScale("x", { min: 0, max: 1 })); // the limits come from `limits`; this only makes uPlot ask again, and at once
     setHit(document.activeElement === host.current && place.current ? at(pointAt(shown, place.current)) : null);
   }, [shown, curves, zoom, extent, equal]);
 
