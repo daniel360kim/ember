@@ -1,3 +1,5 @@
+import sys
+
 from ember_sim.core.param_defs import PARAMS
 from ember_sim.jobs import JOBS
 from ember_sim.sim.result import CHANNELS
@@ -36,11 +38,17 @@ def test_every_job_has_a_document(client):
     assert len(client.get("/api/schemas").json()) == len(JOBS) + 1
 
 
-def test_tools_are_looked_for(monkeypatch):
-    tool = tools.Tool("x", "", "", modules=("json", "no_such_module"))
-    assert not tool.found and tools.Tool("x", "", "", modules=("json",)).found
-    monkeypatch.setattr(tools.shutil, "which", lambda program: "/bin/b" if program == "b" else None)
-    assert tools.Tool("x", "", "", programs=("a", "b")).found and not tools.Tool("x", "", "", programs=("a",)).found
+def test_modules_are_looked_for():
+    assert tools.Tool("x", "", "", modules=("json",)).found and not tools.Tool("x", "", "", modules=("json", "no_such_module")).found
+
+
+def test_the_compiler_is_the_one_that_flights_are_compiled_with(monkeypatch, tmp_path):
+    compiler = next(t for t in tools.TOOLS if t.name == "compiler")
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setenv("CXX", "")
+    assert not compiler.found
+    monkeypatch.setenv("CXX", f"{sys.executable} --some-option")
+    assert compiler.found
 
 
 def test_su2_is_found_where_a_run_would_find_it(monkeypatch, tmp_path):

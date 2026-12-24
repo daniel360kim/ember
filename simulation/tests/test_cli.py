@@ -2,6 +2,8 @@ import json
 import math
 import os
 import platform
+import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -13,6 +15,7 @@ import yaml
 
 from ember_sim import cli, jobs
 from ember_sim.runs import RunStore
+from ember_sim.studio import tools
 
 TESTS = Path(__file__).parent
 VEHICLE = {
@@ -291,9 +294,21 @@ def test_vehicle_import_and_export(ember, folder):
 # --- the rest --------------------------------------------------------------------------------
 
 
-def test_doctor(ember):
+def test_doctor(ember, monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    monkeypatch.setenv("CXX", shutil.which("false"))
     code, out, _ = ember("doctor")
-    assert code == 0 and sys.executable in out and "torch" in out and "gymnasium" in out
+    assert code == 0 and sys.executable in out and "torch" in out and "gymnasium" in out and "flights and trainings many times faster" in out
+    assert "compiled   does not work: " in out and "false failed" in out, "a compiler that does not compile"
+    monkeypatch.setenv("CXX", "")
+    monkeypatch.setenv("PATH", str(tmp_path))
+    out = ember("doctor")[1]
+    assert "compiled" not in out and "missing; install g++ or clang++" in out
+
+
+@pytest.mark.slow
+def test_native_code_pays():
+    assert (said := re.fullmatch(r"works, and makes the flight of an example rocket (.*) times as fast", tools.native_code())) and float(said[1]) > 2.0
 
 
 def test_without_a_command_the_choices_are_shown(ember):

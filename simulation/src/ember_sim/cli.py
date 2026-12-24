@@ -493,16 +493,20 @@ def _export(args: argparse.Namespace) -> int:
 
 
 def _doctor(args: argparse.Namespace) -> int:
-    from .studio.tools import TOOLS, torch_info
+    from .studio.tools import TOOLS, native_code, torch_info
 
+    found = {tool.name: tool.found for tool in TOOLS}
     print(f"python     {sys.version.split()[0]}  {sys.executable}")
     try:
         torch = torch_info()
         print(f"torch      {torch['version']}  devices: {', '.join(torch['devices'])}")
+        if found["compiler"]:
+            print("compiled   ", end="", flush=True)      # which takes a while the first time
+            print(native_code())
     except ImportError as e:
         print(f"torch      cannot be loaded: {e}")
     print()
-    _print_table(["optional", "for", ""], [[t.name, t.purpose, "found" if t.found else f"missing; {t.hint}"] for t in TOOLS])
+    _print_table(["optional", "for", ""], [[t.name, t.purpose, "found" if found[t.name] else f"missing; {t.hint}"] for t in TOOLS])
     return 0
 
 
