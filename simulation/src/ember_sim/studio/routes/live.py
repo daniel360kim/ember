@@ -29,8 +29,9 @@ async def live(socket: WebSocket, index: IndexDep) -> None:
                 news.clear()
                 for message in await asyncio.to_thread(feed.poll):
                     await socket.send_json(message)
+                pause = await asyncio.to_thread(feed.pause)
                 with suppress(asyncio.TimeoutError):
-                    await asyncio.wait_for(news.wait(), await asyncio.to_thread(feed.pause))
+                    await asyncio.wait_for(news.wait(), pause)
 
     async def listen() -> None:
         async for text in socket.iter_text():
