@@ -519,7 +519,7 @@ class _LegRun:
 
     def events(self, leg: _Leg) -> list[Event]:
         """Only what can happen in this kind of leg, so that no function needs to be switched off."""
-        events = [Event("leg_end", lambda t, x, ctx: ctx.going, -1, terminal=True)]
+        events = [Event("leg_end", self._goes_on, -1, terminal=True)]
         rate = lambda t, x, ctx: x[:, S.VEL][:, 2]  # noqa: E731
         if self.kind == "guided":
             guide = self.body.plant.guide
@@ -562,6 +562,11 @@ class _LegRun:
             else:
                 ctx = self._see(self.sim.timeline.height_column(int(name.split()[1])), rows, t, ctx)
         return self._switch(t, x, self.sim.schedule(ctx, self.body))
+
+    def _goes_on(self, t: Tensor, x: Tensor, ctx: _Context) -> Tensor:
+        """Asked in every step, however small, while the next sample may be minutes away."""
+        self.batch.look(self.kind, t, x, ctx)
+        return ctx.going
 
     def clearance(self, t: Tensor, x: Tensor, ctx: _Context) -> Tensor:
         """Height of the lower end of the airframe above the ground it lands on, m (B, 1)."""
