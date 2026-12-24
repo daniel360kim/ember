@@ -74,7 +74,7 @@ def run_job(run: Run) -> dict[str, Any]:
     ep, batches = _campaign(mission, None, run.progress, run.should_stop)
     if mission.flights > 1 and bool((ep.data == ep.data[:1]).all()):
         run.message("all flights have the same parameters; enable dispersions to see a spread", "warning")
-    tally, saved, lines = _Tally(ep), [], []
+    tally, saved, lines, statistics = _Tally(ep), [], [], {}
     for flights in batches:
         if not tally.rows:
             for warning in flights[0].warnings:
@@ -83,13 +83,13 @@ def run_job(run: Run) -> dict[str, Any]:
             flight.save(run.file("artifacts", "flights", f"{n}.npz"))
             saved.append(n)
         if len(tally.rows) >= 1.1 * len(lines):     # not after each of hundreds of batches, because the file grows
-            _write_results(run, tally, lines, saved)
+            statistics = _write_results(run, tally, lines, saved)
     if len(lines) < len(tally.rows):
-        _write_results(run, tally, lines, saved)
+        statistics = _write_results(run, tally, lines, saved)
     if len(tally.rows) > 1 and (hard := [row["deployment_delay"] for row in tally.rows if row["deployment_speed"] > GENTLE]):
         run.message(f"{len(hard)} of {len(tally.rows)} flights open their first recovery device at more than {GENTLE:.0f} m/s, which may tear a thin canopy, "
                     f"{sum(delay < 0 for delay in hard)} of them before the apogee", "warning")
-    return run_summary(tally.rows, tally.statistics())
+    return run_summary(tally.rows, statistics)
 
 
 def run_summary(rows: list[dict[str, Any]], statistics: dict[str, Any]) -> dict[str, Any]:
@@ -190,13 +190,15 @@ class _Tally:
         return batch_statistics(self.rows, self.parameters[:len(self.rows)], self.clock, np.array(self.altitudes)) if self.rows else {}
 
 
-def _write_results(run: Run, tally: _Tally, lines: list[str], saved: list[int]) -> None:
-    """Write ``flights.json``, in one step because the Studio may be reading. ``lines`` are the flights already in it."""
+def _write_results(run: Run, tally: _Tally, lines: list[str], saved: list[int]) -> dict[str, Any]:
+    """Write ``flights.json``, in one step because the Studio may be reading. ``lines`` are the flights already in it.
+    Returns the statistics, which take a while with many flights."""
     lines += map(_compact, tally.rows[len(lines):])
-    path = run.file("artifacts", "flights.json")
+    statistics, path = tally.statistics(), run.file("artifacts", "flights.json")
     draft = path.with_suffix(".tmp")
-    draft.write_text(f'{{"flights": [{", ".join(lines)}], "statistics": {_compact(tally.statistics())}, "saved": {saved}}}', encoding="utf-8")
+    draft.write_text(f'{{"flights": [{", ".join(lines)}], "statistics": {_compact(statistics)}, "saved": {saved}}}', encoding="utf-8")
     os.replace(draft, path)
+    return statistics
 
 
 def _compact(content: Any) -> str:

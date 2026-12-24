@@ -130,7 +130,8 @@ class Run:
 
     @property
     def config(self) -> dict[str, Any]:
-        return yaml.safe_load((self.path / "config.yaml").read_text(encoding="utf-8")) or {}
+        loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)      # ten times as fast, if the package was built with it
+        return yaml.load((self.path / "config.yaml").read_text(encoding="utf-8"), loader) or {}     # noqa: S506  both are safe
 
     def start(self) -> None:
         self._started = time.monotonic()
