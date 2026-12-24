@@ -293,20 +293,20 @@ flights](../src/ember_sim/validation/data/README.md)).
 | Halcyon | 0.96 ± 0.06 | 0.97 | 0.86 ± 0.04 | 0.86 | 0.70 ± 0.02 | 0.69 | 3471, 3296, 3470 |
 | Hedy | 0.99 ± 0.05 | 1.02 | 1.01 ± 0.02 |  | 0.83 ± 0.14 | 0.81 | 5231, 4840, 5234 |
 | Lince | 1.00 ± 0.13 | 1.10 | 0.97 ± 0.04 |  | 1.26 ± 0.20 | 1.32 | 3588, 3904, 3591 |
-| Prometheus | 0.95 ± 0.02 | 0.99 | 1.00 ± 0.01 |  | 0.85 ± 0.06 | 0.83 | 3904, 3893, 3895 |
+| Prometheus | 0.95 ± 0.02 | 0.99 | 1.00 ± 0.01 |  | 0.85 ± 0.06 | 0.83 | 3895, 3894, 3894 |
 
 All values are fractions of those in the vehicle file. Those that can be compared differ by less than one standard
 deviation, with 0.04 for the accelerometer's own errors (`tests/sysid/test_whole_flights.py`).
 
-Nor does it find differences where there are none: in 24 simulated flights of Sparrow, half of them without an accelerometer, only
-mass, wind, lean and sensors differed from what the calibration was told, by their usual amounts. It called neither thrust nor
-drag different in any of them.
+Nor does it find differences where there are none: in 24 simulated flights of Sparrow, half of them without an
+accelerometer, only mass, wind, lean and sensors differed from what the calibration was told, by their usual
+amounts. It called neither thrust nor drag different in any of them.
 
 The original files of 13 flights, which RocketPy has under `data/rockets`, were also dropped as they are on the
 Calibrate page of the Studio. It reads them all without help. Heights whose title has no unit are taken to be in
 metres, which is right for these, and the page says so. Six flights have no accelerometer. Calibrated, they
-reach the recorded height within 1 percent, too, but what is found for thrust and drag is not to be relied on: for four of
-the six the page says that these parameters do not explain the climb, and that altimeters misread one.
+reach the recorded height within 1 percent, too, but what is found for thrust and drag is not to be relied on:
+for four of the six the page says that these parameters do not explain the climb, and that altimeters misread one.
 
 ## The same drag in two simulators
 
