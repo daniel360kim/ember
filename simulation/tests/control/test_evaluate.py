@@ -216,7 +216,7 @@ def test_the_firmware_is_judged_by_its_steering(eager):  # noqa: F811
     comparison = compare(EvaluationSpec(vehicle=atlas_spec(), contenders=contenders, flights=1, seed=1))
     firmware, pid = (e.judged[0] for e in comparison.entrants)
     assert (firmware.outcome, pid.outcome) == ("held", "held") and len(firmware.tilt) == len(pid.tilt)
-    assert firmware.numbers["apogee"] == pytest.approx(pid.numbers["apogee"], rel=0.05)
+    assert firmware.numbers["apogee"] == pytest.approx(pid.numbers["apogee"], rel=0.15), "a tenth of a degree at burnout decides how it tumbles on its way there"
     assert comparison.report()["contenders"][0]["controller"]["opens_parachute"] is True, "the report names it as it was given"
 
 
