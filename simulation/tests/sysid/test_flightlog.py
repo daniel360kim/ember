@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from ember_sim.core.constants import G0
-from ember_sim.sysid.flightlog import Liftoff, Signal, apogee_time, find_liftoff, noise_level, read_log, standard_altitude, thin
+from ember_sim.sysid.flightlog import Liftoff, Signal, apogee_time, find_liftoff, noise_level, opening_time, read_log, standard_altitude, thin
 from ember_sim.validation.dataset import altimeter_reading, load_case
 
 ROCKETPY = Path("/home/user/rocketpy-team/rocketpy/data/rockets")
@@ -70,6 +70,19 @@ def test_the_top_is_not_the_spike_of_the_ejection_charge(tmp_path):
     height[(t > top + 2.0) & (t < top + 2.2)] += 900.0
     log = read_log(table(tmp_path / "log.csv", time=t, altitude=height))
     assert apogee_time(log.signals) == pytest.approx(top, abs=0.1) and log.liftoff.time == pytest.approx(0.0, abs=0.2)
+
+
+@pytest.mark.parametrize("name", ["specific_force.z", "acceleration.up"])
+def test_a_pull_shortly_before_the_top_is_noticed(tmp_path, name):
+    """And a motor that burns out, drag that fades, noise, and a pull while the rocket falls are not taken for one."""
+    t = np.arange(-1.0, 15.0, 0.02)
+    height, force = climb(t)
+    top = t[np.argmax(height)]
+    force = force + 0.3 * np.random.default_rng(0).standard_normal(len(t))
+    columns = {"time": "time", "altitude": "altitude", name: "force"}
+    seen = lambda pull: opening_time(read_log(table(tmp_path / "log.csv", time=t, altitude=height, force=force + pull - (G0 if name == "acceleration.up" else 0.0)), columns).signals)  # noqa: E731
+    assert seen(0.0) == seen(-60.0 * (np.abs(t - top - 1.0) < 0.1)) == math.inf
+    assert seen(-20.0 * (np.abs(t - top + 1.0) < 0.1)) == pytest.approx(top - 1.2, abs=0.13)
 
 
 def test_satellite_positions(tmp_path):

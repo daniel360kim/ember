@@ -73,6 +73,28 @@ def test_a_flight_with_known_parameters(rocket, tmp_path):
     assert before["altitude"] > 20.0 and after["altitude"] < 1.0 and after["specific_force.z"] < 0.5 * before["specific_force.z"]
     top = result.apogee()
     assert abs(top["after"] - top["recorded"]) < 1.5 < 20.0 < abs(top["before"] - top["recorded"]) and top["low"] <= top["high"]
+    short = calibrate(rocket(tmp_path, truth)(["thrust_scale", "ca_scale"], window=(0.0, 3.0)))
+    assert short.apogee()["recorded"] == pytest.approx(top["recorded"], abs=2.0), "the window says what is fitted, not what is compared"
+
+
+def test_a_parachute_that_opens_early_ends_the_comparison(rocket, tmp_path):
+    """It stops the rocket 1.2 s before the top, which neither drag nor thrust would do. Until then the simulation follows the record."""
+    truth = {"thrust_scale": 1.07, "ca_scale": 0.85}
+
+    class Early(PointMass):
+        def fly(self, ep):
+            flight, = super().fly(ep)
+            data, opens = flight.data, flight.summary["apogee_time"] - 1.2
+            after, pulling = flight.time > opens, (flight.time > opens) & (flight.time < opens + 0.25)
+            data["pressure"][after] = np.interp(opens, flight.time, data["pressure"])
+            data["acceleration"][pulling, 2] -= 40.0
+            self.opens = opens
+            return [flight]
+
+    real = Early()
+    result = calibrate(rocket(tmp_path, truth, real=real, accelerometer=0.05)(["thrust_scale", "ca_scale"]))
+    assert real.opens - 0.5 < result.experiment.horizon < real.opens and all(off(by_name(result)[name], value) < 3.0 for name, value in truth.items())
+    assert any("most likely its parachute" in note for note in result.notes) and result.misfit(result.after, fitted=True)["altitude"] < 1.0
 
 
 def test_what_is_given_is_in_doubt_unless_it_was_measured(rocket, tmp_path, sparrow, monkeypatch):

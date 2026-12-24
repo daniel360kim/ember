@@ -44,6 +44,7 @@ _SURPRISING = 3.0           # times the usual spread
 _CONTRADICTION = 0.3        # of the force on the rocket; thrust and drag of a rocket that is as described are known better than that
 _CROOKED = 3.0              # departure from a straight line; at 2, intervals still held the truth in simulated flights of Sparrow
 _FAR = 1.96                 # standard deviations that hold 95 percent of a normal distribution
+_NEXT_TO = 0.005            # of the height, less than an altimeter knows it
 _OF_THE_DAY = ("air", "launch")     # groups of parameters that say something about that launch, not about the rocket
 
 
@@ -135,7 +136,7 @@ class Calibration:
             (``time``, s). ``force`` is a fraction of the force on the rocket, ``vents`` one of the dynamic pressure, the others are in SI units.
         ``apogee``
             As the instrument shows it: ``recorded``, ``before``, ``after``; and what is possible given the window, the median
-            ``expected`` and the band ``low`` to ``high`` that holds 90 percent. Null if the record ends before.
+            ``expected`` and the band ``low`` to ``high`` that holds 90 percent. Null if the record or the comparison ends before.
         ``log``, ``window``, ``horizon``, ``iterations``, ``converged``, ``notes``
         ``bend``
             How far the simulation departs from a straight line within the uncertainty, as a fraction of the change along it.
@@ -177,12 +178,12 @@ class Calibration:
         return out
 
     def apogee(self) -> dict[str, float] | None:
-        """Highest value of the channel that shows the height, if the record goes on until then."""
+        """Highest value of the channel that shows the height, if the comparison goes on until the rocket is next to there."""
         e, first = self.experiment, 0
         for s in e.sampled:
             rows = slice(first, first + len(s.value))
             first = rows.stop
-            if s.name in ("altitude", "position.up") and e.vehicle.gimbal is None:
+            if s.name in ("altitude", "position.up") and e.unseen < _NEXT_TO * s.value.max():
                 low, expected, high = np.percentile(self.possible[:, rows].max(axis=1), [5, 50, 95])
                 return {"recorded": float(s.value.max()), "before": float(self.before[rows].max()), "after": float(self.after[rows].max()),
                         "low": float(low), "expected": float(expected), "high": float(high)}
