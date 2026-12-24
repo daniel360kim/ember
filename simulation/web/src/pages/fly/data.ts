@@ -56,8 +56,8 @@ export function useFlown(ref: FlightRef | null): { flown: Flown | null; info: Ru
   return { flown, info, error: error ?? flight.error };
 }
 
-/** ms; a flight that takes longer is waited for where its progress can be seen. */
-const SHORT = 2000;
+/** ms; a flight that takes longer is waited for where its progress can be seen. Going there costs a computer without a graphics card a second or two. */
+const SHORT = 4000;
 
 /**
  * Waits for a flight that has just been started and loads what its replay needs. Most are computed in less time than it takes

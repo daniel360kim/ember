@@ -41,7 +41,7 @@ test("nobody waits long for one that takes its time", async () => {
   const done = vi.fn();
   void untilFlown("hop", left.signal).then(done);
   tell("running");
-  await vi.advanceTimersByTimeAsync(1900);
+  await vi.advanceTimersByTimeAsync(3900);
   expect(done).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(200);
   expect(done).toHaveBeenCalled();
