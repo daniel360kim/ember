@@ -6,6 +6,7 @@ import { ApiError, api } from "../../../api/client";
 import type { Container } from "../../../api/emb1";
 import type { MissionSpec, VehicleSpec } from "../../../api/specs";
 import type { FlightHeader, JsonSchema } from "../../../api/types";
+import type { Flight } from "../../../state/flights";
 import { useVehicle } from "../../../state/vehicle";
 import { render } from "../../../test/render";
 import { defaultMission, type Mission } from "./mission";
@@ -43,10 +44,14 @@ async function wait(ms: number) {
 }
 
 let seed = 0;
+/** The flight that is drawn next to the rocket. */
+let path: Flight | null;
 function Page({ ready = true }: { ready?: boolean }) {
   const [mission, setMission] = useState({ ...usual, seed }); // answers are kept, and no test should find those of another
   change = (next) => setMission((m) => ({ ...m, ...next }));
-  return <PreviewLine preview={usePreview(mission, vehicle, ready)} mission={mission} />;
+  const preview = usePreview(mission, vehicle, ready);
+  path = preview.flight;
+  return <PreviewLine preview={preview} mission={mission} />;
 }
 
 beforeEach(() => {
@@ -114,10 +119,13 @@ test("a long flight is given up when its settings have changed", async () => {
 
 test("why there is no preview is said in its place", async () => {
   const { text } = await render(<Page />);
+  await wait(200);
+  expect(path?.summary.apogee).toBe(250);
   await blow(60);
   await wait(300);
   expect(text()).toContain("Environment wind speed: blows it away");
   expect(text()).not.toContain("Apogee");
+  expect(path).toBe(null);
   await blow(3);
   await wait(300);
   expect(text()).toContain("Apogee300m");

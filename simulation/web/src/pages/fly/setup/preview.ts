@@ -16,7 +16,7 @@ const PATIENCE = 250;
 
 /** What a flight with the settings on screen would be. */
 export interface Preview {
-  /** The last one that was flown for this vehicle; null before the first. */
+  /** The last one that was flown for this vehicle; null before the first and while there is a problem. */
   flight: Flight | null;
   /** The settings have changed since, and their flight is on its way. */
   stale: boolean;
@@ -50,6 +50,6 @@ export function usePreview(mission: Mission, vehicle: VehicleSpec, ready: boolea
   const flown = usePaced(wanted, PACE);
   const key = useMemo(() => flown && `preview:${JSON.stringify(flown.mission)}`, [flown]);
   const { data, error, stale } = useInStep(key, async (signal) => new Flight(await api.preview(flown!.mission, signal)), flown?.id ?? "", PATIENCE);
-  const flight = flown?.id === id ? data : null;
-  return { flight, stale: stale || flown !== wanted, problem: slow ? "MPPI takes too long to be flown with every change." : error && flown && reasonOf(error, flown.mission) };
+  const problem = slow ? "MPPI takes too long to be flown with every change." : error && flown && reasonOf(error, flown.mission);
+  return { flight: flown?.id === id && !problem ? data : null, stale: stale || flown !== wanted, problem };
 }

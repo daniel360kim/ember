@@ -41,7 +41,7 @@ export function PreviewLine({ preview: { flight, stale, problem }, mission }: { 
             Computing
           </StatusDot>
         ) : (
-          outcome && !problem && <StatusDot tone={outcome.tone}>{outcome.label}</StatusDot>
+          outcome && <StatusDot tone={outcome.tone}>{outcome.label}</StatusDot>
         )}
       </header>
       {problem ? (
