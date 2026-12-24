@@ -220,7 +220,7 @@ function steer(spec: VehicleSpec, mass: number, stiffness: number, cg: number, i
   const balance = Math.sqrt(holding / (0.6 * stiffness));
   return {
     mount: mount.name, pivot: mount.gimbal.pivot, speed, aero: speed.map((v) => turning(v) * degree), gimbal: speed.map(() => holding * degree),
-    top_speed: top, balance_speed: balance < 4 * top ? balance : null, min_gain: gain,
+    reach_deg: mount.gimbal.limit_deg, top_speed: top, balance_speed: balance < 4 * top ? balance : null, min_gain: gain,
     max_incidence_deg: gain ? mount.gimbal.limit_deg / gain : null, growth_rate: Math.sqrt(Math.max(0, turning(top) / inertia)),
   };
 }

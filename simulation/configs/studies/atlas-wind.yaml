@@ -1,5 +1,5 @@
-# In how much wind does the Atlas still fly upright, and how much more would it withstand with a longer tube and its battery further
-# up? A search in some minutes.
+# In how much wind does the Atlas still fly upright, and how much more would it withstand with other lengths of nose and tube? A
+# search in some minutes.
 #
 #     ember optimize configs/studies/atlas-wind.yaml
 #
@@ -14,8 +14,8 @@ environment:
 launch: {mode: rail, rail_length: 1.8}
 objective: maximize_wind
 variables:
-  - {path: stages.0.body.1.length, low: 0.65, high: 0.95}
-  - {path: stages.0.parts.4.placement.offset, low: -0.42, high: -0.223}     # of the battery, from the front end of the tube to the bulkhead
+  - {path: stages.0.body.0.length, low: 0.1, high: 0.2}
+  - {path: stages.0.body.1.length, low: 0.65, high: 0.95}      # everything heavy but the motor hangs from its front end
 constraints:
   - {metric: length, high: 1.0}         # m, nose included
   - {metric: apogee, low: 90.0}
