@@ -19,6 +19,7 @@ controller that runs firmware or searches for a plan, the reference path does it
 from __future__ import annotations
 
 import ctypes
+import hashlib
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -40,8 +41,9 @@ _FLAGS = ("active", "landed", "ended", "odd")
 FOR_PYTHON, QUIET, MARKED, TICK = range(4)      # what a stop is to the driver; at a marked one it leaves a sample
 
 _FOLDER = Path(__file__).parent
-SOURCES = [f.read_bytes() for part in ("sim", "control", "estimation", "sensors") for f in sorted((_FOLDER.parent / part).glob("*.py"))]
 _DRIVER = (_FOLDER / "native.cpp").read_text()
+#: Stands for the code of everything that is recorded here and in ``sim.flight``.
+SOURCES = [hashlib.sha256(f.read_bytes()).digest() for part in ("sim", "control", "estimation", "sensors") for f in sorted((_FOLDER.parent / part).glob("*.py"))]
 
 
 class Laws(Protocol):

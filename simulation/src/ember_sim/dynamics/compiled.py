@@ -1322,17 +1322,19 @@ _SOURCE = _digest(*(f.read_bytes() for f in _PHYSICS))
 _STARTED, _PROCESS = time.time(), os.urandom(16).hex()
 
 
-def _source_of(thing: Any) -> bytes | str:
-    """The source code of a class or a function, together with all else in its file."""
+@functools.lru_cache(maxsize=1024)
+def _source_of(thing: Any) -> str:
+    """Stands for the source code of a class or a function, together with all else in its file."""
     with contextlib.suppress(OSError, TypeError):
         file = Path(inspect.getsourcefile(thing))
         if file in _PHYSICS:
             return file.name
         if file.stat().st_mtime < _STARTED:
-            return file.read_bytes()
+            return _digest(file.read_bytes())
     return f"{_PROCESS} {id(thing)}"        # edited since, or typed into a notebook: no other process can tell whether it has the same
 
 
+@functools.lru_cache
 def _processor() -> str:
     """What decides which instructions a library may contain. Different machines can share a home folder."""
     try:
