@@ -59,15 +59,20 @@ def torch_info() -> dict[str, Any]:
 
 
 def native_code() -> str:
-    """Whether the compiled physics of an example rocket work, and how much faster it flies with them. The first time, compiling takes some ten seconds."""
+    """Whether the compiled physics of an example rocket work, and how much faster it gets to its highest point with them. The first time,
+    compiling takes some ten seconds."""
     import torch
 
     from ..core.params import EpisodeParams
     from ..dynamics.compiled import CompiledPlant
-    from ..sim.mission import rehearsal, simulator_for
+    from ..sim.mission import simulator_for
     from ..sim.vehicle import compile_vehicle
+    from ..spec import BodyTube, FinSet, MissionSpec, MotorMount, NoseCone, SimulationSpec, Stage, VehicleSpec
 
-    mission, nominal = rehearsal(0.3), EpisodeParams.nominal(1, dtype=torch.float64)
+    rocket = VehicleSpec(name="example", stages=[Stage(
+        body=[NoseCone(length=0.15, diameter=0.076), BodyTube(length=0.8, diameter=0.076)], parts=[FinSet()], motors=[MotorMount(motor="Estes F15")],
+    )])
+    mission, nominal = MissionSpec(vehicle=rocket, simulation=SimulationSpec(stop="apogee")), EpisodeParams.nominal(1, dtype=torch.float64)
     vehicle = compile_vehicle(mission.vehicle, mission.environment, mission.launch)
 
     def seconds(rhs: Callable | None) -> float:

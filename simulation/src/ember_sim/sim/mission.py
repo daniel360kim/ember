@@ -107,18 +107,6 @@ def run_summary(rows: list[dict[str, Any]], statistics: dict[str, Any]) -> dict[
     return out
 
 
-def rehearsal(seconds: float) -> MissionSpec:
-    """The first moments of a small steered rocket, to try something with."""
-    rocket = VehicleSpec(name="rehearsal", stages=[Stage(
-        body=[NoseCone(length=0.15, diameter=0.076), BodyTube(length=0.8, diameter=0.076)], parts=[Parachute(diameter=0.7)],
-        motors=[MotorMount(motor="Estes F15", gimbal=Gimbal(pivot=0.07))],
-    )])
-    return MissionSpec(
-        vehicle=rocket, environment=EnvironmentSpec(turbulence=Turbulence(model="dryden")), launch=LaunchSpec(mode="rail"),
-        controller=LqrSpec(), estimator=EstimatorSpec(type="mahony"), simulation=SimulationSpec(t_max=seconds),
-    )
-
-
 @lru_cache(maxsize=1)
 def prepare() -> None:
     """Fly a small rocket for a moment, so that the next flight in this process starts at once.
@@ -127,7 +115,15 @@ def prepare() -> None:
     controller, and works out the tables that all vehicles share. Once is enough: further calls do
     nothing.
     """
-    build_simulator(rehearsal(0.05), native=False).fly(EpisodeParams.nominal(1, dtype=torch.float64))
+    rocket = VehicleSpec(name="rehearsal", stages=[Stage(
+        body=[NoseCone(length=0.15, diameter=0.076), BodyTube(length=0.8, diameter=0.076)], parts=[Parachute(diameter=0.7)],
+        motors=[MotorMount(motor="Estes F15", gimbal=Gimbal(pivot=0.07))],
+    )])
+    mission = MissionSpec(
+        vehicle=rocket, environment=EnvironmentSpec(turbulence=Turbulence(model="dryden")), launch=LaunchSpec(mode="rail"),
+        controller=LqrSpec(), estimator=EstimatorSpec(type="mahony"), simulation=SimulationSpec(t_max=0.05),
+    )
+    build_simulator(mission, native=False).fly(EpisodeParams.nominal(1, dtype=torch.float64))
 
 
 def build_simulator(mission: MissionSpec, *, base_dir: str | Path | None = None, native: bool = True) -> FlightSimulator:
