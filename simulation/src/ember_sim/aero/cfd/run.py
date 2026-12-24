@@ -114,7 +114,8 @@ def run_cfd(g: VehicleGeometry | TriMesh, case: CfdCase, progress: Progress | No
     mesh with a flat base is NaN in the Euler solver, which has no say on the base.
     ``info["warnings"]`` says what the numbers are worth.
 
-    Raises ``MemoryError`` before starting if the grid does not fit.
+    Raises ``MemoryError`` before starting if the grid does not fit, and ``ArithmeticError`` if the solution
+    diverges.
     """
     from .euler_run import EulerRun
     from .lbm_run import LbmRun
@@ -162,7 +163,7 @@ def _loads(problem: Problem, solver: FlowSolver) -> forces.WallLoads:
     known = {}
     if thin:
         parts["edges"], known["edges"] = forces.on_fins(g, thin, point, problem.spacing), forces.edge_drag(thin, problem.reference)
-    if solver.base != "solved" and g is not None:
+    if g is not None and solver.base != "solved" and problem.nose_first:
         known["base"] = forces.base_drag(g, problem.case)
     elif solver.base == "covered":
         known["base"] = float("nan")
@@ -181,8 +182,8 @@ def _doubts(problem: Problem, solver: FlowSolver, loads: forces.WallLoads, cp: n
             out.append(f"the pressure on the {_UNRESOLVED[name]} is not to be trusted at this resolution; its axial force coefficient of "
                        f"{loads.computed(name, cp):.3f} is replaced by {value:.3f} from the engineering model")
     if solver.base == "doubtful" and "base" not in loads.known:
-        out.append(f"the axial force coefficient of {loads.computed('base', cp):.3f} on the base is a guess: the layer of air that sets it "
-                   "is not resolved, and there is no engineering model for a bare mesh")
+        out.append(f"the axial force coefficient of {loads.computed('base', cp):.3f} on the base is a guess: the layer of air that sets it is not "
+                   "resolved, and the engineering model knows it only for vehicles that meet the air nose first")
     if case.alpha > _ATTACHED and not solver.friction_resolved:
         out.append(f"at {np.degrees(case.alpha):.0f} deg the flow separates from the smooth sides of a real body, "
                    "which this solution leaves to numerical errors")
@@ -210,7 +211,7 @@ def _solution(problem: Problem, solver: FlowSolver, loads: forces.WallLoads, sur
         reynolds=reference.reynolds * problem.width, ca_parts=parts,
         mesh=TriMesh(shown.vertices @ problem.turn.T, shown.faces, shown.groups), cp=face_cp, slices=slices,
         info={"cells": solver.cells, "cells_per_diameter": case.cells_per_diameter, "symmetric": problem.symmetric, "device": str(problem.device),
-              "warnings": _doubts(problem, solver, loads, cp)})
+              "friction_resolved": solver.friction_resolved, "warnings": _doubts(problem, solver, loads, cp)})
 
 
 def _whole(point: np.ndarray, area: np.ndarray, symmetric: bool) -> tuple[np.ndarray, np.ndarray]:
@@ -233,8 +234,8 @@ def cfd_database(
     """Solve many cases and collect their coefficients.
 
     ``progress`` gets the fraction of all the work and a line of text. ``on_solution`` is called with every
-    solution as it is finished, to save it. Cases whose forces do not settle are left out and named
-    in the description, unless ``include_unconverged`` keeps them, marked by ``meta["converged"]``.
+    solution as it is finished, to save it. Cases that diverge or whose forces do not settle are left out and
+    named in the description. ``include_unconverged`` keeps the latter, marked by ``meta["converged"]``.
     """
     cases = list(cases)
     db = AeroDatabase.for_geometry(g)
@@ -245,7 +246,11 @@ def cfd_database(
         def report(p: CfdProgress) -> None:
             progress((k + p.fraction) / len(cases), f"{name}, {p.text}")  # noqa: B023  used before k changes
 
-        solution = run_cfd(g, case, report if progress is not None else None, should_stop)
+        try:
+            solution = run_cfd(g, case, report if progress is not None else None, should_stop)
+        except ArithmeticError as e:
+            left_out.append(f"{name} left out: {e}")
+            continue
         if solution.info["stopped"]:
             break
         if on_solution is not None:

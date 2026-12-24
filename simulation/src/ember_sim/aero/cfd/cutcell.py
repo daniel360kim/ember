@@ -34,7 +34,7 @@ _SMALLEST = 1e-4            # share of a cell below which it counts as filled
 _CRUMB = 0.05               # the same beside a thin part, where the rest of a cell may be left of it and right
 _JOINED = 0.5               # share of a cell below which it joins a neighbour
 _FIT = 12                   # pieces of wall used to find its curvature
-_SMOOTH = np.cos(np.radians(30.0))
+_SMOOTH = np.cos(np.radians(30.0))      # directions of the wall that differ by less belong to one smooth surface
 
 
 @dataclass
@@ -74,6 +74,7 @@ class CutCells:
 
 
 def cut_cells(mesh: TriMesh, grid: Grid) -> CutCells:
+    """Cuts a closed mesh out of a grid. Raises ``ValueError`` if the mesh is open or inside out."""
     mesh = nudged(mesh, grid)
     open_, middle = map(list, zip(*(_open_faces(mesh, grid, a) for a in range(3))))
     volume, offset, hits = _volumes(mesh, grid)

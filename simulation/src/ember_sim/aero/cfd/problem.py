@@ -53,6 +53,10 @@ class CfdCase:
     def __post_init__(self) -> None:
         if not 0.0 <= self.alpha <= np.pi:
             raise ValueError(f"incidence {self.alpha} rad must lie between 0 and pi; turn the crossflow around with phi instead of a negative angle")
+        for name in ("max_steps", "tolerance", "far", "reynolds", "reference_diameter"):
+            value = getattr(self, name)
+            if value is not None and not value > 0:
+                raise ValueError(f"{name} must be positive, not {value}")
         if self.cells_per_diameter < 4:
             raise ValueError(f"{self.cells_per_diameter} cells across the body cannot represent it; use at least 12, better 24")
         if self.solver == "lbm" and not 0.0 < self.mach <= LBM_FASTEST:
@@ -87,6 +91,11 @@ class Problem:
     @property
     def length(self) -> float:
         return float(np.ptp(self.mesh.vertices[:, 2]))
+
+    @property
+    def nose_first(self) -> bool:
+        """Whether the incidence is below 45 degrees, so that dead air trails behind the base rather than beside it."""
+        return bool(-self.reference.flow[2] > np.cos(0.25 * np.pi))
 
     def require(self, cells: float, bytes_per_cell: float) -> None:
         """Refuses a grid that does not fit into memory."""

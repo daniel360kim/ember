@@ -1,16 +1,18 @@
-"""Stretched grids, the linear fit beside walls, the potential flow a solution starts from, and sampling for pictures."""
+"""Stretched grids, what stands behind a base, the linear fit beside walls, the potential flow a solution
+starts from, and sampling for pictures."""
 
 import numpy as np
 import pytest
 import torch
-from cfd_shapes import cone, finned_rocket, sphere
+from cfd_shapes import basic_finner, box, cone, finned_rocket, joined, revolved, sphere
 
 from ember_sim.aero.cfd.cutcell import cut_cells
 from ember_sim.aero.cfd.euler import GHOST, EulerLevel, freestream
+from ember_sim.aero.cfd.euler_run import flat_ends, with_tails
 from ember_sim.aero.cfd.fields import Block, FlowField
 from ember_sim.aero.cfd.grids import GROWTH, stretched_edges
 from ember_sim.aero.cfd.potential import potential_flow
-from ember_sim.aero.cfd.voxel import Grid
+from ember_sim.aero.cfd.voxel import Grid, inside
 from ember_sim.geometry.mesh import skin_mesh
 
 
@@ -29,6 +31,27 @@ def test_grid_is_fine_at_the_body_and_reaches_far(symmetric, multiple):
     longest = lambda at, reach: width[np.abs(middle - at) < reach].max()  # noqa: E731
     assert longest(10.0, 0.05) < 1.25 and longest(1.0, 0.2) < 1.1, "finest at the tip and along the edges of the fins"
     assert longest(8.5, 1.0) < 2.0 < longest(4.5, 1.0) <= 3.0, "longer along the cone, and again along the cylinder"
+
+
+@pytest.mark.parametrize("shape, expected", [
+    (basic_finner, [(0.0, 0.5, 0.0)]),                                                              # the blunt edges of its fins belong to the same face
+    (lambda: revolved(np.array([0.0, 2, 2, 6]), np.array([0.3, 0.3, 0.5, 0.5])), [(0.0, 0.3, 0.0)]),        # behind the step stands the rest of the body
+    (lambda: joined(box([-1, -1, 0], [1, 1, 5]), box([3, -1, 1], [4, 1, 5])), [(0.0, 1.0, 0.0), (3.5, 0.5, 1.0)]),
+    (sphere, []),
+])
+def test_bases_are_flat_faces_that_look_into_the_open(shape, expected):
+    """Position along x, radius and station of the disc that a cylinder will continue."""
+    found = [(e.centre[0], e.radius, e.station) for e in flat_ends(shape(), 0.05)]
+    np.testing.assert_allclose(np.reshape(found, (-1, 3)), np.reshape(expected, (-1, 3)), atol=2e-3)
+
+
+def test_a_tail_continues_the_body_but_not_its_fins():
+    mesh = basic_finner()
+    grid = Grid.uniform(np.array([-2.0, -2.0, -3.0]), 0.1, (40, 40, 40))
+    solid = inside(with_tails(mesh, flat_ends(mesh, 0.05), -9.0), grid)
+    x, y, z = np.meshgrid(*grid.centres, indexing="ij")
+    np.testing.assert_array_equal(solid[z < 0], (np.hypot(x, y) < 0.5)[z < 0])
+    np.testing.assert_array_equal(solid[z > 0], inside(mesh, grid)[z > 0])
 
 
 def level_around(mesh, h: float, mach: float = 0.3) -> tuple:
