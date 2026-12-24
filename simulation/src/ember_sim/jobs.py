@@ -19,6 +19,7 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Any, Mapping
 
+from .loading import loading
 from .runs import Run, RunStore
 from .spec import AeroRunSpec, CalibrationSpec, EvaluationSpec, MissionSpec, OptimizationSpec, TrainingSpec, TuneSpec
 from .spec.base import Spec
@@ -53,7 +54,9 @@ def execute(run: Run) -> dict[str, Any]:
     module, func = JOBS[run.info["kind"]][1].split(":")
     run.start()
     try:
-        summary: dict[str, Any] = getattr(importlib.import_module(module), func)(run) or {}
+        with loading():
+            job = getattr(importlib.import_module(module), func)
+        summary: dict[str, Any] = job(run) or {}
     except BaseException as e:
         run.file("artifacts", "traceback.txt").write_text(traceback.format_exc(), encoding="utf-8")
         run.fail(e if str(e) else type(e).__name__)
@@ -67,7 +70,7 @@ def _wait_for_a_run() -> str | None:
 
     None if the input ends without one: whoever started this process has ended, or does not need it any more.
     """
-    with suppress(Exception):       # what is broken here will be reported by the first job that needs it
+    with suppress(Exception), loading():        # what is broken here will be reported by the first job that needs it
         module = importlib.import_module(JOBS["flight"][1].split(":")[0])
         getattr(module, "prepare", lambda: None)()
     line = sys.stdin.buffer.readline()

@@ -268,4 +268,5 @@ def test_a_server_that_is_ended_while_it_loads_does_without_the_rehearsal(tmp_pa
     server.get_ready()
     until(loading.is_set)
     server.close()
+    server._loading.join(20)
     assert rehearsals == []

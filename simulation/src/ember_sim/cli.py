@@ -372,11 +372,12 @@ def _vehicle_info(args: argparse.Namespace) -> int:
     from .studio.threads import use_one_core
 
     use_one_core()  # before the next imports, which load numpy
+    from .loading import loading
     from .studio.analysis import Design
     from .studio.configs import buildable, read_vehicle
 
     _use_motors_of(args.file)
-    with _explained(), buildable():
+    with _explained(), buildable(), loading():
         spec = read_vehicle(args.file)
         a = Design(spec, args.file.resolve().parent).analysis()
     print(f"{spec.name}\n{spec.description}".rstrip() + "\n")
@@ -445,8 +446,11 @@ def _print_warnings(warnings: Sequence[str]) -> None:
 
 
 def _export(args: argparse.Namespace) -> int:
-    from .deploy.export import export_policy, install
-    from .deploy.firmware import find_firmware
+    from .loading import loading
+
+    with loading():
+        from .deploy.export import export_policy, install
+        from .deploy.firmware import find_firmware
     from .studio.configs import read_vehicle
     from .studio.workspace import write_atomic
 

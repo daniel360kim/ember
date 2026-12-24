@@ -92,6 +92,8 @@ that somebody waits for should start with it:
   Control page, which take turns. What a new model of the plant needs to know about the vehicle
   must therefore come from its specification or from the files that it names.
 - `studio/live.py` looks at young runs 25 times a second.
+- `loading.py` goes around the first import of torch in every program. It keeps the garbage
+  collector out of it, which would take as long again as a short flight.
 
 ## Module contracts
 

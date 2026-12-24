@@ -11,11 +11,13 @@ from __future__ import annotations
 import threading
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import suppress
 from dataclasses import replace
 from typing import TYPE_CHECKING, Callable
 
 import numpy as np
 
+from ..loading import loading
 from ..runs import RunStore
 from ..spec import DispersionSpec, MissionSpec
 from . import container
@@ -40,18 +42,20 @@ class Previews:
     def __init__(self, store: RunStore):
         self._store = store
         self._thread = ThreadPoolExecutor(1, thread_name_prefix="previews")
+        self._loading: threading.Thread | None = None
         self._closed = threading.Event()
         self._answers: Memo[bytes] = Memo(64)
 
     def get_ready(self) -> None:
-        """Load what flights need, which takes seconds, in the background."""
+        """Load what flights need, which takes seconds, in the background. A server that is ended meanwhile does not wait for it."""
         def load() -> None:
-            from ..sim.mission import prepare
+            with loading():
+                from ..sim.mission import prepare
+            with suppress(RuntimeError):  # it has been ended
+                self._thread.submit(prepare)
 
-            if not self._closed.is_set():  # a server that has just been started may be ended again at once
-                prepare()
-
-        self._thread.submit(load)
+        self._loading = threading.Thread(target=load, daemon=True)
+        self._loading.start()
 
     def fly(self, mission: MissionSpec, hung_up: Callable[[], bool]) -> "Future[bytes | None]":
         """The flight as an EMB1 message, or None if nobody wants it any more.
@@ -69,11 +73,13 @@ class Previews:
     # -- in the thread ------------------------------------------------------------------
 
     def _answer(self, mission: MissionSpec, hung_up: Callable[[], bool]) -> bytes | None:
-        from ..sim.flight import FlightStopped
-
         dropped = lambda: hung_up() or self._closed.is_set()  # noqa: E731
+        while self._loading and self._loading.is_alive() and not dropped():  # two threads must not load the same modules
+            self._loading.join(0.1)
         if dropped():
             return None
+        from ..sim.flight import FlightStopped
+
         try:
             controller = located(mission.controller, self._store)
         except FileNotFoundError as e:
