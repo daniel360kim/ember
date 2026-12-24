@@ -93,11 +93,11 @@ function useMaterialChoices(): Choices {
 
 /** Fields that take the id of a training run. */
 function useCheckpointChoices(): Choices {
-  // Progress reports change the run list all the time; only names and ids matter here.
-  const listed = useRunsStore((s) => JSON.stringify(s.runs.filter((r) => r.kind === "train" && r.status !== "queued").map((r) => [r.id, r.name, r.created])));
+  // Progress reports change the run list all the time; only this much matters here.
+  const listed = useRunsStore((s) => JSON.stringify(s.runs.filter((r) => r.kind === "train" && r.status !== "queued").map((r) => [r.id, r.name, r.created, r.vehicle ?? ""])));
   return useMemo(() => {
-    const runs = JSON.parse(listed) as [string, string, string][];
-    const options = runs.map(([id, name, created]) => ({ value: id, label: name, hint: formatAgo(created) }));
+    const runs = JSON.parse(listed) as [id: string, name: string, created: string, vehicle: string][];
+    const options = runs.map(([id, name, created, vehicle]) => ({ value: id, label: name, hint: [vehicle, formatAgo(created)].filter(Boolean).join(", ") }));
     return { "PolicySpec.checkpoint": options, "FirmwareSpec.policy": options, "TrainingSpec.init_from": options };
   }, [listed]);
 }

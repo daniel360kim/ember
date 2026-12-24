@@ -36,7 +36,7 @@ function useEntries(): Command[] {
         id: `vehicle.${v.id}`, section: "Vehicles", title: v.name, keywords: `open vehicle ${v.description}`, icon: DesignIcon, run: () => void switchVehicle(v.id),
       })),
       ...runs.slice(0, RECENT_RUNS).map((r) => ({
-        id: `run.${r.id}`, section: "Recent runs", title: r.name, keywords: `run ${runKind(r).label}`, icon: runKind(r).icon, run: () => navigate("runs", [r.id]),
+        id: `run.${r.id}`, section: "Recent runs", title: r.name, keywords: `run ${runKind(r).label} ${r.vehicle ?? ""}`, icon: runKind(r).icon, run: () => navigate("runs", [r.id]),
       })),
     ],
     [vehicles, runs],
