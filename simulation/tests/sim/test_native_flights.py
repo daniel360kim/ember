@@ -363,3 +363,18 @@ def test_without_a_compiler_every_step_is_taken_in_python(steered, tmp_path, mon
     flight, n = slow.fly(ep.index([0]), seed=3, numbers=[5])[0], 15
     for name in ("position", "gimbal_command", "nav_attitude_error"):
         np.testing.assert_allclose(flight.data[name][:n], together[0].data[name][:n], atol=1e-9)
+
+
+def test_a_driver_that_cannot_be_built_is_no_secret(steered, cache, tmp_path, monkeypatch):
+    """For example because the compiler knows no threads. The physics are native all the same, and Python goes from step to step."""
+    def compile_(source, library):
+        raise compiled._Unsupported(f"no {library.name.split('-')[0]} here")
+
+    monkeypatch.setattr(compiled, "_compile", compile_)
+    folder = shutil.copytree(cache, tmp_path / "native", ignore=shutil.ignore_patterns("driver-*"))
+    fast, ep, together = steered
+    lame = FlightSimulator(fast.vehicle, fast.settings, fast.launch, fast.loop, rhs=partial(CompiledPlant, background=False, cache_dir=folder))
+    with pytest.warns(RuntimeWarning, match="from step to step in Python.*no driver here") as said:
+        flights = lame.fly(ep.index([0, 1]), seed=3, numbers=[5, 6])
+    assert len(said) == 1
+    assert_agree(flights, together[:2], 1e-6, 1e-5)

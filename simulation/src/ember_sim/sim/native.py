@@ -22,6 +22,7 @@ from __future__ import annotations
 import ctypes
 import hashlib
 import time
+import warnings
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -185,6 +186,7 @@ class NativeLegs:
         self.functions: CompiledFunctions | None = None
         self.ticks: CompiledFunctions | None = None
         self._ticks_fit = False     # to the memory that the flight computer has in this flight
+        self._warned = False
         self._plans: dict[tuple[str, Method, tuple[int, ...]], _Plan] = {}
 
     def begin(self) -> None:
@@ -219,6 +221,13 @@ class NativeLegs:
         self._ticks_fit = True
         if self.ticks is None or not self.ticks.takes("tick", *example):
             self.ticks = CompiledFunctions("tick", self.computer, {"tick": _ticked}, {"tick": example}, sources=SOURCES, **self.plant.build_options)
+
+    def warn(self, *failures: Exception | None) -> None:
+        """Say once why flights take longer than they could, if one of these is a reason. A control tick that stays in Python is none."""
+        reason = next((failure for failure in failures if failure is not None), None)
+        if reason is not None and not self._warned:
+            self._warned = True
+            warnings.warn(f"flights go from step to step in Python, many times slower than they could: {reason}", RuntimeWarning, stacklevel=2)
 
     def plan(self, kind: str, run: _Run, context: Sequence[Tensor]) -> _Plan | None:
         """None as long as code is missing, but for that of the control tick: without it Python runs the flight computer.
@@ -275,12 +284,13 @@ class NativeLeg:
     def fly(self, run: _Run) -> Landing | None:
         if not self.legs.wanted or time.monotonic() < self.legs.look_again:
             return None
-        driver, context = _driver(run.t.dtype, **self.legs.plant.build_options).library, flatten(run.ctx)
+        driver, context = _driver(run.t.dtype, **self.legs.plant.build_options), flatten(run.ctx)
         plan = self.legs.plan(self.kind, run, context)
-        if driver is None or plan is None:
+        if driver.library is None or plan is None:
             self.legs.look_again = time.monotonic() + _POLL
+            self.legs.warn(driver.failure, self.legs.functions.failure)
             return None
-        rows, leg, library, lanes = len(run.t), plan.leg, _prepared(driver), 64 // run.t.element_size()
+        rows, leg, library, lanes = len(run.t), plan.leg, _prepared(driver.library), 64 // run.t.element_size()
         stale = run.stale if run.stale is not None else torch.zeros_like(run.done)
         scalars = run.wanted, run.last_ratio, run.t_end, *run.limits, run.sampler.first, run.sampler.count, run.steps, run.tries, stale
         line = torch.cat([v.to(run.t.dtype) for v in (run.t, run.x, *context, run.k1, run.watch.values, *scalars)], dim=1)

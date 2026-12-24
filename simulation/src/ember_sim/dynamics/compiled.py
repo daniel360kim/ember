@@ -1833,6 +1833,10 @@ class CompiledSource:
             self.wait()
         return self._library.loaded
 
+    @property
+    def failure(self) -> Exception | None:
+        return self._library.failure
+
     def wait(self) -> bool:
         """Block until the library is there. False if there will be none."""
         if self._library.builder.is_alive():
