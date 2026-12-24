@@ -1,4 +1,4 @@
-import { useMemo, type ReactNode } from "react";
+import { memo, useMemo } from "react";
 import { Vector3 } from "three";
 import type { VehicleSpec } from "../../../api/specs";
 import type { Analysis } from "../../../api/types";
@@ -31,8 +31,6 @@ interface LaunchPreviewProps {
   mission: Pick<Mission, "launch" | "environment">;
   /** What the settings lead to, drawn as a thin line. */
   flight?: Flight | null;
-  /** Laid over the picture. */
-  children?: ReactNode;
 }
 
 const VIEWS: { value: PadView; label: string; hint: string }[] = [
@@ -43,8 +41,8 @@ const VIEWS: { value: PadView; label: string; hint: string }[] = [
 /** The camera goes to a new place only when a length has changed by a fifth or so. */
 const sizeOf = (length: number): number => Math.round(4 * Math.log2(Math.max(length, 0.01)));
 
-/** The rocket as it stands at the field before the launch: on its rail or rod, in the wind. */
-export function LaunchPreview({ id, vehicle, mesh, analysis, mission, flight = null, children }: LaunchPreviewProps) {
+/** The rocket as it stands at the field before the launch: on its rail or rod, in the wind. Drawn again only for other settings, not for every progress of a run. */
+export const LaunchPreview = memo(function LaunchPreview({ id, vehicle, mesh, analysis, mission, flight = null }: LaunchPreviewProps) {
   const { data: profile } = useProfile(mission.environment);
   const motors = useMemo(() => (analysis ? motorsOf(vehicle, analysis.stations) : []), [vehicle, analysis]);
   const { launch } = mission;
@@ -92,10 +90,9 @@ export function LaunchPreview({ id, vehicle, mesh, analysis, mission, flight = n
       )}
       {flight && <Trajectory positions={flight.channel("position")!.data} color={theme.textDim} width={1.5} />}
       <PathLabels labels={labels} />
-      {children}
     </Viewer>
   );
-}
+});
 
 interface Extent {
   min: Vec3;

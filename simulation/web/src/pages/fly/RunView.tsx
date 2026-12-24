@@ -92,9 +92,8 @@ function UnderWay({ info }: { info: RunInfo }) {
   if (!mission) return progress;
   return (
     <div className={styles.pending}>
-      <LaunchPreview id={info.id} vehicle={mission.vehicle} mesh={mesh} analysis={analysis} mission={mission}>
-        {progress}
-      </LaunchPreview>
+      <LaunchPreview id={info.id} vehicle={mission.vehicle} mesh={mesh} analysis={analysis} mission={mission} />
+      {progress}
     </div>
   );
 }
