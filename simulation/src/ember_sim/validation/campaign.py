@@ -22,7 +22,8 @@ with smoother and rougher surfaces than assumed (``SURFACES``).
 
 Where a rocket carried an accelerometer, integrating it back from the apogee gives speed, height
 and drag in flight without any model of the motor (:func:`from_accelerometer`). ``TUNNEL`` holds
-shapes that were measured in wind tunnels and free flight, for all three aerodynamic models.
+shapes that were measured in wind tunnels and free flight, for all three aerodynamic models, and ``STEEP``
+the force at right angles to some of them when the air comes in at 5 to 26 degrees.
 
 Nothing in Ember is adjusted to these flights. docs/validation.md has the results and says which
 measures were fixed beforehand.
