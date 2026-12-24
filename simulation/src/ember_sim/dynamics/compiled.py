@@ -17,8 +17,8 @@ for one rocket. Gradients are torch's own: autograd differentiates the recorded 
 operators of its backward pass go into a second program in the same way.
 
 *Building.* The machine's C++ compiler translates the statements. A variable is a SIMD vector with
-one lane per rocket, 8 in double and 16 in single precision, and torch's threads share the rows of
-a large batch. One library serves every batch size.
+one lane per rocket, 8 in double and 16 in single precision, and as many threads as torch uses share
+the rows of a large batch. One library serves every batch size.
 
 *Keeping.* Everything about a vehicle that is a number (tensors and floats) is an input of the
 program. Everything else (classes, integers, switches, table sizes) is its *structure* and is
@@ -942,12 +942,17 @@ def _invoke(plant: _Loaded, arguments: Sequence[_Symbolic]) -> list[_Symbolic]:
 
 # --- C++ ------------------------------------------------------------------------------------------------------
 
-_TEMPLATE = r"""
+# Vectors with a lane for each rocket, what the programs do with them, and threads. Also the head of C++ that is written by hand.
+_LANES = r"""
 #include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstring>
+#include <memory>
+#include <system_error>
+#include <thread>
 #include <type_traits>
+#include <vector>
 #define __FAST_MATH__ 1     // the condition under which glibc offers its vector functions
 #include <cmath>
 #undef __FAST_MATH__
@@ -998,11 +1003,15 @@ static inline V cos(V a) {
 // Lane by lane, in a form the compiler can turn into calls of vector functions. Not inline, because it would then check
 // every load in the program against the arrays of every call, and take ten times as long over a program with many of them.
 #define ALONE static __attribute__((noinline, const))
+#ifdef __clang__
+#define AT_ONCE _Pragma("clang loop unroll(disable)") EACH      // or it takes so short a loop apart before it looks for vectors
+#else
+#define AT_ONCE _Pragma("omp simd") EACH
+#endif
 #define FUNCTION(f) \
-  ALONE V f(V a) { alignas(64) real x[W], y[W]; V r; EACH x[l] = a[l]; _Pragma("omp simd") EACH y[l] = std::f(x[l]); EACH r[l] = y[l]; return r; }
+  ALONE V f(V a) { alignas(64) real x[W], y[W]; V r; EACH x[l] = a[l]; AT_ONCE y[l] = std::f(x[l]); EACH r[l] = y[l]; return r; }
 #define FUNCTION2(f) \
-  ALONE V f(V a, V b) { alignas(64) real x[W], y[W], z[W]; V r; EACH x[l] = a[l]; EACH y[l] = b[l]; \
-    _Pragma("omp simd") EACH z[l] = std::f(x[l], y[l]); EACH r[l] = z[l]; return r; }
+  ALONE V f(V a, V b) { alignas(64) real x[W], y[W], z[W]; V r; EACH x[l] = a[l]; EACH y[l] = b[l]; AT_ONCE z[l] = std::f(x[l], y[l]); EACH r[l] = z[l]; return r; }
 @FUNCTIONS@ FUNCTION2(atan2) FUNCTION2(pow)
 
 static inline V gather(const real* table, I i) { V r; EACH r[l] = table[i[l]]; return r; }
@@ -1078,13 +1087,26 @@ template <int N, size_t K> static inline std::array<V, N> call(Block* function, 
   return out;
 }
 
-extern "C" void block(const void* const* data, const V* in, V* out) {
+// Calls task(k) for every k below ``threads``, each in a thread of its own, or here if there are no more to be had.
+template <class Task> static void share(int threads, const Task& task) {
+  std::vector<std::thread> others;
+  for (int k = 1; k < threads; ++k) {
+    try { others.emplace_back([&task, k] { task(k); }); } catch (const std::system_error&) { task(k); }
+  }
+  task(0);
+  for (auto& other : others) other.join();
+}
+"""
+
+_PROGRAM = r"""
+extern "C" void @NAME@(const void* const* data, const V* in, V* out) {
 @CODE@
 }
+extern "C" const int @NAME@_layout[] = {@LAYOUT@};
+"""
 
-constexpr int INPUTS = @INPUTS@, OUTPUTS = @OUTPUTS@, WIDTHS_IN[] = {@WIDTHS_IN@}, WIDTHS_OUT[] = {@WIDTHS_OUT@};
-extern "C" const int layout[] = {INPUTS, OUTPUTS, @SHOWN@, @WIDTHS_IN@, @WIDTHS_OUT@};
-
+# Calls a program for any number of rockets.
+_RUN = r"""
 static inline void load(const real* rows, int width, int n, V* to) {        // lanes beyond the last row repeat it
   for (int c = 0; c < width; ++c) EACH to[c][l] = rows[std::min(l, n - 1) * width + c];
 }
@@ -1092,46 +1114,58 @@ static inline void store(const V* from, int width, int n, real* rows) {
   for (int c = 0; c < width; ++c) for (int l = 0; l < n; ++l) rows[l * width + c] = from[c][l];
 }
 
-// Every input and output is an array of rows. A null pointer reads as zeros and is not written to.
+// Every input and output is an array of rows, whose widths are in ``layout``. A null pointer reads as zeros and is not written to.
 // With ``joined``, there is one array for all outputs, whose rows hold them side by side.
-extern "C" void run(int64_t rows, int threads, const real* const* in, const void* const* data, real* const* out, int joined) {
-  constexpr int total_in = @TOTAL_IN@, total_out = @TOTAL_OUT@;
-  #pragma omp parallel for num_threads(threads) schedule(static)
-  for (int64_t first = 0; first < rows; first += W) {
-    const int n = std::min<int64_t>(W, rows - first);
-    V a[total_in], b[total_out];
-    for (int k = 0, at = 0; k < INPUTS; at += WIDTHS_IN[k++]) {
-      if (in[k]) load(in[k] + first * WIDTHS_IN[k], WIDTHS_IN[k], n, a + at);
-      else std::fill_n(a + at, WIDTHS_IN[k], V{});
+extern "C" void run(Block* block, const int* layout, int64_t rows, int threads, const real* const* in, const void* const* data, real* const* out, int joined) {
+  const int inputs = layout[0], outputs = layout[1], *const wide_in = layout + 3, *const wide_out = wide_in + inputs;
+  int total_in = 0, total_out = 0;
+  for (int k = 0; k < inputs; ++k) total_in += wide_in[k];
+  for (int k = 0; k < outputs; ++k) total_out += wide_out[k];
+  const int64_t vectors = (rows + W - 1) / W;
+  share(threads, [&](int64_t thread) {
+    const std::unique_ptr<V[]> a(new V[total_in]), b(new V[total_out]);
+    for (int64_t first = vectors * thread / threads * W; first < vectors * (thread + 1) / threads * W; first += W) {
+      const int n = std::min<int64_t>(W, rows - first);
+      for (int k = 0, at = 0; k < inputs; at += wide_in[k++]) {
+        if (in[k]) load(in[k] + first * wide_in[k], wide_in[k], n, &a[at]);
+        else std::fill_n(&a[at], wide_in[k], V{});
+      }
+      block(data, a.get(), b.get());
+      if (joined) { store(b.get(), total_out, n, out[0] + first * total_out); continue; }
+      for (int k = 0, at = 0; k < outputs; at += wide_out[k++])
+        if (out[k]) store(&b[at], wide_out[k], n, out[k] + first * wide_out[k]);
     }
-    block(data, a, b);
-    if (joined) { store(b, total_out, n, out[0] + first * total_out); continue; }
-    for (int k = 0, at = 0; k < OUTPUTS; at += WIDTHS_OUT[k++])
-      if (out[k]) store(b + at, WIDTHS_OUT[k], n, out[k] + first * WIDTHS_OUT[k]);
-  }
+  });
 }
 """
 
 
-def _source(program: _Program, data: Sequence[Tensor]) -> str:
-    """The complete C++ file of a program."""
-    code, widths, pointers = program.code(), [v.size for v in program.outputs], []
-    for k in sorted({int(k) for k in re.findall(r"\bd(\d+)\b", code)}):
-        kind = "real" if data[k].is_floating_point() else "int64_t"
-        pointers.append(f"  const {kind}* const d{k} = (const {kind}*)data[{k}];")
-    parts = {
-        "REAL": "double" if program.dtype == torch.float64 else "float",
-        "FUNCTIONS": " ".join(f"FUNCTION({name})" for name in _SMOOTH if name not in ("sin", "cos")),
-        "CODE": "\n".join([*pointers, code]), "INPUTS": len(program.widths), "OUTPUTS": len(widths), "SHOWN": program.shown or len(widths),
-        "WIDTHS_IN": ", ".join(map(str, program.widths)), "WIDTHS_OUT": ", ".join(map(str, widths)), "TOTAL_IN": sum(program.widths), "TOTAL_OUT": sum(widths),
-    }
-    return re.sub(r"@(\w+)@", lambda m: str(parts[m[1]]), _TEMPLATE)
+def _filled_in(template: str, **parts: Any) -> str:
+    return re.sub(r"@(\w+)@", lambda m: str(parts[m[1]]), template)
+
+
+def lanes(dtype: torch.dtype) -> str:
+    """The head of all native code in one precision."""
+    functions = " ".join(f"FUNCTION({name})" for name in _SMOOTH if name not in ("sin", "cos"))
+    return _filled_in(_LANES, REAL="double" if dtype == torch.float64 else "float", FUNCTIONS=functions)
+
+
+def _source(programs: dict[str, _Program], data: Sequence[Tensor]) -> str:
+    """The complete C++ file of some programs of one precision, which all get the same ``data``."""
+    parts = [lanes(next(iter(programs.values())).dtype)]
+    for name, program in programs.items():
+        code, widths = program.code(), [v.size for v in program.outputs]
+        pointers = [f"  const {kind}* const d{k} = (const {kind}*)data[{k}];" for k in sorted({int(k) for k in re.findall(r"\bd(\d+)\b", code)})
+                    for kind in ["real" if data[k].is_floating_point() else "int64_t"]]
+        layout = [len(program.widths), len(widths), program.shown or len(widths), *program.widths, *widths]
+        parts.append(_filled_in(_PROGRAM, NAME=name, CODE="\n".join([*pointers, code]), LAYOUT=", ".join(map(str, layout))))
+    return "".join([*parts, _RUN])
 
 
 # --- building and keeping --------------------------------------------------------------------------------------
 
 # The search for operations to combine into vectors (slp) finds nothing here, but keeps clang busy for minutes.
-_FLAGS = ("-O3", "-fno-tree-slp-vectorize", "-std=c++17", "-fPIC", "-shared", "-fno-math-errno", "-fno-trapping-math", "-ffp-contract=fast", "-w")
+_FLAGS = ("-O3", "-fno-tree-slp-vectorize", "-std=c++17", "-fPIC", "-shared", "-pthread", "-fno-math-errno", "-fno-trapping-math", "-ffp-contract=fast", "-w")
 
 
 def default_cache_dir() -> Path:
@@ -1201,9 +1235,11 @@ def _compile(source: str, library: Path) -> None:
     if compiler is None:
         raise _Unsupported("there is no C++ compiler; install g++ or clang++, or name one in the environment variable CXX")
     native = ["-mcpu=native"] if platform.machine() in ("arm64", "aarch64") else ["-march=native", "-mprefer-vector-width=512"]
+    # Loops over exp and its like become calls of the vector functions of the system's library. gcc knows them, clang has to be told.
+    vectors = ["-fopenmp-simd", "-fveclib=Darwin_libsystem_m" if platform.system() == "Darwin" else "-fveclib=libmvec"]
     file = library.with_suffix(".cpp")
     file.write_text(source)
-    for wishes in ([*native, "-fopenmp"], native, []):      # not every clang has OpenMP or knows the processor
+    for wishes in ([*native, *vectors], [*native, vectors[0]], native, []):         # not every compiler has all of it or knows the processor
         run = subprocess.run([*compiler, *_FLAGS, *wishes, str(file), "-o", str(library), "-lm"], capture_output=True, text=True, check=False, timeout=600)
         if run.returncode == 0:
             return
@@ -1275,7 +1311,14 @@ class _Library:
 # --- calling -----------------------------------------------------------------------------------------------------
 
 _FEW = 32           # rows up to which the outputs share an array, which is faster to allocate and slower to use
-_MANY_ROWS = 256    # rows from which it pays to wake up torch's other threads
+_MANY_ROWS = 256    # rows from which it pays to start other threads
+
+
+def _open(path: Path) -> ctypes.CDLL:
+    library = ctypes.CDLL(str(path))
+    if not path.name.startswith(ctypes.cast(library.name, ctypes.c_char_p).value.decode() + "-"):
+        raise _Unsupported("the library was built for something else")       # and could crash if it were called
+    return library
 
 
 def _pointers(tensors: Sequence[Tensor | None]) -> ctypes.Array:
@@ -1283,9 +1326,10 @@ def _pointers(tensors: Sequence[Tensor | None]) -> ctypes.Array:
 
 
 class _Loaded:
-    """The C++ function of a library, with its data.
+    """One of the C++ functions of a library, with its data.
 
     Args:
+        name: of the function.
         data: pointers to the numbers of the vehicle, or the ``address`` of another function to call.
         owner: what these pointers lead to. It has to live as long as this function, which a gradient
             that is still to be computed can keep in use when the plant is long forgotten.
@@ -1297,15 +1341,13 @@ class _Loaded:
         address: pointers to the function and to its data, for programs that call it.
     """
 
-    def __init__(self, path: Path, data: ctypes.Array, dtype: torch.dtype, owner: Any):
-        library = ctypes.CDLL(str(path))
-        if not path.name.startswith(ctypes.cast(library.name, ctypes.c_char_p).value.decode() + "-"):
-            raise _Unsupported("the library was built for something else")       # and could crash if it were called
+    def __init__(self, library: ctypes.CDLL, name: str, data: ctypes.Array, dtype: torch.dtype, owner: Any):
         self.dtype, self._data, self._owner = dtype, data, owner
-        self.address = (ctypes.c_void_p * 2)(ctypes.cast(library.block, ctypes.c_void_p), ctypes.addressof(data))
+        self._block, self._layout = (ctypes.cast(getattr(library, symbol), ctypes.c_void_p) for symbol in (name, f"{name}_layout"))
+        self.address = (ctypes.c_void_p * 2)(self._block, ctypes.addressof(data))
         self._run = library.run
-        self._run.argtypes, self._run.restype = [ctypes.c_int64, ctypes.c_int, *[ctypes.c_void_p] * 3, ctypes.c_int], None
-        layout = ctypes.cast(library.layout, ctypes.POINTER(ctypes.c_int))
+        self._run.argtypes, self._run.restype = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int64, ctypes.c_int, *[ctypes.c_void_p] * 3, ctypes.c_int], None
+        layout = ctypes.cast(self._layout, ctypes.POINTER(ctypes.c_int))
         inputs, outputs, self.shown = layout[:3]
         self.inputs, self.outputs = layout[3:3 + inputs], layout[3 + inputs:3 + inputs + outputs]
 
@@ -1318,7 +1360,8 @@ class _Loaded:
             arrays = [torch.empty(rows, sum(self.outputs), dtype=self.dtype)]
         else:
             arrays = [torch.empty(rows, w, dtype=self.dtype) if wish else None for wish, w in zip(wanted, self.outputs)]
-        self._run(rows, torch.get_num_threads() if rows >= _MANY_ROWS else 1, _pointers(inputs), self._data, _pointers(arrays), joined)
+        threads = torch.get_num_threads() if rows >= _MANY_ROWS else 1
+        self._run(self._block, self._layout, rows, threads, _pointers(inputs), self._data, _pointers(arrays), joined)
         return list(arrays[0].split_with_sizes(self.outputs, 1)) if joined else arrays
 
 
@@ -1622,7 +1665,7 @@ class CompiledPlant:
             while True:
                 try:
                     program = _record_plant(self.plant, self._dtype, fixed, [v.shape[1] for v in self._conditions], gradient=gradient)
-                    return _source(program, self._data), {path: self._numbers[path] for path in sorted(fixed)}
+                    return _source({"block": program}, self._data), {path: self._numbers[path] for path in sorted(fixed)}
                 except _BranchedOn as branch:
                     names = {paths[k] for k in branch.slots}
                     if any(isinstance(self._numbers[name], Tensor) for name in names):
@@ -1633,7 +1676,7 @@ class CompiledPlant:
             return [v.flatten(1) for v in _flatten(_evaluate(self.plant, *inputs))]
 
         def load(path: Path) -> _Loaded:
-            loaded = _Loaded(path, _pointers(self._data), self._dtype, self._data)
+            loaded = _Loaded(_open(path), "block", _pointers(self._data), self._dtype, self._data)
             _check_gradient(loaded, value, eager, self._conditions) if gradient else _check(loaded, eager, self._conditions)
             return loaded
 
@@ -1654,13 +1697,13 @@ class CompiledPlant:
 
         def write() -> tuple[str, dict[str, float]]:
             program = _record_function_gradient(function, structure, value, plant) if gradient else _record_function(function, structure, plant, widths)
-            return _source(program, ()), {}
+            return _source({"block": program}, ()), {}
 
         def eager(*inputs: Tensor) -> Sequence[Tensor]:
             return function(lambda t, x: _evaluate(self.plant, t, x, *inputs[own:]).xdot, *inputs[:own], **structure)
 
         def load(path: Path) -> _Loaded:
-            loaded = _Loaded(path, plant.address, self._dtype, plant)
+            loaded = _Loaded(_open(path), "block", plant.address, self._dtype, plant)
             _check_gradient(loaded, value, eager, examples) if gradient else _check(loaded, eager, examples)
             return loaded
 
