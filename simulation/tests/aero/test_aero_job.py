@@ -140,7 +140,7 @@ def test_settings_reach_the_solver(new_run, monkeypatch):
 
 
 def test_convergence_can_be_followed(new_run, monkeypatch):
-    """The iterations begin again with every flow. The share of the work that is done never falls."""
+    """The iterations count on from one flow to the next. The share of the work that is done never falls."""
     monkeypatch.setattr("ember_sim.aero.run._OFTEN", 0.0)
     solver(monkeypatch)
     run = new_run(solver="auto", machs=[0.1, 0.8], alphas_deg=[4])
@@ -149,7 +149,8 @@ def test_convergence_can_be_followed(new_run, monkeypatch):
     monkeypatch.setattr(run, "progress", lambda fraction, text="": (seen.append((fraction, text)), progress(fraction, text)))
     jobs.execute(run)
     rows = run.metrics()
-    assert [r["iteration"] for r in rows] == [8, 16, 24, 8, 16, 24]
+    assert [r["iteration"] for r in rows] == [8, 16, 24, 32, 40, 48]
+    assert [r["condition"] for r in rows] == 3 * ["Mach 0.1 at 4 deg"] + 3 * ["Mach 0.8 at 4 deg"]
     assert rows[1]["residual"] == pytest.approx(0.1) and {"ca", "cn", "cm"} < rows[0].keys()
     fractions = [f for f, _ in seen]
     assert fractions == sorted(fractions) and fractions[-1] < 1.0
@@ -222,7 +223,7 @@ def test_su2_gets_all_conditions_at_once(new_run, monkeypatch):
         asked.update(cases=list(cases), workdir=workdir, options=options)
         db = AeroDatabase.for_geometry(g, f"SU2, 1 of 2 cases\nSU2 failed on {asked['cases'][1].label}: it ran out of memory")
         c = asked["cases"][0]
-        progress(su2.Su2Progress(c, 0.1, 70, 1e-4, 0.4, 0.0, 0.0))
+        progress(su2.Su2Progress(c, 0.1, 70, 1e-4, 0.4, None, None))
         asked.update(said=run.info["progress_text"])
         on_solution(FlowSolution(c.source, c.mach, c.alpha, 0.4, 0.0, 0.0, c.phi, info={"converged": True, "warnings": []}))
         return db

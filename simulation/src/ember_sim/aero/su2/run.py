@@ -39,8 +39,8 @@ class Su2Progress:
     steps: int
     residual: float             # of mass conservation
     ca: float
-    cn: float
-    cm: float
+    cn: float | None            # not computed for a body flying straight
+    cm: float | None
 
 
 Progress = Callable[[Su2Progress], None]
@@ -217,7 +217,7 @@ class _CaseFolder:
                 self.state.reference_residual = float(h["residual"][0])
             k = before + len(h["residual"])
             if progress is not None:
-                ca, cn, cm = (float(h[name][-1]) if name in h else 0.0 for name in ("ca", "cn", "cm"))
+                ca, cn, cm = (float(h[name][-1]) if name in h else None for name in ("ca", "cn", "cm"))
                 progress(Su2Progress(self.case, min(k / limit, 1.0), k, 10.0 ** float(h["residual"][-1]), ca, cn, cm))
             return _is_final({name: np.concatenate([earlier[name], h[name]]) for name in h}, self.state.reference_residual)
 

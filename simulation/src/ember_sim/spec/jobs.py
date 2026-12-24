@@ -17,7 +17,7 @@ class AeroRunSpec(Spec):
     name: str = F("aero", "Name shown in the run list")
     vehicle: Union[str, VehicleSpec] = F(..., "Vehicle file or an inline definition")
     solver: Literal["panel", "lbm", "euler", "auto", "su2_axisymmetric", "su2_3d"] = F(
-        "panel", "Panel method, built-in lattice-Boltzmann (low speed) or Euler (transonic up), 'auto' picks the built-in one by Mach, or external SU2")
+        "panel", "Panel method, built-in CFD ('auto' is the Euler solver, lattice Boltzmann an alternative up to Mach 0.3), or external SU2")
     machs: list[float] = F([0.1], "Mach numbers", min_length=1)
     alphas_deg: list[float] = F([0.0, 4.0], "Angles of attack", unit="deg", min_length=1)
     phis_deg: list[float] = F([0.0], "Roll angles of the crossflow plane", unit="deg", min_length=1)

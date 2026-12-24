@@ -17,7 +17,7 @@ from .case import FreeStream, Su2Case, Su2Options
 from .config import Reference, Wall
 from .flowfield import body_skin, cut_at_plane, nodal_values, plane_slice, revolved_skin
 from .meridian import BASE, STING, Layers, meridian_mesh, rounded_tips, wall_pieces, with_sting
-from .meshfile import Mesh
+from .meshfile import Mesh, MeshingError
 from .output import read_breakdown, read_solution, read_version
 from .space import SYMMETRY, space_mesh
 from .surface import skin_surface, symmetric
@@ -198,7 +198,7 @@ def _space(g: VehicleGeometry, case: Su2Case, layers: Layers, options: Su2Option
         half = symmetric(g, case.phi)
         skin = skin_surface(g, case.phi, half, refine=options.refine, inviscid=not case.viscous)
         return space_mesh(skin, g.length, half, layers if case.viscous else None, refine=options.refine, far=options.far)
-    except ValueError as e:
+    except MeshingError as e:
         if g.mesh is None:
             raise
         mesh = _space(replace(g, mesh=None), case, layers, options)

@@ -23,6 +23,7 @@ from .grids import stretched_edges
 from .problem import Problem
 from .voxel import crossings
 
+_SLOWEST = 0.17                 # Mach number; slower flows settle ever more slowly, and loads differ by 1 / sqrt(1 - M^2), 1.5%
 _NARROWEST = 0.1                # radius of a base in diameters of the body; smaller flat ends are edges of fins
 _CORNERS = 96                   # of a cylinder
 _COARSEST = 1.4                 # cells across the body on the coarsest grid of the multigrid cycle, or up to twice as many
@@ -36,10 +37,10 @@ class EulerRun:
     friction_resolved = False
     steps_per_call = 1
     window = 12
-    limit = 180
+    limit = 300
 
     def __init__(self, problem: Problem):
-        self._mach = problem.case.mach
+        self._mach, self._speed = problem.case.mach, max(problem.case.mach, _SLOWEST)
         coarser = int(np.log2(problem.case.cells_per_diameter / _COARSEST))
         edges = stretched_edges(problem.mesh, problem.spacing, problem.case.far * problem.width, multiple=2**coarser, symmetric=problem.symmetric)
         self.cells = int(np.prod([len(e) - 1 for e in edges]))
@@ -48,7 +49,7 @@ class EulerRun:
         tails = ends if problem.nose_first else []
         self.base = "covered" if tails else "doubtful" if ends and problem.reference.flow[2] < 0.0 else "solved"
         beyond = 2.0 * edges[2][0] - edges[2][1]
-        self._solver = EulerSolver(with_tails(problem.mesh, tails, beyond), edges, self._mach, problem.reference.flow, symmetric=problem.symmetric,
+        self._solver = EulerSolver(with_tails(problem.mesh, tails, beyond), edges, self._speed, problem.reference.flow, symmetric=problem.symmetric,
                                    device=problem.device, dtype=problem.dtype, levels=coarser + 1)
         self._level = self._solver.levels[0]
         self._body = np.arange(len(self._level.point))          # pieces of wall that are not on a tail
@@ -64,14 +65,14 @@ class EulerRun:
 
     def surface(self) -> np.ndarray:
         pressure = self._level.wall_pressure(self._level.primitive(self._solver.state)).cpu().double().numpy()[self._body]
-        return (pressure[None] - 1.0 / GAMMA) / (0.5 * self._mach**2)
+        return (pressure[None] - 1.0 / GAMMA) / (0.5 * self._speed**2)
 
     def blocks(self) -> list[Block]:
         inner = (slice(None), *[slice(GHOST, -GHOST)] * 3)
         rho, *velocity, pressure = self._level.primitive(self._solver.state)[inner].cpu().numpy()
         velocity = np.stack(velocity)
-        mach = np.sqrt((velocity**2).sum(0) * rho / (GAMMA * pressure))
-        return [Block(self._level.grid, self._level.air, velocity / self._mach, (pressure - 1.0 / GAMMA) / (0.5 * self._mach**2), mach)]
+        mach = np.sqrt((velocity**2).sum(0) * rho / (GAMMA * pressure)) * (self._mach / self._speed)
+        return [Block(self._level.grid, self._level.air, velocity / self._speed, (pressure - 1.0 / GAMMA) / (0.5 * self._speed**2), mach)]
 
 
 @dataclass

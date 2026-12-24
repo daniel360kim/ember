@@ -22,6 +22,7 @@ from ...geometry.model import FinGeometry, TriMesh, VehicleGeometry
 from .case import to_flow
 from .gmsh_session import gmsh_session
 from .meridian import BASE, STING, WallPiece, rounded_tips, wall_pieces, with_sting
+from .meshfile import MeshingError
 
 _TIP = 0.025                        # radius over diameter up to which a pointed tip is rounded
 _SHARP = np.radians(20.0)           # an edge where the skin turns more than this gets small triangles
@@ -197,7 +198,7 @@ def _fin_bands(g: VehicleGeometry, fin: FinGeometry, detail: float) -> list[np.n
     """
     under = g.radius(fin.z_root_le - np.linspace(0.01, 0.99, 33) * fin.root_chord)
     if not (under > 0.0).any():
-        raise ValueError(f"the fins {fin.name!r} do not touch the body; check their position")
+        raise MeshingError(f"the fins {fin.name!r} do not touch the body; check their position")
     depth = fin.body_radius - 0.5 * under[under > 0.0].min()
     joints = fin.z_root_le - np.unique([z for s in g.segments for z in (s.z[0], s.z[-1])])
     out = []
@@ -271,7 +272,8 @@ def _plate(rounded: bool, thickness: float, fine: bool, wedge: bool) -> tuple[np
     edge, height = ((0.0, 0.146, 0.5), (0.0, 0.707, 1.0)) if fine else ((0.0, 0.5), (0.0, 1.0))
     front = thickness * np.array(edge)
     if wedge:
-        return np.append(front, [1.0 - min(3.0 * thickness, 0.25), 1.0]), np.append(height, [1.0, 0.0])
+        # Closed any faster, the rear of a thick fin loses its load: air leaves the side as from a real one.
+        return np.append(front, [1.0 - min(6.0 * thickness, 0.5), 1.0]), np.append(height, [1.0, 0.0])
     if rounded and fine:
         return np.append(front, 1.0 - front[::-1]), np.append(height, height[::-1])
     return np.array([0.0, 1.0]), np.ones(2)
@@ -322,9 +324,11 @@ def _from_triangles(g: VehicleGeometry, mesh: TriMesh, phi: float, half: bool, s
     solid = _solid(to_flow(mesh.vertices, g.length, phi), mesh.faces)
     if inviscid:
         solid += _sting_solid(g, phi)
+    solid = solid.simplify(1e-3 * g.ref_diameter)       # drops the slivers left where parts were united
+    solid = solid.trim_by_plane((1.0, 0.0, 0.0), _blunt_from(g))
     if half:
         solid = solid.trim_by_plane((0.0, 1.0, 0.0), 0.0)
-    clean = solid.simplify(1e-3 * g.ref_diameter).to_mesh64()      # drops the slivers left where parts were united
+    clean = solid.to_mesh64()
     vertices, faces = np.array(clean.vert_properties)[:, :3], np.array(clean.tri_verts).astype(int)
     if half:
         faces = faces[~(np.abs(vertices[faces][:, :, 1]) < _ON_PLANE).all(axis=1)]
@@ -346,8 +350,15 @@ def _from_triangles(g: VehicleGeometry, mesh: TriMesh, phi: float, half: bool, s
     corners = out.points[out.triangles]
     edges = np.linalg.norm(corners - np.roll(corners, 1, axis=1), axis=2)
     if edges.min() < 0.02 * size.fin_edge:
-        raise ValueError("remeshing the skin of the CAD model left degenerate triangles")
+        raise MeshingError("remeshing the skin of the CAD model left degenerate triangles")
     return out
+
+
+def _blunt_from(g: VehicleGeometry) -> float:
+    """Station (x, m) in front of which a pointed nose is cut off, since layers of cells would be needles on it."""
+    nose = wall_pieces(g)[0]
+    pointed = rounded_tips([nose], g.ref_diameter, _TIP)[0].x[0] > nose.x[0]
+    return float(np.interp(0.5 * _TIP * g.ref_diameter, nose.r, nose.x)) if pointed else -g.length
 
 
 def _solid(vertices: np.ndarray, faces: np.ndarray):
@@ -359,13 +370,13 @@ def _solid(vertices: np.ndarray, faces: np.ndarray):
     try:
         return Manifold(Mesh64(np.ascontiguousarray(vertices, np.float64), np.ascontiguousarray(faces, np.uint64)))
     except ManifoldError as e:
-        raise ValueError(f"the skin of the CAD model is not a closed surface: {e}") from e
+        raise MeshingError(f"the skin of the CAD model is not a closed surface: {e}") from e
 
 
 def _sting_solid(g: VehicleGeometry, phi: float):
     """The sting of :func:`with_sting`, a little thinner than the base so that no slivers appear between their facets."""
     r = 0.97 * g.base_radius
-    piece = with_sting([WallPiece(BASE, np.full(2, g.length), np.array([r, 0.0]), BASE)], g.ref_diameter)[-1]
+    piece = rounded_tips(with_sting([WallPiece(BASE, np.full(2, g.length), np.array([r, 0.0]), BASE)], g.ref_diameter), g.ref_diameter, 0.05)[-1]
     z, radius = g.length - np.append(g.length - 0.1 * g.ref_diameter, piece.x)[::-1], np.append(r, piece.r)[::-1]
     solid = hollow((z, radius), (z, np.zeros(len(z))), 48)
     return _solid(to_flow(solid.vertices, g.length, phi), solid.faces)
@@ -456,6 +467,7 @@ def _finished(points: np.ndarray, triangles: np.ndarray, entity: np.ndarray, pat
     """Wind all triangles outward and check that the skin is closed. ``entity`` tells which triangles were meshed together."""
     if half:
         points[np.abs(points[:, 1]) < _ON_PLANE, 1] = 0.0
+        points, triangles, entity, patch = _without_ears(points, triangles, entity, patch)
     triangles = _wound_alike(triangles, entity, int(entity.max()) + 1)
     p = points[triangles]
     if (np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]) * p.mean(axis=1)).sum() < 0.0:
@@ -463,8 +475,15 @@ def _finished(points: np.ndarray, triangles: np.ndarray, entity: np.ndarray, pat
     edges, times = np.unique(np.sort(_edges(triangles), axis=1), axis=0, return_counts=True)
     rim = edges[times == 1]
     if times.max() > 2 or (len(rim) and not (half and (points[rim][..., 1] == 0.0).all())):
-        raise ValueError("the mesh of the skin has holes or overlaps; check that fins and body parts of the vehicle join cleanly")
+        raise MeshingError("the mesh of the skin has holes or overlaps; check that fins and body parts of the vehicle join cleanly")
     return Surface(points, triangles, patch, markers, titles)
+
+
+def _without_ears(points: np.ndarray, triangles: np.ndarray, entity: np.ndarray, patch: np.ndarray):
+    """Drop triangles with all corners on the symmetry plane, as they occur at a pointed tip. They enclose nothing."""
+    kept = (points[triangles][..., 1] != 0.0).any(axis=1)
+    used, corners = np.unique(triangles[kept], return_inverse=True)
+    return points[used], corners.reshape(-1, 3), entity[kept], patch[kept]
 
 
 def _edges(triangles: np.ndarray) -> np.ndarray:
