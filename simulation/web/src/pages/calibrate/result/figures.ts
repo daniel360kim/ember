@@ -25,22 +25,25 @@ function flownOf({ apogee, instruments }: Calibration): { height: string; deviat
   if (!apogee?.flown || !scale) return null; // older results do not say
   const deviation = (apogee.flown * scale.deviation) / scale.value;
   const decimals = decimalsOf(deviation);
-  return { height: apogee.flown.toFixed(decimals), deviation: deviation.toFixed(decimals), off: apogee.after / apogee.flown - 1 };
+  const text = (value: number) => value.toLocaleString("en-US", { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+  return { height: text(apogee.flown), deviation: text(deviation), off: apogee.after / apogee.flown - 1 };
 }
 
 /** The highest point: as recorded, as the instrument would show it after the calibration, and as the rocket itself has it. */
 function apogeeOf(result: Calibration): Figure[] {
   const { apogee, window: [, end], horizon } = result;
   if (!apogee) return [];
-  const { recorded, before, after, low, high } = apogee;
+  const { recorded, before, after, low, expected, high } = apogee;
   const flown = flownOf(result);
-  const range = end < horizon && low !== undefined && high !== undefined ? [formatNumber(low, 4), formatNumber(high, 4)] : null;
   return [
-    {
-      id: "recorded", label: "Apogee, recorded", value: formatNumber(recorded, 4), unit: "m", beside: range ? `foretold ${range.join(" to ")}` : "",
-      hint: `Highest reading of the instrument.${range ? ` Nine of ten flights that fit the log until ${formatNumber(end, 3)} s reach between ${range.join(" and ")} m on it.` : ""}`,
-    },
-    { id: "apogee", label: "Apogee, calibrated", value: formatNumber(after, 4), unit: "m", beside: `was ${formatNumber(before, 4)}`, hint: "What the instrument would have shown in the calibrated flight." },
+    { id: "recorded", label: "Apogee, recorded", value: formatNumber(recorded, 4), unit: "m", beside: "", hint: "Highest reading of the instrument" },
+    ...(end < horizon && expected !== undefined
+      ? [{
+          id: "foretold", label: "Apogee, foretold", value: formatNumber(expected, 4), unit: "m", beside: `${formatNumber(low, 3)}–${formatNumber(high, 3)}`,
+          hint: `What the log until ${formatNumber(end, 3)} s lets expect of the instrument. Nine out of ten flights that fit it, with their gusts and small errors, get to between ${formatNumber(low, 4)} and ${formatNumber(high, 4)} m. This is their median.`,
+        }]
+      : []),
+    { id: "apogee", label: "Apogee, calibrated", value: formatNumber(after, 4), unit: "m", beside: `was ${formatNumber(before, 4)}`, hint: "What the instrument would have shown in the calibrated flight" },
     ...(flown ? [{ id: "flown", label: "Rocket itself", value: flown.height, unit: "m", beside: `± ${flown.deviation}`, hint: "How high the calibrated rocket gets. A barometer shows something else, because it takes the air for warmer or colder than it is." }] : []),
   ];
 }

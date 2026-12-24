@@ -82,7 +82,7 @@ export interface Calibration {
   errors: Record<string, { strength: number; time: number }>;
   /**
    * What the instrument shows of the highest point, and how high the calibrated rocket itself is `flown`, which results of older versions lack. Where the
-   * window ends before that, `low` to `high` holds nine of ten flights that fit the log until then; in older results also where it does not.
+   * window ends before that, also what the log until then foretells: the median `expected`, and `low` to `high` for nine of ten flights. Older results always have these.
    */
   apogee: { recorded: number; before: number; after: number; flown?: number; low?: number; expected?: number; high?: number } | null;
   log: { name: string; liftoff: { time: number; uncertainty: number; method: string }; states: [string, number][] };

@@ -13,15 +13,20 @@ test("the height of the rocket is told from what its altimeter shows", () => {
   expect(shown).toEqual([["Apogee, recorded", "577.5", ""], ["Apogee, calibrated", "577.9", "was 661"], ["Rocket itself", "592", "± 15"], ["Altitude off by", "0.40", "was 47"]]);
   expect(heightText(result(ROCKET))).toBe("The calibrated rocket itself gets to 592 ± 15 m: by this fit the barometer shows 2.3 % too little.");
   expect(heightText(result({ ...ROCKET, flown: 578.2 }))).toBe("");
+  const high = result({ recorded: 5231, before: 4840, after: 5234, flown: 5357.2 }, { instruments: [{ ...scale, deviation: 0.007 }] });
+  expect(figuresOf(high).slice(0, 3).map(({ value, beside }) => [value, beside])).toEqual([["5,231", ""], ["5,234", "was 4,840"], ["5,357", "± 38"]]);
 });
 
 test("a part of a log foretells the rest, and the whole of it only repeats itself", () => {
   const foretold = { ...ROCKET, low: 573.7, expected: 578.9, high: 581.4 };
-  const [recorded] = figuresOf(result(foretold, { window: [0, 5] }));
-  expect([recorded!.beside, recorded!.hint]).toEqual(["foretold 573.7 to 581.4", "Highest reading of the instrument. Nine of ten flights that fit the log until 5 s reach between 573.7 and 581.4 m on it."]);
+  const [recorded, expected] = figuresOf(result(foretold, { window: [0, 5] }));
+  expect(recorded).toMatchObject({ value: "577.5", beside: "" });
+  expect(expected).toMatchObject({
+    label: "Apogee, foretold", value: "578.9", beside: "574–581",
+    hint: "What the log until 5 s lets expect of the instrument. Nine out of ten flights that fit it, with their gusts and small errors, get to between 573.7 and 581.4 m. This is their median.",
+  });
   // Older results have such a range in any case, and do not say how high the rocket itself was.
   const { flown: _, ...older } = foretold;
   const texts = figuresOf(result(older));
   expect(texts.map((f) => f.label)).toEqual(["Apogee, recorded", "Apogee, calibrated", "Altitude off by"]);
-  expect(texts.some(({ beside, hint }) => `${beside}${hint}`.includes("573.7"))).toBe(false);
 });
