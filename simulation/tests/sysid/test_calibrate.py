@@ -14,7 +14,7 @@ from point_mass import PointMass
 from synthetic import altimeter_csv
 
 from ember_sim import jobs
-from ember_sim.core.params import EpisodeParams
+from ember_sim.core.params import PARAMS, EpisodeParams
 from ember_sim.runs import RunStore
 from ember_sim.sim.dispersion import sample_dispersions
 from ember_sim.sim.result import Flight
@@ -24,7 +24,7 @@ from ember_sim.sysid.calibrate import calibrate
 from ember_sim.sysid.experiment import Experiment
 from ember_sim.sysid.unknowns import episode_unknowns, given_unknowns
 
-
+USUAL = {p.name: p.spread for p in PARAMS}
 #: A measured temperature, which makes heights by barometer good to one percent instead of four.
 WEATHER = {"atmosphere": {"model": "offset", "ground_temperature": 288.15, "ground_pressure": 101325.0}}
 
@@ -81,7 +81,7 @@ def test_what_is_given_is_in_doubt_unless_it_was_measured(rocket, tmp_path, spar
     guessed = calibrate(ask(["thrust_scale", "ca_scale"]))
     assert given(guessed) == {"dry_mass_scale": pytest.approx(0.0305, abs=1e-3), "wind_offset.east": 3.0, "wind_offset.north": 3.0, "launch_tilt.x": 0.0175, "launch_tilt.y": 0.0175}
     assert [g["name"] for g in guessed.report()["given"]] == list(given(guessed)) and (guessed.fit.z[-5:] == 0.0).all()
-    assert "launch_tilt.y" not in [u.name for u in given_unknowns(episode_unknowns(["launch_tilt"]), weighed=False, weather_known=True)]
+    assert "launch_tilt.y" not in [u.name for u in given_unknowns(episode_unknowns(["launch_tilt"], USUAL), USUAL, weighed=False, weather_known=True)]
 
     document = sparrow[0].model_dump(mode="json", by_alias=True)
     document["stages"][0]["measured"] = {"mass": 0.1, "cg": [0, 0, 0.3]}
@@ -186,8 +186,8 @@ def test_refusals_say_what_to_do(rocket, tmp_path, change, message):
 
 def test_scales_of_parameters():
     """The spread for randomization counts as one standard deviation; factors are as often halved as doubled."""
-    thrust, lag, delay, east = (episode_unknowns([name])[0] for name in ("thrust_scale", "gimbal_tau_scale", "ignition_delay", "wind_offset.east"))
+    thrust, lag, delay, east = (episode_unknowns([name], USUAL)[0] for name in ("thrust_scale", "gimbal_tau_scale", "ignition_delay", "wind_offset.east"))
     assert thrust.value(1.0) == pytest.approx(1 / 0.95, rel=1e-3) and thrust.value(-1.0) == pytest.approx(0.95, rel=1e-3)
     assert lag.value(1.0) * lag.value(-1.0) == pytest.approx(1.0) and east.value(2.0) == 6.0 and east.component == 0
     assert delay.bounds[0] == 0.0 and delay.value(1.0) == pytest.approx(0.1), "a delay cannot be negative"
-    assert [u.name for u in episode_unknowns(["gimbal_bias", "gimbal_bias.y"])] == ["gimbal_bias.x", "gimbal_bias.y"]
+    assert [u.name for u in episode_unknowns(["gimbal_bias", "gimbal_bias.y"], USUAL)] == ["gimbal_bias.x", "gimbal_bias.y"]

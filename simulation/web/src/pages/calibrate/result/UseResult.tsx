@@ -3,8 +3,8 @@ import { api } from "../../../api/client";
 import type { VehicleSpec } from "../../../api/specs";
 import type { RunInfo } from "../../../api/types";
 import { href, navigate } from "../../../app/router";
+import { useVehicleParameters } from "../../../domain/parameters";
 import { setIn } from "../../../lib/path";
-import { useParameters } from "../../../state/catalog";
 import { useRun } from "../../../state/runs";
 import { useVehicle, vehicle } from "../../../state/vehicle";
 import { Button, CheckIcon, Dialog, tip, toast, useCommands } from "../../../ui";
@@ -43,7 +43,7 @@ const inShort = (estimates: readonly ParameterEstimate[]): string => listed(esti
 
 function Ways({ run, result, onClose }: { run: RunInfo; result: Calibration; onClose: () => void }) {
   const draft = useVehicle((s) => s.draft)!;
-  const { data: parameters } = useParameters();
+  const parameters = useVehicleParameters();
   const flight = useFlight();
   const kept = lasting(result.parameters);
   const left = result.parameters.length - kept.length;

@@ -55,6 +55,7 @@ from ..dynamics.interfaces import EpisodeContext
 from ..dynamics.plant import Plant
 from ..runs import Snapshot
 from ..sim.assemble import build_loop
+from ..sim.dispersion import usual_dispersions
 from ..sim.loop import LoopMemory
 from ..sim.vehicle import Vehicle, compile_vehicle, find_vehicle
 from ..spec.environment import LaunchSpec
@@ -230,6 +231,7 @@ class RocketVecEnv:
         num_envs, obs_dim, act_dim: batch size and widths.
         dt: control period, s.
         max_episode_steps: no episode lasts longer.
+        randomization: what differs between the rockets, that of ``spec`` or the usual one.
         task, interface, loop, plant: the pieces, for whoever needs to look inside.
         difficulty: see :meth:`set_difficulty`.
     """
@@ -245,7 +247,8 @@ class RocketVecEnv:
         self.num_envs = spec.num_envs
 
         place = dict(device=self.device, dtype=dtype)
-        self.task = build_task(spec.task, self.vehicle, dt=self.dt, randomization=spec.randomization).to(**place)
+        self.randomization = spec.randomization or usual_dispersions(self.vehicle.configurations[0].built.geometry, "recovery")
+        self.task = build_task(spec.task, self.vehicle, dt=self.dt, randomization=self.randomization).to(**place)
         self.interface = copy.deepcopy(build_interface(spec.policy, self.task.facts, self.vehicle, base_dir=base)).to(**place)
         self.loop = build_loop(self.vehicle, estimator=spec.estimator, guidance=self.task.guidance, controller=None, dt=self.dt).to(**place)
         self.plant = copy.deepcopy(self.vehicle.plant).to(**place)
@@ -424,7 +427,7 @@ class RocketVecEnv:
     def _episodes(self, n: int, generator: torch.Generator, difficulty: float) -> EnvState:
         """``n`` fresh episodes, up to and including their first observation."""
         like = dict(device=self.device, dtype=self.dtype)
-        ep = sample_episodes(self.spec.randomization, n, generator, fraction=difficulty, **like)
+        ep = sample_episodes(self.randomization, n, generator, fraction=difficulty, **like)
         t, x, ctx = self.task.start(self.plant, ep, generator, difficulty)
         x, launched = self._on_course(t, x, ctx)
         u = torch.zeros(n, self.plant.controls.dim, **like)

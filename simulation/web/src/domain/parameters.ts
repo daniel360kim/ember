@@ -1,7 +1,10 @@
-import type { Dispersion } from "../api/specs";
-import type { ParameterInfo } from "../api/types";
+import { useMemo } from "react";
+import type { Dispersion, DispersionSpec } from "../api/specs";
+import type { Analysis, ParameterInfo } from "../api/types";
 import { formatQuantity, humanize } from "../lib/format";
 import type { UnitMeta } from "../lib/units";
+import { useParameters } from "../state/catalog";
+import { useVehicle } from "../state/vehicle";
 
 /** Units people think in; the registry of episode parameters lists only the stored ones. */
 const DISPLAY: Record<string, UnitMeta> = {
@@ -48,14 +51,30 @@ export function parametersByGroup(parameters: readonly ParameterInfo[]): [string
   return [...groups];
 }
 
+// --- usual spreads -------------------------------------------------------------------------
+
+/** The parameters with the spreads that are usual for a rocket. */
+export const parametersFor = (known: readonly ParameterInfo[], { spreads }: Pick<Analysis, "spreads">): ParameterInfo[] => known.map((p) => ({ ...p, spread: spreads[p.name] ?? p.spread }));
+
+/** The same for the open vehicle, or for any rocket as long as nothing is known about this one. Null until the list is there. */
+export function useVehicleParameters(): ParameterInfo[] | null {
+  const { data } = useParameters();
+  const analysis = useVehicle((s) => s.analysis);
+  return useMemo(() => data && (analysis ? parametersFor(data, analysis) : data), [data, analysis]);
+}
+
 /** Uniform over the usual spread, as round numbers in the unit people see. The air as a whole moves sideways but does not rise or sink. */
 export function typicalDispersion(parameter: ParameterInfo): Dispersion {
   const { name, spread } = parameter;
   const { display_scale: scale = 1 } = parameterUnit(parameter);
-  const [low, high] = (spread ?? [0, 0]).map((limit) => (scale === 1 ? limit : Number((limit * scale).toPrecision(2)) / scale)) as [number, number];
+  const [low, high] = spread.map((limit) => (scale === 1 ? limit : Number((limit * scale).toPrecision(2)) / scale)) as [number, number];
   return name === "wind_offset" ? { distribution: "uniform", low: [low, low, 0], high: [high, high, 0] } : { distribution: "uniform", low, high };
 }
 
-/** Every parameter that has a usual spread, varied over it. */
-export const typicalDispersions = (parameters: readonly ParameterInfo[]): Record<string, Dispersion> =>
-  Object.fromEntries(parameters.filter((p) => p.spread).map((p) => [p.name, typicalDispersion(p)]));
+/** Every parameter varied over its usual spread. */
+export const typicalDispersions = (parameters: readonly ParameterInfo[]): Record<string, Dispersion> => Object.fromEntries(parameters.map((p) => [p.name, typicalDispersion(p)]));
+
+/** What it means when a mission, a comparison, a search or a training says nothing about dispersions. `groups`: those that make a difference to it. */
+export const usualDispersions = (parameters: readonly ParameterInfo[], groups: readonly string[]): DispersionSpec => ({
+  enabled: true, parameters: typicalDispersions(parameters.filter((p) => groups.includes(p.group))),
+});

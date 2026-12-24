@@ -360,8 +360,8 @@ export interface EvaluationSpec {
   guidance: GuidanceSpec;
   /** Controllers to compare */
   contenders: Contender[];
-  /** Variation between flights, the same for every controller */
-  dispersions: DispersionSpec;
+  /** Variation between flights, the same for every controller; blank varies everything over the spread that is usual for this vehicle */
+  dispersions: DispersionSpec | null;
   /** Flights per controller */
   flights: number;
   /** Largest initial tilt [deg] */
@@ -793,8 +793,8 @@ export interface MissionSpec {
   simulation: SimulationSpec;
   /** Number of flights; the first is always nominal */
   flights: number;
-  /** Variation between flights */
-  dispersions: DispersionSpec;
+  /** Variation between flights; blank varies everything over the spread that is usual for this vehicle */
+  dispersions: DispersionSpec | null;
   /** Random seed */
   seed: number;
 }
@@ -1371,8 +1371,8 @@ export interface TrainingSpec {
   environment: EnvironmentSpec;
   /** What to learn */
   task: AscentTask | LandingTask;
-  /** Domain randomisation */
-  randomization: DispersionSpec;
+  /** Domain randomisation; blank varies everything over the spread that is usual for this vehicle */
+  randomization: DispersionSpec | null;
   /** Iterations over which randomisation grows from zero to full */
   randomization_ramp: number;
   /** What the policy's inputs come from */
@@ -1458,8 +1458,8 @@ export interface TuneSpec {
   method: "cma" | "gradient";
   /** 0 minimises the average cost, 1 the worst flights */
   robustness: number;
-  /** Variation between flights */
-  dispersions: DispersionSpec;
+  /** Variation between flights; blank varies everything over the spread that is usual for this vehicle */
+  dispersions: DispersionSpec | null;
   /** Flights per candidate */
   flights: number;
   /** Search iterations */

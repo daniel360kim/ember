@@ -1,13 +1,11 @@
 import { expect, test } from "vitest";
-import parameters from "../../../../mock/fixtures/parameters.json";
 import schemas from "../../../../mock/fixtures/schemas.json";
 import type { VehicleSpec } from "../../../api/specs";
-import type { JsonSchema, ParameterInfo } from "../../../api/types";
+import type { JsonSchema } from "../../../api/types";
 import { compassPoint } from "../../../domain/weather";
 import { defaultMission, forVehicle, launchText, problemsOf, suggestedName, variableGroups, withFlights, type Mission } from "./mission";
 
 const schema = (schemas as unknown as Record<string, JsonSchema>).mission!;
-const list = parameters as unknown as ParameterInfo[];
 
 function vehicle(name: string, gimbal: boolean, chute = true): VehicleSpec {
   return { name, stages: [{ body: [], parts: chute ? [{ type: "parachute" }] : [], motors: [{ name: "main", gimbal: gimbal ? { limit_deg: 5 } : null }] }] } as unknown as VehicleSpec;
@@ -37,17 +35,14 @@ test("any other one leans into the wind and has nothing to steer with", () => {
   expect(forVehicle(steered, atlas)).toBe(steered);
 });
 
-test("a batch varies what matters to the flight, and keeps what somebody has chosen", () => {
-  const batch = withFlights(defaultMission(schema, sparrow, 0.6), 100, sparrow, list);
-  expect(batch.flights).toBe(100);
-  const varied = Object.keys(batch.dispersions.parameters);
-  expect(varied).toContain("thrust_scale");
-  expect(varied).toContain("chute_cd_scale");
-  expect(varied).not.toContain("gimbal_bias");
-  expect(varied).not.toContain("gyro_bias");
-  expect(batch.dispersions.parameters.wind_offset).toMatchObject({ low: [-3, -3, 0], high: [3, 3, 0] });
+test("a batch varies as usual, and keeps what somebody has chosen", () => {
+  const batch = withFlights(defaultMission(schema, sparrow, 0.6), 100);
+  expect(batch).toMatchObject({ flights: 100, dispersions: null });
+  expect(variableGroups(batch, sparrow)).toEqual(["motor", "mass", "aero", "air", "launch", "recovery"]);
+  // Nothing was chosen in the settings of an older Studio.
+  expect(withFlights({ ...batch, flights: 1, dispersions: { enabled: true, parameters: {} } }, 100).dispersions).toBeNull();
   const own: Mission = { ...batch, flights: 1, dispersions: { enabled: true, parameters: { thrust_scale: { distribution: "uniform", low: 0.9, high: 1.1 } } } };
-  expect(withFlights(own, 50, sparrow, list).dispersions).toBe(own.dispersions);
+  expect(withFlights(own, 50).dispersions).toBe(own.dispersions);
   expect(variableGroups(defaultMission(schema, atlas, 1), atlas)).toContain("sensor");
   expect(variableGroups(defaultMission(schema, vehicle("Bare", true, false), 1), vehicle("Bare", true, false))).not.toContain("recovery");
 });

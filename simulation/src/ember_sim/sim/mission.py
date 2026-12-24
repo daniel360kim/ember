@@ -27,9 +27,9 @@ import torch
 from ..core.params import EpisodeParams
 from ..dynamics.plant import Plant
 from ..runs import Run, json_safe
-from ..spec import (BodyTube, EnvironmentSpec, EstimatorSpec, Gimbal, LaunchSpec, LqrSpec, MissionSpec, MotorMount, NoseCone, Parachute, SimulationSpec, Stage,
+from ..spec import (BodyTube, DispersionSpec, EnvironmentSpec, EstimatorSpec, Gimbal, LaunchSpec, LqrSpec, MissionSpec, MotorMount, NoseCone, Parachute, SimulationSpec, Stage,
                     Turbulence, VehicleSpec)
-from .dispersion import sample_dispersions
+from .dispersion import sample_dispersions, usual_dispersions
 from .flight import FlightSimulator, FlightStopped, Progress, Rhs
 from .loop import ClosedLoop
 from .result import Flight
@@ -147,6 +147,18 @@ def simulator_for(mission: MissionSpec, vehicle: Vehicle, *, base_dir: str | Pat
     return FlightSimulator(vehicle, mission.simulation, mission.launch, _flight_computer(mission, vehicle, base_dir), rhs=rhs)
 
 
+def dispersions_of(mission: MissionSpec, vehicle: Vehicle) -> DispersionSpec:
+    """What varies between the flights of a mission: what it says, or all that matters to them over its usual spread."""
+    if mission.dispersions is not None:
+        return mission.dispersions
+    built = vehicle.configurations[0].built
+    matters = {
+        "gimbal": vehicle.gimbal is not None, "sensor": mission.controller.type != "none" and mission.estimator.type != "truth",
+        "recovery": bool(built.recovery) and mission.simulation.stop in ("landing", "time"),
+    }
+    return usual_dispersions(built.geometry, *(group for group, does in matters.items() if not does))
+
+
 def _flight_computer(mission: MissionSpec, vehicle: Vehicle, base_dir: str | Path | None) -> ClosedLoop | None:
     from ..control.factory import build_controller
     from .assemble import build_loop
@@ -166,7 +178,7 @@ def _campaign(mission: MissionSpec, base_dir: str | Path | None, progress: Progr
         progress(0.0, "building the vehicle")
     sim = build_simulator(mission, base_dir=base_dir)
     like = sim.vehicle.plant.mass.air_mass
-    ep = sample_dispersions(mission.dispersions, mission.flights, mission.seed, dtype=like.dtype, device=like.device)
+    ep = sample_dispersions(dispersions_of(mission, sim.vehicle), mission.flights, mission.seed, dtype=like.dtype, device=like.device)
     return ep, _batches(sim, ep, mission.seed, progress, should_stop)
 
 

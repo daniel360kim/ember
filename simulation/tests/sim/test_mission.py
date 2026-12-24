@@ -10,18 +10,20 @@ from pathlib import Path
 import numpy as np
 import pytest
 import torch
+from control.hopper import hopper
 from flight_vehicles import VACUUM, chute, motor, stage, vehicle
 
 import ember_sim.sim.mission as mission_module
 from ember_sim import jobs
+from ember_sim.core.param_defs import PARAM_INDEX
 from ember_sim.dynamics import compiled
 from ember_sim.runs import RunStore
 from ember_sim.sim.dispersion import sample_dispersions
 from ember_sim.sim.flight import FlightSimulator
-from ember_sim.sim.mission import build_simulator, run_mission
+from ember_sim.sim.mission import build_simulator, dispersions_of, run_mission
 from ember_sim.sim.result import Flight
 from ember_sim.sim.statistics import HEADLINES
-from ember_sim.spec import DispersionSpec, LaunchSpec, MissionSpec, PidSpec, SimulationSpec
+from ember_sim.spec import DispersionSpec, EstimatorSpec, LaunchSpec, MissionSpec, PidSpec, SimulationSpec
 from ember_sim.studio.configs import load_job
 
 
@@ -60,6 +62,15 @@ def test_a_batch_does_not_depend_on_how_it_is_split(monkeypatch):
     assert whole.rows[0]["parameters"] == {} and whole.rows[1]["parameters"].keys() == {"thrust_scale", "launch_tilt"}
     apogees = [r["apogee"] for r in whole.rows]
     assert np.corrcoef([r["parameters"].get("thrust_scale", 1.0) for r in whole.rows], apogees)[0, 1] > 0.99
+
+
+def test_flights_that_nobody_has_said_more_about_differ_in_all_that_matters_to_them():
+    groups = lambda **kw: {PARAM_INDEX[name].group for name in run_mission(mission(flights=2, dispersions=None, **kw)).rows[1]["parameters"]}  # noqa: E731
+    assert groups() == {"motor", "mass", "aero", "air", "launch", "recovery"}, "nobody steers it, and it comes down on a parachute"
+    assert "recovery" not in groups(simulation=SimulationSpec(stop="apogee", physics=VACUUM))
+    steered = mission(vehicle=hopper(), dispersions=None, controller=PidSpec(), estimator=EstimatorSpec(type="mahony"))
+    varied = dispersions_of(steered, build_simulator(steered, native=False).vehicle).parameters
+    assert {"gimbal_bias", "gyro_bias", "deploy_delay"} < varied.keys()
 
 
 def test_unsuccessful_flights_are_kept_beyond_the_limit(monkeypatch):

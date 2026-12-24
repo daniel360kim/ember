@@ -160,7 +160,7 @@ class TrainingSpec(Spec):
     vehicle: Union[str, VehicleSpec] = F(..., "Vehicle file or an inline definition")
     environment: EnvironmentSpec = F(doc="Nominal air; randomisation is applied on top", default_factory=EnvironmentSpec)
     task: TaskSpec = F(doc="What to learn", default_factory=AscentTask)
-    randomization: DispersionSpec = F(doc="Domain randomisation", default_factory=lambda: DispersionSpec.typical())
+    randomization: Optional[DispersionSpec] = F(None, "Domain randomisation; blank varies everything over the spread that is usual for this vehicle")
     randomization_ramp: int = F(0, "Iterations over which randomisation grows from zero to full", ge=0)
     estimator: EstimatorSpec = F(doc="What the policy's inputs come from", default_factory=lambda: EstimatorSpec(type="noisy"))
     policy: PolicyNetSpec = F(doc="Network", default_factory=PolicyNetSpec)

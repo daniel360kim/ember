@@ -127,7 +127,6 @@ export const usable = (wanted: readonly string[], situation: Situation): string[
 
 /** "±5 %": how far a parameter is usually off. */
 export function spreadText({ nominal, spread, ...parameter }: Pick<ParameterInfo, "nominal" | "spread" | "unit">): string {
-  if (!spread) return "";
   const factor = parameter.unit === "x";
   const { unit, scale } = factor ? { unit: "%", scale: 100 } : displayUnit(parameterUnit(parameter));
   const [low, high] = spread.map((v) => (v - nominal) * scale) as [number, number];

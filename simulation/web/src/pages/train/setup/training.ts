@@ -89,7 +89,7 @@ export function problemsOf(training: TrainingSetup): FieldError[] {
   if (policy.action === "residual" && policy.residual_base === null) at("policy.residual_base", "Say which controller it corrects");
   if (algorithm.type === "sac" && policy.type === "gru") at("policy.type", "SAC learns from single remembered steps, in which a recurrent network has no past. Use an MLP with some history");
   if (algorithm.type === "es" && rockets % algorithm.population !== 0) at("num_envs", `Has to be a multiple of the population, ${algorithm.population}. Best is ${algorithm.population * algorithm.episodes}, which flies all episodes at once`);
-  for (const [name, { distribution, low, high }] of Object.entries(randomization.enabled ? randomization.parameters : {})) {
+  for (const [name, { distribution, low, high }] of Object.entries(randomization?.enabled ? randomization.parameters : {})) {
     const highs = [high ?? low].flat();
     if (distribution !== "fixed" && [low].flat().some((v, i) => (highs[i] ?? highs[0]!) < v)) at(`randomization.parameters.${name}.high`, "Lies below the lower limit");
   }
@@ -119,9 +119,9 @@ export function policyText({ policy }: TrainingSetup): string {
 }
 
 export function spreadText({ randomization, environment }: TrainingSetup): string {
-  const count = randomization.enabled ? Object.keys(randomization.parameters).length : 0;
-  const wind = windText(environment);
-  return `${count === 0 ? "Nothing varies" : `${plural(count, "parameter")} vary`}, ${wind}`;
+  const count = randomization?.enabled ? Object.keys(randomization.parameters).length : 0;
+  const varied = randomization === null ? "All varies as usual" : count === 0 ? "Nothing varies" : `${plural(count, "parameter")} vary`;
+  return `${varied}, ${windText(environment)}`;
 }
 
 export const budgetText = ({ num_envs, iterations, max_minutes: limit }: TrainingSetup): string => `${num_envs} rockets, ${plural(iterations, "iteration")}${limit ? `, ${formatNumber(limit)} min at most` : ""}`;

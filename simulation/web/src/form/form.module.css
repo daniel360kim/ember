@@ -386,6 +386,11 @@
   gap: var(--s2);
 }
 
+.spreadActions {
+  display: flex;
+  gap: 2px;
+}
+
 .spreadGroups {
   color: var(--text-dim);
   font-size: var(--fs-sm);

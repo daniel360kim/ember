@@ -17,8 +17,9 @@ from ember_sim.learn.policy import ActorNet
 from ember_sim.runs import Snapshot
 from ember_sim.sim.adaptive import integrate
 from ember_sim.sim.assemble import build_loop
+from ember_sim.sim.dispersion import usual_dispersions
 from ember_sim.sim.flight import FlightSimulator
-from ember_sim.spec import AscentTask, DispersionSpec, LandingTask, LaunchSpec, PidSpec, PolicyNetSpec, SimulationSpec
+from ember_sim.spec import AscentTask, LandingTask, LaunchSpec, PidSpec, PolicyNetSpec, SimulationSpec
 from ember_sim.studio.configs import load_job
 
 
@@ -46,7 +47,7 @@ def test_gradients_match_finite_differences(task, policy, steps):
 
     Without free play in the linkage, whose gradient is deliberately not the exact one.
     """
-    varied = DispersionSpec.typical()
+    varied = usual_dispersions(atlas().configurations[0].built.geometry)
     del varied.parameters["gimbal_backlash"]
     env = make_env(training(task, envs=2, policy=policy, randomization=varied), atlas(task.type, free_play=False), dtype=F64)
     actor = lively_actor(env)
@@ -174,7 +175,8 @@ def test_difficulty_scales_starts_and_randomisation():
 
 
 def test_pd_control_keeps_the_atlas_upright_and_no_control_does_not():
-    """Half of the rockets fly with the firmware's PID structure without its integral, half with a fixed nozzle."""
+    """Half of the rockets fly with the firmware's PID structure without its integral, half with a fixed nozzle. With the
+    usual spreads these gains lose about one in twenty."""
     env = make_env(training(AscentTask(start="flight", max_tilt_deg=30.0), envs=32, estimator="noisy"))
     env.reset()
     pd = PidController.from_spec(PidSpec(ki=0.0), atlas(), dt=env.dt).to(env.dtype).requires_grad_(False)
@@ -188,7 +190,7 @@ def test_pd_control_keeps_the_atlas_upright_and_no_control_does_not():
             losses += step.terminated
             arrivals += step.success
             assert torch.equal(step.success, step.truncated), "burnout ends an ascent well, and only burnout does"
-    assert losses[steered].sum() == 0 and arrivals[steered].sum() > 3
+    assert losses[steered].sum() < 2 and arrivals[steered].sum() > 3
     assert losses[~steered].sum() > 10
 
 

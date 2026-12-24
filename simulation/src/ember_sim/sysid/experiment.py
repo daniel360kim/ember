@@ -21,6 +21,7 @@ from scipy.ndimage import maximum_filter1d
 from ..core.constants import G0
 from ..core.params import EpisodeParams, param_slice
 from ..environment.gravity import normal_gravity
+from ..sim.dispersion import usual_spreads
 from ..sim.result import Flight
 from ..spec.control import EstimatorSpec, GuidanceSpec, LqrSpec
 from ..spec.environment import EnvironmentSpec, Turbulence
@@ -183,9 +184,10 @@ class Experiment:
 
     def __init__(self, spec: CalibrationSpec, log: FlightLog, *, base_dir: str | Path | None = None):
         self.spec, self.log, self.notes = spec, log, list(log.notes)
-        self.episode = episode_unknowns(spec.parameters)
         environment = self._still_air(spec.environment)
         self.vehicle, self.simulator = self._build(environment, base_dir)
+        spreads = usual_spreads(self.vehicle.configurations[0].built.geometry)
+        self.episode = episode_unknowns(spec.parameters, spreads)
         names = self._quantities()
         self.gravity = G0 if environment.gravity == "constant" else float(normal_gravity(environment.site.latitude_deg, environment.site.elevation))
         station = self.vehicle.spec.avionics.station
@@ -198,7 +200,7 @@ class Experiment:
         self.record = np.concatenate([s.value for s in self.sampled])
         self.fitted = np.concatenate([self._in_window(s) for s in self.sampled])
         self.instruments = self._instrument_errors(environment)
-        self.given = given_unknowns(self.episode, weighed=all(stage.measured is not None for stage in self.vehicle.spec.stages),
+        self.given = given_unknowns(self.episode, spreads, weighed=all(stage.measured is not None for stage in self.vehicle.spec.stages),
                                     weather_known=environment.atmosphere.model == "profile")
         self.unknowns = [*self.episode, *self.instruments.values(), *self.given]
         self.nominal = self.fly(np.zeros((1, len(self.unknowns))))[0]

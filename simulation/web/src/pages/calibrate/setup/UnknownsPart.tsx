@@ -1,4 +1,4 @@
-import { useParameters } from "../../../state/catalog";
+import { useVehicleParameters } from "../../../domain/parameters";
 import { Button, Checkbox, ResetIcon, tip } from "../../../ui";
 import { Block } from "../../../form/Block";
 import styles from "../calibrate.module.css";
@@ -13,7 +13,7 @@ interface UnknownsPartProps {
 
 /** What may differ from the vehicle file. What the log is likely to tell is ticked and comes first. */
 export function UnknownsPart({ situation, chosen, onChange }: UnknownsPartProps) {
-  const { data: parameters } = useParameters();
+  const parameters = useVehicleParameters();
   const proposal = proposed(situation);
   const asked = usable(chosen ?? proposal, situation);
   const groups = offered(situation);

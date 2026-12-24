@@ -36,14 +36,6 @@ class DispersionSpec(Spec):
                 raise ValueError(f"unknown episode parameter {name!r}; known: {', '.join(PARAM_INDEX)}")
         return v
 
-    @classmethod
-    def typical(cls, *groups: str) -> "DispersionSpec":
-        """Uniform over the suggested spread of every parameter (optionally only some groups)."""
-        return cls(parameters={
-            p.name: Dispersion(low=p.spread[0], high=p.spread[1])
-            for p in PARAM_INDEX.values() if p.spread and (not groups or p.group in groups)
-        })
-
 
 class MissionSpec(Spec):
     name: str = F("flight", "Name shown in the run list")
@@ -55,5 +47,5 @@ class MissionSpec(Spec):
     guidance: GuidanceSpec = F(doc="Attitude reference", default_factory=GuidanceSpec)
     simulation: SimulationSpec = F(doc="Numerics", default_factory=SimulationSpec)
     flights: int = F(1, "Number of flights; the first is always nominal", ge=1, le=100000)
-    dispersions: DispersionSpec = F(doc="Variation between flights", default_factory=lambda: DispersionSpec(enabled=False))
+    dispersions: Optional[DispersionSpec] = F(None, "Variation between flights; blank varies everything over the spread that is usual for this vehicle")
     seed: int = F(0, "Random seed")

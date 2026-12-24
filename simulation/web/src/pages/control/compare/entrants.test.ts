@@ -1,15 +1,13 @@
 import { expect, test } from "vitest";
-import parameters from "../../../../mock/fixtures/parameters.json";
 import schemas from "../../../../mock/fixtures/schemas.json";
 import type { EvaluationSpec } from "../../../api/specs";
-import type { ControllerSpec, JsonSchema, ParameterInfo, RunInfo } from "../../../api/types";
+import type { ControllerSpec, JsonSchema, RunInfo } from "../../../api/types";
 import { emptyValue, fits, modelShape } from "../../../form/schema";
 import { conditionsOf, FIRST_CONDITIONS } from "../conditions";
 import type { Design } from "../page";
 import { compareConfig, comparisonName, contendersOf, entrantsFor, FIRST_COMPARISON, PRESENT_ENTRANT, repeated, usualChoice } from "./entrants";
 
 const { mission, evaluate } = schemas as unknown as Record<string, JsonSchema>;
-const known = parameters as unknown as ParameterInfo[];
 const pid = emptyValue(modelShape(mission!, "PidSpec")) as ControllerSpec;
 const design: Design = { controller: pid, estimator: { type: "mahony", rate: null } };
 const saved = (id: string, controller: ControllerSpec) => ({ id, name: id, controller, estimator: design.estimator });
@@ -37,7 +35,7 @@ test("results go by name, so names are made unique", () => {
 
 test("the job has every field of its specification", () => {
   const chosen = entrantsFor(mission!, design, [], [training("a", "done")]).flatMap((g) => g.entrants);
-  const config = compareConfig(FIRST_COMPARISON, chosen, design, FIRST_CONDITIONS, evaluate!, known);
+  const config = compareConfig(FIRST_COMPARISON, chosen, design, FIRST_CONDITIONS, evaluate!);
   const shape = modelShape(evaluate!, "EvaluationSpec");
   if (shape.kind !== "object") throw new Error("the specification is an object");
   for (const [name, value] of Object.entries(config)) expect(fits(shape.fields.find((f) => f.name === name)!.shape, value), name).toBe(true);
@@ -52,13 +50,13 @@ test("names a comparison after who takes part", () => {
 
 test("an earlier comparison can be set up again as it was, whatever is on the page now", () => {
   const settings = { ...FIRST_COMPARISON, flights: 320, tiltDeg: 5, lostDeg: 30 };
-  const conditions = { ...FIRST_CONDITIONS, wind: 6, turbulence: 0, rod: 2.4 };
+  const conditions = { ...FIRST_CONDITIONS, wind: 6, turbulence: 0, rod: 2.4, dispersions: { enabled: true, parameters: { thrust_scale: { distribution: "uniform" as const, low: 0.9, high: 1.1 } } } };
   const chosen = entrantsFor(mission!, design, [saved("soft", { ...pid, kp: 0.5 } as ControllerSpec)], []).flatMap((g) => g.entrants).slice(0, 3);
-  const first = compareConfig(settings, chosen, design, conditions, evaluate!, known) as EvaluationSpec;
+  const first = compareConfig(settings, chosen, design, conditions, evaluate!) as EvaluationSpec;
   const again = repeated(first);
   const other: Design = { controller: { ...pid, kp: 2 } as ControllerSpec, estimator: { type: "truth", rate: null } };
   const offered = entrantsFor(mission!, other, [], [], again.again).flatMap((g) => g.entrants);
-  const second = compareConfig(again, offered.filter((e) => again.chosen!.includes(e.id)), other, conditionsOf(first), evaluate!, known);
+  const second = compareConfig(again, offered.filter((e) => again.chosen!.includes(e.id)), other, conditionsOf(first), evaluate!);
   expect(second.contenders.map(({ name, controller }) => ({ name, controller }))).toEqual(first.contenders.map(({ name, controller }) => ({ name, controller })));
   expect(second.contenders.every((c) => c.estimator?.type === "mahony")).toBe(true);
   expect([second.flights, second.initial_tilt_deg, second.max_tilt_deg, second.environment, second.launch, second.dispersions]).toEqual([320, 5, 30, first.environment, first.launch, first.dispersions]);

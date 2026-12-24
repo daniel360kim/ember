@@ -2,6 +2,7 @@ import type { VehicleSpec } from "../src/api/specs";
 import type { Analysis, BodyComponent, MassLine, MeshComponent, Part, Schemas, Steering } from "../src/api/types";
 import { complete, shapeOf } from "../src/form/schema";
 import materials from "./fixtures/materials.json";
+import parameters from "./fixtures/parameters.json";
 import schemas from "./fixtures/schemas.json";
 
 /** Sample vehicles, with rough formulas in place of the simulator's analysis and mesher. */
@@ -188,16 +189,19 @@ export function analyze(spec: VehicleSpec): Analysis {
   const cg = { loaded: cgOf(loadedItems), empty: cgOf(dryItems) };
   const margin = (station: number) => (cp === null ? null : (station - cp) / diameter);
   const total = sum(loadedItems);
+  const finned = spec.stages[0]!.parts.some((part) => part.type === "fin_set");
+  const [centre, force] = finned ? [0.26 * diameter, 0.1] : [0.69 * diameter, 0.21];
   return {
     length, diameter, ref_area: (Math.PI * diameter ** 2) / 4, geometry: `${length.toFixed(4)}x${diameter.toFixed(4)}x${slope.toFixed(3)}`,
     mass: { total, dry: total - propellant, propellant },
     cg, cp,
-    stability: { loaded: margin(cg.loaded), empty: margin(cg.empty), doubt: spec.stages[0]!.parts.some((part) => part.type === "fin_set") ? 0.15 : 0.4 },
+    stability: { loaded: margin(cg.loaded), empty: margin(cg.empty), doubt: finned ? 0.15 : 0.4 },
     inertia: { loaded: inertiaOf(loadedItems), empty: inertiaOf(dryItems) },
     thrust_to_weight: motors.length ? (motors.length * F15.average_thrust) / (total * 9.80665) : null,
     motors, items: loadedItems,
     stations: Object.fromEntries([...placed.map((p) => [p.part.name, [p.aft, p.fore]]), ...spec.stages[0]!.motors.map((m) => [m.name, [m.station, m.station + F15.length]])]),
     steering: steer(spec, total, slope * ((Math.PI * diameter ** 2) / 4) * ((cp ?? 0) - cg.empty), cg.empty, inertiaOf(dryItems)[0]!),
+    spreads: { ...Object.fromEntries(parameters.map((p) => [p.name, p.spread as [number, number]])), cp_shift: [-centre!, centre!], cn_scale: [1 - force!, 1 + force!] },
     aero_database: spec.aero.database ? { file: spec.aero.database, problem: null } : null,
     warnings: (margin(cg.loaded) ?? 0) < 1 && !spec.stages[0]!.motors.some((m) => m.gimbal) ? ["The static margin is below one calibre"] : [],
   };

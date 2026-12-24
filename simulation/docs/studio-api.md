@@ -40,7 +40,7 @@ Unknown coefficients (the panel method has no drag) are `null`.
 | `GET /api/meta` | version, torch version, devices, workspace and runs folder, tool availability `{cad, gmsh, su2, compiler, onnx, gymnasium}` |
 | `GET /api/schemas` | `{name: JSON Schema}` for vehicle, mission, training, aero, evaluate, tune, calibrate, optimize; includes the defaults of nested objects |
 | `GET /api/channels` | `sim.result.CHANNELS` as JSON |
-| `GET /api/parameters` | `core.param_defs.PARAMS` as JSON |
+| `GET /api/parameters` | `core.param_defs.PARAMS` as JSON; the usual spreads of a certain vehicle are in its analysis |
 | `GET /api/materials` | materials and finishes |
 
 ## Vehicles
@@ -61,13 +61,16 @@ A vehicle id is the file stem in `<workspace>/configs/vehicles`.
 | `POST /api/vehicles/cad` | `{spec, stage}` | how the CAD model of a stage was understood: `{findings: [{topic, text, confidence}], parts: [{name, inside, mass, cg, material, volume, external, color}], transform, warnings}` |
 | `POST /api/vehicles/aero` | `{spec, machs, alphas_deg, altitude, power_on, database?}` | `{mach, alpha_deg, series: {ca, cn, cm, cp, cn_alpha, ca_friction, ca_pressure, ca_base}, air: {density, pressure, temperature, sound_speed, viscosity}, warnings}`, each series `[mach][alpha]`, `air` the standard atmosphere at the altitude; `database` is a file name in `configs/aero` or the id of an aero run, in place of the one the vehicle names |
 
-`Analysis = {length, diameter, ref_area, mass: {total, dry, propellant}, cg: {loaded, empty}, cp, stability: {loaded, empty, doubt}, inertia: {loaded, empty}, thrust_to_weight, motors: [{mount, name, count, impulse, average_thrust, burn_time, class, diameter, length, mass}], items: [{name, kind, mass, cg, computed}], stations: {name: [aft, fore]}, steering, geometry, aero_database, warnings: [..]}`
+`Analysis = {length, diameter, ref_area, mass: {total, dry, propellant}, cg: {loaded, empty}, cp, stability: {loaded, empty, doubt}, inertia: {loaded, empty}, thrust_to_weight, motors: [{mount, name, count, impulse, average_thrust, burn_time, class, diameter, length, mass}], items: [{name, kind, mass, cg, computed}], stations: {name: [aft, fore]}, steering, spreads: {name: [low, high]}, geometry, aero_database, warnings: [..]}`
 
 `computed` is the mass of a weighed component by its size and material, else null. `steering` is null without a
 gimbal, else what the gimbal has to overcome (`studio/steering.py` has the theory): `{mount, pivot, speed, aero, gimbal,
 top_speed, balance_speed, min_gain, max_incidence_deg, growth_rate}`. `aero` and `gimbal` are the moments about the
 CG in N m per degree, of angle of attack and of deflection, at each airspeed in `speed`; `aero` is positive when it
 turns the rocket over. `min_gain` is the smallest proportional gain that holds it up to `top_speed`, the end of the burn.
+
+`spreads` are the usual limits of every episode parameter for this vehicle. They are what varies in a mission, a comparison, a
+search of gains or a training whose `dispersions` or `randomization` are null.
 
 `geometry` is a fingerprint of the external shape. Whatever was computed for the same shape carries the same one.
 `aero_database` is null when the vehicle names no database, else `{file, problem}`. With a `problem` (another shape, no

@@ -5,7 +5,7 @@ import { guessText } from "../../../domain/pace";
 import { RunList } from "../../../domain/RunList";
 import { MOST_COMPARED } from "../../../domain/slots";
 import { formatNumber, plural } from "../../../lib/format";
-import { useMeta, useParameters } from "../../../state/catalog";
+import { useMeta } from "../../../state/catalog";
 import { useRuns } from "../../../state/runs";
 import { useVehicle } from "../../../state/vehicle";
 import { Button, Checkbox, CompareIcon, Field, NumberField, TextField, tip, useCommands } from "../../../ui";
@@ -114,11 +114,10 @@ export function StartComparison({ schema, mission, design }: CompareSetupProps) 
   const { chosen } = useEntrants(mission, design);
   const vehicle = useVehicle((s) => s.draft)!;
   const invalid = useVehicle((s) => s.errors.length > 0);
-  const { data: parameters } = useParameters();
   const { busy, start } = useStart("evaluate");
   const empty = chosen.find((e) => !canSteer({ ...design, controller: e.controller }));
-  const reason = invalid ? "The design is not valid" : !parameters ? "Loading" : chosen.length < 2 ? "Choose at least two controllers" : empty ? `${empty.name} needs a training to come from` : null;
-  const run = () => void start({ ...compareConfig(settings, chosen, design, conditions, schema, parameters!), vehicle });
+  const reason = invalid ? "The design is not valid" : chosen.length < 2 ? "Choose at least two controllers" : empty ? `${empty.name} needs a training to come from` : null;
+  const run = () => void start({ ...compareConfig(settings, chosen, design, conditions, schema), vehicle });
   useCommands([{ id: "control.compare", section: "Control", title: "Start the comparison", icon: CompareIcon, keys: "mod+enter", disabled: reason !== null || busy, run }]);
   return (
     <span {...tip(reason ?? "Start the comparison", { keys: reason ? undefined : "mod+enter" })}>

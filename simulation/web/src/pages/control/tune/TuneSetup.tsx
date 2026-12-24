@@ -3,7 +3,6 @@ import { CONTROLLERS } from "../../../domain/controllers";
 import { guessText } from "../../../domain/pace";
 import { RunList } from "../../../domain/RunList";
 import { formatNumber } from "../../../lib/format";
-import { useParameters } from "../../../state/catalog";
 import { useVehicle } from "../../../state/vehicle";
 import { Button, Checkbox, Field, NumberField, Segmented, Slider, SlidersIcon, TextField, tip, useCommands } from "../../../ui";
 import styles from "../control.module.css";
@@ -133,12 +132,11 @@ export function StartTuning({ schema, design }: TuneSetupProps) {
   const conditions = usePage((s) => s.conditions);
   const vehicle = useVehicle((s) => s.draft)!;
   const invalid = useVehicle((s) => s.errors.length > 0);
-  const { data: parameters } = useParameters();
   const { busy, start } = useStart("tune");
   const { controller } = design;
   const fields = tunedFields(schema, CONTROLLERS[controller.type].model, controller, settings.bounds);
-  const reason = invalid ? "The design is not valid" : !parameters ? "Loading" : tuningProblem(fields, settings, controller);
-  const run = () => void start({ ...tuneConfig(settings, fields, design, conditions, schema, parameters!), vehicle });
+  const reason = invalid ? "The design is not valid" : tuningProblem(fields, settings, controller);
+  const run = () => void start({ ...tuneConfig(settings, fields, design, conditions, schema), vehicle });
   useCommands([{ id: "control.tune", section: "Control", title: "Start the search", icon: SlidersIcon, keys: "mod+enter", disabled: reason !== null || busy, run }]);
   return (
     <span {...tip(reason ?? "Start the search", { keys: reason ? undefined : "mod+enter" })}>

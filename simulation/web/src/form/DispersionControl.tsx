@@ -1,12 +1,11 @@
 import { useState } from "react";
 import type { Dispersion } from "../api/specs";
 import type { ParameterInfo } from "../api/types";
-import { parameterGroup, parameterLabel, parametersByGroup, parameterUnit, typicalDispersion, typicalDispersions } from "../domain/parameters";
+import { parameterGroup, parameterLabel, parametersByGroup, parameterUnit, typicalDispersion, typicalDispersions, useVehicleParameters } from "../domain/parameters";
 import { cx } from "../lib/dom";
 import { NO_VALUE } from "../lib/format";
 import { pathKey } from "../lib/path";
 import { unitLabel } from "../lib/units";
-import { useParameters } from "../state/catalog";
 import { Button, Checkbox, IconButton, Menu, MoreIcon, NumberField, tip, type MenuEntry } from "../ui";
 import { BlockHeader, Messages } from "./Block";
 import { useForm, type WidgetProps } from "./context";
@@ -26,13 +25,13 @@ interface DispersionControlProps extends WidgetProps<Dispersions | null> {
 
 /** What varies between flights: every episode parameter with a check box and its limits. */
 export function DispersionControl({ value, onChange, path, groups, expanded = false }: DispersionControlProps) {
-  const { data, error } = useParameters();
-  const parameters = groups ? data?.filter((p) => groups.includes(p.group) || (value && p.name in value)) : data;
+  const known = useVehicleParameters();
+  const parameters = groups ? known?.filter((p) => groups.includes(p.group) || (value && p.name in value)) : known;
   const { errors } = useForm();
   /** Groups that somebody has opened, or closed if they were open from the start. */
   const [turned, setTurned] = useState<ReadonlySet<string>>(new Set());
   const chosen = value ?? {};
-  if (!parameters) return <p className="dim">{error ? error.message : "Loading"}</p>;
+  if (!parameters) return <p className="dim">Loading</p>;
 
   const set = (name: string, dispersion: Dispersion | null) => {
     const { [name]: _, ...others } = chosen;

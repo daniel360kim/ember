@@ -1,7 +1,6 @@
 import { expect, test } from "vitest";
-import parameters from "../../../../mock/fixtures/parameters.json";
 import schemas from "../../../../mock/fixtures/schemas.json";
-import type { ControllerSpec, JsonSchema, ParameterInfo } from "../../../api/types";
+import type { ControllerSpec, JsonSchema } from "../../../api/types";
 import { CONTROLLERS } from "../../../domain/controllers";
 import { emptyValue, fits, modelShape } from "../../../form/schema";
 import type { Against } from "../compare/ranking";
@@ -10,7 +9,6 @@ import type { Design } from "../page";
 import { atTheEdge, comparisonRows, FIRST_TUNING, outcomeText, TUNED, tuneConfig, tunedFields, tuningProblem, type TuneSummary } from "./tuning";
 
 const schema = (schemas as unknown as Record<string, JsonSchema>).tune!;
-const known = parameters as unknown as ParameterInfo[];
 const controllerOf = (type: ControllerSpec["type"], changes: object = {}) => ({ ...(emptyValue(modelShape(schema, CONTROLLERS[type].model)) as object), ...changes }) as ControllerSpec;
 const fieldsOf = (controller: ControllerSpec, bounds = {}) => tunedFields(schema, CONTROLLERS[controller.type].model, controller, bounds);
 const design = (controller: ControllerSpec): Design => ({ controller, estimator: { type: "mahony", rate: null } });
@@ -38,13 +36,12 @@ test("says why a search cannot start", () => {
 
 test("the job has every field of its specification, and only the ticked gains", () => {
   const pid = controllerOf("pid");
-  const config = tuneConfig(FIRST_TUNING, fieldsOf(pid, { ki: { on: false, low: 0.1, high: 1 } }), design(pid), FIRST_CONDITIONS, schema, known);
+  const config = tuneConfig(FIRST_TUNING, fieldsOf(pid, { ki: { on: false, low: 0.1, high: 1 } }), design(pid), FIRST_CONDITIONS, schema);
   expect(Object.keys(config.bounds)).toEqual(["kp", "kd"]);
   expect(config.environment).toMatchObject({ wind: { model: "power_law", speed: 2.5 }, turbulence: { model: "dryden", intensity: 0.15 } });
-  expect(Object.keys(config.dispersions.parameters)).toEqual(expect.arrayContaining(["thrust_scale", "gimbal_bias", "gyro_bias"]));
-  expect(Object.keys(config.dispersions.parameters)).not.toContain("chute_cd_scale");
+  expect(config.dispersions).toBeNull(); // for the server, which knows the shape of the rocket, to fill in
   expect(config.launch).toMatchObject({ mode: "rail", rail_length: 1.8, elevation_deg: 90 });
-  expect(tuneConfig(FIRST_TUNING, fieldsOf(pid), design(pid), { ...FIRST_CONDITIONS, rod: null }, schema, known).launch.mode).toBe("pad");
+  expect(tuneConfig(FIRST_TUNING, fieldsOf(pid), design(pid), { ...FIRST_CONDITIONS, rod: null }, schema).launch.mode).toBe("pad");
   const shape = modelShape(schema, "TuneSpec");
   if (shape.kind !== "object") throw new Error("the specification is an object");
   for (const [name, value] of Object.entries(config)) expect(fits(shape.fields.find((f) => f.name === name)!.shape, value), name).toBe(true);

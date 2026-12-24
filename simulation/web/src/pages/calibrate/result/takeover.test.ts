@@ -27,9 +27,9 @@ test("a batch varies by what is left open, and as usual where nothing was found"
 
 test("the mission goes on from the one that is set", () => {
   const vehicle = { stages: [{ motors: [{ gimbal: null }], parts: [] }] } as unknown as VehicleSpec;
-  const mission = { name: "x", flights: 1, controller: { type: "none" }, estimator: { type: "truth" }, dispersions: { enabled: true, parameters: {} } } as unknown as Mission;
+  const mission = { name: "x", flights: 1, controller: { type: "none" }, estimator: { type: "truth" }, dispersions: null } as unknown as Mission;
   const one = missionWith(mission, vehicle, corrections(estimates, parameters), parameters, false);
-  expect([one.flights, one.dispersions.parameters.thrust_scale!.distribution, one.dispersions.parameters.ca_scale!.distribution]).toEqual([1, "fixed", "uniform"]);
+  expect(one).toMatchObject({ flights: 1, dispersions: { parameters: { thrust_scale: { distribution: "fixed" }, ca_scale: { distribution: "uniform" } } } });
   expect(missionWith(mission, vehicle, {}, parameters, true).flights).toBe(200);
   const own = { ...mission, flights: 500, dispersions: { enabled: true, parameters: { ca_scale: { distribution: "uniform" as const, low: 0.8, high: 1.2 } } } };
   expect(missionWith(own, vehicle, remainders(estimates, parameters), parameters, true)).toMatchObject({ flights: 500, dispersions: { parameters: { ca_scale: { low: 0.8 }, thrust_scale: { distribution: "normal" } } } });

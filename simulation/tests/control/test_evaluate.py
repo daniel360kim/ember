@@ -174,7 +174,7 @@ def test_the_run_holds_report_and_pictures(flown):
 
 
 def test_starting_tilts_are_spread_evenly_and_leave_the_nominal_flight_alone():
-    ep = starts(specification(Contender(name="none", controller=NoController()), flights=20_000, initial_tilt_deg=4.0))
+    ep = starts(specification(Contender(name="none", controller=NoController()), flights=20_000, initial_tilt_deg=4.0), CROOKED)
     size = np.degrees(ep.launch_tilt.norm(dim=-1).numpy())
     assert size[0] == 0.0 and 3.9 < size.max() < 4.0 and np.mean(size < 2.0) == pytest.approx(0.25, abs=0.01)
     assert abs(ep.launch_tilt.mean(0)).max() < 1e-3

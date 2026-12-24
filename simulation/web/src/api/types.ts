@@ -87,7 +87,8 @@ export interface ParameterInfo {
   unit: string;
   group: string;
   doc: string;
-  spread: [number, number] | null;
+  /** Usual limits. Some depend on the shape of the rocket; its analysis has them. */
+  spread: [number, number];
 }
 
 export interface Materials {
@@ -176,6 +177,8 @@ export interface Analysis {
   stations: Record<string, [number, number]>;
   /** Null without a gimbal. */
   steering: Steering | null;
+  /** Usual limits of every episode parameter for this rocket, by name. */
+  spreads: Record<string, [number, number]>;
   /** The database the vehicle names, and why the flight model leaves it out if it does. */
   aero_database: { file: string; problem: string | null } | null;
   warnings: string[];

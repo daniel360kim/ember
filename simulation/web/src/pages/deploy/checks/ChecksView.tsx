@@ -21,7 +21,7 @@ export function RunChecks({ board, schemas }: ChecksProps) {
   const many = useStartBatch(board, schemas);
   const [missing, few] = [rehearsal === null || rehearsal instanceof Error, batch === null || batch instanceof Error];
   const busy = flying.one || flying.many || many.busy;
-  const ready = obstacle === null && choice.conditions !== null && many.ready;
+  const ready = obstacle === null && choice.conditions !== null;
   const run = () => {
     if (missing) one.start();
     if (few) many.start();

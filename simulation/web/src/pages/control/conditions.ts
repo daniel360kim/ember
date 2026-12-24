@@ -1,6 +1,5 @@
 import type { DispersionSpec, EnvironmentSpec, LaunchSpec } from "../../api/specs";
-import type { JsonSchema, ParameterInfo } from "../../api/types";
-import { typicalDispersions } from "../../domain/parameters";
+import type { JsonSchema } from "../../api/types";
 import { emptyValue, modelShape } from "../../form/schema";
 import type { Design } from "./page";
 
@@ -11,7 +10,7 @@ export interface Conditions {
   turbulence: number;
   /** Length along which a vertical rail or rod guides the rocket, m; null for a pad without one. */
   rod: number | null;
-  /** Null for everything that matters, over its usual spread. */
+  /** Null for everything over the spread that is usual for the vehicle. */
   dispersions: DispersionSpec | null;
 }
 
@@ -20,11 +19,6 @@ export const FIRST_CONDITIONS: Conditions = { wind: 2.5, turbulence: 0.15, rod: 
 
 /** Groups of episode parameters that make a difference while a controller steers. Perfect knowledge has no sensor errors. */
 export const groupsFor = ({ estimator }: Pick<Design, "estimator">): string[] => ["motor", "gimbal", "mass", "aero", "air", "launch", ...(estimator.type === "truth" ? [] : ["sensor"])];
-
-export function dispersionsOf({ dispersions }: Conditions, design: Pick<Design, "estimator">, parameters: readonly ParameterInfo[]): DispersionSpec {
-  const groups = groupsFor(design);
-  return dispersions ?? { enabled: true, parameters: typicalDispersions(parameters.filter((p) => groups.includes(p.group))) };
-}
 
 /** `schema`: of any job. */
 export function environmentOf({ wind, turbulence }: Conditions, schema: JsonSchema): EnvironmentSpec {
@@ -43,6 +37,6 @@ export function launchOf({ rod }: Conditions, schema: JsonSchema): LaunchSpec {
 }
 
 /** Those of an earlier job. The first searches knew no launch and started from a pad. */
-export const conditionsOf = ({ environment: { wind, turbulence }, launch, dispersions }: { environment: EnvironmentSpec; launch?: LaunchSpec; dispersions: DispersionSpec }): Conditions => ({
+export const conditionsOf = ({ environment: { wind, turbulence }, launch, dispersions }: { environment: EnvironmentSpec; launch?: LaunchSpec; dispersions: DispersionSpec | null }): Conditions => ({
   wind: wind.model === "none" ? 0 : wind.speed, turbulence: turbulence.model === "none" ? 0 : turbulence.intensity, rod: launch?.mode === "rail" ? launch.rail_length : null, dispersions,
 });

@@ -18,7 +18,7 @@ def test_schemas_describe_every_document_with_its_defaults(client):
     training = schemas["training"]["properties"]
     assert training["num_envs"]["default"] == 256
     assert training["algorithm"]["default"]["type"] == "bptt"
-    assert "thrust_scale" in training["randomization"]["default"]["parameters"]  # computed by a function
+    assert schemas["evaluate"]["properties"]["launch"]["default"]["mode"] == "pad"  # computed by a function
     length = schemas["vehicle"]["$defs"]["BodyTube"]["properties"]["length"]
     assert length["unit"] == "m" and length["display_unit"] == "mm" and length["description"] == "Length"
 

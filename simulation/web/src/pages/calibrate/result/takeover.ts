@@ -1,7 +1,7 @@
 import type { Dispersion, VehicleSpec } from "../../../api/specs";
 import type { ParameterInfo } from "../../../api/types";
-import { typicalDispersions } from "../../../domain/parameters";
-import { FLIGHTS, variableGroups, type Mission } from "../../fly/setup/mission";
+import { usualDispersions } from "../../../domain/parameters";
+import { FLIGHTS, variableGroups, varies, type Mission } from "../../fly/setup/mission";
 import type { ParameterEstimate } from "../calibration";
 
 /** What was found, in the form in which flights take it. */
@@ -28,14 +28,13 @@ export function corrections(estimates: readonly ParameterEstimate[], parameters:
 export function remainders(estimates: readonly ParameterEstimate[], parameters: readonly ParameterInfo[]): Record<string, Dispersion> {
   const kept = lasting(estimates);
   return Object.fromEntries(parameters.filter((p) => kept.some((e) => e.parameter === p.name)).map((p): [string, Dispersion] => {
-    const [low, high] = p.spread ?? [p.nominal, p.nominal];
+    const [low, high] = p.spread;
     return [p.name, { distribution: "normal", low: components(kept, p, (e) => e.value - 2 * e.deviation, low), high: components(kept, p, (e) => e.value + 2 * e.deviation, high) }];
   }));
 }
 
 /** A mission with what was found: one flight that is corrected by it, or a batch that varies around it. All else varies as usual, or as was set. */
 export function missionWith(mission: Mission, vehicle: VehicleSpec, found: Record<string, Dispersion>, parameters: readonly ParameterInfo[], batch: boolean): Mission {
-  const groups = variableGroups(mission, vehicle);
-  const others = mission.flights > 1 && Object.keys(mission.dispersions.parameters).length > 0 ? mission.dispersions.parameters : typicalDispersions(parameters.filter((p) => groups.includes(p.group)));
-  return { ...mission, name: "", flights: batch ? Math.max(mission.flights, FLIGHTS) : 1, dispersions: { enabled: true, parameters: { ...others, ...found } } };
+  const others = mission.flights > 1 && varies(mission) ? mission.dispersions : usualDispersions(parameters, variableGroups(mission, vehicle));
+  return { ...mission, name: "", flights: batch ? Math.max(mission.flights, FLIGHTS) : 1, dispersions: { enabled: true, parameters: { ...others!.parameters, ...found } } };
 }
