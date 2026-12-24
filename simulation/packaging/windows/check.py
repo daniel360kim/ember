@@ -88,9 +88,18 @@ def fly(name: str, flights: int = 1) -> tuple[dict, float]:
     begun = time.monotonic()
     spec = ask("vehicles/atlas")["spec"]
     mission = {"name": name, "flights": flights, "vehicle": spec, "launch": {"mode": "rail", "rail_length": 1.8}, "controller": {"type": "pid"}, "estimator": {"type": "mahony"}}
-    run = ask("runs", {"kind": "flight", "config": mission})["id"]
-    info = wait(lambda: (i := ask(f"runs/{run}")["info"])["status"] in ("done", "failed", "stopped") and i, 240)
+    run, said = ask("runs", {"kind": "flight", "config": mission})["id"], []
+
+    def look():
+        info = ask(f"runs/{run}")["info"]
+        now = f"{info['status']} {info.get('progress_text', '')}".strip()
+        if not said or said[-1][1] != now:
+            said.append((time.monotonic() - begun, now))
+        return info["status"] in ("done", "failed", "stopped") and info
+
+    info = wait(look, 240, 0.25)
     seconds = time.monotonic() - begun
+    print(f"--- {name!r}: " + "; ".join(f"{t:.1f} s {what}" for t, what in said), flush=True)
     print(f"--- output of {name!r}\n" + call(f"runs/{run}/artifacts/output.txt").decode(errors="replace")[-3000:], flush=True)
     if info["status"] != "done":
         raise RuntimeError(f"{info['status']}: {info.get('error')}")
