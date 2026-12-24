@@ -866,10 +866,13 @@ class _Parts:
         self.thing, self.dtype = thing, dtype
         self.numbers: dict[str, Tensor | float] = {}
         _, self.structure = _separate(thing, self.numbers.setdefault, frozenset())
+
+    @functools.cached_property
+    def data(self) -> list[Tensor]:
         tensors = [v for v in self.numbers.values() if isinstance(v, Tensor)]
-        if not all(v.is_cpu and (v.dtype == dtype or not v.is_floating_point()) for v in tensors):
+        if not all(v.is_cpu and (v.dtype == self.dtype or not v.is_floating_point()) for v in tensors):
             raise _Unsupported("it has to be on the CPU, and of one precision")
-        self.data = [self._readable(v) for v in self.numbers.values()]
+        return [self._readable(v) for v in self.numbers.values()]
 
     def _readable(self, value: Tensor | float) -> Tensor:
         if isinstance(value, float):
@@ -1676,12 +1679,17 @@ class CompiledFunctions:
         return function
 
     def __call__(self, name: str, *inputs: Any) -> Any:
-        """What the function returns for these inputs, nested like the examples. It runs as it is until there is native code."""
-        if (native := self[name]) is None:
+        """What the function returns for these inputs. It runs as it is until there is native code, and if it does not take them."""
+        native = self[name] if self.takes(name, *inputs) else None
+        if native is None:
             return self._functions[name](self._thing, *inputs)
         if name not in self._results:
             self._results[name] = assembler(self._functions[name](self._thing, *self._assemblers[name](self._examples[name])))
         return self._results[name](native([_as_rows(v, self._dtype) for v in flatten(inputs)], [True] * len(native.outputs)))
+
+    def takes(self, name: str, *inputs: Any) -> bool:
+        """Whether these inputs have the same widths as the examples."""
+        return [v.shape[1:].numel() for v in flatten(inputs)] == [v.shape[1] for v in self._examples[name]]
 
     @property
     def failure(self) -> Exception | None:

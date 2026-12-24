@@ -152,6 +152,18 @@ def test_what_cannot_be_recorded_runs_as_it_is(cache):
     torch.testing.assert_close(fast("mix", *given), restless(mixer, *given), rtol=0, atol=0)
 
 
+def test_mixed_precision_runs_as_it_is(cache):
+    """Such as a network that was trained in single precision and steers a flight in double precision."""
+    mixer, given = Mixer(), senses(5)
+    fast = compiled_mix(mixer, cache)
+    assert fast.wait()
+    mixer.matrix = mixer.matrix.float()
+    fast.refresh()
+    assert not fast.wait() and "of one precision" in str(fast.failure)
+    fast = compiled_mix(mixer, cache)
+    assert not fast.wait() and "of one precision" in str(fast.failure)
+
+
 def operators(mixer: Mixer, x: Tensor, y: Tensor, w: Tensor) -> dict:
     """Operators that have a rule though torch could express them in simpler ones, which takes it a second at the first time."""
     pairs, wide = x.unflatten(1, (2, 2)), torch.sin(x[:, :1] * torch.linspace(-1.0, 1.0, 64, dtype=x.dtype))

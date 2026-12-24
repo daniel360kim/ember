@@ -31,7 +31,7 @@ from torch import Tensor, nn
 
 from ..core.state import StateLayout
 from ..dynamics.compiled import CompiledFunctions, CompiledPlant, CompiledSource, assembler, flatten, held, threads
-from .adaptive import _EVENT_TOL, _INNER_NODES, Event, Landing, _ahead, _between, _clear_of_zero, _Run, _stride
+from .adaptive import _EVENT_TOL, _INNER_NODES, Event, Landing, Method, _ahead, _between, _clear_of_zero, _Run, _stride
 
 _PATIENCE = 0.25        # s after which the driver comes back in any case, for a look at the time or the stop button
 _MOST_EVENTS = 64       # in one leg
@@ -155,11 +155,12 @@ class _Plan:
     """A kind of leg as the driver wants to know it."""
 
     leg: _Leg
+    functions: dict[str, str]               # those in ``leg`` whose numbers may be others in the next flight, with their names in ``NativeLegs.functions``
     events: int
     stops: int
     widths: list[int]                       # of what a rocket's line consists of: time, state, tensors of the context, first derivative, ...
     context: Callable[[Sequence[Tensor]], Any]      # puts the context together again
-    kept: list[Any]                         # what the pointers in ``leg`` lead to
+    kept: list[Any]                         # what the other pointers in ``leg`` lead to
 
 
 class NativeLegs:
@@ -175,9 +176,10 @@ class NativeLegs:
 
     def __init__(self, plant: CompiledPlant, laws: Laws, computer: nn.Module | None, stops: Sequence[int], passed: Callable[[Any], Tensor]):
         self.plant, self.laws, self.computer, self.stops, self.passed = plant, laws, computer, np.array(stops, np.int8), passed
+        self._stops_without_ticks = np.where(self.stops == TICK, FOR_PYTHON, self.stops).astype(np.int8)
         self.functions: CompiledFunctions | None = None
         self.ticks: CompiledFunctions | None = None
-        self._plans: dict[str, _Plan] = {}
+        self._plans: dict[tuple[str, Method, tuple[int, ...]], _Plan] = {}
 
     def refresh(self) -> None:
         """Take note of what has been changed since the last flight, such as the gains of the controller."""
@@ -186,8 +188,8 @@ class NativeLegs:
                 functions.refresh()
 
     def ask(self, t: Tensor, x: Tensor, ctx: Any) -> None:
-        """Look the code up or start building it, given an instant of a flight for example."""
-        if self.functions is not None:
+        """Look the code up or start building it, given an instant of a flight for example. Done again only if the context has changed its form."""
+        if self.functions is not None and self.functions.takes("observe", t, x, ctx):
             return
         here = t, x, ctx
         values = {kind: function(self.laws, *here) for kind, function in _EVENTS.items()}
@@ -200,48 +202,53 @@ class NativeLegs:
 
     def ask_for_ticks(self, *example: Any) -> None:
         """The same for a control tick, given the arguments of one."""
-        if self.ticks is None:
+        if self.ticks is None or not self.ticks.takes("tick", *example):
             self.ticks = CompiledFunctions("tick", self.computer, {"tick": _ticked}, {"tick": example}, sources=SOURCES, **self.plant.build_options)
 
-    def plan(self, kind: str, run: _Run) -> _Plan | None:
-        """None as long as code is missing, but for that of the control tick: without it Python runs the flight computer."""
-        plan = self._plans.get(kind)
+    def plan(self, kind: str, run: _Run, context: Sequence[Tensor]) -> _Plan | None:
+        """None as long as code is missing, but for that of the control tick: without it Python runs the flight computer.
+        ``context`` are the tensors in that of the run."""
+        key = kind, run.method, tuple(v.shape[1] for v in context)
+        plan = self._plans.get(key) or self._planned(kind, run, context)
         if plan is None:
-            plan = self._plans[kind] = self._planned(kind, run)
-            if plan is None:
-                del self._plans[kind]
-                return None
-        tick, leg = self.ticks["tick"] if self.ticks is not None else None, plan.leg
+            return None
+        self._plans[key] = plan
+        functions, leg = {place: self.functions[name] for place, name in plan.functions.items()}, plan.leg
+        if any(f is None for f in functions.values()):
+            return None
+        for place, function in functions.items():
+            setattr(leg, place, _Function(*function.address))
+        leg.period, tick = run.sampler.period, self.ticks["tick"] if self.ticks is not None else None
         if tick is not None:
             leg.tick, leg.draws, leg.kind = _Function(*tick.address), tick.inputs[-1], self.stops.ctypes.data
+        else:
+            leg.tick, leg.draws, leg.kind = _Function(), 0, self._stops_without_ticks.ctypes.data
         return plan
 
-    def _planned(self, kind: str, run: _Run) -> _Plan | None:
-        u, ctx, parts, events = run.ctx.u, run.ctx.plant, flatten(run.ctx), self.laws.events(kind)
-        if any(a is not b for a, b in zip(parts, held(u, ctx))) or len(events) > _MOST_EVENTS:
+    def _planned(self, kind: str, run: _Run, context: Sequence[Tensor]) -> _Plan | None:
+        u, ctx, events = run.ctx.u, run.ctx.plant, self.laws.events(kind)
+        if any(a is not b for a, b in zip(context, held(u, ctx))) or len(events) > _MOST_EVENTS:
             raise ValueError("the driver needs a context that begins with what the plant takes, and cannot look out for so many events")
         plant = self.plant.native()
         if plant is None or self.functions is None:
             return None
         soon = torch.minimum(run.t_end, _ahead(run.t, self.laws.stops(run.t, run.ctx))[1])
         tried = run.t, run.x, self.plant(run.t, run.x, u, ctx), soon, run.wanted, run.last_ratio, run.active, *run.limits
-        code = {"plant": plant, "stride": self.plant.native(_stride, tried, u, ctx, **run.structure)}
-        code |= {name: self.functions[name] for name in ("ahead", "observe", "dense")}
-        code |= {"events": self.functions[f"events_{kind}"], "calm": self.functions[f"calm_{len(events)}"]}
-        if any(c is None for c in code.values()):
+        stride = self.plant.native(_stride, tried, u, ctx, **run.structure)
+        functions = {name: name for name in ("ahead", "observe", "dense")} | {"events": f"events_{kind}", "calm": f"calm_{len(events)}"}
+        if stride is None or (observe := self.functions["observe"]) is None:
             return None
-        widths, n = [v.shape[1] for v in parts], run.x.shape[1]
+        widths, n = [v.shape[1] for v in context], run.x.shape[1]
         passed, column = self.passed(run.ctx), np.arange(len(self.stops))
-        first = sum(widths[:next(k for k, v in enumerate(parts) if v is passed)])
+        first = sum(widths[:next(k for k, v in enumerate(context) if v is passed)])
         tables = dict(
             inside=np.array(_INNER_NODES), rising=np.array([e.direction >= 0 for e in events], np.int8), falling=np.array([e.direction <= 0 for e in events], np.int8),
-            terminal=np.array([e.terminal for e in events], np.int8), noted=np.where(np.isin(self.stops, (QUIET, MARKED)), first + column, -1).astype(np.int32),
-            kind=np.where(self.stops == TICK, FOR_PYTHON, self.stops).astype(np.int8))
+            terminal=np.array([e.terminal for e in events], np.int8), noted=np.where(np.isin(self.stops, (QUIET, MARKED)), first + column, -1).astype(np.int32))
         leg = _Leg(
-            **{name: _Function(*c.address) for name, c in code.items()}, **{name: v.ctypes.data for name, v in tables.items()},
-            period=run.sampler.period, event_width=_EVENT_TOL, states=n, held=sum(plant.inputs[2:]), context=sum(widths), said=sum(plant.outputs),
-            observed=sum(code["observe"].outputs), watched=len(events), stops=len(self.stops), inner=len(_INNER_NODES))
-        return _Plan(leg, len(events), len(self.stops), [1, n, *widths, n, len(events), *[1] * len(_SCALARS)], assembler(run.ctx), [code, tables])
+            plant=_Function(*plant.address), stride=_Function(*stride.address), **{name: v.ctypes.data for name, v in tables.items()},
+            event_width=_EVENT_TOL, states=n, held=sum(plant.inputs[2:]), context=sum(widths), said=sum(plant.outputs),
+            observed=sum(observe.outputs), watched=len(events), stops=len(self.stops), inner=len(_INNER_NODES))
+        return _Plan(leg, functions, len(events), len(self.stops), [1, n, *widths, n, len(events), *[1] * len(_SCALARS)], assembler(run.ctx), [plant, stride, tables])
 
 
 class NativeLeg:
@@ -252,13 +259,14 @@ class NativeLeg:
 
     def fly(self, run: _Run) -> Landing | None:
         driver = _driver(run.t.dtype, **self.legs.plant.build_options).library
-        plan = self.legs.plan(self.kind, run) if driver is not None else None
+        context = flatten(run.ctx)
+        plan = self.legs.plan(self.kind, run, context) if driver is not None else None
         if plan is None:
             return None
         rows, leg, library, lanes = len(run.t), plan.leg, _prepared(driver), 64 // run.t.element_size()
         stale = run.stale if run.stale is not None else torch.zeros_like(run.done)
         scalars = run.wanted, run.last_ratio, run.t_end, *run.limits, run.sampler.first, run.sampler.count, run.steps, run.tries, stale
-        line = torch.cat([v.to(run.t.dtype) for v in (run.t, run.x, *flatten(run.ctx), run.k1, run.watch.values, *scalars)], dim=1)
+        line = torch.cat([v.to(run.t.dtype) for v in (run.t, run.x, *context, run.k1, run.watch.values, *scalars)], dim=1)
         flags = torch.zeros(rows, len(_FLAGS) + plan.stops + plan.events, dtype=torch.int8)
         flags[:, _FLAGS.index("active")] = ~run.done[:, 0]
         numbers, ticks = self._random_numbers(run) if leg.tick.block else (np.zeros(rows, np.int64),) * 2

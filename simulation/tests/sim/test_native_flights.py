@@ -2,6 +2,7 @@
 
 import math
 import shutil
+import threading
 from functools import partial
 
 import numpy as np
@@ -74,6 +75,22 @@ class Steering(Controller):
         return [("flies", 0.0)] + ([("sinks", given)] if given < NEVER else [])
 
 
+class Forgetful(Steering):
+    """Does the same with a larger memory."""
+
+    memory_size = 5
+
+    def initial_memory(self, batch, **kind):
+        return torch.nn.functional.pad(super().initial_memory(batch, **kind), (0, 3))
+
+    def forward(self, nav, ref, memory):
+        command, after = super().forward(nav, ref, memory[:, :2])
+        return command, torch.cat([after, nav.omega], dim=-1)
+
+    def orders(self, memory):
+        return super().orders(memory[:, :2])
+
+
 class Restless(Steering):
     """Thinks in a loop whose length depends on the state, which cannot be turned into native code."""
 
@@ -124,9 +141,12 @@ def braking():
     return dict(spec=vehicle(stage(motors=motors, parts=[chute(diameter=0.3)])), environment=CALM, loop=steering(Steering(brake_at=4.0)))
 
 
+OPTIONS = dict(physics=PhysicsOptions(), rtol=1e-5, atol=1e-6, dt_max=0.1, output_rate=50)
+
+
 def pair(cache, spec, **kw):
     """The same simulator with native code for whole flights, and with every step in Python."""
-    options = {"physics": PhysicsOptions(), "rtol": 1e-5, "atol": 1e-6, "dt_max": 0.1, "output_rate": 50, **kw}
+    options = {**OPTIONS, **kw}
     return simulator(spec, rhs=partial(CompiledPlant, background=False, cache_dir=cache), **options), simulator(spec, rhs=partial(StepByStep, cache=cache), **options)
 
 
@@ -242,6 +262,43 @@ def test_new_gains_are_used_at_once(steered):
     stiffer = fast.fly(one, seed=3, numbers=[5])[0]
     controller.stiffness = 0.3
     assert np.abs(stiffer.data["gimbal_command"][:20] - together[0].data["gimbal_command"][:20]).max() > 1e-4
+    assert_same_flight(fast.fly(one, seed=3, numbers=[5])[0], together[0])
+
+
+def test_a_controller_that_becomes_another_one(steered, cache, monkeypatch):
+    """Its ticks stay in Python until there is code for them again."""
+    _, ep, together = steered
+    fast = simulator(rhs=partial(CompiledPlant, cache_dir=cache), **OPTIONS, **finless())
+    compile_, go = compiled._compile, threading.Event()
+    monkeypatch.setattr(compiled, "_compile", lambda *args: (go.wait(30), compile_(*args)))
+    once = lambda: fast.fly(ep.index([0]), seed=3, numbers=[5])  # noqa: E731
+    try:
+        assert_same_flight(once()[0], together[0])
+        fast.loop.controller.remark = "words are part of the structure"
+        flight, ticks = once(), fast.bodies[0].legs.ticks
+        assert ticks["tick"] is None
+        assert_agree(flight, together[:1], 1e-6, 1e-5)
+    finally:
+        go.set()
+    assert ticks.wait()
+    assert_same_flight(once()[0], together[0])
+    fast.loop.controller = Forgetful()
+    assert_agree(once(), together[:1], 1e-6, 1e-5)
+
+
+def test_new_settings_are_used_at_once(steered, cache):
+    """Calibration and design studies change them between the flights of one simulator."""
+    fast, ep, together = steered
+    usual, one = fast.settings, ep.index([0])
+    try:
+        for change in (dict(output_rate=20.0), dict(integrator="rk4", dt=0.01), dict(ground_height=1.0)):
+            fast.settings = usual.model_copy(update={"stop": "landing", **change})
+            fresh = FlightSimulator(fast.vehicle, fast.settings, fast.launch, fast.loop, rhs=partial(CompiledPlant, background=False, cache_dir=cache))
+            changed = fast.fly(one, seed=3, numbers=[5])[0]
+            assert_same_flight(changed, fresh.fly(one, seed=3, numbers=[5])[0])
+            assert not np.array_equal(changed.time, together[0].time)
+    finally:
+        fast.settings = usual
     assert_same_flight(fast.fly(one, seed=3, numbers=[5])[0], together[0])
 
 
