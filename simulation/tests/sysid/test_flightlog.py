@@ -85,6 +85,22 @@ def test_a_pull_shortly_before_the_top_is_noticed(tmp_path, name):
     assert seen(-20.0 * (np.abs(t - top + 1.0) < 0.1)) == pytest.approx(top - 1.2, abs=0.13)
 
 
+@pytest.mark.parametrize("name", ["specific_force.z", "load_factor", "acceleration.up"])
+@pytest.mark.parametrize("dying", [0.05, 1.0])
+def test_a_burnout_shortly_before_the_top_is_not_taken_for_a_pull(name, dying):
+    """A light, thick rocket on a small motor coasts for two seconds and a half. What it feels passes through zero while the thrust
+    gives way to the drag, by which it then slows down as in the books: ``v = u tan(g s / u)``, ``s`` seconds before the top."""
+    burn, coast, fastest = 1.9, 2.5, 30.0       # s, s, and m/s at which it would fall
+    t = np.arange(0.0, burn + coast + 1.0, 0.02)
+    turn = G0 * np.clip(burn + coast - t, 0.0, coast) / fastest
+    drag, speed = G0 * np.tan(turn) ** 2, fastest * np.tan(turn[0])
+    push = speed / burn + G0
+    height = np.where(t < burn, 0.5 * speed / burn * t**2, 0.5 * speed * burn + fastest**2 / G0 * np.log(np.cos(turn) / np.cos(turn[0])))
+    force = np.interp(t, [burn - dying, burn], [push, -drag[0]]) * (t < burn) - drag * (t >= burn) + 0.05 * np.random.default_rng(0).standard_normal(len(t))
+    felt = {"specific_force.z": force, "load_factor": np.abs(force), "acceleration.up": force - G0}[name]
+    assert opening_time({"altitude": Signal(t, height, "a"), name: Signal(t, felt, "f")}) == math.inf
+
+
 def test_satellite_positions(tmp_path):
     t = np.arange(-2.0, 9.0, 0.1)
     height, _ = climb(t)

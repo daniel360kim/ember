@@ -38,6 +38,7 @@ _PUSH = 5.0                                 # m/s^2 above the reading at rest th
 _LAST_OF_THE_CLIMB = 3.0                    # s before the top in which a parachute may already open
 _COASTING = 5.0                             # m/s^2 that a rocket feels then at most, by its drag. A motor that lifts it pushes twice as hard
 _SUDDEN, _PULL = 0.2, 2.0                   # s and m/s^2: so near the top, drag does not change by so much in so little time
+_CALM = 0.5                                 # s before that in which it feels no more. A motor that dies so slowly does not change the force suddenly
 _EQUATORIAL_RADIUS, _FLATTENING2 = 6378137.0, 6.69438e-3        # m, square of the eccentricity (WGS84)
 
 #: What an altimeter calls altitude: the difference of two heights in the standard atmosphere, or its
@@ -291,7 +292,8 @@ def opening_time(signals: Mapping[str, Signal]) -> float:
 
     A rocket that coasts feels only its drag, which fades as it slows down. What makes it feel more all of a sudden is the charge that throws
     the parachute out, or the canopy. That may come early, because a delay burns as it likes, or because the barometer trails behind
-    and shows the top too late.
+    and shows the top too late. The burnout of a small motor may also come so shortly before the top. There the force passes through
+    zero on its way from thrust to drag, too fast for a rocket that was coasting.
     """
     force, top = _force(signals), apogee_time(signals)
     if force is None:
@@ -299,7 +301,8 @@ def opening_time(signals: Mapping[str, Signal]) -> float:
     falling = -G0 if force is signals.get("acceleration.up") else 0.0       # what it shows of a rocket that feels nothing
     felt = lambda t: np.abs(np.interp(t, force.time, force.value) - falling)  # noqa: E731
     late = force.between(top - _LAST_OF_THE_CLIMB, top).time
-    pulled = late[(felt(late - _SUDDEN) < _COASTING) & (felt(late) - felt(late - _SUDDEN) > _PULL + 5.0 * noise_level(force))]
+    before = np.max([felt(late - ago) for ago in np.linspace(_SUDDEN, _SUDDEN + _CALM, 6)], axis=0)
+    pulled = late[(before < _COASTING) & (felt(late) - felt(late - _SUDDEN) > _PULL + 5.0 * noise_level(force))]
     return float(pulled[0]) - _SUDDEN if len(pulled) else math.inf
 
 
