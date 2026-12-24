@@ -23,7 +23,7 @@ interface Entry {
 const KEEP = 30;
 const cache = new Map<string, Entry>();
 const IDLE: Query<never> = { data: null, error: null, loading: false };
-/** What is asked for as soon as React has drawn the component. */
+/** What nobody has an answer to yet, and is asked for as soon as React has drawn the component. */
 const STARTING: Query<never> = { data: null, error: null, loading: true };
 
 function set(entry: Entry, state: Query<unknown>): void {
@@ -39,8 +39,10 @@ function start(entry: Entry): Promise<unknown> {
     },
     (error: Error) => {
       if (entry.promise === promise) {
+        const { data } = entry.state;
         entry.promise = null;
-        set(entry, { data: entry.state.data, error: isAbort(error) ? null : error, loading: false });
+        if (isAbort(error)) set(entry, data === null ? STARTING : { data, error: null, loading: false });
+        else set(entry, { data, error, loading: false });
       }
       throw error;
     },

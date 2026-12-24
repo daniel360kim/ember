@@ -95,6 +95,26 @@ test("an earlier answer never passes for the present one, not even for a moment"
   expect(drawn).not.toContain("1 null false");
 });
 
+test("nor does it for a question that was taken back and is asked again", async () => {
+  const drawn: string[] = [];
+  const load = (id: string) => (signal: AbortSignal) =>
+    new Promise<string>((resolve, reject) => {
+      if (id !== "slow") resolve(`<${id}>`);
+      signal.addEventListener("abort", () => reject(new DOMException("", "AbortError")));
+    });
+  function Ask({ id }: { id: string }) {
+    const { data, stale } = useInStep(`again/${id}`, load(id), "me", 0);
+    drawn.push(`${id} ${data} ${stale}`);
+    return null;
+  }
+  const view = await render(<Ask id="slow" />);
+  await view.rerender(<Ask id="quick" />);
+  await vi.waitFor(() => expect(drawn.at(-1)).toBe("quick <quick> false"));
+  await view.rerender(<Ask id="slow" />);
+  expect(drawn.at(-1)).toBe("slow <quick> true");
+  expect(drawn).not.toContain("slow <quick> false");
+});
+
 test("goes on after a question that could not be answered", async () => {
   const { asked, Follow, answer, fail } = slowServer();
   const view = await render(<Follow id="a" />);
