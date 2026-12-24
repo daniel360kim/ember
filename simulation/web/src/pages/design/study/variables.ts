@@ -194,12 +194,19 @@ export function boundsProblem({ dimension: { range }, low, high }: Chosen): stri
   return below || (range.max !== undefined && high > range.max) ? "The bounds go beyond what is possible" : null;
 }
 
-/** What is worth trying first: the parachute for where it lands, otherwise the shape of the fins, or the lengths of a rocket that has none. */
+/** Whether a builder can put a part elsewhere without changing anything else. */
+const isMovable = (c: Component): boolean => "kind" in c && ["battery", "payload", "ballast"].includes(c.kind);
+
+/**
+ * What is worth trying first: the parachute for where it lands, otherwise the shape of the fins, or the lengths of a rocket that has
+ * none. How well that one can be steered also depends on where its weight sits.
+ */
 export function proposedChoice(spec: VehicleSpec, schema: JsonSchema, objective: Objective): Chosen[] {
-  const first = (list: "body" | "parts", type: ComponentType, fields: readonly string[]): Chosen[] => {
-    const stage = spec.stages.findIndex((s) => s[list].some((c: Component) => typeOf(c) === type));
+  const first = (list: "body" | "parts", wanted: ComponentType | ((c: Component) => boolean), fields: readonly string[]): Chosen[] => {
+    const is = (c: Component) => (typeof wanted === "string" ? typeOf(c) === wanted : wanted(c));
+    const stage = spec.stages.findIndex((s) => s[list].some(is));
     if (stage < 0) return [];
-    const path = `stages.${stage}.${list}.${spec.stages[stage]![list].findIndex((c: Component) => typeOf(c) === type)}`;
+    const path = `stages.${stage}.${list}.${spec.stages[stage]![list].findIndex(is)}`;
     return dimensionsOf(spec, schema, path)
       .filter((d) => fields.includes(d.field))
       .map((dimension) => {
@@ -210,7 +217,8 @@ export function proposedChoice(spec: VehicleSpec, schema: JsonSchema, objective:
   const parachute = objective === "minimize_drift" ? first("parts", "parachute", ["diameter"]) : [];
   if (parachute.length > 0) return parachute;
   const fins = first("parts", "fin_set", ["span", "root_chord", "sweep"]);
-  return fins.length > 0 ? fins : [...first("body", "nose_cone", ["length"]), ...first("body", "body_tube", ["length"])];
+  const lengths = () => [...first("body", "nose_cone", ["length"]), ...first("body", "body_tube", ["length"])];
+  return fins.length > 0 ? fins : [...lengths(), ...(objective === "maximize_wind" ? first("parts", isMovable, ["placement.offset"]) : [])];
 }
 
 // --- other values ----------------------------------------------------------------------------------------------

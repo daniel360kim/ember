@@ -223,7 +223,7 @@ type Line = { x: number[]; y: number[] };
 
 /** Which of two values of the goal is better; negative if it is the first. */
 const compared = ({ name, target }: Study["objective"], a: number, b: number): number =>
-  name === "maximize_apogee" ? b - a : name === "target_apogee" ? Math.abs(a - target!) - Math.abs(b - target!) : a - b;
+  name.startsWith("maximize") ? b - a : name === "target_apogee" ? Math.abs(a - target!) - Math.abs(b - target!) : a - b;
 
 /**
  * The most that is to be had of the goal: along a limited metric for every value of it or better, and along the rounds of the

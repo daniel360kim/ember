@@ -97,7 +97,8 @@ class DesignVariable(Spec):
 
 
 class DesignConstraint(Spec):
-    metric: Literal["min_stability", "max_stability", "rail_exit_speed", "max_mach", "max_acceleration", "landing_speed", "thrust_to_weight", "mass", "length"] = F(..., "Quantity")
+    metric: Literal["min_stability", "max_stability", "rail_exit_speed", "max_mach", "max_acceleration", "landing_speed", "thrust_to_weight", "mass", "length",
+                    "apogee", "wind_limit", "max_tilt", "nozzle_use"] = F(..., "Quantity; optimize/design.py says what each one is")
     low: Optional[float] = F(None, "Smallest allowed value")
     high: Optional[float] = F(None, "Largest allowed value")
 
@@ -110,7 +111,8 @@ class OptimizationSpec(Spec):
     environment: EnvironmentSpec = F(doc="Site and weather", default_factory=EnvironmentSpec)
     launch: LaunchSpec = F(doc="Rail or pad", default_factory=LaunchSpec)
     variables: list[DesignVariable] = F(..., "What may change", min_length=1)
-    objective: Literal["maximize_apogee", "target_apogee", "minimize_mass", "minimize_drift"] = F("maximize_apogee", "Goal")
+    objective: Literal["maximize_apogee", "target_apogee", "minimize_mass", "minimize_drift", "maximize_wind"] = F(
+        "maximize_apogee", "Goal; 'maximize_wind' is the strongest wind in which the rocket still flies upright")
     target: Optional[float] = F(None, "Apogee for 'target_apogee'", unit="m", display=METRES)
     constraints: list[DesignConstraint] = F(doc="Limits every design must respect", default_factory=list)
     population: int = F(16, "Designs per iteration", ge=4)

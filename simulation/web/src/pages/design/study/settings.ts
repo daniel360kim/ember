@@ -8,7 +8,7 @@ import { useVehicle } from "../../../state/vehicle";
 import { useSetup as useFlight } from "../../fly/page";
 import { typeOf } from "../kinds";
 import { componentAt } from "../places";
-import { LIMITS, OBJECTIVES, type LimitKind, type Objective } from "./metrics";
+import { LIMITS, OBJECTIVES, STEERED, type LimitKind, type Objective } from "./metrics";
 import type { StudyConfig } from "./study";
 import { boundsProblem, dimensionAt, foundAgain, pathOf, proposedChoice, toKeep, type Choice, type Chosen } from "./variables";
 
@@ -81,15 +81,17 @@ export interface Limit {
 
 const slows = (vehicle: VehicleSpec): boolean => vehicle.stages.some((stage) => stage.parts.some((part) => part.type === "parachute" || part.type === "streamer"));
 
-/** Limits that make sense for this rocket and launch. Those that nearly every rocket should keep are on at first. */
-export function limitsOf(set: StudySettings["limits"], vehicle: VehicleSpec, analysis: Analysis | null, launch: LaunchSpec, chosen: readonly Chosen[]): Limit[] {
+/** Limits that make sense for this goal, rocket and launch. Those that nearly every rocket should keep are on at first. */
+export function limitsOf({ limits: set, objective }: Pick<StudySettings, "limits" | "objective">, vehicle: VehicleSpec, analysis: Analysis | null, launch: LaunchSpec, chosen: readonly Chosen[]): Limit[] {
   const steered = isSteered(vehicle);
   const varied = chosen.some(({ dimension }) => ["parachute", "streamer"].includes(typeOf(componentAt(vehicle, dimension.component)!)));
   const proposed: Record<string, boolean> = { "min_stability.low": !steered, "rail_exit_speed.low": !steered, "landing_speed.high": varied };
-  const fits: Record<string, boolean> = { "rail_exit_speed.low": launch.mode === "rail", "landing_speed.high": slows(vehicle), "max_stability.high": !steered };
-  return LIMITS.filter(({ key }) => fits[key] ?? true).map((kind) => {
-    const first = kind.first(analysis, steered) ?? null;
-    return { kind, on: proposed[kind.key] ?? false, value: first && Number(first.toPrecision(3)), ...set[kind.key] };
+  const fits: Record<string, boolean> = { "rail_exit_speed.low": launch.mode === "rail", "landing_speed.high": slows(vehicle), "max_stability.high": !steered, "nozzle_use.high": steered };
+  const kinds = LIMITS.filter(({ key, metric }) => (fits[key] ?? true) && metric !== OBJECTIVES[objective].metric);
+  const first = ({ key }: LimitKind) => Number(steered && STEERED.includes(key));
+  return kinds.sort((a, b) => first(b) - first(a)).map((kind) => {
+    const value = kind.first(analysis, steered) ?? null;
+    return { kind, on: proposed[kind.key] ?? false, value: value && Number(value.toPrecision(3)), ...set[kind.key] };
   });
 }
 
@@ -117,7 +119,7 @@ export function useStudySetup(vehicle: VehicleSpec, schema: JsonSchema): StudySe
     if (!mission) return null;
     const conditions = settings.conditions ?? calm(mission);
     const chosen = settings.choices ? foundAgain(vehicle, schema, settings.choices) : proposedChoice(vehicle, schema, settings.objective);
-    const limits = limitsOf(settings.limits, vehicle, analysis, conditions.launch, chosen);
+    const limits = limitsOf(settings, vehicle, analysis, conditions.launch, chosen);
     return { settings, chosen, limits, conditions, suggestion: suggestedName(vehicle.name, settings) };
   }, [vehicle, schema, settings, analysis, mission]);
 }

@@ -88,6 +88,8 @@ test("the proposal suits the goal and the rocket", () => {
   expect(fields(spec, "minimize_drift")).toEqual(["stages.0.parts.2.diameter"]);
   const bare = remove(remove(spec, "stages.0.parts.2")!.spec, FINS)!.spec;
   for (const goal of ["minimize_mass", "minimize_drift"] as const) expect(fields(bare, goal)).toEqual(["stages.0.body.0.length", "stages.0.body.1.length"]);
+  const heavy = completeVehicle({ name: "x", stages: [{ name: "s", body: [{ type: "body_tube", length: 0.8, diameter: 0.08 }], parts: [{ type: "mass", kind: "structure", mass: 0.2 }, { type: "mass", kind: "battery", mass: 0.06, length: 0.06 }], motors: [] }] });
+  expect(fields(heavy, "maximize_wind")).toEqual(["stages.0.body.0.length", "stages.0.parts.1.placement.offset"]);
 });
 
 test("other values make another vehicle", () => {

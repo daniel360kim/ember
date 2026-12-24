@@ -12,6 +12,7 @@ from ember_sim.sysid.flightlog import read_log
 
 CONFIGS = Path(__file__).resolve().parents[1] / "configs"
 COMMAND = re.compile(r"^# +ember (\w+) configs/(\S+)$", re.M)
+VARIABLES = {"sparrow-fins": ["fins span", "fins root chord", "fins sweep"], "atlas-wind": ["airframe length", "battery placement offset"]}
 
 
 @pytest.mark.parametrize("path", sorted((CONFIGS / "studies").glob("*.yaml")), ids=lambda path: path.stem)
@@ -25,5 +26,4 @@ def test_the_command_in_an_example_takes_it(path):
         assert log.liftoff is not None and simulated(Path(spec.log))["vehicle"] == spec.vehicle.name, "nobody shall take it for a real flight"
         assert set(p.split(".")[0] for p in spec.parameters) <= simulated(Path(spec.log))["parameters"].keys(), "it asks for what was put in"
     if command == "optimize":
-        study = Study(spec)
-        assert [v.now for v in study.bench.variables] == [spec.vehicle.stages[0].parts[0].span, spec.vehicle.stages[0].parts[0].root_chord, spec.vehicle.stages[0].parts[0].sweep]
+        assert [v.label for v in Study(spec).bench.variables] == VARIABLES[path.stem], "a path counts parts, and leads to another one when somebody adds one"

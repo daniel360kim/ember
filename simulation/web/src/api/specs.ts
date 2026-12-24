@@ -272,8 +272,8 @@ export interface CostWeights {
 }
 
 export interface DesignConstraint {
-  /** Quantity */
-  metric: "min_stability" | "max_stability" | "rail_exit_speed" | "max_mach" | "max_acceleration" | "landing_speed" | "thrust_to_weight" | "mass" | "length";
+  /** Quantity; optimize/design.py says what each one is */
+  metric: "min_stability" | "max_stability" | "rail_exit_speed" | "max_mach" | "max_acceleration" | "landing_speed" | "thrust_to_weight" | "mass" | "length" | "apogee" | "wind_limit" | "max_tilt" | "nozzle_use";
   /** Smallest allowed value */
   low: number | null;
   /** Largest allowed value */
@@ -940,8 +940,8 @@ export interface OptimizationSpec {
   launch: LaunchSpec;
   /** What may change */
   variables: DesignVariable[];
-  /** Goal */
-  objective: "maximize_apogee" | "target_apogee" | "minimize_mass" | "minimize_drift";
+  /** Goal; 'maximize_wind' is the strongest wind in which the rocket still flies upright */
+  objective: "maximize_apogee" | "target_apogee" | "minimize_mass" | "minimize_drift" | "maximize_wind";
   /** Apogee for 'target_apogee' [m] */
   target: number | null;
   /** Limits every design must respect */

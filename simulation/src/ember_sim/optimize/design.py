@@ -16,6 +16,18 @@ Long studies are spread over a few processes instead.
 
 A vehicle with a gimbal is kept upright by an ideal autopilot (LQR with perfect sensors), designed anew for each design.
 What the study finds is what the airframe can do; whether the real flight computer gets there is for a mission to show.
+What such a rocket needs most is reserve. ``wind_limit`` tells how much it has: the strongest wind in which the rocket still
+flies upright. To find it, copies of the design fly in stronger and stronger wind, all in one batch. The wind is steady, because
+the limit then follows the dimensions smoothly. Of 14 layouts of Atlas drawn at random it puts the same ones first as the mean limit
+in gusty wind does, and nearly the same as 200 flights each with the PID of the firmware and everything varied, by the share that
+stays upright (rank correlation 0.8).
+
+The metrics that can be a goal or a limit, in SI units, besides those of :func:`~ember_sim.sim.statistics.headline_numbers`:
+
+    mass, length, thrust_to_weight  those of the design page: with motors, on the pad
+    wind_limit                      m/s, 2 m above the ground, of a steady wind over open land in which the nose stays within
+                                    30 degrees of the vertical until burnout, with everything else as planned
+    nozzle_use                      largest share of its travel that the nozzle needs on the nominal flight
 
 The command line and the Studio go through :func:`run_job`, which leaves in the run directory
 
@@ -53,18 +65,21 @@ from ..runs import Run, json_safe
 from ..sim.flight import FlightSimulator
 from ..sim.result import Flight
 from ..sim.statistics import outcome, summary_row
-from ..sim.vehicle import Vehicle, compile_vehicle, find_vehicle
+from ..sim.vehicle import Vehicle, compile_vehicle, find_vehicle, relocate
 from ..spec.control import EstimatorSpec, GuidanceSpec, LqrSpec
+from ..spec.environment import Turbulence, Wind
 from ..spec.jobs import DesignVariable, OptimizationSpec
 from ..spec.simulation import SimulationSpec
 from ..spec.vehicle import VehicleSpec
 from .search import Search, best_of
 
 #: The metric that each objective is about.
-OBJECTIVES = {"maximize_apogee": "apogee", "target_apogee": "apogee", "minimize_mass": "mass", "minimize_drift": "drift"}
+OBJECTIVES = {"maximize_apogee": "apogee", "target_apogee": "apogee", "minimize_mass": "mass", "minimize_drift": "drift", "maximize_wind": "wind_limit"}
 
 _FROM_THE_DRAWING = {"mass", "length", "thrust_to_weight"}      # metrics that need no flight
 _FROM_THE_LANDING = {"landing_speed", "drift"}                  # and those that need all of it
+_WINDS = np.geomspace(1.0, 30.0, 32)                            # m/s, in which a design flies to find its limit
+_LEAN = math.radians(30.0)      # that ends an upright flight. No launcher may lean further, says the safety code of the National Association of Rocketry
 _ON_TARGET = 1e-4               # fraction of the wanted apogee that is close enough
 _NUDGE = 0.02                   # of its range, by which a variable is changed to see what it does
 _LOOSE = 1e-3                   # m that a part may stick out behind which did not before. The usual warning leaves more to motor tubes
@@ -149,6 +164,9 @@ class Bench:
     def __init__(self, spec: OptimizationSpec, base_dir: str | Path | None = None):
         self.original, self.folder = find_vehicle(spec.vehicle, base_dir)
         self.environment, self.launch = spec.environment, spec.launch
+        # The same place in a steady wind over open land, of 1 m/s at the height at which people measure it, to be multiplied.
+        wind = Wind(model="power_law", speed=1.0, from_deg=spec.environment.wind.from_deg)
+        self.storm = spec.environment.model_copy(update={"wind": wind, "turbulence": Turbulence(), "gusts": []})
         self.variables = [Variable.of(self.original, v) for v in spec.variables]
         self.asked = {OBJECTIVES[spec.objective], *(c.metric for c in spec.constraints)}
         before = self.built(self.original)
@@ -166,6 +184,8 @@ class Bench:
             metrics = _drawing_metrics(vehicle)
             if self.asked <= _FROM_THE_DRAWING:
                 return metrics, ""
+            if "wind_limit" in self.asked:
+                metrics["wind_limit"] = self.wind_limit(vehicle)
             flight = self.fly(vehicle, "landing" if self.asked & _FROM_THE_LANDING else "apogee")
         except ValidationError as e:
             first = e.errors()[0]
@@ -173,6 +193,8 @@ class Bench:
         except (ValueError, ArithmeticError, RuntimeError) as e:
             return {}, str(e)
         metrics.update({name: value for name, value in flight.summary.items() if math.isfinite(value)})
+        if vehicle.gimbal is not None:
+            metrics["nozzle_use"] = float(np.abs(flight.data["gimbal"]).max() / math.radians(vehicle.gimbal.limit_deg))
         missing = sorted(self.asked - metrics.keys())
         return metrics, f"{', '.join(missing)} cannot be told, the flight ended with {outcome(flight.events)!r}" if missing else ""
 
@@ -184,10 +206,35 @@ class Bench:
 
     def fly(self, vehicle: Vehicle, stop: str) -> Flight:
         """The nominal flight."""
+        return self._simulator(vehicle, stop).fly(EpisodeParams.nominal(1, dtype=torch.float64))[0]
+
+    def wind_limit(self, vehicle: Vehicle) -> float:
+        """The wind up to which the rocket stays within ``_LEAN`` of the vertical, at most the strongest of ``_WINDS``.
+
+        Many a rocket that is lost goes over at once, 10 degrees off in one wind and head down in the next. So a second batch looks
+        more closely between the two winds around the limit. Otherwise it would jump from design to design, and mislead the search.
+        """
+        simulator = self._simulator(relocate(vehicle, self.storm, self.launch), "burnout")
+        winds = _WINDS
+        for closer in (True, False):
+            ep = EpisodeParams.nominal(len(winds), dtype=torch.float64).replace(wind_scale=torch.as_tensor(winds)[:, None])
+            tilts = np.array([flight.summary["max_tilt"] for flight in simulator.fly(ep)])
+            if np.isnan(tilts[0]):
+                raise ValueError("the rocket never leaves the ground")
+            if (tilts <= _LEAN).all():
+                return float(winds[-1])
+            k = int(np.argmin(tilts <= _LEAN))
+            if k == 0:
+                return float(winds[0] * _LEAN / tilts[0])
+            if closer:
+                winds = np.linspace(winds[k - 1], winds[k], len(winds))
+        # The tilt grows like 1 / (limit - wind), so its inverse is nearly straight.
+        return float(np.interp(-1.0 / _LEAN, -1.0 / tilts[k - 1:k + 1], winds[k - 1:k + 1]))
+
+    def _simulator(self, vehicle: Vehicle, stop: str) -> FlightSimulator:
         from ..dynamics.compiled import CompiledPlant
 
-        simulator = FlightSimulator(vehicle, SimulationSpec(stop=stop), self.launch, _autopilot(vehicle), rhs=lambda plant: CompiledPlant(plant, background=False))
-        return simulator.fly(EpisodeParams.nominal(1, dtype=torch.float64))[0]
+        return FlightSimulator(vehicle, SimulationSpec(stop=stop), self.launch, _autopilot(vehicle), rhs=lambda plant: CompiledPlant(plant, background=False))
 
     def built(self, vehicle: VehicleSpec) -> Vehicle:
         return compile_vehicle(vehicle, self.environment, self.launch, base_dir=self.folder)
@@ -246,7 +293,7 @@ class Study:
             if c.low is None and c.high is None:
                 raise ValueError(f"the constraint on {c.metric} has neither 'low' nor 'high'")
         self.spec, self.bench = spec, Bench(spec, base_dir)
-        self.objective = OBJECTIVES[spec.objective]
+        self.objective, self.maximizes = OBJECTIVES[spec.objective], spec.objective.startswith("maximize")
         self.limits = [(c.metric, sign, bound) for c in spec.constraints for sign, bound in ((-1.0, c.low), (1.0, c.high)) if bound is not None]
         self.designs: list[Design] = []
         self.slopes: dict[str, list[float]] = {}        # of every metric by every variable at the best design, SI
@@ -262,7 +309,7 @@ class Study:
         value = d.metrics[self.objective]
         if self.spec.objective == "target_apogee":
             return (value - self.spec.target) ** 2      # smooth at the target, unlike the distance to it
-        return -value if self.spec.objective == "maximize_apogee" else value
+        return -value if self.maximizes else value
 
     def excess(self, d: Design) -> list[float]:
         """By how much each limit is exceeded, in the unit of its metric; negative if it is kept."""
@@ -325,7 +372,7 @@ class Study:
             return [math.nan] * len(self.limits)
         ranges = np.array([v.high - v.low for v in variables])
         slopes = {name: np.nan_to_num(np.array(s)) * ranges for name, s in self.slopes.items()}
-        downhill = slopes[self.objective] * (1.0 if self.spec.objective == "maximize_apogee" else -1.0)
+        downhill = slopes[self.objective] * (1.0 if self.maximizes else -1.0)
         pushes = [sign * slopes[name] for name, sign, _ in self.limits]
         touching = [e > -_NUDGE * np.abs(push).sum() for e, push in zip(self.excess(best), pushes)]
         where = np.array([v.place(x) for v, x in zip(variables, best.values)])
