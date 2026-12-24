@@ -62,6 +62,7 @@ jobs:
           gh release create "$GITHUB_REF_NAME" dist/* --title "Ember Studio ${GITHUB_REF_NAME#v} for Windows" --notes-file simulation/packaging/windows/release-notes.md --prerelease
 
   tests:
+    if: github.ref_type != 'tag'
     runs-on: windows-latest
     timeout-minutes: 45
     strategy:
@@ -86,7 +87,7 @@ jobs:
       - name: Test
         shell: bash
         run: |
-          .venv/Scripts/python -m pytest -q -m "not slow" --timeout 300 -p no:cacheprovider ${{ matrix.part }} 2>&1 | tee report.txt | tail -5
+          .venv/Scripts/python -m pytest -q -m "not slow" --timeout 300 -p no:cacheprovider ${{ matrix.part }} 2>&1 | tee report.txt
           exit ${PIPESTATUS[0]}
       - name: What failed
         if: always()

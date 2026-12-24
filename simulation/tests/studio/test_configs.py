@@ -102,7 +102,7 @@ def test_overrides(mission):
 
 def test_mistakes_in_the_vehicle_file_name_that_file(mission):
     (mission.parent.parent / "vehicles" / "cad.yaml").write_text("name: cad\nstages: []\n")
-    with pytest.raises(ConfigError, match=r"vehicles/cad.yaml: stages: ") as e:
+    with pytest.raises(ConfigError, match=r"vehicles.cad.yaml: stages: ") as e:
         load_job("flight", mission)
     assert e.value.errors[0]["path"] == "vehicle.stages"
     with pytest.raises(ConfigError, match="vehicle: no file 'other'"):

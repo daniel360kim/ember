@@ -34,3 +34,21 @@ def test_a_folder_that_cannot_be_written_is_an_error(tmp_path, monkeypatch):
     monkeypatch.setattr(files.os, "replace", refuse)
     with pytest.raises(PermissionError):
         files.replace_file("a", "b")
+
+
+def test_a_file_that_is_just_being_replaced_is_read_a_moment_later(tmp_path, monkeypatch):
+    (tmp_path / "a").write_bytes(b"new")
+    refusals, real = [PermissionError(13, "being replaced")] * 2, files.Path.read_bytes
+
+    def read(path):
+        if refusals:
+            raise refusals.pop()
+        return real(path)
+
+    monkeypatch.setattr(files, "_WAITS", (0.0,) * 3)
+    monkeypatch.setattr(files.Path, "read_bytes", read)
+    path = tmp_path / "a"
+    monkeypatch.setattr(files.os, "name", "nt")
+    seen = files._patiently(lambda: read(path))
+    monkeypatch.undo()
+    assert seen == b"new" and not refusals

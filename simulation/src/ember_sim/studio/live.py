@@ -19,6 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, NamedTuple
 
+from ..files import read_file
 from ..runs import FINAL, Run, RunStore
 
 TICK = 0.25                # s between looks at runs that are unfinished or open in a browser
@@ -104,7 +105,7 @@ class RunIndex:
             known = self._entries.get(run_id)
             if known and known.version == version:
                 return known
-            info = json.loads(path.read_bytes())
+            info = json.loads(read_file(path))
         except (OSError, ValueError):
             return None  # not a run, deleted a moment ago, or damaged
         return Entry(version, info) if isinstance(info, dict) and _FIELDS <= info.keys() else None

@@ -2,6 +2,7 @@
 
 import json
 import math
+from pathlib import Path
 from urllib.parse import quote
 
 import numpy as np
@@ -52,7 +53,8 @@ def test_what_is_uploaded_can_be_calibrated_with(client):
     run = client.post("/api/runs", json={"kind": "calibrate", "config": config})
     assert run.status_code == 201, run.text
     stored = client.get(f"/api/runs/{run.json()['id']}").json()["config"]
-    assert CalibrationSpec.model_validate(stored).log.endswith("configs/logs/flight 3.csv") and stored["log"].startswith("/")
+    log = Path(CalibrationSpec.model_validate(stored).log)
+    assert log.is_absolute() and log.parts[-3:] == ("configs", "logs", "flight 3.csv")
 
 
 def test_columns_chosen_by_hand(client):
