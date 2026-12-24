@@ -67,7 +67,7 @@ class PolicyNetSpec(Spec):
     type: Literal["mlp", "gru", "linear"] = F("mlp", "Network family; all three export to the flight computer")
     hidden: list[int] = F([64, 64], "Hidden layer sizes")
     activation: Literal["tanh", "relu", "elu"] = F("tanh", "Nonlinearity")
-    observations: list[Feature] = F(["attitude_error", "body_rate"], "What the policy sees; keep to signals the flight computer has")
+    observations: list[Feature] = F(["attitude_error", "body_rate", "attitude_integral", "previous_action"], "What the policy sees; keep to signals the flight computer has")
     history: int = F(1, "Stacked past observations", ge=1, le=64)
     action: Literal["gimbal", "gimbal_rate", "torque", "residual"] = F("gimbal", "Nozzle angle, its rate, body torque as in v1, or a correction to a classical controller")
     residual_base: Optional[ControllerSpec] = F(None, "Controller corrected by 'residual'")
@@ -78,8 +78,8 @@ class BpttSpec(Spec):
     """Backpropagation through the simulator (analytic policy gradient), v1's method."""
 
     type: Literal["bptt"] = "bptt"
-    learning_rate: float = F(3e-3, "Adam step size", gt=0)
-    horizon: Optional[int] = F(None, "Truncate gradients after this many control steps; blank uses the whole episode", ge=1)
+    learning_rate: float = F(1e-2, "Adam step size", gt=0)
+    horizon: Optional[int] = F(32, "Truncate gradients after this many control steps; blank uses the whole episode", ge=1)
     grad_clip: float = F(1.0, "Gradient norm clip", gt=0)
 
 
@@ -87,12 +87,12 @@ class ShacSpec(Spec):
     """Short-horizon actor-critic: analytic gradients over a short window plus a learned value."""
 
     type: Literal["shac"] = "shac"
-    actor_lr: float = F(2e-3, "Actor step size", gt=0)
-    critic_lr: float = F(1e-3, "Critic step size", gt=0)
+    actor_lr: float = F(1e-2, "Actor step size", gt=0)
+    critic_lr: float = F(5e-3, "Critic step size", gt=0)
     horizon: int = F(32, "Window length in control steps", ge=2)
     gamma: float = F(0.99, "Discount", gt=0, le=1)
     lam: float = F(0.95, "TD-lambda", ge=0, le=1)
-    critic_iterations: int = F(8, "Critic passes per window", ge=1)
+    critic_iterations: int = F(4, "Critic passes per window", ge=1)
     target_smoothing: float = F(0.4, "Target-critic smoothing", ge=0, lt=1)
     grad_clip: float = F(1.0, "Gradient norm clip", gt=0)
 
@@ -101,8 +101,8 @@ class PpoSpec(Spec):
     """Proximal policy optimisation; treats the simulator as a black box."""
 
     type: Literal["ppo"] = "ppo"
-    learning_rate: float = F(3e-4, "Adam step size", gt=0)
-    horizon: int = F(64, "Control steps per environment per iteration", ge=2)
+    learning_rate: float = F(1e-3, "Adam step size", gt=0)
+    horizon: int = F(32, "Control steps per environment per iteration", ge=2)
     epochs: int = F(5, "Passes over each batch", ge=1)
     minibatches: int = F(4, "Minibatches per pass", ge=1)
     gamma: float = F(0.99, "Discount", gt=0, le=1)
@@ -119,11 +119,11 @@ class SacSpec(Spec):
     """Soft actor-critic: off-policy, sample efficient."""
 
     type: Literal["sac"] = "sac"
-    learning_rate: float = F(3e-4, "Adam step size", gt=0)
+    learning_rate: float = F(1e-3, "Adam step size", gt=0)
     buffer: int = F(500_000, "Replay buffer transitions", ge=1000)
-    batch: int = F(1024, "Batch size", ge=16)
+    batch: int = F(512, "Batch size", ge=16)
     gamma: float = F(0.99, "Discount", gt=0, le=1)
-    tau: float = F(0.005, "Target smoothing", gt=0, le=1)
+    tau: float = F(0.02, "Target smoothing", gt=0, le=1)
     updates_per_step: int = F(4, "Gradient steps per vectorised environment step", ge=1)
     warmup: int = F(5000, "Random transitions before learning", ge=0)
     target_entropy: Optional[float] = F(None, "Blank uses minus the action count")
@@ -134,10 +134,10 @@ class EsSpec(Spec):
 
     type: Literal["es"] = "es"
     variant: Literal["cma", "openai"] = F("cma", "Covariance adaptation, or fixed isotropic noise with Adam")
-    population: int = F(32, "Candidates per iteration", ge=4)
-    sigma: float = F(0.1, "Initial search radius", gt=0)
+    population: int = F(16, "Candidates per iteration", ge=4)
+    sigma: float = F(0.3, "Initial search radius; 'openai' never changes it and does better with 0.1", gt=0)
     learning_rate: float = F(0.02, "Step size for 'openai'", gt=0)
-    episodes: int = F(16, "Episodes per candidate", ge=1)
+    episodes: int = F(32, "Episodes per candidate", ge=1)
 
 
 class ImitationSpec(Spec):
@@ -164,10 +164,10 @@ class TrainingSpec(Spec):
     randomization_ramp: int = F(0, "Iterations over which randomisation grows from zero to full", ge=0)
     estimator: EstimatorSpec = F(doc="What the policy's inputs come from", default_factory=lambda: EstimatorSpec(type="noisy"))
     policy: PolicyNetSpec = F(doc="Network", default_factory=PolicyNetSpec)
-    algorithm: AlgorithmSpec = F(doc="Learning algorithm", default_factory=ShacSpec)
-    num_envs: int = F(512, "Rockets simulated in parallel", ge=1)
+    algorithm: AlgorithmSpec = F(doc="Learning algorithm", default_factory=BpttSpec)
+    num_envs: int = F(256, "Rockets simulated in parallel", ge=1)
     sim_dt: float = F(0.01, "Physics step (RK4)", unit="s", gt=0)
-    iterations: int = F(200, "Training iterations", ge=1)
+    iterations: int = F(120, "Training iterations", ge=1)
     max_env_steps: Optional[int] = F(None, "Stop after this many environment steps", ge=1)
     max_minutes: Optional[float] = F(None, "Stop after this much wall time", unit="min", gt=0)
     eval_every: int = F(10, "Iterations between evaluations", ge=1)

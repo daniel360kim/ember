@@ -44,7 +44,7 @@ def test_whole_episodes_count_once_and_from_their_beginning(monkeypatch):
     """The cost is that of one episode per rocket, although they end at different times and other episodes begin and end meanwhile."""
     monkeypatch.setattr(module, "_LOUDEST", math.inf)       # some of these rockets are about to be lost
     env = LinearRocket(8, length=25, limit=0.1, instability=12.0, dtype=F64)
-    bptt = learner(BpttSpec(), env, iterations=1)
+    bptt = learner(BpttSpec(horizon=None), env, iterations=1)
 
     def episode():
         env._generator.manual_seed(3)

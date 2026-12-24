@@ -116,7 +116,8 @@ cad_geometry(model: CadModel, *, base_dir: Path | None = None) -> CadResult
 build_aero(g: VehicleGeometry, options: AeroOptions = ..., database: AeroDatabase | None = None) -> AeroModel
 static_coefficients(aero, mach, alpha, *, phi=0.0, altitude=0.0, exhaust_area=0.0) -> dict[str, ndarray]
 panel_database(g, machs, alphas, ...) -> AeroDatabase                   # each solver also returns FlowSolutions
-cfd_database(g, cases, ...) -> AeroDatabase
+cfd.run_cfd(g: VehicleGeometry | TriMesh, case: CfdCase, ...) -> FlowSolution
+cfd.cfd_database(g, cases, ...) -> AeroDatabase                         # leaves out what diverged or did not settle, and says so
 su2_database(g, cases, ...) -> AeroDatabase
 
 # sim
@@ -130,10 +131,14 @@ build_controller(spec: ControllerSpec, vehicle, *, dt, base_dir=None) -> Control
 Controller.orders(memory) -> Orders                                     # what it decides besides steering; see below
 build_guidance(spec: GuidanceSpec) -> Guidance
 loop_analysis(vehicle, controller, estimator=None, time=None, ...) -> dict[str, ndarray]
+evaluate.compare(EvaluationSpec, ...) -> Comparison                     # several controllers on the same flights, compared in pairs
+tune.tune(TuneSpec, ...) -> Tuned                                       # by evolution or by gradient, checked on fresh flights
 
 # learn
 RocketVecEnv(spec: TrainingSpec, ...)                                   # reset, step, detach, set_difficulty, snapshot
 save_policy(path, controller, ...) / load_policy(path or run id)        # checkpoint format ember.policy/1
+train.train(spec: TrainingSpec, run: Run) -> summary                    # executing the directory of a stopped run goes on with it
+algorithms.make_algorithm(spec, env, actor, *, iterations, generator) -> Algorithm      # bptt, shac, ppo, sac, es, imitation
 
 # deploy
 export_policy(source, target, *, vehicle, store, ...) -> Export         # C++ for the firmware, ONNX, TorchScript; checked against torch
@@ -149,6 +154,10 @@ In `RocketVecEnv.step`, `reward + cost = alive * dt`, and reaching burnout is a 
 `success`, not a termination: bootstrap from `final_obs`. The environment and `PolicyController`
 share one `PolicyInterface`, so a policy gives the same commands in training and in flight
 analysis.
+
+Gradients leave out the free play of the nozzle linkage by default, because an untrained policy
+commands less than that and would learn nothing. For finding gains it points the wrong way, so
+`control.tune` sets `ActuatorChain.exact_play`.
 
 A controller may give orders: to open the recovery devices, which the firmware does, and to light the
 motors with the ignition event `command`, which a landing policy does. An order names the instant from
@@ -182,7 +191,7 @@ measured airframe mass: the mass model takes it out of the airframe and lets it 
 | --- | --- | --- | --- |
 | 0 | `aero/` engineering model | instant | Drag build-up, distributed normal force, any angle of attack, rate damping |
 | 1 | `aero/panel` | seconds | Subsonic normal force and centre of pressure of the actual shape |
-| 2 | `aero/cfd` | minutes to hours | Separated and transonic flow around any closed CAD shape, no meshing |
+| 2 | `aero/cfd` | half a minute per condition | Flow from Mach 0.1 to 5 around any closed shape, no meshing. Without friction at flight speed, so friction, base drag and separation from smooth sides still come from level 0 |
 | 3 | `aero/su2` | hours | RANS drag with an external, validated solver |
 
 The flight model always evaluates level 0, because it supplies rate damping and covers every

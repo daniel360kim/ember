@@ -14,20 +14,18 @@ Ember is an active work in progress. The current state:
 
 **Working today**
 
-- Complete, batched, GPU-ready 6-DOF differentiable physics (motor, TVC gimbal, aerodynamics, time-varying mass), integrated with RK4 and quaternion attitude kinematics.
-- Batched rollout stack (`RocketEnv` + `EpisodeManager`) with flight-phase termination (burnout, ground impact, excessive tilt).
-- A neural MLP attitude controller trained end-to-end through the physics via autograd, plus a PID baseline.
-- Declarative YAML vehicle configuration.
-- An extensive test suite (~40+ tests) including explicit gradient-flow verification.
-- A custom Teensy-based flight computer designed in KiCad (`hardware/`).
+- **Ember Studio**, an application in the browser: design a rocket or import it from CAD or OpenRocket, look at its aerodynamics, fly it once or hundreds of times, compare controllers, and watch policies learn.
+- Batched, differentiable 6-DOF physics with sensors, servo and air in the loop, compared with real flights, wind tunnels, OpenRocket and RocketPy in [simulation/docs/validation.md](simulation/docs/validation.md).
+- Neural attitude controllers trained end-to-end through the physics, and by reinforcement learning, evolution and imitation for comparison, with domain randomization over motor, mass, servo, aerodynamics, wind and sensors.
+- PID, LQR, INDI and predictive control on the same flights, and a search for better gains.
+- Export of a trained policy as C++ for the flight computer, and flights in which the firmware's own code steers the simulated rocket.
+- A custom Teensy-based flight computer designed in KiCad (`hardware/`) with its firmware (`firmware/`) and ground station (`ground_station/`).
 
-**On the roadmap**
+**Still open**
 
-- Fully config-driven training/eval runners (task and hyperparameter YAML layers).
-- Domain randomization over motor thrust, mass, servo lag, and drag for robust sim-to-real transfer.
-- Trajectory-length masking of the loss past episode termination.
-- Experiment logging, checkpointing, and a dedicated evaluation runner.
-- Export of the trained policy to run in real time on the flight computer, closing the sim-to-hardware loop.
+- The rocket in the simulator has placeholder dimensions until the real one is weighed and measured.
+- No policy has flown on the real rocket yet.
+- [simulation/docs/roadmap.md](simulation/docs/roadmap.md) has more ideas and why they matter.
 
 ---
 
@@ -76,89 +74,77 @@ Everything in the physics path is a `torch.Tensor` operation, so the whole rollo
 
 - **Autograd through the integrator.** The RK4 step chains four evaluations of the vehicle dynamics per timestep, and every one is differentiable — the full trajectory is one continuous graph from initial condition to final state.
 
-```21:27:simulation/src/vehicle/integrators.py
-def rk4_step(...):
-    k1 = dynamics_fn(X, U, t)
-    k2 = dynamics_fn(X + dt / 2 * k1, U, t + dt / 2)
-    k3 = dynamics_fn(X + dt / 2 * k2, U, t + dt / 2)
-    k4 = dynamics_fn(X + dt * k3, U, t + dt)
-    X_new = X + (dt / 6) * (k1 + 2 * k2 + 2 * k3 + k4)
+```python
+# simulation/src/ember_sim/core/integrate.py
+def rk4_step(f, t, x, dt):
+    h = 0.5 * dt
+    k1 = f(t, x)
+    k2 = f(t + h, x + h * k1)
+    k3 = f(t + h, x + h * k2)
+    k4 = f(t + dt, x + dt * k3)
+    return StateLayout.project(x + (dt / 6.0) * (k1 + 2.0 * (k2 + k3) + k4))
 ```
 
 - **Out-of-place quaternion normalization.** After each step the attitude quaternion is renormalized by constructing a *new* tensor rather than mutating in place, so backpropagation through the projection is safe (in-place writes are a classic way to silently break an autograd graph).
 
-- **Branch-free physics.** Discontinuous logic — like the piecewise F15 thrust curve — is written with `torch.where` instead of Python `if` statements, so gradients propagate across every phase of the burn.
+- **Branch-free physics.** Discontinuous logic — like the end of a thrust curve or the stop of a servo — is written with `torch.where` instead of Python `if` statements, so gradients propagate across every phase of the burn. It also lets Ember record the physics once and compile it to native code, so there is one copy of the equations for training and for flight analysis.
 
 - **Gradient-safe numerics.** Operations that can produce infinite gradients (e.g. `arccos` at `±1` when computing angle of attack) clamp their inputs away from the singularity, keeping training stable.
 
-Because the physics is written this way, `loss.backward()` on the training loss populates gradients on the neural network's parameters through thousands of chained physics operations, and a standard `Adam` optimizer step improves the controller. There is no reward function, no value network, and no policy-gradient estimator — just supervised optimization of a trajectory-level loss.
+- **Short windows.** A rocket that falls over by itself magnifies every small error, and gradients with it: over a whole flight they grow until they say more about chance than about the policy. Ember therefore cuts the graph every third of a second and updates the network each time, which takes far fewer flights than one update per flight.
 
-```53:69:simulation/src/runners/train_runner.py
-        for i in range(N_EPOCHS):
-            initial_state = torch.zeros(BATCH_DIM, S.DIM)
-            initial_state[..., S.ORI] = start_orientation
+Because the physics is written this way, `cost.backward()` populates gradients on the neural network's parameters through sensors, servo and thousands of chained physics operations, and a standard `Adam` step improves the controller. There is no value network and no policy-gradient estimator — just optimization of a trajectory-level cost. This loop is all it takes to hold 99 of 100 rockets upright, in about a minute on an ordinary processor:
 
-            history = episode_runner.run(
-                initial_state=initial_state,
-                setpoint=setpoint,
-                policy=policy,
-                vehicle=self.vehicle,
-            )
-
-            loss = self.calculate_loss(history.to_episode_result(), setpoint=setpoint)
-
-            print(f"Epoch {i + 1}/{N_EPOCHS} — loss: {loss.item():.6f}")
-            optimizer.zero_grad()
-            loss.backward()
-            optimizer.step()
+```python
+obs, memory = env.reset(), actor.initial_memory(env.num_envs)
+for iteration in range(100):
+    cost = 0.0
+    for _ in range(32):                     # a third of a second of 256 flights
+        action, memory = actor(obs, memory)
+        step = env.step(action)
+        obs, cost = step.obs, cost + step.cost.mean()
+    optimizer.zero_grad()
+    cost.backward()                         # through sensors, physics and servo, back to the network
+    torch.nn.utils.clip_grad_norm_(actor.parameters(), 1.0)
+    optimizer.step()
+    obs, memory = env.detach(), memory.detach()
 ```
+
+[simulation/README.md](simulation/README.md#in-python) has the lines around it. Reinforcement learning is there as well, to compare: the same task takes PPO about four times as many flights.
 
 ---
 
 ## The physics model
 
-Ember simulates a full six-degree-of-freedom rigid body with a compact, batched 15-dimensional state vector (`simulation/src/vehicle/state.py`):
+Ember simulates a full six-degree-of-freedom rocket with changing mass. The state is batched and starts with these 17 numbers (`simulation/src/ember_sim/core/state.py`):
 
 | State           | Indices | Description                                          |
 | --------------- | :-----: | ---------------------------------------------------- |
-| Position        | `0:3`   | World-frame position (Z up)                          |
+| Position        | `0:3`   | Centre of mass in the launch-site frame (Z up)       |
 | Orientation     | `3:7`   | Attitude quaternion, scalar-last `[x, y, z, w]`      |
 | Velocity        | `7:10`  | World-frame linear velocity                          |
 | Angular velocity| `10:13` | Body-frame angular rates                             |
 | Gimbal angle    | `13:15` | 2-axis TVC deflections `(δx, δy)`                    |
+| Gimbal rate     | `15:17` | How fast the nozzle turns                            |
 
-Each timestep, the vehicle sums the physical forces and torques and integrates the rigid-body equations of motion. The physics is decomposed into independently-testable, composable components:
+Each timestep, the vehicle sums the physical forces and torques and integrates the equations of motion. The physics is decomposed into independently-testable, composable components:
 
-- **Motor** — a piecewise-polynomial F15 thrust curve with analytic total impulse and a time-varying propellant mass / moment-of-inertia model (inside-out burn).
-- **Cartesian TVC gimbal** — a 2-axis thrust-vectoring actuator that tilts the thrust vector, with a first-order servo lag between commanded and actual deflection.
-- **Aerodynamics** — quadratic drag, Barrowman-style normal force, and a pitch-damping moment.
-- **Mass properties** — combines the dry airframe and burning motor, shifting the center of gravity and inertia tensor (via the parallel-axis theorem) as propellant is consumed.
-- **Rigid-body core** — Newton–Euler dynamics including the gyroscopic term `ω × (Iω)`, integrated with swappable explicit-Euler or RK4 schemes.
+- **Motor** — thrust curves from a library or from `.eng` and `.rse` files, with mass, balance and inertia that change as the propellant burns, and thrust that depends on the pressure of the air.
+- **Cartesian TVC gimbal** — a 2-axis actuator with servo lag, speed limit, free play, delay and the reaction of its swinging mass.
+- **Aerodynamics** — a drag build-up and lift distributed along the real shape at any angle of attack, from a crawl to supersonic, with corrections from a panel method, built-in CFD or SU2.
+- **Mass properties** — from the parts of the design, from a CAD file, or as measured on the bench.
+- **Equations of motion** — momentum balance of an open system, including jet damping and the gyroscopic terms, integrated with RK4 for training and with adaptive steps and exact event times for analysis.
+- **Sensors and air** — the noise, bias, delay and rates of the parts on the board, wind, turbulence and gusts.
 
-The entire vehicle is specified declaratively in YAML (`simulation/configs/vehicles/atlas.yaml`) — mass, motor, geometry, aero coefficients, and gimbal limits — so a rocket is fully described by data rather than code.
+The entire vehicle is specified declaratively in YAML (`simulation/configs/vehicles/atlas.yaml`) — or drawn in Ember Studio, or imported from CAD or OpenRocket — so a rocket is fully described by data rather than code.
 
 ---
 
 ## The neural controller
 
-The policy is a small multilayer perceptron (`simulation/src/policy/mlp.py`) — deliberately kept tiny so it can eventually be exported and run in real time on a microcontroller. It observes the *shortest-path* body-frame attitude error (the x/y components of the error quaternion) together with the body angular rates, and outputs a 2-axis gimbal torque command squashed through `tanh` to respect the actuator's physical limits.
+The policy is a small network (`simulation/src/ember_sim/learn/policy.py`) — deliberately kept tiny so that it runs in real time on a microcontroller. It observes the *shortest-path* body-frame attitude error (the x/y components of the error quaternion), the body angular rates, the integral of the error and its own last command, all of which the flight computer has, and outputs a 2-axis gimbal command squashed through `tanh` to respect the actuator's physical limits. Two hidden layers of 64 take about a tenth of a millisecond on the Teensy, by estimate, which is one percent of its time. `ember export` writes it as C++ and checks that the result gives the same commands.
 
-```26:38:simulation/src/policy/mlp.py
-    def forward(self, X, setpoint):
-        q  = normalize_quat(X[..., S.ORI])
-        w_b = X[..., S.ANG_VEL]
-        setpoint = normalize_quat(setpoint.expand(*q.shape[:-1], 4))
-
-        q_error = quat_mul(quat_inv(q), setpoint)
-        q_error = q_error * torch.where(q_error[..., 3:4] < 0, -1., 1.)
-        error   = q_error[..., :2]
-
-        input = torch.cat([error, X[..., S.ANG_VEL]], dim=-1)
-        output = self.network(input)
-        return self.max_output * torch.tanh(output)
-```
-
-A conventional **PID controller** (`simulation/src/policy/pid.py`) is included as a baseline for comparison against the learned policy.
+A conventional **PID controller** with the structure of the firmware's, an LQR, an incremental nonlinear dynamic inversion and two predictive controllers fly the same flights for comparison.
 
 ---
 
@@ -169,30 +155,28 @@ Requires Python 3.10+.
 ```bash
 git clone https://github.com/daniel360kim/ember.git
 cd ember/simulation
-pip install -e .
+pip install -e ".[all]"
+ember studio
 ```
 
-This installs `torch`, `numpy`, `matplotlib`, and `pyyaml`, and puts `src/` on the import path so `from vehicle.atlas_v1 import Atlas`-style imports resolve.
+The application opens in the browser. [simulation/README.md](simulation/README.md) says what is in it, and how to do the same from the command line and from Python. A C++ compiler makes flights more than ten times faster; `ember doctor` tells whether one was found.
 
 ### Train the neural controller through the physics
 
 ```bash
-cd ember/simulation
-PYTHONPATH=src python src/runners/train_runner.py
+ember train configs/training/atlas_bptt.yaml
 ```
 
-This builds the `Atlas` vehicle, rolls it out under the MLP policy from a slightly tilted initial attitude, computes the attitude-error loss over the boost, and backpropagates through the entire flight to update the network — for 100 epochs. It plots the orientation and gimbal histories at the first, middle, and last epoch so you can watch the controller learn to stabilize the rocket.
+This flies 256 rockets with different motors, masses, servos and winds side by side, under a network that knows nothing yet, and improves it after every third of a second of flight. In the Studio you can watch them learn.
 
 ### Run the test suite
 
-The physics engine is covered by an extensive suite of unit and integration tests, including explicit checks that gradients flow correctly through the integrators, the rigid-body core, and the full vehicle dynamics.
-
 ```bash
 cd ember/simulation
-pytest                 # everything
-pytest tests/vehicle/  # physics component & dynamics tests
-pytest tests/runners/  # environment & rollout integration tests
+pytest -m "not slow"
 ```
+
+The tests hold the physics against exact solutions and independent codes, and check that gradients flow correctly through everything from the integrator to a whole flight.
 
 ---
 
@@ -200,28 +184,17 @@ pytest tests/runners/  # environment & rollout integration tests
 
 ```
 ember/
-├── simulation/                     # Differentiable PyTorch simulator (main project)
-│   ├── src/
-│   │   ├── vehicle/                # 6-DOF physics
-│   │   │   ├── atlas_v1.py         # Concrete rocket: assembles the full dynamics
-│   │   │   ├── base_vehicle.py     # Vehicle interface + quaternion projection
-│   │   │   ├── rigid_body.py       # Newton–Euler derivative core
-│   │   │   ├── mass_properties.py  # Time-varying mass / CG / inertia
-│   │   │   ├── integrators.py      # euler_step, rk4_step (differentiable)
-│   │   │   ├── state.py            # 15-D state-vector layout
-│   │   │   └── components/         # motor, cartesian_gimbal (TVC), aero
-│   │   ├── policy/
-│   │   │   ├── mlp.py              # Neural attitude controller
-│   │   │   └── pid.py              # Classical baseline
-│   │   ├── runners/
-│   │   │   ├── rocket_env.py       # Batched, Gym-like physics environment
-│   │   │   ├── episode_manager.py  # Policy-in-the-loop rollout engine
-│   │   │   └── train_runner.py     # Differentiable training entry point
-│   │   └── utils/math.py           # Quaternion algebra & kinematics
-│   ├── configs/vehicles/atlas.yaml # Declarative vehicle definition
-│   └── tests/                      # Physics unit tests + gradient-flow checks
+├── simulation/                     # Simulator, training and Ember Studio (main project)
+│   ├── src/ember_sim/              # The package: docs/architecture.md is its map
+│   ├── web/                        # The Studio's interface
+│   ├── configs/                    # Example rockets, missions, trainings and studies
+│   ├── docs/                       # Architecture, validation, roadmap
+│   ├── tests/
+│   └── legacy/                     # Version 1, which the new physics is tested against
 │
-├── hardware/                       # Custom flight computer (KiCad)
+├── firmware/flight_computer/       # What runs on the board
+├── ground_station/                 # Telemetry and commands
+├── hardware/                       # Custom flight computer (KiCad) and CAD
 │   └── pcb/flight_computer/        # Teensy-based board: IMU, barometer,
 │                                   # servo drivers, pyro channels, power
 └── background/                     # Early diffsim prototypes & experiments

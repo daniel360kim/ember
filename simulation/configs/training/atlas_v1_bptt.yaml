@@ -15,7 +15,7 @@ policy:
   hidden: [64, 64]
   activation: relu
   action: torque
-algorithm: {type: bptt, learning_rate: 0.01}
+algorithm: {type: bptt, horizon: null}
 num_envs: 100
 iterations: 40
 eval_every: 5

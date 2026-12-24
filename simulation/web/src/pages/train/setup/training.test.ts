@@ -2,19 +2,18 @@ import { expect, test } from "vitest";
 import schemas from "../../../../mock/fixtures/schemas.json";
 import type { VehicleSpec } from "../../../api/specs";
 import type { JsonSchema } from "../../../api/types";
-import { ALGORITHM_TYPES, ALGORITHMS } from "./algorithms";
+import { ALGORITHM_TYPES } from "./algorithms";
 import { adviceOn, problemsOf, stepsPerIteration, suggestedName, totalSteps, usualTraining, withAlgorithm, withTask, type TrainingSetup } from "./training";
 
 const schema = (schemas as unknown as Record<string, JsonSchema>).training!;
 const usual = usualTraining(schema);
 const paths = (training: TrainingSetup) => problemsOf(training).map((p) => p.path);
 
-test("every algorithm starts with settings that work together, which are all known to the schema", () => {
+test("every algorithm starts with settings that work together", () => {
   for (const type of ALGORITHM_TYPES) {
     const training = withAlgorithm(schema, usual, usual, type);
     expect(training.algorithm.type).toBe(type);
     expect(paths(training)).toEqual([]);
-    expect(Object.keys(schema.$defs![ALGORITHMS[type].model]!.properties!)).toEqual(expect.arrayContaining(Object.keys(ALGORITHMS[type].settings)));
   }
 });
 

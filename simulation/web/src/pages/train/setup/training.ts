@@ -21,14 +21,13 @@ export function usualTraining(schema: JsonSchema): TrainingSetup {
     ...freshAlgorithm(schema, "bptt"),
     name: "",
     environment: { ...environment, wind: { ...environment.wind, model: "log", speed: 2, reference_height: 2 }, turbulence: { ...environment.turbulence, model: "dryden", intensity: 0.15 } },
-    policy: { ...blank.policy, observations: ["attitude_error", "body_rate", "previous_action"] },
   };
 }
 
-/** An algorithm with settings that have worked, and as many rockets and iterations as it takes. */
+/** An algorithm with the settings of the schema, which have taught the Atlas in a few minutes, and as many rockets and iterations as it takes. */
 const freshAlgorithm = (schema: JsonSchema, type: AlgorithmType): Pick<TrainingSetup, "algorithm" | keyof Pace> => {
-  const { model, settings, pace } = ALGORITHMS[type];
-  return { ...pace, algorithm: { ...(emptyValue(modelShape(schema, model)) as object), ...settings } as TrainingSetup["algorithm"] };
+  const { model, pace } = ALGORITHMS[type];
+  return { ...pace, algorithm: emptyValue(modelShape(schema, model)) as TrainingSetup["algorithm"] };
 };
 
 /** Another algorithm for the same task and network. Back at the one of `usual`, everything is as it was there. */
@@ -67,7 +66,7 @@ export function adviceOn({ task, algorithm, policy }: TrainingSetup, weights: nu
   if (algorithm.type === "es" && policy.type !== "linear" && (weights === null || weights > 300)) {
     return {
       text: "An evolution strategy takes very long to find the weights of a network this large.", label: "Make it linear",
-      apply: (t) => ({ ...t, policy: { ...t.policy, type: "linear" }, algorithm: { ...algorithm, ...ALGORITHMS.es.settings } }),
+      apply: (t) => ({ ...t, policy: { ...t.policy, type: "linear" }, algorithm: { ...algorithm, variant: "cma", sigma: 0.3 } }),
     };
   }
   if (algorithm.type === "sac" && policy.history < 3) {

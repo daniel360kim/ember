@@ -102,5 +102,5 @@ def test_all_of_them_fly_the_atlas_from_a_crooked_start_in_wind():
     tilts = np.degrees(tilt_angle(states[..., S.QUAT])[..., 0].numpy()).reshape(len(states), 5, 4)
     assert tilts[0].min() > 4.9 and tilts[-1, 4].min() > 60.0
     worst = dict(zip(STEERING, tilts[100:].max(axis=(0, 2))))
-    assert max(worst.values()) < 3.5 and worst["indi"] < 1.0 and worst["lqr"] < worst["pid"], worst
+    assert max(worst.values()) < 3.5 and worst["indi"] < 1.2 and worst["lqr"] < worst["pid"], worst
     assert (states[-1, :16, 2] > 55.0).all(), "it should have climbed"

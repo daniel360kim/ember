@@ -13,7 +13,7 @@ estimator: {type: noisy}
 policy:
   hidden: [64, 64]
   observations: [attitude_error, body_rate, attitude_integral, previous_action]
-algorithm: {type: shac, horizon: 32, actor_lr: 0.01, critic_lr: 0.005, critic_iterations: 4}
+algorithm: {type: shac}
 num_envs: 256
 iterations: 120
 eval_episodes: 256

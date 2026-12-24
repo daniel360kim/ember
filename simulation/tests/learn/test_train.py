@@ -75,8 +75,10 @@ def test_a_run_leaves_its_results_behind(store):
 
 def test_all_runs_are_judged_by_the_same_flights(store):
     """The seed of a run decides what it is trained on, not how it is graded."""
-    (_, one), (_, other) = (go(store, small(max_minutes=1e-6, seed=seed)) for seed in (1, 2))
-    assert one["reference"] == other["reference"] and one["best"] != other["best"], "the best policy is the untrained one of each run"
+    (one, first), (other, second) = (go(store, small(max_minutes=1e-6, seed=seed)) for seed in (1, 2))
+    assert first["reference"] == second["reference"]
+    untrained = [load_policy(run.id, store=store).actor.head.weight for run in (one, other)]
+    assert not torch.equal(*untrained), "each run starts from a network of its own"
 
 
 def test_references_fly_what_they_are_called(store):

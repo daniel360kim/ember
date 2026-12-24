@@ -13,7 +13,7 @@ estimator: {type: noisy}
 policy:
   type: linear
   observations: [attitude_error, body_rate, attitude_integral]
-algorithm: {type: es, variant: cma, population: 16, episodes: 32, sigma: 0.3}
+algorithm: {type: es}
 num_envs: 512
 iterations: 60
 eval_every: 5

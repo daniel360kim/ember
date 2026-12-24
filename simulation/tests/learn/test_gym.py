@@ -31,7 +31,7 @@ def test_gymnasium_accepts_the_environment(name):
 def test_single_environment_reports_costs_and_ends():
     env = gymnasium.make("Ember/Ascent-v0", vehicle=ATLAS, compile=False, task={"start": "flight", "max_tilt_deg": 6.0})
     obs, _ = env.reset(seed=5)
-    assert obs.shape == env.observation_space.shape == (5,) and obs.dtype == np.float32
+    assert obs.shape == env.observation_space.shape == (9,) and obs.dtype == np.float32
     for steps in range(1, 200):
         obs, reward, terminated, truncated, info = env.step(np.array([1.0, 0.0], np.float32))
         assert info["cost"] == pytest.approx(sum(v for k, v in info.items() if k.startswith("cost/")), rel=1e-5)

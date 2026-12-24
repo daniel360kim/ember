@@ -8,7 +8,7 @@ import pytest
 import torch
 import yaml
 from scipy.optimize import brentq
-from small_runs import F64, atlas, lively_actor, make_env, steady_pilot, training
+from small_runs import F64, TILT_AND_RATE, atlas, lively_actor, make_env, steady_pilot, training
 
 from ember_sim.control.base import Controller, NavState, Reference
 from ember_sim.core.integrate import rk4_step
@@ -237,7 +237,7 @@ def test_a_landing_policy_flies_a_mission_as_in_training(tmp_path, monkeypatch):
     varied = {"thrust_scale": 1.01, "dry_mass_scale": 1.005, "gimbal_bias": [0.004, -0.003], "wind_offset": [1.0, -0.5, 0.0], "ignition_delay": 0.004}
     fixed = DispersionSpec(parameters={name: Dispersion(distribution="fixed", low=value) for name, value in varied.items()})
     task = LandingTask(altitude=(8.0, 9.0), descent_speed=(9.0, 10.0), initial_tilt_deg=0.0, lateral_offset=0.0, ignition_authority=0.2)
-    env = make_env(training(task, envs=1, policy=PolicyNetSpec(type="linear"), sim_dt=0.005, randomization=fixed), dtype=F64)
+    env = make_env(training(task, envs=1, policy=PolicyNetSpec(type="linear", observations=TILT_AND_RATE), sim_dt=0.005, randomization=fixed), dtype=F64)
     env.autoreset, actor = False, steady_pilot(env, shift=-0.05)
     save_policy(tmp_path / "lander.pt", env.controller(actor))
     env.reset(torch.Generator().manual_seed(3))
