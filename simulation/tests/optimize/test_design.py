@@ -115,6 +115,18 @@ def test_the_strongest_wind_it_withstands(sparrow, monkeypatch, lean, limit):
     assert (bench.storm.wind.speed, bench.storm.wind.from_deg, bench.storm.turbulence.model) == (1.0, pytest.approx(90.0), "none")
 
 
+def test_how_near_the_nozzle_comes_to_its_stops(monkeypatch):
+    """Stops hold the servos. How far the thrust leans is something else for a linkage that is off."""
+    atlas = VehicleSpec.from_yaml(CONFIGS / "vehicles" / "atlas.yaml")
+    gimbal = atlas.stages[0].motors[0].gimbal
+    gimbal.zero_deg, gimbal.travel = (1.0, -0.5), (0.8, 1.25)
+    servos = np.array([[0.0, 0.0], [2.5, -4.0], [-3.0, 1.0]])       # degrees, of 5
+    lean = Flight(np.arange(3.0), {"gimbal": np.radians(servos * gimbal.travel + gimbal.zero_deg)}, [], {"apogee": 100.0})
+    bench = Bench(study_of(atlas, {TUBE: (0.7, 0.9)}))
+    monkeypatch.setattr(bench, "fly", lambda vehicle, stop: lean)
+    assert bench.measure([0.8])[0]["nozzle_use"] == pytest.approx(0.8)
+
+
 def test_what_a_study_cannot_see_is_said(sparrow):
     document = sparrow.model_dump(mode="json", by_alias=True)
     document["stages"][0]["measured"] = {"mass": 0.1, "cg": [0, 0, 0.3]}

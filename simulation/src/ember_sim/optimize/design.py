@@ -27,7 +27,7 @@ The metrics that can be a goal or a limit, in SI units, besides those of :func:`
     mass, length, thrust_to_weight  those of the design page: with motors, on the pad
     wind_limit                      m/s, 2 m above the ground, of a steady wind over open land in which the nose stays within
                                     30 degrees of the vertical until burnout, with everything else as planned
-    nozzle_use                      largest share of its travel that the nozzle needs on the nominal flight
+    nozzle_use                      largest share of the way to its stops that the nozzle needs on the nominal flight
 
 The command line and the Studio go through :func:`run_job`, which leaves in the run directory
 
@@ -192,8 +192,9 @@ class Bench:
         except (ValueError, ArithmeticError, RuntimeError) as e:
             return {}, str(e)
         metrics.update({name: value for name, value in flight.summary.items() if math.isfinite(value)})
-        if vehicle.gimbal is not None:
-            metrics["nozzle_use"] = float(np.abs(flight.data["gimbal"]).max() / math.radians(vehicle.gimbal.limit_deg))
+        if (gimbal := vehicle.gimbal) is not None:
+            servos = (np.degrees(flight.data["gimbal"]) - gimbal.zero_deg) / gimbal.travel      # which the stops hold, not the thrust
+            metrics["nozzle_use"] = float(np.abs(servos).max() / gimbal.limit_deg)
         missing = sorted(self.asked - metrics.keys())
         return metrics, f"{', '.join(missing)} cannot be told, the flight ended with {outcome(flight.events)!r}" if missing else ""
 
