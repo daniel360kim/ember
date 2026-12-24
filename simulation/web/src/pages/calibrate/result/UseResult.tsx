@@ -15,7 +15,7 @@ import { useCalibration, type Calibration, type CalibrationConfig, type Paramete
 import { groupsOf, isIn, unknownLabel } from "../unknowns";
 import { listed, namedDifference } from "../words";
 import { corrections, isLeft, lasting, missionWith, remainders, withoutCorrections } from "./takeover";
-import { asSeenFrom, missingIn, withChanges } from "./vehicle";
+import { asSeenFrom, isOutdated, missingIn, withChanges } from "./vehicle";
 
 /** Takes what was found over into flights, or into the vehicle. */
 export function UseResult({ run }: { run: RunInfo }) {
@@ -45,6 +45,9 @@ function inShort(estimates: readonly ParameterEstimate[]): string {
   return parts.map((own) => namedDifference(own.length > 1 ? own[0]!.parameter : own[0]!.name, own[0]!, own.map((e) => e.value))).join(", ");
 }
 
+/** "thrust", "gimbal zero": what some estimates are about. */
+const namesOf = (estimates: readonly ParameterEstimate[]): string[] => [...new Set(estimates.map((e) => e.parameter))].map((name) => unknownLabel(name).toLowerCase());
+
 function Ways({ run, result, onClose }: { run: RunInfo; result: Calibration; onClose: () => void }) {
   const draft = useVehicle((s) => s.draft)!;
   const parameters = useVehicleParameters();
@@ -53,7 +56,8 @@ function Ways({ run, result, onClose }: { run: RunInfo; result: Calibration; onC
   const found = lasting(result.parameters);
   const kept = asSeenFrom(draft, result);
   const open = kept.filter(isLeft);
-  const homeless = [...new Set(open.map((e) => e.parameter).filter((name) => !changes.some((change) => change.parameters.includes(name))))];
+  const homeless = namesOf(open.filter((e) => !changes.some((change) => change.parameters.includes(e.parameter))));
+  const outdated = namesOf(found.filter((e) => isOutdated(draft, changes, e)));
   const ready = flight !== null && parameters !== null;
   const fly = (batch: boolean) => {
     const values = (batch ? remainders : corrections)(kept, parameters!);
@@ -64,7 +68,7 @@ function Ways({ run, result, onClose }: { run: RunInfo; result: Calibration; onC
     <Dialog title="Use what was found" width={560} onClose={onClose} footer={<Button variant="quiet" onClick={onClose}>Close</Button>}>
       <div className={styles.ways}>
         <Way title="Fly the calibrated rocket" action={<Button data-autofocus disabled={!ready} onClick={() => fly(false)}>{open.length > 0 ? "Fly with these values" : "Fly it"}</Button>}>
-          {open.length > 0 ? `Every flight is corrected by ${inShort(open)}.` : "All of it stands in the vehicle already, so there is nothing to correct."} Launch and weather stay as they are on the Fly page.
+          {open.length > 0 ? `Every flight is corrected by ${inShort(open)}.` : outdated.length > 0 ? "There is nothing left to correct them by." : "All of it stands in the vehicle already, so there is nothing to correct."} Launch and weather stay as they are on the Fly page.
         </Way>
         <Way title="See what is still uncertain" action={<Button disabled={!ready} onClick={() => fly(true)}>Vary around them</Button>}>
           A batch of flights that vary around these values by as much as this log leaves open, and by the usual spreads in everything else.
@@ -76,9 +80,14 @@ function Ways({ run, result, onClose }: { run: RunInfo; result: Calibration; onC
         )}
         {missingIn(draft, changes).length > 0 && <IntoVehicle draft={draft} result={result} found={found} onDone={onClose} />}
       </div>
+      {outdated.length > 0 && (
+        <p className={styles.hint}>
+          Flights are not corrected by {listed(outdated)}. The vehicle says something else there by now than it did for this calibration, and what was found is relative to that.
+        </p>
+      )}
       {homeless.length > 0 && (
         <p className={styles.hint}>
-          {sentence(listed(homeless.map((name) => unknownLabel(name).toLowerCase())))} {homeless.length > 1 ? "have" : "has"} no place in a vehicle file. That is for scales or a better drawing to settle.
+          {sentence(listed(homeless))} {homeless.length > 1 ? "have" : "has"} no place in a vehicle file. That is for scales or a better drawing to settle.
         </p>
       )}
       {found.length < result.parameters.length && <p className={styles.hint}>What says something about that day only, such as the wind, is left out.</p>}

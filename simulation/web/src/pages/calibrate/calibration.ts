@@ -38,6 +38,8 @@ export interface ParameterEstimate extends Estimate {
 export interface VehicleChange {
   /** "stages.0.motors.0.gimbal.travel" */
   path: string;
+  /** What stood there for this calibration. Not in results of older versions. */
+  before?: unknown;
   value: unknown;
   parameters: string[];
 }

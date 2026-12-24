@@ -16,7 +16,7 @@ import { kickMission, type Kick } from "./kick";
 import { KickBar } from "./KickBar";
 import { responseOf, type Response } from "./response";
 import { ResponseTable } from "./ResponseTable";
-import { calibrationsOf, correctionsFor } from "./rocket";
+import { calibrationsOf, correctionsFor, differences } from "./rocket";
 import { Rockets } from "./Rockets";
 
 const DEGREES = { unit: "deg" };
@@ -52,7 +52,7 @@ export function TrialView({ schema, drawn }: TrialViewProps) {
   const judged = useMemo(() => tried.map((t): Judged => ({ ...t, response: responseOf(t.flight, limit, kick.gust > 0 ? kick.gustTime : Infinity) })), [tried, limit]);
   return (
     <div className={styles.trial}>
-      <KickBar kick={kick} rockets={rockets} rocket={rocket} corrections={corrections} flying={trials.some((t) => t.stale)} slow={trials.some((t) => t.slow)} end={burn?.time.at(-1) ?? null} />
+      <KickBar kick={kick} rockets={rockets} rocket={rocket} differences={rocket && found && parameters && differences(vehicle, found, parameters)} flying={trials.some((t) => t.stale)} slow={trials.some((t) => t.slow)} end={burn?.time.at(-1) ?? null} />
       {judged.length > 0 ? (
         <>
           <Results judged={judged} kick={kick} limit={limit} />
