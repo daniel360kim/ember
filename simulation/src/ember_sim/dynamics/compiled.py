@@ -311,11 +311,24 @@ def _clamp(x: np.ndarray, low: Any = None, high: Any = None) -> Any:
     return x if high is None else _minimum(x, high)
 
 
+def _lerp(start: np.ndarray, end: np.ndarray, weight: Any) -> np.ndarray:
+    """Interpolation from the end that is nearer, as torch does it."""
+    late = _RULES["ge"](_RULES["abs"](weight), 0.5)
+    return _where(late, end, start) + _where(late, weight - 1.0, weight) * (end - start)
+
+
+def _sinc(x: np.ndarray) -> np.ndarray:
+    angle = x * math.pi
+    return _where(_RULES["eq"](angle, 0.0), 1.0, _divide(_SMOOTH["sin"](angle), angle))
+
+
 def _reduce(combine: Callable[..., Any]) -> Callable[..., Any]:
     """An operator that combines all elements along some dimensions."""
     def rule(x: np.ndarray, dim: Any = None, keepdim: bool = False, **_: Any) -> Any:
-        axes = None if dim is None or dim == [] else dim if isinstance(dim, int) else tuple(dim)
-        return combine.reduce(x, axis=axes, keepdims=keepdim)
+        axes = range(x.ndim) if dim is None or dim == [] else [dim] if isinstance(dim, int) else dim
+        for axis in sorted((k % x.ndim for k in axes), reverse=True):
+            x = combine.reduce(x, axis=axis, keepdims=keepdim)
+        return x
 
     return rule
 
@@ -481,6 +494,10 @@ def _matmul(a: Any, b: Any) -> np.ndarray:
     products = [b.program.add(_MANY, text, *row, b.stride(0), b.stride(1)) for row in rows]
     b.program.products.update((product.index, (row, b)) for product, row in zip(products, rows))
     return _array([b.program.add(_REAL, "{}[{:d}]", product, k) for product in products for k in range(m)]).reshape(*a.shape[:-1], m)
+
+
+def _add_product(x: Any, a: Any, b: Any, beta: float = 1, alpha: float = 1) -> np.ndarray:
+    return _loaded(x) * beta + _matmul(a, b) * alpha
 
 
 def _blanks(count: int) -> str:
@@ -651,7 +668,8 @@ _RULES: dict[str, Callable[..., Any]] = {
     "logical_and": _both, "bitwise_and": _both, "logical_or": _either, "bitwise_or": _either, "logical_not": _invert, "bitwise_not": _invert,
     "where": _where, "masked_fill": lambda x, mask, value: _where(mask, value, x),
     "sum": _sum, "mean": _mean, "amax": _reduce(_maximum), "amin": _reduce(_minimum), "any": _reduce(_either), "all": _reduce(_both),
-    "linalg_vector_norm": _norm, "linalg_cross": _cross, "mm": _matmul, "bmm": _matmul, "mv": _matmul,
+    "linalg_vector_norm": _norm, "linalg_cross": _cross, "mm": _matmul, "bmm": _matmul, "mv": _matmul, "addmm": _add_product, "baddbmm": _add_product,
+    "addcmul": lambda x, a, b, value=1: x + a * b * value, "lerp": _lerp, "sinc": _sinc,
     "cat": lambda xs, dim=0: np.concatenate(xs, dim), "stack": lambda xs, dim=0: np.stack(xs, dim),
     "slice_backward": _gradient_of(_slice), "select_backward": _gradient_of(_select), "diagonal_backward": _gradient_of(_diagonal),
     "index": _index, "searchsorted": _searchsorted, "gather": _gather, "scatter_add": _scatter_add, "_local_scalar_dense": _reveal,
@@ -665,7 +683,7 @@ _TYPED: dict[str, Callable[..., Any]] = {
     "new_zeros": lambda x, size, dtype, **_: _filled(size, 0, dtype), "new_ones": lambda x, size, dtype, **_: _filled(size, 1, dtype),
     "new_full": lambda x, size, value, dtype, **_: _filled(size, value, dtype),
 }
-_ON_TABLES = ("index", "searchsorted", "mm", "bmm")     # operators that want tables as they are
+_ON_TABLES = ("index", "searchsorted", "mm", "bmm", "addmm", "baddbmm")     # operators that want tables as they are
 
 
 def _in_simpler_terms(func: Any, args: Sequence[Any], kwargs: dict[str, Any]) -> Any:
@@ -890,11 +908,8 @@ def assembler(template: Any, places: Iterator[int] | None = None) -> Callable[[S
     places = places if places is not None else iter(range(1_000_000))
     if isinstance(template, Tensor):
         k, shape = next(places), template.shape[1:]
-        if template.dtype == torch.bool:
-            return lambda values: values[k] > 0.5
-        if not shape:
-            return lambda values: values[k][:, 0]
-        return (lambda values: values[k]) if len(shape) == 1 else (lambda values: values[k].unflatten(1, shape))
+        shaped = (lambda v: v) if len(shape) == 1 else (lambda v: v.unflatten(1, shape)) if shape else (lambda v: v[:, 0])
+        return (lambda values: shaped(values[k]) > 0.5) if template.dtype == torch.bool else (lambda values: shaped(values[k]))
     if template is None:
         return lambda values: None
     if isinstance(template, EpisodeParams):
@@ -1358,6 +1373,7 @@ class _Library:
     """
 
     _right: set[tuple[str, str]] = set()        # path and digest of all files that this process has checked
+    _writing = threading.Lock()                 # one writes at a time, first come, first served: writing is Python, and two would only wait for each other
 
     def __init__(self, folder: Path, kind: str, parts: Callable[[], Sequence[str | bytes]], numbers: dict[str, float],
                  write: Callable[[], tuple[str, dict[str, float]]], load: Callable[[Path, bool], Any]):
@@ -1399,7 +1415,8 @@ class _Library:
         """Write, compile and check the library, and only then put it into the cache."""
         _tidy(self.folder)
         with tempfile.TemporaryDirectory(dir=self.folder, prefix=f"{self.name}-") as scratch:
-            source, numbers = self.write()
+            with self._writing:
+                source, numbers = self.write()
             library = Path(scratch) / f"{self.name}-{_digest(json.dumps(numbers))[:16]}.so"
             _compile(f'{source}extern "C" const char name[] = "{self.name}";\n', library)
             loaded = self.load(library, True)

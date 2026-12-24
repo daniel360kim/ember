@@ -359,7 +359,7 @@ class _Body:
         self._f = rhs(self.plant) if rhs is not None else None
         self.fastest = self._f if hasattr(self._f, "evaluate") and hasattr(self._f, "launch_state") else self.plant
         self.evaluate = (self._f if hasattr(self._f, "evaluate") else self.plant).evaluate
-        if hasattr(self._f, "run"):     # the integrator hands over whole steps; see integrate
+        if hasattr(self._f, "run") and not hasattr(self._f, "native"):      # the integrator hands over whole steps; see integrate
             self.run = lambda function, inputs, ctx, **structure: self._f.run(function, inputs, ctx.u, ctx.plant, **structure)
         self.computer = _Computer(sim, self) if self.watched else None
         self.laws = _Laws(sim, self)
@@ -829,8 +829,8 @@ class _LegRun:
         self.body.ask(leg.t, leg.x, leg.ctx)
         return NativeLeg(self.body.legs, self.kind, self)
 
-    def random_numbers(self, t: Tensor) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        return self.batch.coming_noise(self.rows, t)
+    def random_numbers(self, t: Tensor, ctx: _Context) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        return self.batch.coming_noise(self.rows, self.laws.stops(t, ctx)[:, -1])
 
     def catch_up(self, t: Tensor, x: Tensor, ctx: _Context, marks: tuple[Tensor, ...]) -> None:
         self.batch.look(self.kind, t, x, ctx)
@@ -963,11 +963,15 @@ class _Batch:
         ticks = (t[:, 0] / self.sim.loop.dt).round().long()
         return torch.as_tensor(self._noise.at(rows.cpu().numpy(), ticks.cpu().numpy())).to(t)
 
-    def coming_noise(self, rows: Tensor, t: Tensor) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """The same for native code: numbers for many ticks, which of the flights in there these are, and which tick is their next one after ``t``."""
-        ticks = (next_tick(t[:, 0], self.sim.loop.dt) / self.sim.loop.dt).round().long().numpy()
-        first, numbers = self._noise.window(int(ticks.min()), int(ticks.max()))
-        return numbers, rows.numpy(), ticks - first
+    def coming_noise(self, rows: Tensor, tick: Tensor) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """The same for native code: numbers for many ticks, which of the flights in there these are, and which place their next tick has, that at
+        the time ``tick`` (b,). Where this is NEVER any place will do."""
+        due, places = tick < NEVER, torch.zeros_like(tick, dtype=torch.long)
+        if not bool(due.any()):
+            return np.zeros((self.ep.batch, 1, self._noise.draws), self._noise.dtype), rows.numpy(), places.numpy()
+        places[due] = (tick[due] / self.sim.loop.dt).round().long()
+        first, numbers = self._noise.window(int(places[due].min()), int(places.max()))
+        return numbers, rows.numpy(), (places - first).clamp_min(0).numpy()
 
     def note(self, rows: Tensor, text: str) -> None:
         """Add a warning to these flights."""

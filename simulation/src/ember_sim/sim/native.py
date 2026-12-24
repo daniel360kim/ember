@@ -146,7 +146,7 @@ def _prepared(library: ctypes.CDLL) -> ctypes.CDLL:
 class Host(Protocol):
     """Whoever flies a leg. The driver leaves some things to it."""
 
-    def random_numbers(self, t: Tensor) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    def random_numbers(self, t: Tensor, ctx: Any) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """Those for the coming control ticks (flights, ticks, draws), and for every row (B,) which flight and which tick it goes on with."""
 
     def catch_up(self, t: Tensor, x: Tensor, ctx: Any, marks: tuple[Tensor, ...]) -> None:
@@ -264,7 +264,7 @@ class NativeLeg:
         line = torch.cat([v.to(run.t.dtype) for v in (run.t, run.x, *flatten(run.ctx), run.k1, run.watch.values, *scalars)], dim=1)
         flags = torch.zeros(rows, len(_FLAGS) + plan.stops + plan.events, dtype=torch.int8)
         flags[:, _FLAGS.index("active")] = ~run.done[:, 0]
-        numbers, ticks = self._random_numbers(run.t) if leg.tick.block else (np.zeros(rows, np.int64),) * 2
+        numbers, ticks = self._random_numbers(run) if leg.tick.block else (np.zeros(rows, np.int64),) * 2
         flights = _Flights(line=line.data_ptr(), flags=flags.data_ptr(), numbers=numbers.ctypes.data, ticks=ticks.ctypes.data, rows=rows)
         threads = max(1, min(torch.get_num_threads(), -(-int((~run.done).sum()) // lanes)))
         records = library.fly(ctypes.byref(leg), ctypes.byref(flights), threads, _PATIENCE)
@@ -280,9 +280,9 @@ class NativeLeg:
         _, landed, ended, odd, hit, fired = (flags > 0).split([*[1] * len(_FLAGS), plan.stops, plan.events], dim=1)
         return Landing(landed, hit, fired, ended, odd)
 
-    def _random_numbers(self, t: Tensor) -> tuple[np.ndarray, np.ndarray]:
+    def _random_numbers(self, run: _Run) -> tuple[np.ndarray, np.ndarray]:
         """Where those for the next ticks of each row are, and how many ticks they cover."""
-        self.table, flights, ticks = self.host.random_numbers(t)        # kept because the driver reads it where it is
+        self.table, flights, ticks = self.host.random_numbers(run.t, run.ctx)        # kept because the driver reads it where it is
         _, covered, draws = self.table.shape
         return self.table.ctypes.data + (flights * covered + ticks) * draws * self.table.itemsize, covered - ticks
 
