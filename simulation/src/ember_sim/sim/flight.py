@@ -74,7 +74,7 @@ _HOP = 1e-3             # m to climb from standstill before turning around count
 _LONG_STEPS = 10.0      # steps on the way down may be this many times longer than ``dt_max``
 _SETTLED = 20.0         # time constants after which a servo has arrived
 _LOOK_EVERY = 0.25      # s of wall time between progress reports and looks at the stop request
-_INSTANTS = 16384       # evaluated together when computing channels; more would not fit the processor's cache
+_INSTANTS = 16384       # charted together, about; more would not fit the processor's cache
 _BENDS = 16             # of every thrust curve on which the integrator steps exactly
 
 
@@ -1044,21 +1044,22 @@ class _Batch:
     def flights(self) -> list[Flight]:
         """Put the pieces of every flight together."""
         legs = [[piece for piece in self.pieces if piece.body is body] for body in self.sim.bodies]
-        tables = [_tabulate(pieces, self.ep) for pieces in legs if pieces]
-        if not tables:      # nobody got through the first leg
-            return [self._flight(row, np.zeros(0), {}, parameters) for row, parameters in enumerate(self.ep.differing())]
-        rows, times = np.concatenate([t[0] for t in tables]), np.concatenate([t[1] for t in tables])
+        records, parameters, flights = [_Records(pieces) for pieces in legs if pieces], self.ep.differing(), []
+        if not records:     # nobody got through the first leg
+            return [self._flight(row, np.zeros(0), {}, parameters[row]) for row in range(self.ep.batch)]
+        rows, times = np.concatenate([r.rows.cpu().numpy() for r in records]), np.concatenate([r.t[:, 0].cpu().double().numpy() for r in records])
         order = np.lexsort((times, rows))       # stable: samples at one instant stay in the order in which they were recorded
         # Of these the last one shows what holds from that instant on.
         same = (np.diff(rows[order]) == 0) & (np.diff(times[order]) < 1e-9 + 32.0 * torch.finfo(self.ep.data.dtype).eps * times[order][1:])
         order = order[np.append(~same, True)]
-        columns = {}
-        for name in CHANNELS:
-            if any(name in t[2] for t in tables):
-                width = next(t[2][name].shape[1:] for t in tables if name in t[2])
-                columns[name] = np.concatenate([t[2].get(name, np.full((len(t[0]), *width), np.nan)) for t in tables])[order]
-        times, starts, parameters = times[order], np.searchsorted(rows[order], np.arange(self.ep.batch + 1)), self.ep.differing()
-        return [self._flight(row, times[a:b].copy(), {k: v[a:b].copy() for k, v in columns.items()}, parameters[row]) for row, (a, b) in enumerate(zip(starts, starts[1:]))]
+        times, starts = times[order], np.searchsorted(rows[order], np.arange(self.ep.batch + 1))
+        while (first := len(flights)) < self.ep.batch:
+            last = max(first + 1, int(np.searchsorted(starts, starts[first] + _INSTANTS, side="right")) - 1)       # flights charted together
+            data = _charted(records, order[starts[first]:starts[last]], self.ep)
+            for row, (a, b) in enumerate(zip(starts[first:last], starts[first + 1:last + 1]), first):
+                own = slice(a - starts[first], b - starts[first])
+                flights.append(self._flight(row, times[a:b].copy(), {k: v[own].copy() for k, v in data.items()}, parameters[row]))
+        return flights
 
     def _flight(self, row: int, times: np.ndarray, data: dict[str, np.ndarray], parameters: dict[str, float | list[float]]) -> Flight:
         events, notes = self.events[row], self.notes[row]
@@ -1137,15 +1138,43 @@ def _settling_time(plant: Plant) -> float:
     return _SETTLED * max(slowest, plant.servo.spec.time_constant) + 2.0 * travel
 
 
-def _tabulate(pieces: Sequence[_Piece], ep: EpisodeParams) -> tuple[np.ndarray, np.ndarray, dict[str, np.ndarray]]:
-    """Flight, time and channels of everything recorded with one configuration: leg by leg, samples first."""
-    recorded = []
-    for piece in pieces:
-        s = piece.samples
-        recorded += [(piece.rows[s.row], s.times.unsqueeze(-1), s.states, s.extras), *((piece.rows[m.rows], m.t, m.x, m.held) for m in piece.marks)]
-    rows, t, x, held = (torch.cat(column) for column in zip(*recorded))
-    parts = [pieces[0].body.channels(*(a[i:i + _INSTANTS] for a in (t, x, held)), ep.index(rows[i:i + _INSTANTS])) for i in range(0, len(t), _INSTANTS)]
-    return rows.cpu().numpy(), t[:, 0].cpu().double().numpy(), {k: torch.cat([p[k] for p in parts]).cpu().numpy() for k in (parts[0] if parts else ())}
+class _Records:
+    """Everything recorded with one configuration: leg by leg, samples first."""
+
+    def __init__(self, pieces: Sequence[_Piece]):
+        recorded = []
+        for piece in pieces:
+            s = piece.samples
+            recorded += [(piece.rows[s.row], s.times.unsqueeze(-1), s.states, s.extras), *((piece.rows[m.rows], m.t, m.x, m.held) for m in piece.marks)]
+        self.body = pieces[0].body
+        self.rows, self.t, self.x, self.held = (torch.cat(column) for column in zip(*recorded))
+
+    def channels(self, places: np.ndarray, ep: EpisodeParams) -> dict[str, np.ndarray]:
+        """The channels at some of the instants. ``ep`` are the parameters of all flights."""
+        parts = []
+        for at in torch.as_tensor(places, device=self.rows.device).split(_INSTANTS):
+            parts.append(self.body.channels(self.t[at], self.x[at], self.held[at], ep.index(self.rows[at])))
+        return {name: (torch.cat([p[name] for p in parts]) if len(parts) > 1 else parts[0][name]).cpu().numpy() for name in parts[0]}
+
+
+def _charted(records: Sequence[_Records], places: np.ndarray, ep: EpisodeParams) -> dict[str, np.ndarray]:
+    """The channels of ``sim.result`` at these places in all records together, NaN for what a configuration does not have but another."""
+    parts, first = [], 0
+    for record in records:
+        mine = (places >= first) & (places < first + len(record.rows))
+        if mine.any():
+            parts.append((mine, record.channels(places[mine] - first, ep)))
+        first += len(record.rows)
+    columns = {}
+    for name in CHANNELS:
+        known = [(mine, channels[name]) for mine, channels in parts if name in channels]
+        if len(known) == len(parts) == 1:
+            columns[name] = known[0][1]
+        elif known:
+            columns[name] = np.full((len(places), *known[0][1].shape[1:]), np.nan, known[0][1].dtype)
+            for mine, values in known:
+                columns[name][mine] = values
+    return columns
 
 
 def _channels(chart: _Chart, x: Tensor, heard: Tensor, ep: EpisodeParams, out: PlantOutput) -> dict[str, Tensor]:
