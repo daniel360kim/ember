@@ -146,6 +146,7 @@ const routes: [string, string, Handler][] = [
     return encodeEmb1({ components }, Object.fromEntries(arrays) as Parameters<typeof encodeEmb1>[1]);
   }],
   ["POST", "vehicles/aero", (_, __, body) => sweep(check(body), body.machs!, body.alphas_deg!, body.altitude ?? 0, body.power_on ?? false)],
+  ["POST", "vehicles/import/expect", () => null],
   // Whatever the file, it is the same OpenRocket design.
   ["POST", "vehicles/import", () => ({
     spec: { ...vehicle("pathfinder"), name: "Imported" }, warnings: ["2 stored simulations with launch conditions and results not imported"],

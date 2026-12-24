@@ -1,5 +1,6 @@
 import copy
 import json
+import re
 from urllib.parse import quote, unquote
 
 import numpy as np
@@ -262,6 +263,30 @@ def test_import_cad(client, workspace, vehicle, analyze):
     assert len(list((workspace.folder("vehicles") / "cad").iterdir())) == 1  # the same file is kept once
     assert upload(client, "broken.step", b"not a STEP file").status_code == 422
     assert len(list((workspace.folder("vehicles") / "cad").iterdir())) == 1  # only usable files are kept
+
+
+def test_a_cad_file_that_crashes_the_kernel(client, vehicle):
+    """One reference to an entity that is not in the file is enough for OpenCASCADE 7.9. In the server that would be the end of it."""
+    step = client.post("/api/vehicles/export", json={"spec": vehicle, "format": "step"}).content
+    assert client.post("/api/vehicles/import/expect").status_code == 204
+    r = upload(client, "torn.step", re.sub(rb"EDGE_LOOP\('',\(#\d+", b"EDGE_LOOP('',(#999999", step, count=1))
+    assert r.status_code == 422 and r.json()["detail"].startswith("torn.step cannot be read")
+    assert upload(client, "whole.step", step).status_code == 200
+
+
+def test_files_that_nobody_has_room_for(client, workspace, monkeypatch):
+    """What a reader runs into is the fault of the file."""
+    from ember_sim.studio.routes import vehicles
+
+    for error, said in ((MemoryError("Unable to allocate 74.5 GiB"), "this takes more memory than there is"), (RecursionError(), "this is nested too deeply")):
+        monkeypatch.setattr(vehicles, "import_vehicle", lambda *_, error=error: (_ for _ in ()).throw(error))
+        r = upload(client, "x.yaml", b"")
+        assert r.status_code == 422 and r.json()["detail"] == f"x.yaml cannot be read: {said}"
+    monkeypatch.undo()
+    assert "nested too deeply" in upload(client, "deep.yaml", b"[" * 100_000).json()["detail"]
+    r = upload(client, "motor.eng", b";" * 10_000_001, "/api/motors/import")
+    assert r.status_code == 422 and "motor.eng is larger than 10 MB" in r.json()["detail"]
+    assert not workspace.folder("motors").exists()
 
 
 def test_export(client, vehicle):

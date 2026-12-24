@@ -8,6 +8,7 @@ from fastapi import Depends, HTTPException
 from starlette.requests import HTTPConnection
 
 from ..runs import Run, RunStore
+from .cad_reader import CadReader
 from .live import RunIndex
 from .preview import Previews
 from .processes import JobRunner
@@ -34,11 +35,16 @@ def _previews(connection: HTTPConnection) -> Previews:
     return connection.app.state.previews
 
 
+def _cad_reader(connection: HTTPConnection) -> CadReader:
+    return connection.app.state.cad_reader
+
+
 WorkspaceDep = Annotated[Workspace, Depends(_workspace)]
 StoreDep = Annotated[RunStore, Depends(_store)]
 IndexDep = Annotated[RunIndex, Depends(_index)]
 JobsDep = Annotated[JobRunner, Depends(_jobs)]
 PreviewsDep = Annotated[Previews, Depends(_previews)]
+CadReaderDep = Annotated[CadReader, Depends(_cad_reader)]
 
 
 def _run(run_id: str, store: StoreDep) -> Run:

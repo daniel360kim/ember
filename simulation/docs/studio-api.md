@@ -54,6 +54,7 @@ A vehicle id is the file stem in `<workspace>/configs/vehicles`.
 | `PUT /api/vehicles/{id}` | `{spec}` | saves, `{id, spec}` |
 | `POST /api/vehicles` | `{spec, id?}` | creates with a free id |
 | `DELETE /api/vehicles/{id}` | | moves the file to `<workspace>/.trash` |
+| `POST /api/vehicles/import/expect` | | 204. Somebody is choosing a file: the server loads what it takes to read a CAD model |
 | `POST /api/vehicles/import` | multipart `file` (.yaml, .ork, .step, .stl, ...), `configuration?` of an OpenRocket design | `{spec, warnings, report}` (not saved); `report` is what the reader noted, for a CAD file as `/cad` returns it |
 | `POST /api/vehicles/export` | `{spec, format: "yaml"\|"step"\|"stl"\|"ork"}` | file; the header `X-Ember-Notes` holds a percent-encoded JSON list of what the format cannot represent |
 | `POST /api/vehicles/analyze` | `{spec}` | `Analysis`, fast enough to call while typing |
@@ -335,3 +336,10 @@ then a random access token. It accepts only loopback names in `Host` and only it
 in `Origin`, so a web page you happen to visit cannot drive it.
 File names from clients are never used as paths without validation, uploads have a size
 limit, and archives are read without extracting them to disk.
+
+Files may come from anywhere. What a small one could blow up to, by references or by compression, is
+limited, and a file for which there is no memory or that is nested too deeply is refused with 422. A CAD
+file can also crash the geometry kernel, which a single wrong reference in a STEP file is enough for. So
+CAD files are read in a process of their own (`studio/cad_reader.py`), whether they are imported or belong
+to a vehicle. It is ended after four minutes, or when it takes more than 8 GB of memory or half of what the
+computer has, and the answer is a 422 that says so.

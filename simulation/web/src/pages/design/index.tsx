@@ -17,7 +17,7 @@ import { CadView } from "./CadView";
 import { Checks, Problems } from "./Checks";
 import { useDesignCommands, type View } from "./commands";
 import { ComponentTree, surroundings } from "./ComponentTree";
-import { cadPartNames, openDialog, useCadReports, useDesign } from "./design";
+import { cadPartNames, expectImport, openDialog, useCadReports, useDesign } from "./design";
 import styles from "./design.module.css";
 import { EXPORTS, exportVehicle, revertVehicle } from "./files";
 import { ImportDialog } from "./import/ImportDialog";
@@ -86,7 +86,7 @@ function Editor({ spec, schema }: { spec: VehicleSpec; schema: JsonSchema }) {
   const narrow = innerWidth < 1180;
   return (
     <Page title="Design" detail={<FileState />} actions={<Actions primary={shown === "study" && <StartStudy spec={spec} schema={schema} />} />}>
-      <div className={styles.page} onDragOver={(event) => isFile(event) && event.preventDefault()} onDrop={dropFile}>
+      <div className={styles.page} onDragOver={dragFile} onDrop={dropFile}>
         <div className={styles.work}>
           <SplitPane id="design.tree" size={narrow ? 206 : 268} min={180} max={480}>
             <ComponentTree spec={spec} schema={schema} analysis={analysis} reports={reports} notes={notes} selected={selected} onSelect={select} onEdit={apply} />
@@ -141,7 +141,11 @@ function StudyPage({ id, spec }: { id: string; spec: VehicleSpec | null }) {
   );
 }
 
-const isFile = (event: DragEvent): boolean => event.dataTransfer.types.includes("Files");
+function dragFile(event: DragEvent): void {
+  if (!event.dataTransfer.types.includes("Files")) return;
+  event.preventDefault();
+  expectImport();
+}
 
 /** A file dropped anywhere on the page is offered for import. */
 function dropFile(event: DragEvent): void {
@@ -211,7 +215,7 @@ function Closed() {
   const [, select] = useSelection();
   return (
     <Page title="Design">
-      <div className={styles.page} onDragOver={(event) => isFile(event) && event.preventDefault()} onDrop={dropFile}>
+      <div className={styles.page} onDragOver={dragFile} onDrop={dropFile}>
         <NoVehicle
           actions={
             <Button icon={UploadIcon} onClick={() => openDialog({ kind: "import" })}>

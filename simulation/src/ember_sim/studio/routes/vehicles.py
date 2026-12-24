@@ -17,7 +17,7 @@ from ...spec import VehicleSpec
 from .. import container
 from ..aerodata import database_file
 from ..configs import ConfigError, buildable, read_vehicle, validate
-from ..deps import StoreDep, WorkspaceDep
+from ..deps import CadReaderDep, StoreDep, WorkspaceDep
 from ..exchange import IMPORT_SUFFIXES, cad_report, export_vehicle, import_vehicle
 from ..uploads import stored
 from ..workspace import Workspace, modified, slug
@@ -160,6 +160,12 @@ def _design(body: VehicleBody, workspace: Workspace) -> "Design":
 
 
 # --- other formats ------------------------------------------------------------------------------
+
+
+@router.post("/import/expect", status_code=204)
+def expect_file(cad_reader: CadReaderDep) -> None:
+    """Somebody is choosing a file. If it is a CAD model, it will be read at once."""
+    cad_reader.expect()
 
 
 @router.post("/import")

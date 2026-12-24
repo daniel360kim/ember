@@ -92,6 +92,10 @@ that somebody waits for should start with it:
   Control page, which take turns. What a new model of the plant needs to know about the vehicle
   must therefore come from its specification or from the files that it names.
 - `studio/live.py` looks at young runs 25 times a second.
+- `studio/cad_reader.py` keeps a process for CAD files, which can crash or fill the one that reads them. It
+  starts when somebody opens the import dialog, because it takes a second to load the geometry kernel. The
+  server puts it behind `geometry.build.read_cad`, so everything that builds a vehicle there goes through it;
+  jobs and commands read such files themselves.
 - `loading.py` goes around the first import of torch in every program. It keeps the garbage
   collector out of it, which would take as long again as a short flight.
 

@@ -9,7 +9,6 @@ G. A. Crowell, *The Descriptive Geometry of Nose Cones* (1996).
 from __future__ import annotations
 
 import numpy as np
-from scipy.optimize import brentq
 
 from ..spec.vehicle import BodyComponent, NoseShape
 
@@ -68,6 +67,8 @@ def transition_profile(shape: NoseShape, param: float | None, length: float, r_f
     if shape in ("conical", "ogive", "parabolic"):
         r = small + _curve(shape, k, x, length, big - small)[0]
     else:
+        from scipy.optimize import brentq    # takes a quarter of a second to load
+
         # A fraction f of the whole nose is cut away, so the whole nose is length / (1 - f) long.
         missing = lambda f: float(_curve(shape, k, f * length / (1 - f), length / (1 - f), big)[0]) - small  # noqa: E731
         whole = length / (1 - brentq(missing, 0.0, 1.0 - 1e-12, xtol=1e-15))
@@ -145,6 +146,7 @@ def _tangent_sphere(shape: NoseShape, k: float, length: float, radius: float, ti
     sphere centred at c touches the curve when its radius is that distance, and moves the tip
     from 0 to ``c - tip_radius``. A contact station of 0 means that no sphere is needed.
     """
+    from scipy.optimize import brentq    # as above
 
     def touch(pointed: float) -> tuple[float, float]:
         gap = lambda x: float(np.hypot(*_curve(shape, k, x, pointed, radius))) - tip_radius  # noqa: E731
