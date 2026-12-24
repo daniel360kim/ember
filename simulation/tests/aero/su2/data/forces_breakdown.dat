@@ -1,0 +1,139 @@
+
+-------------------------------------------------------------------------
+|    ___ _   _ ___                                                      |
+|   / __| | | |_  )   Release 8.5.0 "Harrier"                           |
+|   \__ \ |_| |/ /                                                      |
+|   |___/\___//___|   Suite (Computational Fluid Dynamics Code)         |
+|                                                                       |
+-------------------------------------------------------------------------
+| SU2 Project Website: https://su2code.github.io                        |
+|                                                                       |
+| The SU2 Project is maintained by the SU2 Foundation                   |
+| (http://su2foundation.org)                                            |
+-------------------------------------------------------------------------
+| Copyright 2012-2026, SU2 Contributors                                 |
+|                                                                       |
+| SU2 is free software; you can redistribute it and/or                  |
+| modify it under the terms of the GNU Lesser General Public            |
+| License as published by the Free Software Foundation; either          |
+| version 2.1 of the License, or (at your option) any later version.    |
+|                                                                       |
+| SU2 is distributed in the hope that it will be useful,                |
+| but WITHOUT ANY WARRANTY; without even the implied warranty of        |
+| MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU      |
+| Lesser General Public License for more details.                       |
+|                                                                       |
+| You should have received a copy of the GNU Lesser General Public      |
+| License along with SU2. If not, see <http://www.gnu.org/licenses/>.   |
+-------------------------------------------------------------------------
+
+
+Problem definition:
+
+Compressible RANS equations.
+Turbulence model: Menter's SST
+Mach number: 0.5.
+Angle of attack (AoA): 0 deg, and angle of sideslip (AoS): 0 deg.
+Reynolds number: 1.16482e+06.
+Non-Dimensional simulation (V=1.0, Rho=1.0, T=1.0 at the farfield).
+The reference area is 0.00785398 m^2.
+The reference length is 0.1 m.
+
+
+Problem definition:
+
+Viscous flow: Computing pressure using the ideal gas law
+based on the free-stream temperature and a density computed
+from the Reynolds number.
+Force coefficients computed using free-stream values.
+-- Input conditions:
+Fluid Model: STANDARD_AIR 
+Specific gas constant: 287.058 N.m/kg.K.
+Specific gas constant (non-dim): 2.85714
+Specific Heat Ratio: 1.4000 
+Viscosity Model: SUTHERLAND 
+Ref. Laminar Viscosity: 1.716e-05 N.s/m^2.
+Ref. Temperature: 273.15 K.
+Sutherland Constant: 110.4 K.
+Laminar Viscosity (non-dim): 8.23336e-08
+Ref. Temperature (non-dim): 0.947944
+Sutherland constant (non-dim): 0.383134
+Conductivity Model: CONSTANT_PRANDTL 
+Prandtl: 0.72
+Turbulent Conductivity Model: CONSTANT_PRANDTL 
+Turbulent Prandtl: 0.9
+Free-stream static pressure: 101321 Pa.
+Free-stream total pressure: 120189 Pa.
+Free-stream temperature: 288.15 K.
+Free-stream total temperature: 302.558 K.
+Free-stream density: 1.22493 kg/m^3.
+Free-stream velocity: (170.149, 0) m/s. Magnitude: 170.149 m/s.
+Free-stream total energy per unit mass: 221265 m^2/s^2.
+Free-stream viscosity: 1.7893e-05 N.s/m^2.
+Free-stream turb. kinetic energy per unit mass: 0.173703 m^2/s^2.
+Free-stream specific dissipation: 11891.5 1/s.
+-- Reference values:
+Reference specific gas constant: 100.47 N.m/kg.K.
+Reference pressure: 35462.4 Pa.
+Reference temperature: 288.15 K.
+Reference density: 1.22493 kg/m^3.
+Reference velocity: 170.149 m/s.
+Reference energy per unit mass: 28950.5 m^2/s^2.
+Reference viscosity: 208.42 N.s/m^2.
+Reference conductivity: 20940.1 W/m^2.K.
+-- Resulting non-dimensional state:
+Mach number (non-dim): 0.5
+Reynolds number (non-dim): 1.16482e+06. Re length: 0.1 m.
+Specific gas constant (non-dim): 2.85714
+Free-stream temperature (non-dim): 1
+Free-stream pressure (non-dim): 2.85714
+Free-stream density (non-dim): 1
+Free-stream velocity (non-dim): (1, 0). Magnitude: 1
+Free-stream total energy per unit mass (non-dim): 7.64286
+Free-stream viscosity (non-dim): 8.58504e-08
+Free-stream turb. kinetic energy (non-dim): 6e-06
+Free-stream specific dissipation (non-dim): 69.889
+
+
+Forces breakdown:
+
+Center of Pressure: X=0.253125Y+0.234131 m.
+
+NOTE: Multiply forces by the non-dimensional factor: 0.003927, and the reference factor: 35462.428784
+to obtain the dimensional force.
+
+Total CL:       0.838527 | Pressure (   99%):    0.838220 | Friction (    0%):    0.000307 | Momentum (    0%):    0.000000
+Total CD:       0.212252 | Pressure (   99%):    0.210425 | Friction (    0%):    0.001828 | Momentum (    0%):    0.000000
+Total CL/CD:    3.950616 | Pressure (  100%):    3.983467 | Friction (    4%):    0.168148 | Momentum (    0%):    0.000000
+Total CMz:     -0.865716 | Pressure (   99%):   -0.864353 | Friction (    0%):   -0.001363 | Momentum (    0%):    0.000000
+Total CFx:      0.212252 | Pressure (   99%):    0.210425 | Friction (    0%):    0.001828 | Momentum (    0%):    0.000000
+Total CFy:      0.838527 | Pressure (   99%):    0.838220 | Friction (    0%):    0.000307 | Momentum (    0%):    0.000000
+
+
+Surface name: wall0
+
+Total CL    (  -12%):   -0.107268 | Pressure (  100%):   -0.107410 | Friction (    0%):    0.000142 | Momentum (    0%):    0.000000
+Total CD    (   20%):    0.043755 | Pressure (   98%):    0.043194 | Friction (    1%):    0.000562 | Momentum (    0%):    0.000000
+Total CL/CD (  -62%):   -2.451559 | Pressure (  101%):   -2.486723 | Friction (  -10%):    0.252805 | Momentum (    0%):    0.000000
+Total CMz   (  -53%):    0.459874 | Pressure (  100%):    0.460445 | Friction (    0%):   -0.000571 | Momentum (    0%):    0.000000
+Total CFx   (   20%):    0.043755 | Pressure (   98%):    0.043194 | Friction (    1%):    0.000562 | Momentum (    0%):    0.000000
+Total CFy   (  -12%):   -0.107268 | Pressure (  100%):   -0.107410 | Friction (    0%):    0.000142 | Momentum (    0%):    0.000000
+
+Surface name: wall1
+
+Total CL    (  112%):    0.945713 | Pressure (   99%):    0.945630 | Friction (    0%):    0.000082 | Momentum (    0%):    0.000000
+Total CD    (    0%):    0.001264 | Pressure (    0%):    0.000000 | Friction (   99%):    0.001264 | Momentum (    0%):    0.000000
+Total CL/CD (18936%):  748.102335 | Pressure (-2147483648%): 9456303735366412.000000 | Friction (    0%):    0.065244 | Momentum (    0%):    0.000000
+Total CMz   (  146%):   -1.264402 | Pressure (   99%):   -1.263611 | Friction (    0%):   -0.000792 | Momentum (    0%):    0.000000
+Total CFx   (    0%):    0.001264 | Pressure (    0%):    0.000000 | Friction (   99%):    0.001264 | Momentum (    0%):    0.000000
+Total CFy   (  112%):    0.945713 | Pressure (   99%):    0.945630 | Friction (    0%):    0.000082 | Momentum (    0%):    0.000000
+
+Surface name: base
+
+Total CL    (    0%):    0.000083 | Pressure (    0%):    0.000000 | Friction (   99%):    0.000083 | Momentum (    0%):    0.000000
+Total CD    (   78%):    0.167233 | Pressure (   99%):    0.167231 | Friction (    0%):    0.000002 | Momentum (    0%):    0.000000
+Total CL/CD (    0%):    0.000495 | Pressure (    0%):    0.000000 | Friction (9402616%):   46.575628 | Momentum (    0%):    0.000000
+Total CMz   (    7%):   -0.061188 | Pressure (   99%):   -0.061187 | Friction (    0%):   -0.000001 | Momentum (    0%):    0.000000
+Total CFx   (   78%):    0.167233 | Pressure (   99%):    0.167231 | Friction (    0%):    0.000002 | Momentum (    0%):    0.000000
+Total CFy   (    0%):    0.000083 | Pressure (    0%):    0.000000 | Friction (   99%):    0.000083 | Momentum (    0%):    0.000000
+
