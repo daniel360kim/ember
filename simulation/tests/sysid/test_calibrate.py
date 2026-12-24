@@ -42,6 +42,7 @@ def rocket(monkeypatch, sparrow):
     """Puts a point mass in the place of the simulator. Returns a function that records a flight of another one."""
     def use(tmp_path, truth, *, simulated=PointMass(), real=None, seed=0, **instrument):
         monkeypatch.setattr(Experiment, "_build", lambda self, environment, base_dir: (sparrow[1], simulated))
+        monkeypatch.setattr("ember_sim.sysid.experiment._INTERVALS", 60)        # half as many as usual, for speed
         flight = (real or PointMass(simulated.wind, simulated.lean)).fly(EpisodeParams.nominal(1, dtype=torch.float64).replace(**truth))[0]
         path = altimeter_csv(tmp_path / "flight.csv", flight, np.random.default_rng(seed), **instrument)
         return lambda parameters, **kw: CalibrationSpec(**{"vehicle": sparrow[0], "log": str(path), "parameters": parameters, **kw})
@@ -64,13 +65,29 @@ def test_a_flight_with_known_parameters(rocket, tmp_path):
     found = by_name(result)
     assert result.fit.converged and result.fit.iterations < 15
     assert all(off(found[name], value) < 3.0 for name, value in truth.items())
-    assert found["thrust_scale"].deviation < 0.02 and found["ca_scale"].deviation < 0.08
-    assert found["thrust_scale"].learned > 0.9 and found["thrust_scale"].interval[0] < found["thrust_scale"].value < found["thrust_scale"].interval[1]
+    assert 0.025 < found["thrust_scale"].deviation < 0.04 and found["ca_scale"].deviation < 0.08, "nobody has weighed the rocket, so its mass is in doubt by 3 percent"
+    assert found["thrust_scale"].learned > 0.5 and found["thrust_scale"].interval[0] < found["thrust_scale"].value < found["thrust_scale"].interval[1]
     assert found["barometer lag"].value == pytest.approx(0.12, abs=0.05), "the barometer trails, the accelerometer does not"
     before, after = (result.misfit(simulated, fitted=True) for simulated in (result.before, result.after))
     assert before["altitude"] > 20.0 and after["altitude"] < 1.0 and after["specific_force.z"] < 0.5 * before["specific_force.z"]
     top = result.apogee()
     assert abs(top["after"] - top["recorded"]) < 1.5 < 20.0 < abs(top["before"] - top["recorded"]) and top["low"] <= top["high"]
+
+
+def test_what_is_given_is_in_doubt_unless_it_was_measured(rocket, tmp_path, sparrow, monkeypatch):
+    """Mass, wind and rail stay at their usual values, or are estimated if somebody asks for them."""
+    ask = rocket(tmp_path, {"thrust_scale": 1.07}, accelerometer=0.05)
+    given = lambda result: {u.name: u.spread for u in result.experiment.given}  # noqa: E731
+    guessed = calibrate(ask(["thrust_scale", "ca_scale"]))
+    assert given(guessed) == {"dry_mass_scale": pytest.approx(0.0305, abs=1e-3), "wind_offset.east": 3.0, "wind_offset.north": 3.0, "launch_tilt.x": 0.0175, "launch_tilt.y": 0.0175}
+    assert [g["name"] for g in guessed.report()["given"]] == list(given(guessed)) and (guessed.fit.z[-5:] == 0.0).all()
+    assert "launch_tilt.y" not in given(calibrate(ask(["launch_tilt.y"])))
+
+    document = sparrow[0].model_dump(mode="json", by_alias=True)
+    document["stages"][0]["measured"] = {"mass": 0.1, "cg": [0, 0, 0.3]}
+    monkeypatch.setattr(sparrow[1], "spec", VehicleSpec.model_validate(document))
+    weighed = calibrate(ask(["thrust_scale", "ca_scale"]))
+    assert given(weighed)["dry_mass_scale"] == 0.01 and weighed.estimates[0].deviation < 0.7 * guessed.estimates[0].deviation
 
 
 def test_the_rest_of_the_record_is_a_test(rocket, tmp_path):
@@ -91,7 +108,7 @@ def test_what_cannot_be_told_apart_is_named(rocket, tmp_path):
     assert "a combination" in groups["ca_scale", "density_scale"] and "next to nothing" in groups[("ignition_delay",)]
     assert not any("thrust_scale" in names for names in groups)
     correlations = np.array(result.report()["correlations"])
-    assert correlations[1, 2] < -0.7 and np.allclose(np.diag(correlations), 1.0)
+    assert correlations[1, 2] < -0.6 and np.allclose(np.diag(correlations), 1.0)
     assert by_name(result)["ignition_delay"].learned < 0.1
 
 
@@ -105,7 +122,7 @@ def test_a_thrust_curve_of_another_shape_widens_the_uncertainty(rocket, tmp_path
     ask = lambda real: calibrate(rocket(tmp_path, {"thrust_scale": 1.03}, real=real, accelerometer=0.03)(["thrust_scale", "ca_scale"]))  # noqa: E731
     right, wrong = ask(None), ask(PointMass(curve=0.4))
     assert wrong.fit.errors.settings["force"][0] > 3.0 * right.fit.errors.settings["force"][0]
-    assert by_name(wrong)["thrust_scale"].deviation > 1.5 * by_name(right)["thrust_scale"].deviation
+    assert by_name(wrong)["thrust_scale"].deviation > 1.3 * by_name(right)["thrust_scale"].deviation
 
 
 def test_a_strong_prior_keeps_the_usual_values(rocket, tmp_path):

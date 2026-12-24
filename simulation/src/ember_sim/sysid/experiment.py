@@ -30,7 +30,7 @@ from .errors import Channel, Process, motion
 from .flightlog import FlightLog, Signal, apogee_time, noise_level, standard_altitude, thin
 from .quantities import ACCELEROMETER, BAROMETER, COMPUTER, QUANTITIES, RECEIVER
 from .replay import NEEDED, FollowRecord
-from .unknowns import Unknown, episode_unknowns
+from .unknowns import Unknown, episode_unknowns, given_unknowns
 
 if TYPE_CHECKING:
     from ..sim.vehicle import Vehicle
@@ -39,10 +39,10 @@ _FINEST = 100.0             # Hz, samples of the record that are looked at; fast
 _INTERVALS = 120            # of the common clock, over all that can be compared
 _SHORTEST = 0.05            # s, of such an interval
 _MARGIN = 1.5               # s that a simulated rocket flies on, because its clock may be off
+_NOT_IN_THIS_FLIGHT = 1e4   # s
 
-# Errors of instruments: usual value and one standard deviation. Data sheets of accelerometers in altimeters
-# allow one to three percent. The lags are what the comparison of accelerometers, barometers and
-# receivers in the flights of validation.dataset shows.
+# Errors of instruments, as assumed before anybody looks at a record: usual value and one standard deviation.
+# With these, the altimeters of the 13 flights in validation.dataset came out between 0.3 s early and 0.4 s late.
 _LAG = {BAROMETER: (0.1, 0.25), RECEIVER: (0.3, 0.3), COMPUTER: (0.0, 0.1)}        # s
 _SCALE = {ACCELEROMETER: 0.01, COMPUTER: 0.02}
 _PER_KELVIN = 0.0035        # error of a barometric height for each kelvin that the air is warmer than assumed
@@ -52,21 +52,33 @@ _AIR_KNOWN_TO = {"standard": 10.0, "offset": 3.0, "profile": 2.0}               
 
 # What sets simulation and sensors off, with its usual strength and how long it lasts (see ``errors``). Thrust and drag are
 # known to some percent, so forces are off by several m/s^2 while the motor burns and by hardly anything near the top.
+# A wind or a rail other than assumed tilts the path of the rocket by some degrees. It climbs less for the same force then, which an
+# accelerometer on board does not notice.
 # The pressure at the vents of a barometer was off by 1 to 6 percent of the dynamic pressure, through burn and coast alike, on the
 # five flights of docs/validation.md that also have an accelerometer.
+# Nozzle commands also answer to what the simulation does not have: gusts, about a fifth of the wind, the play in the linkage, and a
+# rocket whose thrust, lever arm and inertia differ from the simulated ones by some percent. A burn of three seconds is
+# too short to learn how strong these are: with learned strengths, the gains found in simulated flights of Atlas were off by
+# five times as much as the uncertainty said.
 _FORCE_ERROR = 0.05
+_GUSTINESS, _LEAST_GUST = 0.2, 0.3                                                                          # fraction of the wind; m/s
 _PROCESSES = {
     "force": Process(_FORCE_ERROR, 1.0), "force east": Process(_FORCE_ERROR, 1.0), "force north": Process(_FORCE_ERROR, 1.0),      # fraction of the force on the rocket
+    "direction": Process(0.01, 5.0),                                                                        # the same, of what goes elsewhere than up
     "vents": Process(0.04, 5.0),                                                                            # fraction of the dynamic pressure
     "receiver east": Process(1.5, 5.0), "receiver north": Process(1.5, 5.0), "receiver up": Process(2.0, 5.0),      # m
     "speed estimate": Process(1.0, 1.0),                                                                    # m/s
     "tilt": Process(0.05, 1.0), "roll": Process(0.5, 1.0),                                                  # rad, rad/s
-    "nozzle x": Process(0.005, 0.5), "nozzle y": Process(0.005, 0.5),                                       # rad
+    **{f"gust {axis}": Process(1.0, 2.0, known=True) for axis in "xy"},                                     # in units of the usual gust
+    **{f"play {axis}": Process(0.0025, 0.2, known=True) for axis in "xy"},                                  # rad
+    **{f"torque {axis}": Process(0.05, 1.0, known=True) for axis in "xy"},                                  # fraction of the torque
 }
 _LEAST_FORCE = 1.0          # m/s^2, so that something can still be wrong where the forces vanish
 # Motors also burn out some tenths of a second earlier or later than their curve says, and light less abruptly.
 _TIMING = 2.0               # s; five percent of this is the usual error in the timing of a change of the force
 _SPREAD_OUT = 0.3           # s around such a change in which the error shows
+_KNOTS = 40                 # instants of the burn at which the effect of a gust is worked out
+_NUDGE = 0.05               # of the gimbal gain, to find out how the commands answer to it
 _LEAST_FLOW = 25.0          # m, dynamic pressure as a height of air, the same for a barometer at rest
 
 
@@ -78,8 +90,9 @@ class _Reading:
     """How to get a recorded quantity from a simulated flight, and what puts the two off."""
 
     truth: Callable[["Experiment", Flight], np.ndarray]     # (T,) at flight.time
-    force: tuple[str, int] | None = None    # the force it suffers from, and how often that is integrated on the way: 0 for an acceleration, 2 for a height
-    own: str | None = None                  # error of the sensor
+    forces: tuple[str, ...] = ()            # wrong forces that it suffers from
+    integrals: int = 0                      # how often these are integrated on the way: 0 for an acceleration, 2 for a height
+    own: tuple[str, ...] = ()               # errors that only this reading has
     has_scale: bool = True
 
 
@@ -96,19 +109,19 @@ def _along_the_rocket(e: "Experiment", f: Flight) -> np.ndarray:
 
 
 _READINGS: dict[str, _Reading] = {
-    "altitude": _Reading(_barometric, ("force", 2), "vents"),
-    "position.up": _Reading(lambda e, f: f.data["altitude"] - f.data["altitude"][0], ("force", 2), "receiver up", False),
-    "position.east": _Reading(lambda e, f: f.data["position"][:, 0] - f.data["position"][0, 0], ("force east", 2), "receiver east", False),
-    "position.north": _Reading(lambda e, f: f.data["position"][:, 1] - f.data["position"][0, 1], ("force north", 2), "receiver north", False),
-    "vertical_speed": _Reading(lambda e, f: f.data["vertical_speed"], ("force", 1), "speed estimate"),
-    "speed": _Reading(lambda e, f: f.data["speed"], ("force", 1), "speed estimate"),
-    "specific_force.z": _Reading(_along_the_rocket, ("force", 0)),
-    "load_factor": _Reading(lambda e, f: f.data["load_factor"], ("force", 0)),
-    "acceleration.up": _Reading(lambda e, f: f.data["acceleration"][:, 2], ("force", 0)),
-    "tilt": _Reading(lambda e, f: f.data["tilt"], own="tilt", has_scale=False),
-    "omega.z": _Reading(lambda e, f: f.data["omega"][:, 2], own="roll", has_scale=False),
-    "gimbal_command.x": _Reading(lambda e, f: f.data["gimbal_command"][:, 0], own="nozzle x", has_scale=False),
-    "gimbal_command.y": _Reading(lambda e, f: f.data["gimbal_command"][:, 1], own="nozzle y", has_scale=False),
+    "altitude": _Reading(_barometric, ("force", "direction"), 2, ("vents",)),
+    "position.up": _Reading(lambda e, f: f.data["altitude"] - f.data["altitude"][0], ("force", "direction"), 2, ("receiver up",), False),
+    "position.east": _Reading(lambda e, f: f.data["position"][:, 0] - f.data["position"][0, 0], ("force east",), 2, ("receiver east",), False),
+    "position.north": _Reading(lambda e, f: f.data["position"][:, 1] - f.data["position"][0, 1], ("force north",), 2, ("receiver north",), False),
+    "vertical_speed": _Reading(lambda e, f: f.data["vertical_speed"], ("force", "direction"), 1, ("speed estimate",)),
+    "speed": _Reading(lambda e, f: f.data["speed"], ("force",), 1, ("speed estimate",)),
+    "specific_force.z": _Reading(_along_the_rocket, ("force",)),
+    "load_factor": _Reading(lambda e, f: f.data["load_factor"], ("force",)),
+    "acceleration.up": _Reading(lambda e, f: f.data["acceleration"][:, 2], ("force", "direction")),
+    "tilt": _Reading(lambda e, f: f.data["tilt"], own=("tilt",), has_scale=False),
+    "omega.z": _Reading(lambda e, f: f.data["omega"][:, 2], own=("roll",), has_scale=False),
+    "gimbal_command.x": _Reading(lambda e, f: f.data["gimbal_command"][:, 0], own=("gust x", "play x", "torque x"), has_scale=False),
+    "gimbal_command.y": _Reading(lambda e, f: f.data["gimbal_command"][:, 1], own=("gust y", "play y", "torque y"), has_scale=False),
 }
 
 
@@ -156,7 +169,7 @@ class Experiment:
     """The flight that was recorded, ready to be repeated with other parameters.
 
     Attributes:
-        unknowns: episode parameters first, then the errors of the instruments.
+        unknowns: the episode parameters that are asked for, then the errors of the instruments, last what is ``given`` with some doubt.
         window: seconds after liftoff that are fitted.
         horizon: until when the record can be compared with a simulation, s after liftoff.
         dt: interval of the clock on which record and simulation are compared, s.
@@ -185,7 +198,9 @@ class Experiment:
         self.record = np.concatenate([s.value for s in self.sampled])
         self.fitted = np.concatenate([self._in_window(s) for s in self.sampled])
         self.instruments = self._instrument_errors(environment)
-        self.unknowns = [*self.episode, *self.instruments.values()]
+        self.given = given_unknowns(self.episode, weighed=all(stage.measured is not None for stage in self.vehicle.spec.stages),
+                                    weather_known=environment.atmosphere.model == "profile")
+        self.unknowns = [*self.episode, *self.instruments.values(), *self.given]
         self.nominal = self.fly(np.zeros((1, len(self.unknowns))))[0]
         if self.nominal is None:
             raise ValueError("the nominal rocket does not leave the pad; check motor and mass of the vehicle")
@@ -195,6 +210,16 @@ class Experiment:
         self.processes = {name: p for name, p in _PROCESSES.items() if any(name in c.paths for c in self.channels)}
 
     # -- setting up ------------------------------------------------------------------------
+
+    @property
+    def _alike(self) -> dict[str, tuple[int, float]]:
+        """Errors that act like an unknown of this fit: its number, and how many of its usual spreads an error of one is."""
+        return {f"torque {u.name[-1]}": (k, 1.0 / u.spread) for k, u in enumerate(self.episode) if u.parameter == "gimbal_gain"}
+
+    @property
+    def _descends(self) -> bool:
+        """Whether the way down is compared, too."""
+        return any(u.parameter in ("chute_cd_scale", "deploy_delay") for u in self.episode)
 
     def _still_air(self, environment: EnvironmentSpec) -> EnvironmentSpec:
         if environment.turbulence.model == "none":
@@ -244,11 +269,13 @@ class Experiment:
         begin = self.log.liftoff.time
         last = max(float(s.time[-1]) for s in self.log.signals.values()) - begin
         top = apogee_time(self.log.signals) - begin
-        descends = any(u.parameter in ("chute_cd_scale", "deploy_delay") for u in self.episode)
         if self.vehicle.gimbal is not None:
-            horizon = min(last, max(float((m.motor.burn_time)) for m in self.vehicle.configurations[0].mounts))      # after that nothing steers it
+            from ..control.linearize import steered_window
+
+            thrust_begins, thrust_ends = steered_window(self.vehicle)
+            horizon = min(last, thrust_ends - thrust_begins)        # after that nothing steers it
         else:
-            horizon = last if descends else min(last, top)
+            horizon = last if self._descends else min(last, top)
         start, end = max(self.spec.window[0], 0.0), min(self.spec.window[1], horizon)
         if end - start < 0.5:       # half a second of a flight says nothing
             raise ValueError(f"the record can be compared from liftoff to {horizon:.1f} s after it, of which the window {self.spec.window} leaves {max(end - start, 0.0):.2f} s; "
@@ -273,36 +300,66 @@ class Experiment:
         return errors
 
     def _in_window(self, s: _Sampled) -> np.ndarray:
-        return (s.interval + 1) * self.dt <= self.window[1] + 1e-6
+        """Averages of which a part lies beyond the window are not fitted, unless there is nothing beyond."""
+        return ((s.interval + 1) * self.dt <= self.window[1] + 1e-6) | (self.window[1] >= self.horizon)
 
     def _paths(self) -> list[dict[str, np.ndarray]]:
-        """Drag makes up for part of a difference in speed. The nominal flight says how much, and how large forces and airflow are."""
+        """The nominal flight says how much of an error in speed drag makes up for, and how large forces, airflow and the effect of a gust are."""
         clock = self.dt * (np.arange(max(s.interval.max() for s in self.sampled) + 1) + 0.5)
         force, damping, flow = _circumstances(self.nominal, clock)
         along, across = motion(self.dt, damping), motion(self.dt, 0.5 * damping)        # drag grows with the square of the speed along the path only
+        sizes = {"vents": flow}
+        if self.vehicle.gimbal is not None and self.follows:
+            sizes.update(self._nozzle_errors(clock))
         out = []
         for s in self.sampled:
             reading, paths = _READINGS[s.name], {}
-            if reading.force is not None:
-                process, integrals = reading.force
-                paths[process] = ((along if process == "force" else across)[integrals] * force)[s.interval]
-            if reading.own is not None:
-                paths[reading.own] = np.diag(flow if reading.own == "vents" else np.ones(len(clock)))[s.interval]
+            for name in reading.forces:
+                paths[name] = ((across if name in ("force east", "force north") else along)[reading.integrals] * force)[s.interval]
+            for name in reading.own:
+                if name not in self._alike:
+                    paths[name] = np.diag(sizes.get(name, np.ones(len(clock))))[s.interval]
             out.append(paths)
         return out
 
+    def _nozzle_errors(self, clock: np.ndarray) -> dict[str, np.ndarray]:
+        """At times after liftoff, for both axes: the nozzle angle that holds the rocket against a usual gust, rad. If the gain of the gimbal
+        is not estimated, also by how much the command changes when the nozzle has more effect than it should, rad per unit."""
+        from ..control.linearize import RATE, burn_model
+
+        model, liftoff = burn_model(self.vehicle, _KNOTS), self.nominal.event("liftoff")
+        turning = model.a[:, model.index(RATE)][:, :, model.index(("velocity_x", "velocity_y"))]        # rad/s^2 for a sideways speed of 1 m/s
+        about_x, about_y = model.authority().T                                                          # rad/s^2 for 1 rad of the nozzle, in y and in x
+        at = clock + (liftoff.time if liftoff is not None else 0.0)
+        gust = max(_LEAST_GUST, _GUSTINESS * float(np.linalg.norm(self.nominal.data["wind"][:, :2], axis=1).mean()))
+        out = {name: gust * np.interp(at, model.time, np.abs(angle)) for name, angle in (("gust x", turning[:, 1, 0] / about_y), ("gust y", turning[:, 0, 1] / about_x))}
+        if len(self._alike) < 2:
+            stronger = self.simulator.fly(EpisodeParams.nominal(1, dtype=torch.float64).replace(gimbal_gain=1.0 + _NUDGE))[0]
+            command = lambda flight, axis: np.interp(at, flight.time, flight.data["gimbal_command"][:, axis])  # noqa: E731
+            out.update({f"torque {name}": (command(stronger, axis) - command(self.nominal, axis)) / _NUDGE for axis, name in enumerate("xy")})
+        return out
+
     def _channel(self, s: _Sampled, chosen: np.ndarray, paths: dict[str, np.ndarray]) -> Channel:
-        own, instrument = _READINGS[s.name].own, QUANTITIES[s.name].group
-        doubt = _PROCESSES[own].strength * paths[own].sum(axis=1)[chosen] if instrument in _DOUBTFUL else 0.0
+        """What of the errors a fit has to know so that it is not misled by them, besides what it finds out itself."""
+        instrument, paths = QUANTITIES[s.name].group, {name: path[chosen] for name, path in paths.items()}
+        if s.name.startswith("gimbal"):
+            alike = {name: self._alike[name] for name in _READINGS[s.name].own if name in self._alike}
+            here = np.eye(next(iter(paths.values())).shape[1])[s.interval[chosen]]
+            return Channel(s.name, s.value[chosen], s.noise, paths | dict.fromkeys(alike, here), known=True, alike=alike)
+        doubt = sum(_PROCESSES[name].strength * paths[name].sum(axis=1) for name in _READINGS[s.name].own) if instrument in _DOUBTFUL else 0.0
         timing = _FORCE_ERROR * _TIMING / self.dt if instrument == ACCELEROMETER else 0.0
-        return Channel(s.name, s.value[chosen], s.noise, {name: path[chosen] for name, path in paths.items()}, doubt, timing)
+        return Channel(s.name, s.value[chosen], s.noise, paths, doubt, timing)
 
     # -- flying ----------------------------------------------------------------------------
 
     def fly(self, z: np.ndarray, *, until: float | None = None) -> list[Flight | None]:
         """One flight for each row (S, P) of the unknowns, None where the rocket did not leave the pad."""
-        rows, back = np.unique(z[:, :len(self.episode)], axis=0, return_inverse=True)
+        flown = [k for k, u in enumerate(self.unknowns) if u.parameter]
+        first, back = np.unique(z[:, flown], axis=0, return_index=True, return_inverse=True)[1:]
+        rows = z[first]
         ep = self.parameters(rows)
+        if not self._descends:      # or a parachute that opens a moment too early would pull at the accelerometer, and the fit avoid that at any price
+            ep = ep.replace(deploy_delay=_NOT_IN_THIS_FLIGHT)
         end = (self.horizon if until is None else until) + _MARGIN + self._ignition(ep)
         self.simulator.settings = self.simulator.settings.model_copy(update={"t_max": end})
         flights = self.simulator.fly(ep)
@@ -320,10 +377,11 @@ class Experiment:
             self.simulator.settings = before
 
     def parameters(self, z: np.ndarray) -> EpisodeParams:
-        """Episode parameters for rows of unknowns; further columns are ignored."""
+        """Episode parameters for rows (S, P) of unknowns."""
         data = EpisodeParams.nominal(len(z), dtype=torch.float64).data
-        for k, u in enumerate(self.episode):
-            data[:, param_slice(u.parameter).start + u.component] = torch.as_tensor(u.value(z[:, k]))
+        for k, u in enumerate(self.unknowns):
+            if u.parameter:
+                data[:, param_slice(u.parameter).start + u.component] = torch.as_tensor(u.value(z[:, k]))
         return EpisodeParams(data)
 
     def _ignition(self, ep: EpisodeParams) -> float:
@@ -333,13 +391,13 @@ class Experiment:
     def shown(self, flight: Flight, errors: Mapping[tuple[str, str], float]) -> np.ndarray:
         """What the instruments with these errors show of a flight, (N,) in the order of the record."""
         liftoff = flight.event("liftoff")
-        start = (liftoff.time if liftoff is not None else 0.0) - errors.get(("clock", ""), 0.0)
+        start = liftoff.time if liftoff is not None else 0.0
         out = []
         for s in self.sampled:
-            instrument = QUANTITIES[s.name].group
-            lag, scale = (0.0, 1.0) if s.name.startswith("gimbal") else (errors.get(("lag", instrument), 0.0), errors.get(("scale", instrument), 1.0))
-            truth = _READINGS[s.name].truth(self, flight)
-            out.append(scale * s.average(np.interp(start + s.time - lag, flight.time, truth)))
+            instrument, late, scale = QUANTITIES[s.name].group, 0.0, 1.0
+            if not s.name.startswith("gimbal"):     # the recorded commands steer the simulated rocket, so they and it share one clock
+                late, scale = errors.get(("clock", ""), 0.0) + errors.get(("lag", instrument), 0.0), errors.get(("scale", instrument), 1.0)
+            out.append(scale * s.average(np.interp(start + s.time - late, flight.time, _READINGS[s.name].truth(self, flight))))
         return np.concatenate(out)
 
     def show(self, z: np.ndarray, flights: list[Flight | None] | None = None) -> np.ndarray:

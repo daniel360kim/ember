@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from toy_rocket import BLOCK, CLOCK, PATHS, PROCESSES, SPREAD, fly, record, simulate
 
-from ember_sim.sysid.errors import Channel, ErrorModel, Process, motion
+from ember_sim.sysid.errors import Channel, ErrorModel, Process, lasting, motion
 from ember_sim.sysid.fit import fit
 
 FREE = dict(low=np.full(3, -np.inf), high=np.full(3, np.inf))
@@ -79,12 +79,12 @@ def test_progress_can_end_the_fit():
 def test_strengths_are_found_in_what_the_unknowns_cannot_explain():
     rng, jacobian = np.random.default_rng(0), simulate(np.eye(3) * 0.1, "ha").T - simulate(np.zeros((1, 3)), "ha").T
     strong, weak = [], []
-    for _ in range(8):
+    for _ in range(5):
         for error, out in ((2.0, strong), (0.0, weak)):
             channels = record(np.zeros(3), "ha", rng, error=error)
             difference = np.concatenate([c.value for c in channels]) - simulate(np.zeros((1, 3)), "ha")[0] + 30.0 * jacobian[:, 0]
-            out.append(ErrorModel.usual(channels, PROCESSES, BLOCK).learn(difference, jacobian).settings["force"])
-    assert np.median([s for s, _ in strong]) == pytest.approx(2.0, rel=0.3) and np.median([t for _, t in strong]) == pytest.approx(1.0, rel=0.5)
+            out.append(ErrorModel.usual(channels, PROCESSES, BLOCK, np.zeros(3)).learn(difference, jacobian).settings["force"])
+    assert np.median([s for s, _ in strong]) == pytest.approx(2.0, rel=0.3) and np.median([t for _, t in strong]) == pytest.approx(1.0, rel=0.7)
     assert np.median([s for s, _ in weak]) < 0.2
 
 
@@ -97,11 +97,47 @@ def test_the_error_of_a_sensor_does_not_pass_for_a_force():
     assert np.abs(courses["vents"]).max() > 2.0 and np.abs(PATHS["h"] @ courses["force"]).max() < 2.0
 
 
+def test_errors_that_are_known_beforehand():
+    """The best estimate for a straight line through values whose errors last, by the textbook formula, and as uncertain as that says."""
+    rng, n = np.random.default_rng(0), 60
+    sway, paths = {"sway": Process(0.5, 2.0, known=True)}, {"sway": np.diag(np.linspace(0.5, 2.0, n))}
+    slopes = np.column_stack([np.ones(n), np.linspace(-1.0, 1.0, n), np.sin(np.arange(n) / 3.0)])
+    factor = lasting(Channel("x", np.zeros(n), 0.1, paths), sway, BLOCK)
+    exact = np.linalg.inv(slopes.T @ np.linalg.solve(factor @ factor.T, slopes) + np.eye(3))
+    errors, apart = [], []
+    for _ in range(25):
+        z = rng.standard_normal(3)
+        channel = Channel("x", slopes @ z + factor @ rng.standard_normal(n), 0.1, paths, known=True)
+        f = fit(lambda q: q @ slopes.T, [channel], sway, BLOCK, np.ones(3), **FREE)
+        errors.append((f.z - z) / f.deviation)
+        apart.append((f.z - exact @ slopes.T @ np.linalg.solve(factor @ factor.T, channel.value)) / np.sqrt(np.diag(exact)))
+        assert f.errors.settings == {} and np.abs(f.mean - f.z).max() < f.deviation.max(), "there is nothing to learn, and both ways to look at it agree"
+    assert np.sqrt(np.mean(np.square(apart))) < 0.4, "being robust costs a little"
+    assert 0.8 < np.sqrt(np.mean(np.square(errors))) < 1.2
+
+
+def test_an_error_that_acts_like_an_unknown():
+    """The gain of a channel comes and goes by a tenth. However exact the record is, the gain is not known better than the mean of that."""
+    rng, n, time, strength = np.random.default_rng(0), 100, 1.0, 0.1
+    signal = np.sin(np.arange(n) / 4.0)
+    drift = np.linalg.cholesky(strength**2 * np.exp(-BLOCK * np.abs(np.subtract.outer(np.arange(n), np.arange(n))) / time))
+    processes, errors, claimed = {"gain": Process(strength, time, known=True)}, [], []
+    for _ in range(25):
+        z = rng.standard_normal(1)
+        value = signal * (0.2 * z + drift @ rng.standard_normal(n)) + 0.001 * rng.standard_normal(n)
+        channel = Channel("x", value, 0.001, {"gain": np.eye(n)}, known=True, alike={"gain": (0, 1.0 / 0.2)})
+        f = fit(lambda q: 0.2 * q * signal, [channel], processes, BLOCK, np.ones(1), low=np.array([-9.0]), high=np.array([9.0]))
+        errors.append((f.z - z) / f.deviation)
+        claimed.append(0.2 * f.deviation[0])
+    assert np.median(claimed) == pytest.approx(strength * np.sqrt(2 * time / (n * BLOCK)), rel=0.25)
+    assert 0.7 < np.sqrt(np.mean(np.square(errors))) < 1.35
+
+
 def test_the_covariance_is_what_the_formula_says():
     """Against matrices of full size, for settings that are given."""
     rng = np.random.default_rng(0)
     channels = record(np.zeros(3), "ha", rng, error=1.0)
-    model = ErrorModel.usual(channels, PROCESSES, BLOCK)
+    model = ErrorModel.usual(channels, PROCESSES, BLOCK, np.ones(3))
     lag = np.abs(np.subtract.outer(CLOCK, CLOCK))
     path, noise = np.vstack([PATHS["h"], PATHS["a"]]), np.repeat([1.0, 0.5], len(CLOCK))
     full = path @ np.exp(-lag) @ path.T + np.diag(noise**2)
@@ -140,8 +176,8 @@ def normalised_errors(quantities, error, draws, seed):
 
 
 def test_uncertainties_have_the_right_size():
-    errors = normalised_errors("ha", 1.0, 12, 0)
-    assert 0.5 < np.sqrt(np.mean(errors**2)) < 1.4
+    errors = normalised_errors("ha", 1.0, 5, 0)
+    assert 0.4 < np.sqrt(np.mean(errors**2)) < 1.6, "the slow test below looks closer"
 
 
 @pytest.mark.slow

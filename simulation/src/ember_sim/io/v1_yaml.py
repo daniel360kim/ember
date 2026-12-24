@@ -9,8 +9,8 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-import yaml
 
+from ..spec.base import read_yaml
 from ..spec.vehicle import SCHEMA, BodyTube, Gimbal, MeasuredMass, MotorMount, MotorRef, NoseCone, Stage, ThrustCurve, VehicleSpec
 
 
@@ -36,7 +36,7 @@ def load_v1(path: str | Path) -> VehicleSpec:
 
 
 def _read(path: str | Path) -> dict[str, Any]:
-    data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    data = read_yaml(Path(path).read_text(encoding="utf-8"))
     if not isinstance(data, dict):
         raise ValueError(f"{path} is not a vehicle file: expected named fields at the top level")
     return data
