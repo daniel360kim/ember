@@ -177,6 +177,7 @@ button.entry:hover {
   cursor: crosshair;
 }
 
+.plot:focus-visible,
 .plot :global(.u-over):focus-visible {
   outline-offset: -1px;
 }

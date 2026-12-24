@@ -1,28 +1,11 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { beforeAll, expect, test, vi } from "vitest";
+import { beforeAll, expect, test } from "vitest";
 import { Playback } from "../playback/playback";
+import { drawNothing } from "../test/canvas";
 import { render } from "../test/render";
 
-const [WIDTH, HEIGHT] = [500, 200];
-
-/** Layout and drawing, of which jsdom has no idea. */
-beforeAll(() => {
-  const nothing = () => {};
-  vi.stubGlobal("ResizeObserver", class {
-    observe = nothing;
-    disconnect = nothing;
-  });
-  vi.stubGlobal("matchMedia", () => ({ addEventListener: nothing, removeEventListener: nothing }));
-  const ink = new Proxy({}, { get: (_, name) => (name === "measureText" ? () => ({ width: 10 }) : nothing), set: () => true });
-  vi.stubGlobal("Path2D", function Path2D() {
-    return ink;
-  });
-  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(ink as never);
-  vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(WIDTH);
-  vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(HEIGHT);
-  vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, WIDTH, HEIGHT));
-});
+beforeAll(() => drawNothing(500, 200));
 
 test("a click moves the playback, and dragging out a selection does not", async () => {
   const { LineChart } = await import("./LineChart"); // uPlot looks at the screen as it loads

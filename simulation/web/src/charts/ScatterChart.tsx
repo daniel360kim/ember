@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import uPlot from "uplot";
 import { colormap, scaleColor, type ColorScale } from "../lib/color";
 import { useLatest, useSize } from "../lib/dom";
@@ -9,6 +9,7 @@ import { ChartFrame, LegendEntry, type ChartHeight } from "./ChartFrame";
 import styles from "./charts.module.css";
 import { toImage, type Table } from "./export";
 import { padded, RIGHT, scale, xAxis, yAxis } from "./look";
+import { isArrow, placeOf, pointAt, pointTowards, type Place, type Point } from "./points";
 
 export interface ScatterGroup {
   id: string;
@@ -45,13 +46,13 @@ interface ScatterChartProps {
   /** Same scale on both axes, for maps and pole plots. */
   equal?: boolean;
   height?: ChartHeight;
+  /** With it, points can be picked by a click, or with the arrow keys and Enter. */
   onPick?: (group: string, index: number) => void;
   actions?: ReactNode;
 }
 
-interface Hit {
-  group: ScatterGroup;
-  index: number;
+/** The point under the pointer or the one that the arrow keys have reached, and where it is drawn, px. */
+interface Hit extends Point {
   left: number;
   top: number;
 }
@@ -70,6 +71,8 @@ export function ScatterChart(props: ScatterChartProps) {
   const size = useSize(host);
   const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
   const [hit, setHit] = useState<Hit | null>(null);
+  /** The last point that was hit. Arrow keys go on from there, also when the points have been grouped anew. */
+  const place = useRef<Place | null>(null);
   const [zoom, setZoom] = useState<{ x: [number, number]; y: [number, number] } | null>(null);
 
   const sx = displayUnit(xUnit).scale;
@@ -126,9 +129,16 @@ export function ScatterChart(props: ScatterChartProps) {
     };
   }, [size, state, xLabel]);
 
+  const at = (point: Point | null): Hit | null => {
+    const u = plot.current;
+    if (!u || !point) return null;
+    place.current = placeOf(point);
+    return { ...point, left: u.valToPos(place.current.x * sx, "x") + u.over.offsetLeft, top: u.valToPos(place.current.y * sy, "y") + u.over.offsetTop };
+  };
+
   useEffect(() => {
     plot.current?.setScale("x", { min: 0, max: 1 }); // the limits come from `limits`; this only makes uPlot ask again
-    setHit(null);
+    setHit(document.activeElement === host.current && place.current ? at(pointAt(shown, place.current)) : null);
   }, [shown, curves, zoom, extent, equal]);
 
   const nearest = (event: MouseEvent): Hit | null => {
@@ -137,7 +147,7 @@ export function ScatterChart(props: ScatterChartProps) {
     const box = u.over.getBoundingClientRect();
     const px = event.clientX - box.left;
     const py = event.clientY - box.top;
-    let best: Hit | null = null;
+    let best: Point | null = null;
     let reach = REACH ** 2;
     for (const group of shown) {
       for (let i = 0; i < group.x.length; i++) {
@@ -146,11 +156,27 @@ export function ScatterChart(props: ScatterChartProps) {
         const d = (left - px) ** 2 + (top - py) ** 2;
         if (d < reach) {
           reach = d;
-          best = { group, index: i, left: left + u.over.offsetLeft, top: top + u.over.offsetTop };
+          best = { group, index: i };
         }
       }
     }
-    return best;
+    return at(best);
+  };
+
+  /** Where the keyboard begins: at the last point that was hit, or at the one that is drawn on top of all others. */
+  const begin = () => {
+    const [last] = shown.filter((g) => g.x.length > 0).slice(-1);
+    setHit(at((place.current && pointAt(shown, place.current)) ?? (last ? { group: last, index: last.x.length - 1 } : null)));
+  };
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key === "Escape") setHit(null);
+    if (event.key === "Enter" && hit) onPick!(hit.group.id, hit.index);
+    if (!isArrow(event.key)) return;
+    event.preventDefault();
+    if (!hit) return begin();
+    const { x, y } = plot.current!.scales as Record<"x" | "y", { min: number; max: number }>;
+    const inView = (p: Place) => p.x * sx >= x.min && p.x * sx <= x.max && p.y * sy >= y.min && p.y * sy <= y.max;
+    setHit(at(pointTowards(event.key, shown, placeOf(hit), inView)) ?? hit);
   };
 
   const toggle = (id: string) => {
@@ -212,21 +238,21 @@ export function ScatterChart(props: ScatterChartProps) {
       <div
         ref={host}
         className={styles.plot}
-        role="img"
-        aria-label={`${title}: ${yLabel} against ${xLabel}`}
+        role={onPick ? "application" : "img"}
+        aria-label={`${title}: ${yLabel} against ${xLabel}${onPick ? ". Arrow keys go from point to point, Enter picks one." : ""}`}
+        tabIndex={onPick && 0}
         style={{ cursor: hit && onPick ? "pointer" : undefined }}
         onMouseMove={(event) => setHit(nearest(event))}
         onMouseLeave={() => setHit(null)}
         onClick={() => hit && onPick?.(hit.group.id, hit.index)}
+        onKeyDown={onPick && onKeyDown}
+        onFocus={onPick && ((event) => event.currentTarget.matches(":focus-visible") && begin())}
+        onBlur={onPick && (() => setHit(null))}
       >
         <span className={styles.xLabel}>{xLabel}</span>
         <span className={styles.yLabel}>{yLabel}</span>
-        {hit && (
-          <>
-            <span className={styles.point} style={{ transform: `translate(${hit.left}px, ${hit.top}px)` }} />
-            <PointTip hit={hit} props={props} flip={size !== null && hit.left > size.width - 200} />
-          </>
-        )}
+        {hit && <span className={styles.point} style={{ transform: `translate(${hit.left}px, ${hit.top}px)` }} />}
+        <div aria-live="polite">{hit && <PointTip hit={hit} props={props} flip={size !== null && hit.left > size.width - 200} />}</div>
         {extent.x[0] === null && <span className={styles.nothing}>No data yet</span>}
       </div>
     </ChartFrame>
