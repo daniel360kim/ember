@@ -146,6 +146,10 @@ def test_its_loop_has_the_margins_of_the_pid_and_a_faster_derivative():
     assert ours["stable"] and theirs["stable"]
     assert theirs["gain_reduction_db"] == pytest.approx(ours["gain_reduction_db"], abs=0.2)
     assert 0.0 < theirs["delay_margin"] - ours["delay_margin"] < 0.0045
+    policy = write_cpp(steady_hand(), Surroundings(guidance("launch_attitude")), class_name="Pushing")
+    board = FirmwareController(load_flight_computer(FIRMWARE, policy), gains=(0.0, 0.0, 0.0), dt=DT, imu_rate=1660.0, baro_rate=50.0)
+    with pytest.raises(ValueError, match="analyse the policy itself"):      # the bytes that it remembers have no slope
+        loop_analysis(smooth, board, time=2.0, sweep=2)
 
 
 def test_its_pid_corrects_a_tilt_at_any_roll_angle_as_that_of_the_simulator_does():

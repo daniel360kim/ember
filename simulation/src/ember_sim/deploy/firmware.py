@@ -237,7 +237,7 @@ class FirmwareController(Controller):
         self.layout: dict[str, list[int]] = {name: [] for name in names}
         for place, name in enumerate(names):
             self.layout[name].append(place)
-        self.memory_size = len(names)
+        self.memory_size, self.numeric_memory = len(names), "policy" not in self.layout
 
     @classmethod
     def from_spec(cls, spec: FirmwareSpec, vehicle: "Vehicle", *, dt: float) -> "FirmwareController":

@@ -61,6 +61,8 @@ class Controller(nn.Module):
     dt: float = 0.01
     #: width of the memory tensor
     memory_size: int = 0
+    #: whether the memory holds numbers; a heap of bytes has no slope, so ``control.analysis`` can say nothing about the loop
+    numeric_memory: bool = True
     #: names of the states its flight software goes through, for one that is more than a control law
     states: tuple[str, ...] = ()
 
