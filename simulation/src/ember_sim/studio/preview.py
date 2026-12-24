@@ -19,7 +19,7 @@ import numpy as np
 
 from ..loading import loading
 from ..runs import RunStore
-from ..spec import DispersionSpec, MissionSpec
+from ..spec import MissionSpec
 from . import container
 from .configs import ConfigError, buildable
 from .loops import located
@@ -84,7 +84,7 @@ class Previews:
             controller = located(mission.controller, self._store)
         except FileNotFoundError as e:
             raise ConfigError.at("controller.checkpoint", str(e)) from None
-        nominal = mission.model_copy(update={"name": "", "flights": 1, "dispersions": DispersionSpec(enabled=False), "controller": controller})
+        nominal = mission.model_copy(update={"name": "", "flights": 1, "dispersions": mission.dispersions.corrections, "controller": controller})
         with buildable():
             key = f"{vehicle_key(mission.vehicle)} {nominal.model_dump_json(exclude={'vehicle'})}"
             compute = lambda: container.flight_message(_outline(self._fly(nominal, dropped)))  # noqa: E731
@@ -95,13 +95,13 @@ class Previews:
 
     @staticmethod
     def _fly(mission: MissionSpec, dropped: Callable[[], bool]) -> "Flight":
-        from ..core.params import EpisodeParams
         from ..sim.flight import FlightStopped
+        from ..sim.mission import drawn_for
 
         with simulator(mission) as sim:
-            like, end = sim.vehicle.plant.mass.air_mass, time.thread_time() + PATIENCE
+            end = time.thread_time() + PATIENCE
             try:
-                return sim.fly(EpisodeParams.nominal(1, device=like.device, dtype=like.dtype), seed=mission.seed, should_stop=lambda: dropped() or time.thread_time() > end)[0]
+                return sim.fly(drawn_for(mission, sim), seed=mission.seed, should_stop=lambda: dropped() or time.thread_time() > end)[0]
             except FlightStopped:
                 if dropped():
                     raise

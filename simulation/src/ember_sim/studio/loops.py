@@ -197,12 +197,11 @@ def gains(spec: LoopSpec, store: RunStore) -> dict[str, Any]:
 
 
 def fly(mission: MissionSpec, store: RunStore) -> "Flight":
-    """The nominal flight of a mission, at once and without a run."""
-    from ..core.params import EpisodeParams
+    """The only flight of a mission, at once and without a run."""
+    from ..sim.mission import drawn_for
 
     with simulator(mission.model_copy(update={"controller": located(mission.controller, store)})) as sim:
-        like = sim.vehicle.plant.mass.air_mass
-        return sim.fly(EpisodeParams.nominal(1, device=like.device, dtype=like.dtype), seed=mission.seed)[0]
+        return sim.fly(drawn_for(mission, sim), seed=mission.seed)[0]
 
 
 def compact(value: Any) -> Any:

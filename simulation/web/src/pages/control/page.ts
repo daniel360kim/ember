@@ -35,6 +35,8 @@ interface Kept {
   /** Parts of the side pane that somebody has opened or closed. */
   open: Record<string, boolean>;
   kick: Kick;
+  /** Calibration whose rocket the quick flights are made with; null for the one of the file. */
+  calibration: string | null;
   /** Shared by all jobs. */
   conditions: Conditions;
   tuning: TuneSettings;
@@ -54,8 +56,8 @@ interface PageState extends Kept {
 
 export const usePage = create<PageState>()(
   persist(
-    (): PageState => ({ setups: {}, open: {}, kick: FIRST_KICK, conditions: FIRST_CONDITIONS, tuning: FIRST_TUNING, comparing: FIRST_COMPARISON, time: null, paneShown: null, refused: [], slow: [] }),
-    { name: "ember-studio.control", version: 1, partialize: ({ setups, open, kick, conditions, tuning, comparing }): Kept => ({ setups, open, kick, conditions, tuning, comparing }) },
+    (): PageState => ({ setups: {}, open: {}, kick: FIRST_KICK, calibration: null, conditions: FIRST_CONDITIONS, tuning: FIRST_TUNING, comparing: FIRST_COMPARISON, time: null, paneShown: null, refused: [], slow: [] }),
+    { name: "ember-studio.control", version: 1, partialize: ({ setups, open, kick, calibration, conditions, tuning, comparing }): Kept => ({ setups, open, kick, calibration, conditions, tuning, comparing }) },
   ),
 );
 

@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { ApiError, api } from "../../../api/client";
 import type { MissionSpec, VehicleSpec } from "../../../api/specs";
+import { correctionsIn } from "../../../domain/parameters";
 import { usePaced } from "../../../lib/dom";
 import { sentence } from "../../../lib/format";
 import { placeName } from "../../../lib/path";
@@ -24,8 +25,8 @@ export interface Preview {
   problem: string | null;
 }
 
-/** Everything that decides the nominal flight. Another name or number of flights makes no difference to it. */
-export const nominalMission = (mission: Mission, vehicle: VehicleSpec): MissionSpec => ({ ...forVehicle(mission, vehicle), vehicle, name: "", flights: 1, dispersions: { enabled: false, parameters: {} } });
+/** Everything that decides the nominal flight. Another name or number of flights makes no difference to it, nor does what only varies between them. */
+export const nominalMission = (mission: Mission, vehicle: VehicleSpec): MissionSpec => ({ ...forVehicle(mission, vehicle), vehicle, name: "", flights: 1, dispersions: correctionsIn(mission.dispersions) });
 
 /** Why the server refuses, with the place of the first mistake if it names one. */
 function reasonOf(error: Error, mission: MissionSpec): string {

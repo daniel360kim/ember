@@ -165,9 +165,14 @@ def _campaign(mission: MissionSpec, base_dir: str | Path | None, progress: Progr
     if progress is not None:
         progress(0.0, "building the vehicle")
     sim = build_simulator(mission, base_dir=base_dir)
-    like = sim.vehicle.plant.mass.air_mass
-    ep = sample_dispersions(mission.dispersions, mission.flights, mission.seed, dtype=like.dtype, device=like.device)
+    ep = drawn_for(mission, sim)
     return ep, _batches(sim, ep, mission.seed, progress, should_stop)
+
+
+def drawn_for(mission: MissionSpec, sim: FlightSimulator) -> EpisodeParams:
+    """The episode parameters of all flights of a mission."""
+    like = sim.vehicle.plant.mass.air_mass
+    return sample_dispersions(mission.dispersions, mission.flights, mission.seed, dtype=like.dtype, device=like.device)
 
 
 def _batches(sim: FlightSimulator, ep: EpisodeParams, seed: int, progress: Progress | None, should_stop: Callable[[], bool] | None) -> Iterator[list[Flight]]:

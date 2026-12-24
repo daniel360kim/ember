@@ -182,8 +182,9 @@ null if it always deflects it.
 | --- | --- |
 | `POST /api/preview` | body: a mission, like the `config` of a run; *binary*: its nominal flight, in the format of the flights of a run |
 
-What a flight would be while somebody is still at its settings. No run is made and nothing is written. `flights` and
-`dispersions` are ignored, and the numbers in `summary` are to the last digit those of a run of one flight. (In a batch
+What a flight would be while somebody is still at its settings. No run is made and nothing is written. `flights` is
+ignored, and of the `dispersions` all but those of the kind `fixed`, which correct every flight, for example by what a
+calibration has found. The numbers in `summary` are to the last digit those of a run of one flight. (In a batch
 the noise of the sensors is drawn for all flights together, so the nominal one there differs by as much as noise does.)
 The arrays are thinned to what a drawing needs: `time`, `position`, `speed` and `tilt` at up to a thousand instants and at
 every event.
