@@ -209,6 +209,7 @@ def test_the_job_leaves_its_results_in_the_run(rocket, tmp_path):
     summary = jobs.execute(run)
     assert run.info["status"] == "done" and summary["parameters"]["thrust_scale"]["value"] == pytest.approx(1.05, abs=0.03)
     assert summary["misfit"]["altitude"]["after"] < summary["misfit"]["altitude"]["before"]
+    assert [row["unit"] for row in (*summary["parameters"].values(), *summary["misfit"].values())] == ["x", "m/s", "m"]
 
     written = {file.name: file.stat().st_mtime_ns for file in (run.path / "artifacts").rglob("*.*")}
     assert written["calibration.json"] == max(written.values()), "the Studio takes it for the sign that all is there"

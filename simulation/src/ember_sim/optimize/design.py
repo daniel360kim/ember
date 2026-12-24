@@ -602,7 +602,7 @@ def _summary(study: Study) -> dict[str, Any]:
     before, best = study.designs[0], study.best
     names = dict.fromkeys([study.objective, *(name for name, _, _ in study.limits)])
     return {
-        "variables": {v.path: {"before": v.now, "after": x} for v, x in zip(study.bench.variables, best.values)},
+        "variables": {v.path: {"before": v.now, "after": x, "unit": v.unit} for v, x in zip(study.bench.variables, best.values)},
         "metrics": {name: {"before": before.metrics.get(name), "after": best.metrics.get(name)} for name in names},
         "usable": study.usable(best), "designs": len(study.designs), "finished": ENDS[study.finished],
     }

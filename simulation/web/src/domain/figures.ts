@@ -13,6 +13,7 @@ const PERCENT: UnitMeta = { unit: "", display_unit: "%", display_scale: 100 };
 const UNITS: Record<string, UnitMeta> = {
   apogee: { unit: "m" }, apogee_time: { unit: "s" }, flight_time: { unit: "s" }, burnout_time: { unit: "s" }, burnout_altitude: { unit: "m" },
   max_speed: { unit: "m/s" }, max_acceleration: { unit: "m/s^2" }, rail_exit_speed: { unit: "m/s" }, landing_speed: { unit: "m/s" }, drift: { unit: "m" },
+  landing_east: { unit: "m" }, landing_north: { unit: "m" }, min_stability: { unit: "cal" }, max_stability: { unit: "cal" },
   deployment_speed: { unit: "m/s" }, deployment_delay: { unit: "s" },
   learning_rate: PLAIN, // not a percentage, unlike other rates
   max_dynamic_pressure: { unit: "Pa" }, max_tilt: DEGREES, max_alpha: DEGREES, cp: { unit: "m" }, mass: { unit: "kg" }, seconds: { unit: "s" }, wall_time: { unit: "s" },

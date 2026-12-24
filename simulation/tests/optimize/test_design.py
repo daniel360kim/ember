@@ -200,7 +200,7 @@ def test_the_job_leaves_its_results_in_the_run(sparrow, formula, tmp_path):
     run = jobs.create_job(RunStore(tmp_path / "runs"), "optimize", study_of(sparrow, BOUNDS, constraints=STABLE, iterations=6, name="fins"))
     summary = jobs.execute(run)
     assert run.info["status"] == "done" and summary["usable"] and summary["metrics"]["min_stability"]["after"] == pytest.approx(1.5, abs=0.01)
-    assert summary["variables"][SPAN] == {"before": 0.06, "after": pytest.approx(BEST_SPAN, abs=1e-3)} and summary["metrics"]["apogee"]["after"] > summary["metrics"]["apogee"]["before"]
+    assert summary["variables"][SPAN] == {"before": 0.06, "after": pytest.approx(BEST_SPAN, abs=1e-3), "unit": "m"} and summary["metrics"]["apogee"]["after"] > summary["metrics"]["apogee"]["before"]
     best = VehicleSpec.from_yaml(run.path / "artifacts" / "vehicle.yaml")
     assert best.name == "Sparrow (fins)" and best.stages[0].parts[0].span == summary["variables"][SPAN]["after"]
     assert compile_vehicle(best, base_dir=CONFIGS / "vehicles").warnings == []

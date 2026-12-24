@@ -537,18 +537,19 @@ def _verify(args: argparse.Namespace) -> int:
 
 
 def _print_result(run: "Run", info: Mapping[str, Any]) -> None:
-    summary = info.get("summary") or {}
+    summary = {k: v for k, v in (info.get("summary") or {}).items() if k != "dispersions"}     # which are the parameters again, as a mission takes them
     tables = {k: v for k, v in summary.items() if isinstance(v, dict) and v}
     if plain := {k: v for k, v in summary.items() if k not in tables}:
         _print_numbers(plain)
     for name, table in tables.items():
         print(f"\n{_NAMES.get(name, name)}")
         if all(isinstance(row, dict) for row in table.values()):
-            columns = list(dict.fromkeys(c for row in table.values() for c in row))
-            rows = [[k, *(_shown(k if k in _UNITS else c, row.get(c)) for c in columns), _unit(k)] for k, row in table.items()]
-            _print_table(["", *(f"{_NAMES.get(c, c)} {_unit(c)}".rstrip() for c in columns), ""], rows)
+            columns = [c for c in dict.fromkeys(c for row in table.values() for c in row) if c != "unit"]
+            units = {k: _UNITS.get(k) or _READ_IN.get(row.get("unit"), (row.get("unit", ""), 1.0)) for k, row in table.items()}
+            rows = [[k, *(_shown(row.get(c), units[k] if units[k][0] else _unit(c)) for c in columns), units[k][0]] for k, row in table.items()]
+            _print_table(["", *(f"{_NAMES.get(c, c)} {_unit(c)[0]}".rstrip() for c in columns), ""], rows)
         else:
-            _print_numbers(table)
+            _print_numbers(table, _unit(name))
     if info["status"] == "failed":
         print(f"\nfailed: {info.get('error')}")
         if (trace := run.path / "artifacts" / "traceback.txt").exists():
@@ -563,29 +564,32 @@ _NAMES = {
     "nominal": "nominal flight", "contenders": "contenders, medians of their flights",
     "landed_rate": "lands safely", "held_rate": "held", "held_within_deg": "held within", "success_rate": "reaches the goal",
 }
-#: The numbers of a flight whose names do not give their unit: the unit they are shown in, and its size in SI units.
+#: Numbers whose names do not give their unit: the unit they are shown in, and its size in SI units. A table of such a name has it for all its numbers.
 _UNITS = {
     **dict.fromkeys(["apogee", "burnout_altitude", "drift", "landing_east", "landing_north"], ("m", 1.0)),
     **dict.fromkeys(["apogee_time", "burnout_time", "deployment_delay", "flight_time"], ("s", 1.0)),
     **dict.fromkeys(["max_speed", "rail_exit_speed", "deployment_speed", "landing_speed", "wind_limit"], ("m/s", 1.0)),
     **dict.fromkeys(["max_tilt", "max_alpha"], ("deg", math.pi / 180)),
-    **dict.fromkeys(["min_stability", "max_stability"], ("calibers", 1.0)),
+    **dict.fromkeys(["min_stability", "max_stability"], ("calibres", 1.0)),
     "max_acceleration": ("m/s^2", 1.0), "max_dynamic_pressure": ("Pa", 1.0), "held_within_deg": ("deg", 1.0),
-    **dict.fromkeys(["landed_rate", "held_rate", "success_rate", "at_least"], ("%", 0.01)),
-    **dict.fromkeys(["cp", "built-in cp", "length"], ("m", 1.0)), "mass": ("kg", 1.0), "nozzle_use": ("%", 0.01),
+    **dict.fromkeys(["landed_rate", "held_rate", "success_rate", "at_least", "nozzle_use", "stable_share"], ("%", 0.01)),
+    **dict.fromkeys(["cp", "built-in cp", "length"], ("m", 1.0)), "mass": ("kg", 1.0), "delay_margin": ("ms", 1e-3),
+    **dict.fromkeys(["tilt_mean", "tilt_p95", "tilt_final"], ("deg", 1.0)),
 }
+#: What the rows of a table that name their unit are shown in instead. A factor has none.
+_READ_IN = {"rad": ("deg", math.pi / 180), "x": ("", 1.0)}
 
 
-def _unit(name: str) -> str:
-    return _UNITS.get(name, ("", 1.0))[0]
+def _unit(name: str, otherwise: tuple[str, float] = ("", 1.0)) -> tuple[str, float]:
+    return _UNITS.get(name, otherwise)
 
 
-def _shown(name: str, value: Any) -> str:
-    return _number(value / _UNITS[name][1] if name in _UNITS and isinstance(value, float) else value)
+def _shown(value: Any, unit: tuple[str, float]) -> str:
+    return _number(value / unit[1] if isinstance(value, float) else value)
 
 
-def _print_numbers(numbers: Mapping[str, Any]) -> None:
-    _print_table(None, [[_NAMES.get(name, name), _shown(name, value), _unit(name)] for name, value in numbers.items()])
+def _print_numbers(numbers: Mapping[str, Any], unit: tuple[str, float] = ("", 1.0)) -> None:
+    _print_table(None, [[_NAMES.get(name, name), _shown(value, _unit(name, unit)), _unit(name, unit)[0]] for name, value in numbers.items()])
 
 
 def _print_table(header: Sequence[str] | None, rows: Iterable[Sequence[str]]) -> None:

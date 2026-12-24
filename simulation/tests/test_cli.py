@@ -152,6 +152,21 @@ def test_numbers_of_a_flight_carry_units_and_angles_are_in_degrees(capsys, tmp_p
     ]
 
 
+def test_what_a_calibration_has_found_carries_units(capsys, tmp_path):
+    summary = {"parameters": {"thrust_scale": {"value": 0.95, "deviation": 0.02, "unit": "x"}, "gimbal_bias.x": {"value": math.radians(0.5), "deviation": math.radians(0.1), "unit": "rad"}},
+               "misfit": {"altitude": {"before": 41.0, "after": 0.4, "unit": "m"}},
+               "dispersions": {"thrust_scale": {"distribution": "fixed", "low": 0.95}},
+               "apogee": {"recorded": 577.5, "after": 577.9, "flown": 591.8}}
+    run = RunStore(tmp_path).create("calibrate", "x", {})
+    run.finish(summary)
+    cli._print_result(run, run.info)
+    assert capsys.readouterr().out.splitlines() == [
+        "", "parameters", "               value  deviation", "thrust_scale   0.95   0.02", "gimbal_bias.x  0.5    0.1        deg", "",
+        "misfit", "          before  after", "altitude  41      0.4    m", "",
+        "apogee", "recorded  577.5  m", "after     577.9  m", "flown     591.8  m",
+    ]
+
+
 @pytest.mark.skipif(os.name == "nt", reason="signals")
 def test_ctrl_c_finishes_cleanly_and_the_second_ends_the_job(folder):
     process = start(folder, "fly", "hop.yaml", "--set", "name=wait")

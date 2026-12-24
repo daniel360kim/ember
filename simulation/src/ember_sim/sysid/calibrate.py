@@ -401,14 +401,16 @@ def _save_flights(run: Run, flights: list[Flight]) -> None:
 
 
 def _summary(c: Calibration) -> dict[str, Any]:
-    held_out = c.misfit(c.after, fitted=False)
+    def misfits(fitted: bool) -> dict[str, Any]:
+        before = c.misfit(c.before, fitted=fitted)
+        return {name: {"before": before[name], "after": rms, "unit": QUANTITIES[name].unit} for name, rms in c.misfit(c.after, fitted=fitted).items()}
+
     out = {
-        "parameters": {e.unknown.name: {"value": e.value, "deviation": e.deviation} for e in c.estimates},
-        "misfit": {name: {"before": c.misfit(c.before, fitted=True)[name], "after": rms} for name, rms in c.misfit(c.after, fitted=True).items()},
-        "converged": c.fit.converged, "dispersions": c.dispersions.model_dump(mode="json")["parameters"],
+        "parameters": {e.unknown.name: {"value": e.value, "deviation": e.deviation, "unit": e.unknown.unit} for e in c.estimates},
+        "misfit": misfits(True), "converged": c.fit.converged, "dispersions": c.dispersions.model_dump(mode="json")["parameters"],
     }
-    if held_out:
-        out["held_out"] = {name: {"before": c.misfit(c.before, fitted=False)[name], "after": rms} for name, rms in held_out.items()}
+    if held_out := misfits(False):
+        out["held_out"] = held_out
     if (apogee := c.apogee()) is not None:
         out["apogee"] = apogee
     return out
