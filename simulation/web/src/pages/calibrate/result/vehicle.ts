@@ -22,9 +22,6 @@ export function withChanges(vehicle: VehicleSpec, changes: readonly VehicleChang
 export const asSeenFrom = (vehicle: VehicleSpec, { parameters, vehicle: changes }: Pick<Calibration, "parameters" | "vehicle">): ParameterEstimate[] =>
   lasting(parameters).map((e) => relativeTo(vehicle, changes ?? [], e)); // older results do not name changes
 
-/** Whether flights still have to be corrected by it. */
-export const isLeft = ({ value, usual }: Pick<ParameterEstimate, "value" | "usual">): boolean => value !== usual;
-
 /** An estimate relative to the vehicle as it is now. Once it stands there, nothing is left to correct, but it is as uncertain as it was. */
 export function relativeTo(vehicle: VehicleSpec, changes: readonly VehicleChange[], estimate: ParameterEstimate): ParameterEstimate {
   const own = changes.filter(({ parameters }) => parameters.includes(estimate.parameter));

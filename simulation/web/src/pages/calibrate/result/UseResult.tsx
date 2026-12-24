@@ -14,8 +14,8 @@ import styles from "../calibrate.module.css";
 import { useCalibration, type Calibration, type CalibrationConfig, type ParameterEstimate } from "../calibration";
 import { groupsOf, isIn, unknownLabel } from "../unknowns";
 import { listed, namedDifference } from "../words";
-import { corrections, lasting, missionWith, remainders, withoutCorrections } from "./takeover";
-import { asSeenFrom, isLeft, missingIn, withChanges } from "./vehicle";
+import { corrections, isLeft, lasting, missionWith, remainders, withoutCorrections } from "./takeover";
+import { asSeenFrom, missingIn, withChanges } from "./vehicle";
 
 /** Takes what was found over into flights, or into the vehicle. */
 export function UseResult({ run }: { run: RunInfo }) {
