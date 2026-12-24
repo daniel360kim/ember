@@ -84,10 +84,10 @@ def show(picture: Path) -> None:
     print(f"PICTURE {picture.stem} {base64.b64encode(out.getvalue()).decode()}", flush=True)
 
 
-def fly(name: str) -> tuple[dict, float]:
+def fly(name: str, flights: int = 1) -> tuple[dict, float]:
     begun = time.monotonic()
     spec = ask("vehicles/atlas")["spec"]
-    mission = {"name": name, "vehicle": spec, "launch": {"mode": "rail", "rail_length": 1.8}, "controller": {"type": "pid"}, "estimator": {"type": "mahony"}}
+    mission = {"name": name, "flights": flights, "vehicle": spec, "launch": {"mode": "rail", "rail_length": 1.8}, "controller": {"type": "pid"}, "estimator": {"type": "mahony"}}
     run = ask("runs", {"kind": "flight", "config": mission})["id"]
     info = wait(lambda: (i := ask(f"runs/{run}")["info"])["status"] in ("done", "failed", "stopped") and i, 240)
     if info["status"] != "done":
@@ -152,6 +152,13 @@ def main(setup: Path, pictures: Path) -> int:
         found = wait(lambda: folder.exists() and [f.name for f in folder.glob("*.so")], 420, 2.0)
         summary, seconds = fly("second")
         return f"{len(found)} libraries; the next flight took {seconds:.1f} s"
+
+    @step("two hundred flights")
+    def _():
+        fly("many", 200)        # may build some more code
+        _, seconds = fly("many again", 200)
+        assert seconds < 60, f"took {seconds:.0f} s, so the flights were not in native code"
+        return f"{seconds:.1f} s with a process of their own"
 
     @step("every page")
     def _():
