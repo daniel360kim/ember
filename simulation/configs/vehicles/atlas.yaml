@@ -1,7 +1,7 @@
 # Atlas: finless, aerodynamically unstable, steered only by thrust vectoring.
 #
 # PLACEHOLDER NUMBERS. The real rocket has not been weighed or measured yet, so this is a
-# plausible 76 mm airframe for an F15 motor, sized to be flyable: about 1.8 thrust to weight,
+# plausible 76 mm airframe for an F15 motor, sized to be flyable: about 1.9 thrust to weight,
 # slow enough that a 5 degree gimbal can overcome the aerodynamic instability. Once the real
 # rocket exists, add a `measured:` block to the stage (mass, CG and inertia with the motor
 # out); it overrides everything computed from the parts below.
