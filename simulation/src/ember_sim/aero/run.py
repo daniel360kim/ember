@@ -17,13 +17,13 @@ from __future__ import annotations
 
 import json
 import math
-import os
 import time
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
+from ..files import replace_file
 from ..geometry import build_geometry
 from ..geometry.model import VehicleGeometry
 from ..runs import Run, json_safe
@@ -162,7 +162,7 @@ def _solve_with_su2(run: Run, spec: AeroRunSpec, g: VehicleGeometry, wanted: lis
         results.keep(condition, solution)
 
     database = su2_database(g, cases.values(), run.path / "artifacts" / "su2", step, run.should_stop,
-                            options=Su2Options(ranks=spec.ranks, max_iterations=spec.max_steps), on_solution=keep)
+                            options=Su2Options(ranks=spec.ranks, refine=spec.refine, max_iterations=spec.max_steps), on_solution=keep)
     if not run.should_stop():
         for c in wanted:
             if c not in solved:
@@ -277,4 +277,4 @@ class _Results:
         path = self._run.file("artifacts", name)
         draft = path.with_suffix(".tmp")
         write(draft)
-        os.replace(draft, path)
+        replace_file(draft, path)

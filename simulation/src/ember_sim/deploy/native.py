@@ -17,6 +17,8 @@ import tempfile
 from pathlib import Path
 from typing import Mapping, Sequence
 
+from ..files import replace_file
+
 _FLAGS = ("-std=c++17", "-O2", "-fPIC", "-shared")
 
 
@@ -35,6 +37,14 @@ class Library:
 
     def __reduce__(self):
         return Library, (self.path,)
+
+
+def self_contained(compiler: Sequence[str]) -> list[str]:
+    """Options for a library that brings the parts of the compiler's own libraries that it uses.
+
+    Windows would not find these. Zig always does so, and takes the option for something else.
+    """
+    return ["-static"] if os.name == "nt" and Path(compiler[0]).stem != "zig" else []
 
 
 def find_compiler() -> list[str] | None:
@@ -67,7 +77,7 @@ def build_library(name: str, files: Mapping[str, str], *, sources: Sequence[Path
             for file, text in files.items():
                 (folder / file).write_text(text, encoding="utf-8")
             library = compile_cpp([*(folder / f for f in files if f.endswith(".cpp")), *sources], folder / path.name, include=(folder, *include), flags=flags)
-            os.replace(library, path)       # in one step, because another process may be looking for it
+            replace_file(library, path)       # in one step, because another process may be looking for it
     return Library(path)
 
 
@@ -76,7 +86,7 @@ def compile_cpp(sources: Sequence[Path], output: Path, *, include: Sequence[Path
     compiler = find_compiler()
     if compiler is None:
         raise BuildError("there is no C++ compiler; install g++ or clang++, or name one in the environment variable CXX")
-    command = [*compiler, *flags, *(f"-I{folder}" for folder in include), *map(str, sources), "-o", str(output), "-lm"]
+    command = [*compiler, *flags, *(f"-I{folder}" for folder in include), *map(str, sources), "-o", str(output), "-lm", *self_contained(compiler)]
     run = subprocess.run(command, capture_output=True, text=True, check=False)
     if run.returncode:
         raise BuildError(f"{compiler[0]} failed: " + next((line for line in run.stderr.splitlines() if "error" in line), run.stderr[:500]))

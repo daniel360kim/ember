@@ -91,7 +91,7 @@ test("a live run fills holes, and its end is announced once", async () => {
 });
 
 test("the end of a run is no news as long as somebody waits for it", async () => {
-  const runs = ["seen", "missed", "left"].map((id) => run(id, "2026-01-01", "running"));
+  const runs = ["seen", "missed", "left", "left before"].map((id) => run(id, "2026-01-01", "running"));
   vi.stubGlobal("WebSocket", Socket);
   vi.stubGlobal("fetch", async () => Response.json({}, { status: 501 }));
   useRunsStore.setState({ runs });
@@ -102,10 +102,11 @@ test("the end of a run is no news as long as somebody waits for it", async () =>
   const gone = new AbortController();
   const waits = [hasEnded("seen", 60_000, here.signal), hasEnded("missed", 0, here.signal), hasEnded("left", 60_000, gone.signal)];
   gone.abort();
-  await expect(Promise.all(waits.slice(1))).resolves.toEqual([false, false]);
+  waits.push(hasEnded("left before", 60_000, gone.signal));
+  await expect(Promise.all(waits.slice(1))).resolves.toEqual([false, false, false]);
   for (const info of runs) Socket.last.push({ type: "run", info: { ...info, status: "done" } });
   await expect(waits[0]).resolves.toBe(true);
-  expect(finished).toEqual(["missed", "left"]);
+  expect(finished).toEqual(["missed", "left", "left before"]);
   stopListening();
   disconnect();
 });

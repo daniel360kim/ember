@@ -36,6 +36,14 @@ class Entry(NamedTuple):
     info: dict[str, Any]
 
 
+def _age(info: dict[str, Any]) -> float:
+    """Seconds since a run was created, infinite if its file does not say so in a way that can be understood."""
+    try:
+        return abs((datetime.now(timezone.utc) - datetime.fromisoformat(info["created"])).total_seconds())
+    except (TypeError, ValueError):
+        return math.inf
+
+
 class RunIndex:
     """What every run.json says, read again only when it has changed."""
 
@@ -53,7 +61,7 @@ class RunIndex:
             names = []
         with self._lock:
             self._entries = {name: entry for name in names if (entry := self._read(name))}
-            return self._entries
+            return dict(self._entries)      # new runs are added to ours while others go through theirs
 
     def look(self, run_id: str) -> Entry | None:
         """One run, without a scan."""
@@ -73,6 +81,11 @@ class RunIndex:
         self.look(run_id)
         for tell in list(self._listeners):
             tell()
+
+    @property
+    def watched(self) -> bool:
+        """Whether somebody has a page of the Studio open."""
+        return bool(self._listeners)
 
     @contextmanager
     def listening(self, tell: Callable[[], None]) -> Iterator[None]:
@@ -202,9 +215,7 @@ class Feed:
 
     def pause(self) -> float:
         """How long nothing is likely to be missed, s."""
-        now = datetime.now(timezone.utc)
-        young = (abs((now - datetime.fromisoformat(info["created"])).total_seconds()) < YOUNG for info in self._index.unfinished().values())
-        return QUICK_TICK if any(young) else TICK
+        return QUICK_TICK if any(_age(info) < YOUNG for info in self._index.unfinished().values()) else TICK
 
     def _run_changes(self) -> list[dict[str, Any]]:
         now = time.monotonic()

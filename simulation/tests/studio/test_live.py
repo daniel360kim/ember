@@ -126,12 +126,23 @@ def test_the_end_of_a_run_is_news_at_once(app, store, monkeypatch):
         assert feed.poll() == [] and feed.pause() == live.TICK
 
 
-def test_runs_that_take_long_are_not_watched_as_closely(app, store):
+@pytest.mark.parametrize("created", ["2026-01-01T00:00:00+00:00", "2026-01-01", "a while ago", None])
+def test_runs_that_take_long_are_not_watched_as_closely(app, store, created):
+    """Nor are those that do not say when they began, in a file that somebody has edited."""
     run = store.create("train", "overnight", {})
     run.start()
-    run.update(created="2026-01-01T00:00:00+00:00")
+    run.update(created=created)
     feed = Feed(app.state.index)
     assert [m["info"]["status"] for m in feed.poll()] == ["running"] and feed.pause() == live.TICK
+
+
+def test_a_new_run_does_not_disturb_who_goes_through_the_others(store):
+    index = RunIndex(store)
+    store.create("flight", "one", {})
+    runs = iter(index.scan().items())
+    next(runs)
+    index.announce(store.create("flight", "two", {}).id)
+    assert list(runs) == [] and len(index.scan()) == 2
 
 
 def test_a_subscription_starts_with_the_newest_snapshot(browser, store):

@@ -39,6 +39,8 @@ export interface AeroRunSpec {
   panels: number;
   /** SU2 model */
   turbulence: "sst" | "sa" | "euler";
+  /** SU2 mesh; 2 halves every cell along the skin and in the wake */
+  refine: number;
   /** SU2 MPI ranks */
   ranks: number;
   /** torch device for the built-in solvers; blank picks cuda when present */

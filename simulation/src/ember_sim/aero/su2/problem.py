@@ -166,7 +166,9 @@ def prepare(g: VehicleGeometry, cases: Sequence[Su2Case], workdir: Path, options
     if len({(c.solver, c.viscous, 0.0 if flat else c.phi) for c in cases}) != 1:
         raise ValueError("cases on one mesh have to use the same solver and roll angle, all with or all without viscosity")
     layers = wall_layers(cases, options, g)
-    description = [_MESH_VERSION, geometry_key(g), _skin_key(g), case.solver, case.viscous, 0.0 if flat else case.phi, asdict(layers), options.refine, options.far]
+    # The mesh also holds the names of the parts, which the key of the geometry leaves out.
+    parts = [[s.name for s in g.segments], [f.name for f in g.fins]]
+    description = [_MESH_VERSION, geometry_key(g), parts, case.solver, case.viscous, 0.0 if flat else case.phi, asdict(layers), options.refine, options.far]
     key = hashlib.sha256(json.dumps(description).encode()).hexdigest()[:12]
     stored = workdir / f"mesh-{key}.npz"
     if stored.exists():
@@ -207,11 +209,6 @@ def _space(g: VehicleGeometry, case: Su2Case, layers: Layers, options: Su2Option
         mesh = _space(replace(g, mesh=None), case, layers, options)
         mesh.notes.append(f"the exact skin of the CAD model could not be meshed, so the body and fins recognised in it were used: {e}")
         return mesh
-
-
-def _skin_key(g: VehicleGeometry) -> str:
-    """Fingerprint of a skin from a CAD file, which ``geometry_key`` does not cover."""
-    return "" if g.mesh is None else hashlib.sha256(np.round(g.mesh.vertices[g.mesh.faces], 6).tobytes()).hexdigest()
 
 
 def solver_walls(mesh: Mesh, g: VehicleGeometry, viscous: bool) -> list[Wall]:

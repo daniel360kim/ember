@@ -1,5 +1,6 @@
 """Whole flights against closed-form solutions, conservation laws and the promises of the simulator."""
 
+import itertools
 import math
 from collections import Counter
 
@@ -358,6 +359,14 @@ def test_progress_and_stopping():
     assert names(f)[-1] == "landing" and seen and seen == sorted(seen) and 0.0 <= seen[0] and seen[-1] <= 1.0
     with pytest.raises(FlightStopped):
         sim.fly(nominal(), should_stop=lambda: True)
+
+
+def test_a_flight_can_be_stopped_between_two_samples(monkeypatch):
+    """With tiny steps the next one may be minutes away."""
+    monkeypatch.setattr(flight_module, "_LOOK_EVERY", 0.0)
+    sim, looks = simulator(vehicle(stage(motors=[motor()])), dt_max=1e-6, t_max=1e-4), itertools.count()
+    with pytest.raises(FlightStopped):
+        sim.fly(nominal(), should_stop=lambda: next(looks) == 50)
 
 
 def test_the_end_of_patience():

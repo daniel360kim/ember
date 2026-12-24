@@ -61,6 +61,7 @@ from scipy.optimize import nnls
 
 from ..core.constants import G0
 from ..core.params import EpisodeParams
+from ..files import replace_file
 from ..runs import Run, json_safe
 from ..sim.flight import FlightSimulator
 from ..sim.result import Flight
@@ -598,4 +599,4 @@ def _write(run: Run, name: str, content: Any) -> None:
     path = run.file("artifacts", name)
     draft = path.with_suffix(".tmp")
     draft.write_text(json.dumps(json_safe(content)), encoding="utf-8")
-    os.replace(draft, path)
+    replace_file(draft, path)

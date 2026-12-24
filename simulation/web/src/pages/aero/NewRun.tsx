@@ -23,7 +23,7 @@ import {
 
 const LABELS = {
   machs: "Mach numbers", alphas_deg: "Angles of attack", phis_deg: "Roll angles", cells_per_diameter: "Cells across the body", max_steps: "Iteration limit",
-  panels: "Panels", turbulence: "Turbulence model", ranks: "Processes", save_database: "Write a database",
+  panels: "Panels", turbulence: "Turbulence model", refine: "Mesh refinement", ranks: "Processes", save_database: "Write a database",
 };
 
 /** Sets up and starts a flow solution. `from`: a run to start out from. */

@@ -229,10 +229,10 @@ def test_su2_gets_all_conditions_at_once(new_run, monkeypatch):
         return db
 
     monkeypatch.setattr(su2, "su2_database", su2_database)
-    run = new_run(solver="su2_axisymmetric", machs=[0.3, 0.6], alphas_deg=[0], altitude=200.0, ranks=2, max_steps=700)
+    run = new_run(solver="su2_axisymmetric", machs=[0.3, 0.6], alphas_deg=[0], altitude=200.0, ranks=2, refine=1.5, max_steps=700)
     jobs.execute(run)
     assert [(c.mach, c.solver, c.turbulence, c.altitude) for c in asked["cases"]] == [(0.3, "axisymmetric", "sst", 200.0), (0.6, "axisymmetric", "sst", 200.0)]
-    assert asked["options"].ranks == 2 and asked["options"].max_iterations == 700 and asked["workdir"].is_relative_to(run.path)
+    assert asked["options"] == su2.Su2Options(ranks=2, refine=1.5, max_iterations=700) and asked["workdir"].is_relative_to(run.path)
     assert asked["said"] == "Mach 0.3 at 0 deg, 1 of 2: step 70 of at most 700"
     assert [(row["iteration"], row["residual"], row["ca"]) for row in run.metrics()] == [(70, 1e-4, 0.4)]
     (point,) = database(run).points

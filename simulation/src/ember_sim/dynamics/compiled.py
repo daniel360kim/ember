@@ -77,6 +77,8 @@ from ..core.integrate import rk4_step
 from ..core.params import PARAMS, EpisodeParams
 from ..core.state import S
 from ..core.types import PlantOutput
+from ..deploy.native import self_contained
+from ..files import replace_file
 from .interfaces import NEVER, EpisodeContext
 from .plant import Plant
 
@@ -1073,7 +1075,7 @@ def _compile(source: str, library: Path) -> None:
     file = library.with_suffix(".cpp")
     file.write_text(source)
     for wishes in ([*native, "-fopenmp"], native, []):      # not every clang has OpenMP or knows the processor
-        run = subprocess.run([*compiler, *_FLAGS, *wishes, str(file), "-o", str(library), "-lm"], capture_output=True, text=True, check=False, timeout=600)
+        run = subprocess.run([*compiler, *_FLAGS, *wishes, str(file), "-o", str(library), "-lm", *self_contained(compiler)], capture_output=True, text=True, check=False, timeout=600)
         if run.returncode == 0:
             return
         if run.returncode < 0:      # which says nothing about the options, so there must not be a library with fewer of them
@@ -1137,7 +1139,7 @@ class _Library:
             note.write_text(json.dumps({"numbers": numbers, "digest": _digest(library.read_bytes())}))
             for file in (library, note):        # in this order, because the note says that the library is complete
                 file.chmod(0o600)               # nobody else may change it, whatever the umask
-                os.replace(file, self.folder / file.name)
+                replace_file(file, self.folder / file.name)
         return loaded
 
 

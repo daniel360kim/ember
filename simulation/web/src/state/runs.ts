@@ -85,6 +85,7 @@ function applyRemoved(id: string): void {
 
 /** Resolves as soon as a run has ended, to true, or to false after `patience` ms or when the signal comes. */
 export function hasEnded(id: string, patience: number, signal: AbortSignal): Promise<boolean> {
+  if (signal.aborted) return Promise.resolve(false);
   return new Promise((resolve) => {
     const look = () => {
       const run = useRunsStore.getState().runs.find((r) => r.id === id);
