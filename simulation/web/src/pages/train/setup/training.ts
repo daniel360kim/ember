@@ -1,5 +1,6 @@
 import type { AscentTask, TrainingSpec, VehicleSpec } from "../../../api/specs";
 import type { FieldError, JsonSchema } from "../../../api/types";
+import { variedIn } from "../../../domain/parameters";
 import { windText } from "../../../domain/weather";
 import { emptyValue, modelShape, shapeOf } from "../../../form/schema";
 import { formatNumber, plural } from "../../../lib/format";
@@ -119,7 +120,7 @@ export function policyText({ policy }: TrainingSetup): string {
 }
 
 export function spreadText({ randomization, environment }: TrainingSetup): string {
-  const count = randomization?.enabled ? Object.keys(randomization.parameters).length : 0;
+  const count = randomization ? variedIn(randomization).length : 0;
   const varied = randomization === null ? "All varies as usual" : count === 0 ? "Nothing varies" : `${plural(count, "parameter")} vary`;
   return `${varied}, ${windText(environment)}`;
 }

@@ -53,6 +53,9 @@ export function correctionsIn(dispersions: DispersionSpec | null): DispersionSpe
   return { enabled: true, parameters: Object.fromEntries(values.flatMap(([name, value]) => (value == null ? [] : [[name, fixed(value)]]))) }; // older settings know no nominal values
 }
 
+/** Names of the parameters that differ between flights. Those that are fixed do not. */
+export const variedIn = ({ enabled, parameters }: DispersionSpec): string[] => Object.keys(enabled ? parameters : {}).filter((name) => parameters[name]!.distribution !== "fixed");
+
 /** What a value of a parameter changes: "Total impulse -3.5 %", "Gimbal zero x +0.32°, y -0.11°". */
 export function correctionText(parameter: ParameterInfo, value: Value): string {
   const { name, size, unit, nominal } = parameter;

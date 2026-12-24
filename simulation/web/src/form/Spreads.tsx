@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import type { DispersionSpec } from "../api/specs";
 import type { FieldError, JsonSchema } from "../api/types";
-import { parameterGroup, parametersByGroup } from "../domain/parameters";
+import { parameterGroup, parametersByGroup, variedIn } from "../domain/parameters";
 import { plural } from "../lib/format";
 import { useParameters } from "../state/catalog";
 import { Button, Dialog, IconButton, ResetIcon } from "../ui";
@@ -35,7 +35,8 @@ export function Spreads({ schema, at, value: own, usual, onChange, errors = NONE
   const { data: parameters } = useParameters();
   const [editing, setEditing] = useState(false);
   const value = own ?? usual;
-  const varied = Object.keys(value.parameters);
+  const varied = variedIn(value);
+  const same = Object.keys(value.parameters).length - varied.length;
   const members = parametersByGroup((parameters ?? []).filter((p) => varied.includes(p.name)));
   const widgets = useMemo((): Widgets => {
     const Relevant = (props: WidgetProps<DispersionSpec["parameters"] | null>) => <DispersionControl {...props} expanded groups={groups} />;
@@ -45,7 +46,9 @@ export function Spreads({ schema, at, value: own, usual, onChange, errors = NONE
     <div className={styles.spreads}>
       <div>
         <p>{varied.length === 0 ? "Nothing varies" : `${plural(varied.length, "parameter")} vary${own ? "" : " as usual"}`}</p>
-        <p className={styles.spreadGroups}>{varied.length === 0 ? "All flights will be the same." : members.map(([group, list]) => `${parameterGroup(group)} ${list.length}`).join(", ")}</p>
+        <p className={styles.spreadGroups}>
+          {varied.length === 0 ? "All flights will be the same." : `${members.map(([group, list]) => `${parameterGroup(group)} ${list.length}`).join(", ")}${same > 0 ? `; ${same} more the same in every flight` : ""}`}
+        </p>
       </div>
       <div className={styles.spreadActions}>
         {own && <IconButton size="sm" icon={ResetIcon} label="Back to the usual spreads of this vehicle" onClick={() => onChange(null)} />}

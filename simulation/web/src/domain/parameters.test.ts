@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import list from "../../mock/fixtures/parameters.json";
 import type { ParameterInfo } from "../api/types";
-import { between, correctionsIn, correctionText, fixed, parametersFor, usualDispersions } from "./parameters";
+import { between, correctionsIn, correctionText, fixed, parametersFor, usualDispersions, variedIn } from "./parameters";
 
 const registry = list as unknown as ParameterInfo[];
 
@@ -27,4 +27,6 @@ test("the nominal flight has what is fixed, and what others vary around, but no 
   const dispersions = { thrust_scale: fixed(0.95), ca_scale: between(0.9, 1.1), burn_time_scale: { ...between(1.01, 1.05), nominal: 1.03 } };
   expect(correctionsIn({ enabled: true, parameters: dispersions })).toEqual({ enabled: true, parameters: { thrust_scale: fixed(0.95), burn_time_scale: fixed(1.03) } });
   expect(correctionsIn({ enabled: false, parameters: dispersions }).parameters).toEqual({});
+  expect(variedIn({ enabled: true, parameters: dispersions })).toEqual(["ca_scale", "burn_time_scale"]);
+  expect(variedIn({ enabled: false, parameters: dispersions })).toEqual([]);
 });

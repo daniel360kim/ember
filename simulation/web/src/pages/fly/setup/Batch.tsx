@@ -1,5 +1,5 @@
 import type { FieldError, JsonSchema } from "../../../api/types";
-import { correctionText, correctionsIn, typicalDispersion, usualDispersions, useVehicleParameters } from "../../../domain/parameters";
+import { correctionText, correctionsIn, typicalDispersion, usualDispersions, useVehicleParameters, variedIn } from "../../../domain/parameters";
 import { Spreads } from "../../../form";
 import { plural } from "../../../lib/format";
 import { useVehicle } from "../../../state/vehicle";
@@ -63,5 +63,5 @@ export function Batch({ schema, mission, errors, onChange, suggestion }: BatchPr
 
 /** "200 flights, 31 parameters vary" */
 export function batchText({ flights, dispersions }: Mission): string {
-  return flights === 1 ? "One" : `${plural(flights, "flight")}, ${dispersions ? `${plural(Object.keys(dispersions.parameters).length, "parameter")} vary` : "all varies as usual"}`;
+  return flights === 1 ? "One" : `${plural(flights, "flight")}, ${dispersions ? `${plural(variedIn(dispersions).length, "parameter")} vary` : "all varies as usual"}`;
 }
