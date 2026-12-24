@@ -129,6 +129,8 @@ class Sac(Algorithm):
         if actor.memory_size:
             raise ValueError("'sac' learns from single remembered steps, in which a recurrent policy has no past; "
                              "use policy.type 'mlp' with a policy.history of a few steps, or train the 'gru' with 'shac', 'ppo' or 'imitation'")
+        if spec.gamma >= 1.0:
+            raise ValueError("algorithm.gamma has to be below 1 for 'sac', because its critics look ahead without end; try 0.99")
         like = dict(device=env.device, dtype=env.dtype)
         self.spread = nn.Linear(actor.head.in_features, env.act_dim).to(**like)
         nn.init.zeros_(self.spread.weight)
@@ -152,12 +154,13 @@ class Sac(Algorithm):
         if self.replay is None:
             self._obs = env.reset()
             self.replay = Replay(max(spec.buffer // env.num_envs, 2 * _AHEAD), self._obs, env.act_dim)
+        enough = min(max(spec.warmup, _AHEAD * env.num_envs), self.replay.steps * env.num_envs)
         rate = faded(spec.learning_rate, i, self.iterations)
         for optimizer in self.optimizers.values():
             optimizer.param_groups[0]["lr"] = rate
         obs, losses = self._obs, []
         for _ in range(_STEPS):
-            learning = len(self.replay) >= max(spec.warmup, spec.batch, _AHEAD * env.num_envs)
+            learning = len(self.replay) >= enough
             with torch.no_grad():
                 action = self._sample(obs)[0] if learning or self.updates else 2.0 * self._uniform(obs) - 1.0
                 step = env.step(action)

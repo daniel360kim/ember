@@ -1,8 +1,8 @@
 import { expect, test } from "vitest";
-import schemas from "../../../../mock/fixtures/schemas.json";
-import type { EnvironmentSpec, ProfileLevel } from "../../../api/specs";
-import type { AtmosphereProfile, JsonSchema } from "../../../api/types";
-import { emptyValue, modelShape } from "../../../form/schema";
+import schemas from "../../mock/fixtures/schemas.json";
+import type { EnvironmentSpec, ProfileLevel } from "../api/specs";
+import type { AtmosphereProfile, JsonSchema } from "../api/types";
+import { emptyValue, modelShape } from "../form/schema";
 import { airAt, azimuthOf, byHand, compassPoint, groundMismatch, sourceOf, topFor, weatherText, withWeather } from "./weather";
 
 const environment = emptyValue(modelShape((schemas as unknown as Record<string, JsonSchema>).mission!, "EnvironmentSpec")) as EnvironmentSpec;

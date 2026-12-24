@@ -8,7 +8,7 @@ import { ChartFrame, LegendEntry, type ChartHeight } from "./ChartFrame";
 import styles from "./charts.module.css";
 import { panesOf, readableStep, shownUnit, valueAt, type LineSeries } from "./data";
 import { toImage, toTable } from "./export";
-import type { Limit, Marker } from "./plot";
+import type { Limit, Marker, Span } from "./plot";
 import { Plot } from "./Plot";
 import { ChartSync } from "./sync";
 
@@ -24,13 +24,15 @@ export interface LineChartProps {
   xLog?: boolean;
   /** Starts with a logarithmic y axis; the reader can switch. */
   yLog?: boolean;
-  /** Fixed limits. By default the axes follow the data. */
+  /** Fixed limits. By default the axes follow the data. Panes can have limits of their own, by the label of their unit. */
   xRange?: [number, number];
-  yRange?: [number | null, number | null];
+  yRange?: YRange | ((unit: string) => YRange | undefined);
   /** Vertical lines, such as flight events. */
   markers?: Marker[];
   /** Horizontal lines, such as the gimbal limit. */
   limits?: Limit[];
+  /** Dimension lines, such as the margin of a loop. */
+  spans?: Span[];
   /** Shares cursor and zoom with other charts. */
   sync?: ChartSync;
   /** Shows the playback time, and moves it on a click. */
@@ -43,6 +45,8 @@ export interface LineChartProps {
   actions?: ReactNode;
 }
 
+type YRange = [number | null, number | null];
+
 const NONE: never[] = [];
 
 /**
@@ -51,7 +55,7 @@ const NONE: never[] = [];
  * click a legend entry to hide a series.
  */
 export function LineChart({
-  title, x, xLabel, series, height = 220, xLog = false, yLog = false, xRange, yRange, markers = NONE, limits = NONE, sync: shared, playback, readAt = null, compactLegend = false, actions,
+  title, x, xLabel, series, height = 220, xLog = false, yLog = false, xRange, yRange, markers = NONE, limits = NONE, spans = NONE, sync: shared, playback, readAt = null, compactLegend = false, actions,
 }: LineChartProps) {
   const [ownSync] = useState(() => new ChartSync());
   const sync = shared ?? ownSync;
@@ -60,8 +64,11 @@ export function LineChart({
   const zoomed = useSyncExternalStore(sync.store.subscribe, () => sync.store.getState().range !== null);
 
   const panes = useMemo(
-    () => panesOf(series).map((pane) => ({ ...pane, limits: limits.filter((l) => !l.unit || shownUnit(l.unit) === pane.unit) })),
-    [series, limits],
+    () => {
+      const inPane = <T extends { unit?: UnitMeta }>(lines: T[], unit: string) => lines.filter((l) => !l.unit || shownUnit(l.unit) === unit);
+      return panesOf(series).map((pane) => ({ ...pane, limits: inPane(limits, pane.unit), spans: inPane(spans, pane.unit) }));
+    },
+    [series, limits, spans],
   );
   const colors = useMemo(() => Object.fromEntries(series.map((s, i) => [s.id, s.color ?? SERIES[i % SERIES.length]!])), [series]);
   const plots = useRef(new Map<string, uPlot>());
@@ -125,9 +132,10 @@ export function LineChart({
             xLog={xLog}
             yLog={log}
             xRange={xRange}
-            yRange={yRange}
+            yRange={typeof yRange === "function" ? yRange(pane.unit) : yRange}
             markers={markers}
             limits={pane.limits}
+            spans={pane.spans}
             markerLabels={i === 0 && markers.some((m) => m.label)}
             showXAxis={i === panes.length - 1}
             sync={sync}
@@ -184,7 +192,7 @@ function Legend({ x, series, colors, hidden, sync, playback, readAt, style, exac
     <LegendEntry
       key={s.id}
       compact={style === "compact" || s.unnamed}
-      label={s.band ? `${s.label}, ${s.band.label}` : s.label}
+      label={s.band?.label ? `${s.label}, ${s.band.label}` : s.label}
       color={colors[s.id]!}
       shape={s.kind === "points" ? "dot" : s.kind === "bars" || s.above ? "bar" : "line"}
       dashed={s.dashed}

@@ -25,6 +25,9 @@ The job "tune" leaves in its run directory a row of metrics for each iteration, 
     artifacts/controller.yaml   the best controller, as it goes into a mission
     artifacts/comparison.json   as from the job "evaluate", with the contenders "before" and "after"
     rollouts/0.npz, 1.npz       their first flights
+
+and as its summary the ``controller``, its ``gains`` {name: {before, after, low, high}}, and by "before" and "after" the
+``objective`` in the run-off, the table of ``contenders`` as from the job "evaluate", and the ``margins``.
 """
 
 from __future__ import annotations
@@ -94,13 +97,22 @@ class Range:
 
 
 class Space:
-    """The gains to be searched, as a unit cube."""
+    """The gains to be searched, as a unit cube.
+
+    Attributes:
+        start: where the search begins: the gains of ``controller``, or the nearest ones in range.
+    """
 
     def __init__(self, controller: ControllerSpec, bounds: Mapping[str, tuple[float, float]]):
         self.controller = controller
         self.ranges = {name: self._checked(name, *limits) for name, limits in bounds.items()} or self._usual()
         self.names = list(self.ranges)
         self.start = np.array([r.place(getattr(controller, name)) for name, r in self.ranges.items()])
+
+    @property
+    def holds_controller(self) -> bool:
+        """Whether the gains that the search begins with are allowed as its result."""
+        return all(r.low <= getattr(self.controller, name) <= r.high for name, r in self.ranges.items())
 
     def _usual(self) -> dict[str, Range]:
         """The main gains, around where they are. One that is zero has been switched off and stays so."""
@@ -168,6 +180,13 @@ class Trials:
     def build(self, controller: ControllerSpec) -> Controller:
         return build_controller(controller, self.env.vehicle, dt=self.env.dt, base_dir=self.base_dir).requires_grad_(False)
 
+    def try_to_build(self, controller: ControllerSpec) -> Controller | None:
+        """None if it cannot be built: gains that are fine one by one can be impossible together, or for this rocket."""
+        try:
+            return self.build(controller)
+        except ValueError:
+            return None
+
     @torch.no_grad()
     def fly(self, controllers: Sequence[Controller | None]) -> Flown:
         """Send every controller through the same new flights. One that is None could not be built and costs infinitely much."""
@@ -227,16 +246,10 @@ class Evolution:
 
     def step(self, i: int) -> dict[str, float]:
         places = self.search.ask()
-        flown = self.trials.fly([self._built(p) for p in places.numpy()])
+        flown = self.trials.fly([self.trials.try_to_build(self.space.specification(p)) for p in places.numpy()])
         costs = objective(flown.cost, self.spec.robustness)
         self.search.tell(places, costs)
         return {"objective": costs.min().item(), "success_rate": flown.held.double().mean().item(), "sigma": self.search.sigma}
-
-    def _built(self, place: np.ndarray) -> Controller | None:
-        try:
-            return self.trials.build(self.space.specification(place))
-        except ValueError:      # values that are fine one by one can be impossible together, or for this rocket
-            return None
 
 
 class Descent:
@@ -330,26 +343,29 @@ def tune(spec: TuneSpec, *, base_dir: str | Path | None = None, report: Callable
             report(i, {**metrics, **space.values(search.place)})
         if stopped():
             break
-    best, costs = path[-1], {}
-    if not stopped():
+    if stopped():
+        best, costs = next((c for c in map(space.specification, reversed(path)) if trials.try_to_build(c) is not None), spec.controller), {}
+    else:
         if trials.candidates < _CANDIDATES:
             trials = Trials(spec, _CANDIDATES, rounds=_RUN_OFF, base_dir=base_dir)
         best, costs = run_off(spec, space, trials, path)
-    found = space.specification(best)
-    margins["after"] = stability(trials.env.vehicle, trials.build(found), spec.estimator)
-    return Tuned(spec.controller, found, space.ranges, costs, margins)
+    margins["after"] = stability(trials.env.vehicle, trials.build(best), spec.estimator)
+    return Tuned(spec.controller, best, space.ranges, costs, margins)
 
 
-def run_off(spec: TuneSpec, space: Space, trials: Trials, path: Sequence[np.ndarray]) -> tuple[np.ndarray, dict[str, float]]:
-    """The best among the start, the last points of a search and their average, and the objective of the start and of the best.
+def run_off(spec: TuneSpec, space: Space, trials: Trials, path: Sequence[np.ndarray]) -> tuple[ControllerSpec, dict[str, float]]:
+    """The best among the starting point, the last points of a search and their average, and the objective of the
+    starting point and of the best.
 
     New flights in every iteration keep a search from ever coming to rest. The average is steadier than any single point.
     """
-    finalists = [path[0], np.mean(path[len(path) // 2:], axis=0), *path[1:][-(trials.candidates - 2):]]
-    controllers = [trials.build(space.specification(p)) for p in finalists]
+    points = [np.mean(path[len(path) // 2:], axis=0), *path[-(trials.candidates - 2):]]
+    finalists = [spec.controller, *map(space.specification, points)]
+    controllers = [trials.build(spec.controller), *map(trials.try_to_build, finalists[1:])]
     controllers += [None] * (trials.candidates - len(finalists))
     costs = objective(torch.cat([trials.fly(controllers).cost for _ in range(_RUN_OFF)], dim=-1), spec.robustness)
-    best = int(costs.argmin())
+    first = 0 if space.holds_controller else 1
+    best = first + int(costs[first:].argmin())
     return finalists[best], {"before": costs[0].item(), "after": costs[best].item()}
 
 
@@ -357,7 +373,7 @@ def stability(vehicle: "Vehicle", controller: Controller, estimator: EstimatorSp
     """What the control loop of the nominal rocket can take at the worst instant of the burn.
 
     ``stable_share`` is the share of the burn in which the loop is stable, the others are the smallest margins during
-    that time, named as in :func:`~ember_sim.control.analysis.loop_analysis`.
+    that time, named as in :func:`~ember_sim.control.analysis.loop_analysis`, NaN if it never is.
 
     Good to know, but no reason to reject a candidate. Margins hold every instant of the burn frozen, while a
     rocket passes through it once. Among eleven sets of PID gains for the Atlas, the one with the largest disc margin (0.22)
@@ -368,7 +384,8 @@ def stability(vehicle: "Vehicle", controller: Controller, estimator: EstimatorSp
     found = loop_analysis(vehicle, controller, estimator, sweep=_INSTANTS)
     stable = found["sweep_stable"]
     names = ("gain_margin_db", "gain_reduction_db", "phase_margin_deg", "delay_margin", "disc_margin")
-    return {"stable_share": float(stable.mean()), **{name: float(found[f"sweep_{name}"][stable].min(initial=math.inf)) for name in names}}
+    smallest = lambda name: float(found[f"sweep_{name}"][stable].min()) if stable.any() else math.nan  # noqa: E731
+    return {"stable_share": float(stable.mean()), **{name: smallest(name) for name in names}}
 
 
 # --- the job -----------------------------------------------------------------------------------------------------
@@ -388,7 +405,7 @@ def run_job(run: Run) -> dict[str, Any]:
     for name in tuned.at_the_edge():
         run.message(f"{name} ended at the edge of its range; give it more room in 'bounds'", "warning")
     if tuned.controller == spec.controller:
-        run.message("the search found nothing better than the starting point")
+        run.message("the search has found nothing better than the starting point")
     contenders = [Contender(name="before", controller=spec.controller), Contender(name="after", controller=tuned.controller)]
     comparison = Comparison(EvaluationSpec(
         vehicle=spec.vehicle, environment=spec.environment, estimator=spec.estimator, guidance=spec.guidance, contenders=contenders,

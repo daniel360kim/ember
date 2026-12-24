@@ -1,9 +1,9 @@
 import { expect, test } from "vitest";
-import schemas from "../../../../mock/fixtures/schemas.json";
-import type { MissionSpec } from "../../../api/specs";
-import type { JsonSchema } from "../../../api/types";
-import { emptyValue, shapeOf } from "../../../form/schema";
-import { setIn } from "../../../lib/path";
+import schemas from "../../mock/fixtures/schemas.json";
+import type { MissionSpec, TrainingSpec } from "../api/specs";
+import type { JsonSchema } from "../api/types";
+import { emptyValue, shapeOf } from "../form/schema";
+import { setIn } from "../lib/path";
 import { changesBetween, changesText } from "./changes";
 import { byHand, withWeather } from "./weather";
 
@@ -22,7 +22,8 @@ test("says what is different, with units", () => {
   expect(text(change("controller.kp", 1.2))).toBe("Kp 1.2");
   expect(text(change("environment.wind.speed", 4))).toBe("wind 4 m/s");
   expect(text(change("launch.azimuth_deg", 270))).toBe("launch towards 270°");
-  expect(text(change("controller.schedule", "authority"))).toBe("Schedule authority");
+  expect(text(change("controller.schedule", "authority"))).toBe("gains following the thrust");
+  expect(text(change("environment.gravity", "constant"))).toBe("Gravity constant");
   expect(text({ ...change("controller.kp", 1.2), name: "other" })).toBe("Kp 1.2");
 });
 
@@ -63,4 +64,13 @@ test("the controller comes before the weather, whatever the order of the schema"
 test("names parts of the vehicle", () => {
   const rocket = (length: number) => ({ ...base, vehicle: { stages: [{ body: [{ name: "Airframe", length }] }] } });
   expect(changesBetween(schema, rocket(0.8), rocket(0.7))).toEqual([{ path: "vehicle.stages.0.body.0.length", name: "Airframe: length", before: "0.8", after: "0.7" }]);
+});
+
+test("trainings: the algorithm first, then the network, and lists of layers as one word", () => {
+  const training = (schemas as unknown as Record<string, JsonSchema>).training!;
+  const usual = emptyValue(shapeOf(training)) as TrainingSpec;
+  const against = (after: Partial<TrainingSpec>) => changesText(changesBetween(training, usual, { ...usual, ...after }), 5);
+  expect(against({ algorithm: { type: "ppo", learning_rate: 1e-3 } as TrainingSpec["algorithm"], num_envs: 64 })).toBe("algorithm PPO, rockets 64");
+  expect(against({ policy: { ...usual.policy, type: "gru", hidden: [32, 16], observations: ["attitude_error"] } })).toBe("network GRU, hidden layers 32-16, other observations");
+  expect(against({ randomization: { enabled: true, parameters: {} }, init_from: "20260101-shac" })).toBe("other spreads, other first policy");
 });

@@ -117,7 +117,7 @@ class Trainer:
         self.actor.load_state_dict(saved["actor"])
         self.algorithm.load_state_dict(extra["algorithm"]["state"])
         self.algorithm.env_steps = extra["env_steps"]
-        self.iteration, self.best = extra["iteration"], extra["best"]
+        self.iteration, self.best, self.reference = extra["iteration"], extra["best"], extra["reference"]
         self._start -= 60.0 * extra["minutes"]
         # With the old seeds the run would meet the rockets of its first iterations again.
         seed = self.spec.seed + 1000 * self.iteration
@@ -129,8 +129,8 @@ class Trainer:
         """Take over the policy of a checkpoint or run. If the same algorithm trained it, take over critic and optimisers too."""
         path = checkpoint_path(source, RunStore(self.run.path.parent))
         controller = load_policy(path, self.env.vehicle)
-        theirs, ours = controller.interface.spec, self.spec.policy
-        if other := [f"{name} is {getattr(theirs, name)}, not {getattr(ours, name)}" for name in PolicyNetSpec.model_fields if getattr(theirs, name) != getattr(ours, name)]:
+        theirs, ours = dict(controller.interface.spec), dict(self.spec.policy)
+        if other := [f"{name} is {theirs[name]}, not {ours[name]}" for name in ours if theirs[name] != ours[name]]:
             raise ValueError(f"init_from: the policy in {path} is of another kind than this run is to train: {'; '.join(other)}. "
                              "Give the run the same 'policy' section, or leave out init_from")
         self.actor.load_state_dict(controller.actor.state_dict())
@@ -145,19 +145,23 @@ class Trainer:
     def train(self) -> dict[str, Any]:
         """Iterate until the budget is spent or somebody asks to stop."""
         run = self.run
-        run.progress(self.spent, "flying the unguided rocket and the PID")
-        self.reference = {"unguided": self.fly_controller(NoController()), "pid": self.fly_controller(PidSpec())}
         if self.iteration == 0:
-            run.log(iteration=0, env_steps=0, **self.evaluate())
+            run.progress(0.0, "flying the unguided rocket and the PID")
+            self.reference = {"unguided": self.fly_controller(NoController()), "pid": self.fly_controller(PidSpec())}
+            self._log({"iteration": 0, "env_steps": 0, **self.evaluate()})
         over = self.spent >= 1.0
         while not over:
             row = self.advance()
             over = self.spent >= 1.0 or run.should_stop()
             if over or self.iteration % self.spec.eval_every == 0:
                 row |= self.evaluate()
-            run.log(**row)
+            self._log(row)
             run.progress(self.spent, f"iteration {self.iteration}, best policy {self.best['success_rate']:.1%} successful")
         return self.summary()
+
+    def _log(self, row: dict[str, Any]) -> None:
+        """With a clock that goes on when the run is resumed."""
+        self.run.log(**row, wall_time=round(60.0 * self.minutes, 3))
 
     def advance(self) -> dict[str, Any]:
         """One iteration of the algorithm. Returns its row of metrics."""
@@ -218,6 +222,6 @@ class Trainer:
     def _save(self, name: str) -> None:
         save_policy(
             self.run.file("checkpoints", name), self.env.controller(self.actor),
-            iteration=self.iteration, env_steps=self.algorithm.env_steps, minutes=self.minutes, best=self.best,
+            iteration=self.iteration, env_steps=self.algorithm.env_steps, minutes=self.minutes, best=self.best, reference=self.reference,
             algorithm={"type": self.spec.algorithm.type, "state": self.algorithm.state_dict()},
         )

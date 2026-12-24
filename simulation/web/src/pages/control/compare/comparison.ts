@@ -1,0 +1,61 @@
+import { api } from "../../../api/client";
+import type { ControllerSpec, Influence, RunInfo } from "../../../api/types";
+import type { Query } from "../../../state/query";
+import { useGrowing } from "../../../state/runs";
+import type { UnitMeta } from "../../../lib/units";
+
+/** Contents of artifacts/comparison.json of a comparison or a search; ember_sim.control.evaluate describes them. Angles in deg. */
+export interface Comparison {
+  /** How many each contender has flown so far. */
+  flights: number;
+  measures: Record<string, Measure>;
+  contenders: Contender[];
+  pairs: Pair[];
+  /** By name of the contender, one entry per flight. */
+  results: Record<string, { outcome: FlightOutcome[]; lost_at: (number | null)[] } & Record<string, (number | null)[]>>;
+  /** For each flight what was not nominal about it. */
+  parameters: Record<string, number | number[]>[];
+}
+
+export type FlightOutcome = "held" | "lost" | "no_liftoff" | "failed";
+
+export interface Measure {
+  label: string;
+  unit: string;
+  /** 1 if more is better, -1 if less is. */
+  better: 1 | -1;
+}
+
+export type Percentile = "p5" | "p25" | "p50" | "p75" | "p95";
+
+export interface Contender {
+  name: string;
+  controller: ControllerSpec;
+  estimator: string;
+  /** With the 95 % confidence interval of the rate. */
+  held: { count: number; rate: number; interval: [number, number] };
+  outcomes: Partial<Record<FlightOutcome, number>>;
+  numbers: Record<string, Partial<Record<Percentile | "mean" | "max", number>>>;
+  /** Percentiles of the tilt over the flights. */
+  tilt: Partial<Record<Percentile | "time", number[]>>;
+  influences: Record<string, Influence[]>;
+  /** Which parameter would have saved lost flights if it had been nominal. */
+  causes: { examined: number[]; saved_by: { parameter: string; share: number }[] } | null;
+}
+
+/** Two contenders flight by flight. Differences are first minus second, over the flights that both held. */
+export interface Pair {
+  first: string;
+  second: string;
+  both: number;
+  only_first: number;
+  only_second: number;
+  neither: number;
+  /** How likely so large a difference in flights held would be by chance. */
+  p_value: number;
+  differences: Record<string, { mean: number; interval: [number, number]; first_better: number }>;
+}
+
+export const useComparison = (run: RunInfo): Query<Comparison> => useGrowing(`comparison:${run.id}`, run, async () => JSON.parse(await api.runs.artifactText(run.id, "comparison.json")) as Comparison);
+
+export const measureUnit = ({ unit }: Measure): UnitMeta => ({ unit });

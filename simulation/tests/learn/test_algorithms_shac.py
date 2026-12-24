@@ -149,7 +149,9 @@ def test_it_finds_the_best_feedback_of_an_unstable_rocket():
 # --- the critic ------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("policy", [PolicyNetSpec(hidden=[8, 8]), PolicyNetSpec(type="gru", hidden=[6]), PolicyNetSpec(type="gru", hidden=[7, 6]), LINEAR], ids=["mlp", "gru", "mlp-gru", "linear"])
+@pytest.mark.parametrize("policy", [
+    PolicyNetSpec(hidden=[8, 8]), PolicyNetSpec(type="gru", hidden=[6]), PolicyNetSpec(type="gru", hidden=[7, 6]), LINEAR,
+], ids=["mlp", "gru", "mlp-gru", "linear"])
 def test_standardising_changes_the_numbers_but_not_the_function(policy):
     torch.manual_seed(0)
     actor, critic = ActorNet(policy, 4, 2).double(), Critic(4).double()

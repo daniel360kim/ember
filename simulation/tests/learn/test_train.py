@@ -2,10 +2,9 @@
 
 import math
 
-import numpy as np
 import pytest
 import torch
-from known_problem import LINEAR, LinearRocket, learner
+from known_problem import LinearRocket, learner
 from small_runs import CONFIGS, F64, atlas, make_env, training
 
 from ember_sim.jobs import create_job, execute
@@ -127,7 +126,9 @@ def test_a_stopped_run_goes_on_where_it_was(store, monkeypatch):
         run, first = go(store, small(iterations=4, eval_every=3))
     assert run.info["status"] == "stopped" and first["iterations"] == 2 and "eval_cost" in run.metrics()[-1]
     second = execute(store.get(run.id))
-    assert run.info["status"] == "done" and [r["iteration"] for r in run.metrics()] == [0, 1, 2, 3, 4]
+    rows = run.metrics()
+    assert run.info["status"] == "done" and [r["iteration"] for r in rows] == [0, 1, 2, 3, 4]
+    assert all(a["wall_time"] < b["wall_time"] for a, b in zip(rows, rows[1:])), "the clock goes on as well"
     assert second["env_steps"] == 2 * first["env_steps"] and second["minutes"] >= first["minutes"] and second["reference"] == first["reference"]
     assert second["best"]["cost"] <= first["best"]["cost"]
     assert any("continuing after iteration 2" in m["text"] for m in run.messages())

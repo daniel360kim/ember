@@ -26,6 +26,18 @@ export interface Limit {
   unit?: UnitMeta;
 }
 
+/** A distance between two values at one x, drawn like a dimension line: what a curve is away from a limit. */
+export interface Span {
+  x: number;
+  /** Stored values, SI. */
+  from: number;
+  to: number;
+  label: string;
+  color: string;
+  /** Belongs to the series with this unit; needed when a chart shows several. */
+  unit?: UnitMeta;
+}
+
 /** On a logarithmic axis that spans several decades, lines only at the powers of ten. */
 const gridFilter: uPlot.Axis.Filter = (_, ticks) => {
   const decades = ticks.filter((t) => t > 0 && Number.isInteger(Math.round(Math.log10(t) * 1e6) / 1e6));
@@ -160,6 +172,43 @@ export function drawLimits(u: uPlot, limits: readonly { at: number; label: strin
     const above = y - bbox.top > px(16);
     ctx.textBaseline = above ? "bottom" : "top";
     ctx.fillText(label, bbox.left + bbox.width - px(4), y + (above ? -px(3) : px(3)));
+  }
+  ctx.restore();
+}
+
+/** Dimension lines over the data, with a dot at `to`, where it is measured. The label stands beside a long one, and beyond the start of a short one. */
+export function drawSpans(u: uPlot, spans: readonly (Omit<Span, "from" | "to"> & { from: number; to: number })[]): void {
+  const { ctx, bbox } = u;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(bbox.left, bbox.top, bbox.width, bbox.height);
+  ctx.clip();
+  ctx.lineWidth = px(1.75);
+  ctx.font = `500 ${px(11)}px ${MONO}`;
+  ctx.textBaseline = "middle";
+  ctx.textAlign = "left";
+  for (const { x, from, to, label, color } of spans) {
+    const at = u.valToPos(x, "x", true);
+    const [start, end] = [from, to].map((y) => Math.min(Math.max(u.valToPos(y, "y", true), bbox.top), bbox.top + bbox.height)) as [number, number];
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(at, start);
+    ctx.lineTo(at, end);
+    ctx.moveTo(at - px(4), start);
+    ctx.lineTo(at + px(4), start);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(at, end, px(3), 0, 2 * Math.PI);
+    ctx.fill();
+    const width = ctx.measureText(label).width;
+    const left = at + px(8) + width < bbox.left + bbox.width ? at + px(8) : at - px(8) - width;
+    const wanted = Math.abs(end - start) > px(26) ? (start + end) / 2 : start + (start < end ? -px(11) : px(11));
+    const middle = Math.min(Math.max(wanted, bbox.top + px(8)), bbox.top + bbox.height - px(8));
+    ctx.fillStyle = withAlpha(theme.bg, 0.8); // keeps curves from running through the text
+    ctx.fillRect(left - px(3), middle - px(8), width + px(6), px(16));
+    ctx.fillStyle = color;
+    ctx.fillText(label, left, middle);
   }
   ctx.restore();
 }

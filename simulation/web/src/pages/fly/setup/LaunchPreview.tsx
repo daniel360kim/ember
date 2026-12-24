@@ -2,13 +2,13 @@ import { useMemo, type ReactNode } from "react";
 import { Vector3 } from "three";
 import type { VehicleSpec } from "../../../api/specs";
 import type { Analysis } from "../../../api/types";
+import { airAt, compassPoint } from "../../../domain/weather";
 import { formatNumber } from "../../../lib/format";
 import { theme } from "../../../lib/theme";
 import { Arrow, LaunchSite, launchAttitude, meshBox, motorsOf, RocketModel, SceneLabel, Viewer, type Framing, type RocketPose, type Vec3 } from "../../../scene";
 import type { VehicleMesh } from "../../../state/vehicle";
 import type { Mission } from "./mission";
 import { useProfile } from "./profile";
-import { airAt, compassPoint } from "./weather";
 
 /** Heights of the arrows beside the rocket, as shares of what stands there. */
 const HEIGHTS = [0.25, 0.5, 0.75, 1];

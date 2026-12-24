@@ -1,6 +1,6 @@
-import type { Atmosphere, EnvironmentSpec } from "../../../api/specs";
-import type { AtmosphereProfile } from "../../../api/types";
-import { formatNumber } from "../../../lib/format";
+import type { Atmosphere, EnvironmentSpec } from "../api/specs";
+import type { AtmosphereProfile } from "../api/types";
+import { formatNumber } from "../lib/format";
 
 /** Wind, compass and air in the words of somebody at the field. */
 

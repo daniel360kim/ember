@@ -111,10 +111,10 @@ class Critic(nn.Module):
         ``x`` and ``y`` are the arguments, standardised with statistics that now include them. The weights a critic
         is born with are meant for such numbers, whatever size the real ones are, so the first time they are taken as they are.
         """
-        first, last, born = self.net[0], self.net[-1], self.outputs.batches == 0
+        first, last, newborn = self.net[0], self.net[-1], self.outputs.batches == 0
         self.inputs.update(obs.flatten(0, -2))
         self.outputs.update(returns.reshape(-1, 1))
-        if not born:
+        if not newborn:
             _take_standardised(first.weight, first.bias, self.inputs)
             _give_standardised(last.weight, last.bias, self.outputs)
         try:

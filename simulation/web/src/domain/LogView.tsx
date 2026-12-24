@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import type { LogRow } from "../../api/types";
-import { formatDateTime } from "../../lib/format";
-import { Button, EmptyState } from "../../ui";
-import styles from "./runs.module.css";
+import type { LogRow } from "../api/types";
+import { formatDateTime } from "../lib/format";
+import { Button, EmptyState } from "../ui";
+import styles from "./logview.module.css";
 
 /** A page of log; older lines are a click away. */
 const TAIL = 1000;
@@ -37,7 +37,7 @@ export function LogView({ rows, live }: { rows: LogRow[]; live: boolean }) {
         </div>
       )}
       {rows.slice(hidden).map((row, i) => (
-        <div key={hidden + i} className={styles.logRow} data-level={row.level}>
+        <div key={hidden + i} className={styles.row} data-level={row.level}>
           <time dateTime={row.time} title={formatDateTime(row.time)}>
             {new Date(row.time).toLocaleTimeString("en-GB")}
           </time>

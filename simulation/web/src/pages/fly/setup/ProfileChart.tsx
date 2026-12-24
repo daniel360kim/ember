@@ -1,10 +1,10 @@
 import { useMemo, useRef, useState, type PointerEvent } from "react";
 import type { AtmosphereProfile } from "../../../api/types";
+import { airAt, compassPoint, type AirReading } from "../../../domain/weather";
 import { useSize } from "../../../lib/dom";
 import { formatNumber } from "../../../lib/format";
 import { SERIES, theme } from "../../../lib/theme";
 import styles from "../fly.module.css";
-import { airAt, compassPoint, type AirReading } from "./weather";
 
 interface ProfileChartProps {
   profile: AtmosphereProfile;

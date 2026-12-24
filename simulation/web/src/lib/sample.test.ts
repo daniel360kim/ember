@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { column, interpolate, interpolateQuaternion, locate } from "./sample";
+import { column, interpolate, interpolateQuaternion, locate, percentile } from "./sample";
 
 const time = Float64Array.of(0, 1, 1, 3);
 
@@ -24,4 +24,10 @@ test("quaternions of opposite sign are the same attitude", () => {
   const q = interpolateQuaternion([0, 0, 0, 1, -s, 0, 0, -s], { index: 0, fraction: 0.5 });
   expect(q[0]).toBeCloseTo(Math.sin(Math.PI / 8), 6); // half of a 90 degree turn about x
   expect(q[3]).toBeCloseTo(Math.cos(Math.PI / 8), 6);
+});
+
+test("percentiles lie between the ranks", () => {
+  expect(percentile([1, 2, 3, 4], 50)).toBe(2.5);
+  expect(percentile([7], 95)).toBe(7);
+  expect(percentile([0, 10], 5)).toBeCloseTo(0.5);
 });

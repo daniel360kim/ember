@@ -3,7 +3,7 @@
 ::
 
     <root>/
-        configs/vehicles, motors, missions, training, aero, logs
+        configs/vehicles, motors, missions, controllers, training, aero, logs
         runs/
         .trash/     what was deleted in the Studio
 
@@ -20,14 +20,14 @@ import secrets
 import shutil
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Literal, Sequence
+from typing import Any, Literal, Mapping, Sequence
 
 from ..spec import VehicleSpec
-from .configs import SUFFIXES, ConfigError, read_vehicle
+from .configs import SUFFIXES, ConfigError, S, absolute_paths, read_vehicle, validate
 
 MOTOR_PATH = "EMBER_MOTOR_PATH"  # propulsion.library.MOTOR_PATH_VARIABLE, whose module loads torch
 
-Kind = Literal["vehicles", "motors", "missions", "training", "aero", "logs"]
+Kind = Literal["vehicles", "motors", "missions", "controllers", "training", "aero", "logs"]
 
 # A plain file name on every system: none of the characters Windows forbids, no leading dot
 # (hidden files, "..") and no trailing dot or space.
@@ -134,6 +134,22 @@ class Workspace:
         target = self.root / ".trash" / f"{datetime.now():%Y%m%d-%H%M%S}-{secrets.token_hex(2)}-{path.name}"
         target.parent.mkdir(exist_ok=True)
         return Path(shutil.move(path, target))
+
+    def complete(self, model: type[S], document: Mapping[str, Any]) -> S:
+        """A validated configuration that no longer depends on this folder: the vehicle it names is inline, and the
+        files it refers to have absolute paths."""
+        document = dict(document)
+        if isinstance(vehicle_id := document.get("vehicle"), str):
+            for suffix in SUFFIXES:
+                vehicle_id = vehicle_id.removesuffix(suffix)
+            try:
+                document["vehicle"] = self.read_vehicle(vehicle_id).model_dump(mode="json", by_alias=True)
+            except NotFound as e:
+                raise ConfigError.at("vehicle", str(e)) from None
+        spec = validate(model, document)
+        absolute_paths(spec.vehicle, [self.folder("vehicles")])
+        absolute_paths(spec, [self.root])
+        return spec
 
     # -- motors -------------------------------------------------------------------------
 

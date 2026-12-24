@@ -1,0 +1,70 @@
+.pad {
+  position: absolute;
+  bottom: var(--s2);
+  left: var(--s2);
+  width: 124px;
+  padding: 6px 8px 5px;
+  border-radius: var(--radius);
+  background: rgb(11 14 20 / 0.6);
+  pointer-events: none;
+}
+
+.pad svg {
+  display: block;
+  width: 100%;
+}
+
+.pad figcaption {
+  display: flex;
+  justify-content: space-around;
+  margin-top: 3px;
+  color: var(--text-dim);
+  font-size: var(--fs-xs);
+}
+
+.pad text {
+  fill: var(--text-dim);
+  font: 9px var(--mono);
+}
+
+.pad figcaption [data-kind]::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 4px;
+  border-radius: 50%;
+  background: var(--ember);
+}
+
+.pad figcaption [data-kind="lean"]::before {
+  border: 1.5px solid var(--text);
+  background: none;
+}
+
+.limit {
+  fill: rgb(11 14 20 / 0.5);
+  stroke: var(--border-strong);
+}
+
+.axes {
+  stroke: var(--border-strong);
+  stroke-width: 0.75;
+}
+
+.trail {
+  fill: none;
+  stroke: var(--ember);
+  stroke-width: 1.5;
+  opacity: 0.55;
+}
+
+.nozzle {
+  fill: var(--ember);
+}
+
+.lean {
+  fill: none;
+  stroke: var(--text);
+  stroke-width: 1.5;
+}

@@ -1,28 +1,13 @@
 import type { MissionSpec, VehicleSpec } from "../../../api/specs";
 import type { FieldError, JsonSchema, ParameterInfo, Tool } from "../../../api/types";
+import { controllerText, isSteered } from "../../../domain/controllers";
 import { typicalDispersions } from "../../../domain/parameters";
+import { windText } from "../../../domain/weather";
 import { emptyValue, modelShape, shapeOf } from "../../../form/schema";
 import { formatNumber, plural } from "../../../lib/format";
-import { windText } from "./weather";
 
 /** A flight or a batch, for whatever vehicle is open. */
 export type Mission = Omit<MissionSpec, "vehicle">;
-
-type Controller = Mission["controller"]["type"];
-
-export const CONTROLLERS: Record<Controller, { name: string; model: string }> = {
-  none: { name: "None", model: "NoController" },
-  pid: { name: "PID", model: "PidSpec" },
-  lqr: { name: "LQR", model: "LqrSpec" },
-  indi: { name: "INDI", model: "IndiSpec" },
-  mpc: { name: "MPC", model: "MpcSpec" },
-  mppi: { name: "MPPI", model: "MppiSpec" },
-  policy: { name: "Trained policy", model: "PolicySpec" },
-  firmware: { name: "Firmware", model: "FirmwareSpec" },
-};
-
-/** Whether a gimbal can steer it. Without one there is nothing a flight computer could do. */
-export const isSteered = (vehicle: VehicleSpec): boolean => vehicle.stages.some((stage) => stage.motors.some((mount) => mount.gimbal));
 
 const hasRecovery = (vehicle: VehicleSpec): boolean => vehicle.stages.some((stage) => stage.parts.some((part) => part.type === "parachute" || part.type === "streamer"));
 
@@ -106,8 +91,7 @@ export function problemsOf(mission: Mission, vehicle: VehicleSpec, tools: Partia
 /** Name of the run while nobody has given it one: what, how many, how and in what wind. */
 export function suggestedName(mission: Mission, vehicle: VehicleSpec): string {
   const { controller, flights, environment } = forVehicle(mission, vehicle);
-  const gains = "kp" in controller ? ` ${[controller.kp, controller.ki, controller.kd].map((gain) => formatNumber(gain, 3)).join(" ")}` : "";
-  const steering = !isSteered(vehicle) ? [] : [controller.type === "none" ? "unsteered" : CONTROLLERS[controller.type].name.replace(/^[A-Z](?=[a-z])/, (first) => first.toLowerCase()) + gains];
+  const steering = !isSteered(vehicle) ? [] : [controller.type === "none" ? "unsteered" : controllerText(controller).replace(/^[A-Z](?=[a-z])/, (first) => first.toLowerCase())];
   return [vehicle.name, ...(flights > 1 ? [plural(flights, "flight")] : []), ...steering, windText(environment)].join(", ");
 }
 

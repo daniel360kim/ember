@@ -196,7 +196,9 @@ def _fin_bands(g: VehicleGeometry, fin: FinGeometry, detail: float) -> list[np.n
     Near a pointed tip, where a fin is narrower than it is thick, it gets thinner. A band ends there.
     """
     under = g.radius(fin.z_root_le - np.linspace(0.01, 0.99, 33) * fin.root_chord)
-    depth = fin.body_radius - 0.5 * under[under > 0.0].min() if (under > 0.0).any() else 0.0
+    if not (under > 0.0).any():
+        raise ValueError(f"the fins {fin.name!r} do not touch the body; check their position")
+    depth = fin.body_radius - 0.5 * under[under > 0.0].min()
     joints = fin.z_root_le - np.unique([z for s in g.segments for z in (s.z[0], s.z[-1])])
     out = []
     for y0, y1, le0, te0, le1, te1 in bands(_simplified(fin.outline, detail)):

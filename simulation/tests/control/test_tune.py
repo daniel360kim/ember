@@ -51,6 +51,11 @@ def test_space_folds_back_at_its_walls():
     assert space.specification([0.0, 0.25]) == PidSpec(kp=0.2, integral_limit_deg=1.0)
 
 
+def test_a_start_outside_the_bounds_begins_at_the_nearest_gain():
+    space = Space(PidSpec(kp=0.8), {"kp": (1.0, 4.0)})
+    assert space.start.tolist() == [0.0] and not space.holds_controller and Space(PidSpec(), {}).holds_controller
+
+
 def test_whole_numbers_stay_whole():
     assert Space(LqrSpec(), {"knots": (10, 80)}).specification([0.51]).knots == round(10 * 8**0.51)
 
@@ -171,6 +176,33 @@ def test_a_stopped_job_keeps_what_it_has_found(small, eager, tmp_path, monkeypat
     summary = jobs.execute(run)
     assert run.info["status"] == "stopped" and len(run.metrics()) == 1
     assert summary["controller"]["kp"] != HOT.kp and summary["contenders"] == {} and (run.path / "artifacts" / "controller.yaml").exists()
+
+
+def test_the_starting_point_competes_but_only_within_the_bounds(small, monkeypatch):
+    """The costs of the finalists are made up: the start is the cheapest, then the last point, which is the second of two."""
+    for bounds, expected in (({}, 0.4), ({"kp": (0.5, 1.0)}, 0.6)):
+        spec = specification(GENTLE, bounds=bounds)
+        space, seen = Space(spec.controller, spec.bounds), []
+
+        class Judge:
+            candidates = 6
+
+            def build(self, controller):
+                return controller
+
+            def try_to_build(self, controller):
+                return None if controller.kp > 0.9 else controller
+
+            def fly(self, controllers):
+                seen.append(controllers)    # noqa: B023
+                cost = [math.inf if c is None else 1.0 if c == GENTLE else 1.0 + c.kp for c in controllers]
+                return tuning.Flown(torch.tensor(cost)[:, None].expand(-1, 4), None)
+
+        names = len(space.names)
+        path = [space.start, np.full(names, space.ranges["kp"].place(0.95)), np.full(names, space.ranges["kp"].place(0.6))]
+        best, costs = tuning.run_off(spec, space, Judge(), path)
+        assert best.kp == pytest.approx(expected, rel=1e-3) and costs["before"] == 1.0 and costs["after"] == pytest.approx(1.0 if expected == 0.4 else 1.6, rel=1e-3)
+        assert len(seen[0]) == 6 and None in seen[0]
 
 
 def test_gradients_are_for_pids_only():

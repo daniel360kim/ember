@@ -19,6 +19,8 @@ The job "evaluate" leaves in its run directory
 
     artifacts/comparison.json   :meth:`Comparison.report`; grows while flights are flown
     rollouts/<k>.npz            runs.Snapshot of the first flights of contender k, for the gym view
+
+and :meth:`Comparison.summary` as its summary.
 """
 
 from __future__ import annotations

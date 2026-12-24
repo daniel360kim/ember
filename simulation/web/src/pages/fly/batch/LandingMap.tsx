@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { BufferGeometry, Color, Float32BufferAttribute, Group, LineBasicMaterial, LineLoop, LineSegments, Points, ShaderMaterial, Vector3 } from "three";
 import type { LandingPattern, Outcome } from "../../../api/types";
+import { compassPoint } from "../../../domain/weather";
 import { formatNumber } from "../../../lib/format";
 import { SERIES, theme } from "../../../lib/theme";
 import { LaunchSite, SceneLabel, useSceneFrame, useSceneObject, useSceneView, Viewer, type Framing, type Vec3 } from "../../../scene";
 import { Segmented } from "../../../ui";
 import styles from "../fly.module.css";
-import { compassPoint } from "../setup/weather";
 import { ellipseOutline, isSuccess, numberOf, OUTCOMES, ringsFor, type BatchFlight } from "./batch";
 
 interface LandingMapProps {

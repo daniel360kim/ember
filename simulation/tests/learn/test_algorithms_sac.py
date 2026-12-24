@@ -160,6 +160,15 @@ def test_a_saved_state_continues_the_same_way(env, tmp_path):
     assert twin.updates == sac.updates
 
 
-def test_recurrent_policies_are_refused_with_a_way_out(env):
+def test_a_warmup_longer_than_the_memory_ends_when_that_is_full():
+    sac = make_sac(LinearRocket(4), warmup=100_000, buffer=1000, batch=16)
+    for i in range(5):
+        sac.iterate(i)
+    assert len(sac.replay) == 1000 and sac.updates == 5 * 64 - 250
+
+
+def test_what_cannot_work_is_refused_with_a_way_out(env):
     with pytest.raises(ValueError, match="use policy.type 'mlp' with a policy.history"):
         make_sac(env, ActorNet(PolicyNetSpec(type="gru", hidden=[8]), env.obs_dim, env.act_dim))
+    with pytest.raises(ValueError, match="algorithm.gamma has to be below 1"):
+        make_sac(env, gamma=1.0)

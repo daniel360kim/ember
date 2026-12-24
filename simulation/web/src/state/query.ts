@@ -1,4 +1,4 @@
-import { useCallback, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 
 /**
  * Data fetched from the server once and shared by every component that asks for the same
@@ -97,6 +97,21 @@ export function useLasting<T, Q extends Query<T>>(query: Q & Query<T>, owner: st
   const [last, setLast] = useState<{ owner: string; data: T } | null>(null);
   if (query.data && (query.data !== last?.data || owner !== last.owner)) setLast({ owner, data: query.data });
   return { ...query, data: query.data ?? (last?.owner === owner ? last.data : null) };
+}
+
+/**
+ * For a key that changes faster than the server can answer, as while somebody drags a slider. Asks for one thing at a
+ * time, always for the newest, and keeps the last answer of the same `owner` meanwhile. `stale`: it answers an earlier key.
+ */
+export function useInStep<T>(key: string | null, load: () => Promise<T>, owner: string): Query<T> & { stale: boolean; reload: () => void } {
+  const [asked, ask] = useState({ key, load });
+  const query = useQuery(asked.key, asked.load);
+  const { loading } = query;
+  useEffect(() => {
+    if (key !== asked.key && !loading) ask({ key, load });
+  }, [key, asked, loading]);
+  const { data, ...rest } = useLasting(query, owner);
+  return { ...rest, data: key === null ? null : data, stale: key !== asked.key || loading };
 }
 
 /** Marks everything whose key starts with `prefix` as out of date. */

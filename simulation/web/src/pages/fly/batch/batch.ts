@@ -3,6 +3,7 @@ import type { FlightRow, Influence, LandingPattern, Outcome, ParameterInfo } fro
 import { figureOf } from "../../../domain/figures";
 import { parameterLabel, parameterUnit } from "../../../domain/parameters";
 import { formatNumber } from "../../../lib/format";
+import { percentile } from "../../../lib/sample";
 import { displayUnit, unitLabel } from "../../../lib/units";
 import type { Tone } from "../../../ui";
 
@@ -64,13 +65,6 @@ export function bandsOf(values: ArrayLike<number>, flights: readonly number[], i
     [low, middle, high].forEach((band, i) => (band[t] = percentile(known, PERCENTILES[i]!)));
   }
   return { nominal: Float32Array.from({ length: instants }, (_, t) => values[t] ?? NaN), low, middle, high, count };
-}
-
-/** Linear between the ranks, like numpy. */
-export function percentile(sorted: readonly number[], p: number): number {
-  const at = (p / 100) * (sorted.length - 1);
-  const i = Math.floor(at);
-  return sorted[i]! + (at - i) * ((sorted[i + 1] ?? sorted[i]!) - sorted[i]!);
 }
 
 // --- where they come down --------------------------------------------------------------------------------

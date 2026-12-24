@@ -3,9 +3,10 @@ import { act } from "react";
 import { beforeEach, expect, test } from "vitest";
 import type { RunInfo } from "../../api/types";
 import { parseRoute } from "../../app/router";
+import { MOST_OTHERS, useOverlay } from "../../domain/overlay";
 import { useRunsStore } from "../../state/runs";
 import { click, render } from "../../test/render";
-import { MOST_OTHERS, useCompared, useOverlay } from "./data";
+import { useCompared } from "./data";
 import { FlightList } from "./FlightList";
 
 const run = (id: string, rest: Partial<RunInfo> = {}) => ({ id, name: id, kind: "flight", status: "done", created: "2026-07-01T10:00:00Z", progress: 1, summary: { outcome: "landed", apogee: 95.04 }, ...rest }) as RunInfo;

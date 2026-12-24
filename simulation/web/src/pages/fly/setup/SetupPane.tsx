@@ -1,19 +1,20 @@
 import { useMemo } from "react";
 import type { FieldError, JsonSchema } from "../../../api/types";
+import type { Change } from "../../../domain/changes";
+import { isSteered } from "../../../domain/controllers";
+import { compassPoint, sourceOf, topFor, weatherText } from "../../../domain/weather";
 import { SchemaForm } from "../../../form";
 import { Block } from "../../../form/Block";
 import { useVehicle } from "../../../state/vehicle";
 import styles from "../fly.module.css";
 import { setMission, type Setup } from "../page";
 import { Batch, batchText } from "./Batch";
-import type { Change } from "./changes";
 import { Control, controlText } from "./Control";
 import { Launch } from "./Launch";
-import { isSteered, isUnder, launchText, type Mission } from "./mission";
+import { isUnder, launchText, type Mission } from "./mission";
 import { Part } from "./Part";
 import { Presets } from "./Presets";
 import { Weather } from "./Weather";
-import { compassPoint, sourceOf, topFor, weatherText } from "./weather";
 
 interface SetupPaneProps {
   schema: JsonSchema;
