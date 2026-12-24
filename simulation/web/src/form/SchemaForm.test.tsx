@@ -185,6 +185,6 @@ test("dispersions are switched on with their usual spread", async () => {
   const form = await mount("mission", "DispersionSpec", {});
   await act(async () => {}); // the parameter list has arrived
   await click([...form.container.querySelectorAll("button")].find((b) => b.textContent?.startsWith("Motor"))!);
-  await click(form.container.querySelector('input[aria-label="Thrust"]')!);
+  await click(form.container.querySelector('input[aria-label="Total impulse"]')!);
   expect(form.value().parameters).toEqual({ thrust_scale: between(0.95, 1.05) });
 });

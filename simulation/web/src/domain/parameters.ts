@@ -24,7 +24,7 @@ export const isOfTheDay = ({ group }: Pick<ParameterInfo, "group">): boolean => 
 
 /** What a parameter is about. The names in the registry also say how it is applied: "scale" multiplies, "offset" adds. */
 const LABELS: Record<string, string> = {
-  thrust_scale: "Thrust", burn_time_scale: "Burn time", propellant_mass_scale: "Propellant mass", thrust_misalign: "Thrust misalignment", gimbal_bias: "Gimbal zero", gimbal_gain: "Gimbal travel", gimbal_tau_scale: "Servo lag", gimbal_rate_scale: "Servo speed",
+  thrust_scale: "Total impulse", burn_time_scale: "Burn time", propellant_mass_scale: "Propellant mass", thrust_misalign: "Thrust misalignment", gimbal_bias: "Gimbal zero", gimbal_gain: "Gimbal travel", gimbal_tau_scale: "Servo lag", gimbal_rate_scale: "Servo speed",
   gimbal_backlash: "Gimbal free play", dry_mass_scale: "Airframe mass", inertia_scale: "Inertia", ca_scale: "Drag", cn_scale: "Normal force", damping_scale: "Aerodynamic damping", roll_moment_bias: "Roll moment",
   density_scale: "Air density", temperature_offset: "Air temperature", wind_scale: "Wind strength", wind_offset: "Extra wind", turbulence_scale: "Turbulence", gust_seed: "Pattern of gusts", chute_cd_scale: "Canopy drag",
   deploy_delay: "Opening delay", gyro_scale_error: "Gyro scale", accel_bias: "Accelerometer bias", imu_misalign: "IMU misalignment", baro_bias: "Barometer bias", sensor_noise_scale: "Sensor noise",
@@ -53,7 +53,7 @@ export function correctionsIn(dispersions: DispersionSpec | null): DispersionSpe
   return { enabled: true, parameters: Object.fromEntries(values.flatMap(([name, value]) => (value == null ? [] : [[name, fixed(value)]]))) }; // older settings know no nominal values
 }
 
-/** What a value of a parameter changes: "Thrust -3.5 %", "Gimbal zero x +0.32°, y -0.11°". */
+/** What a value of a parameter changes: "Total impulse -3.5 %", "Gimbal zero x +0.32°, y -0.11°". */
 export function correctionText(parameter: ParameterInfo, value: Value): string {
   const { name, size, unit, nominal } = parameter;
   const factor = unit === "x";

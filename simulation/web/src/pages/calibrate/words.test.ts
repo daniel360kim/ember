@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import type { CalibratedChannel, Calibration, Estimate, ParameterEstimate } from "./calibration";
+import { estimatesOf, type CalibratedChannel, type Calibration, type Estimate, type ParameterEstimate } from "./calibration";
 import { clauseOf, decimalsOf, differenceText, headline, intervalText, isSurprising, listed, putIn, readingText, saying, verdictOf } from "./words";
 
 /** An estimate `off` usual spreads away from the usual value. */
@@ -29,15 +29,33 @@ test("a verdict is about what is sure", () => {
   expect(verdictOf(thrust(-1, 0.01))).toBe("different");
   expect(verdictOf(thrust(-0.2, 0.01))).toBe("same");
   expect(verdictOf(thrust(-0.2, 0.045))).toBe("unknown");
-  expect(plain(saying(thrust(-1, 0.01)))).toBe("The motor gave 5.0 % less thrust than its curve.");
-  expect(plain(saying(thrust(0.1, 0.01)))).toBe("The motor gave the thrust of its curve, give or take 3 %.");
+  expect(plain(saying(thrust(-1, 0.01)))).toBe("The motor gave 5.0 % less total impulse than its curve.");
+  expect(plain(saying(thrust(0.1, 0.01)))).toBe("The motor gave the total impulse of its curve, give or take 3 %.");
   expect(saying(thrust(0.1, 0.045))).toBe("This log hardly tells. It may be off by as much as usual.");
   // Half as much again as the uncertainty is no proof, but it would be wrong to say that all is as it should be.
-  expect(plain(saying(thrust(-0.9, 0.03)))).toBe("Perhaps the motor gave 4 % less thrust than its curve. This log does not settle it.");
+  expect(plain(saying(thrust(-0.9, 0.03)))).toBe("Perhaps the motor gave 4 % less total impulse than its curve. This log does not settle it.");
   // Between 4 percent more and 6 less: "give or take" has to reach the far end.
-  expect(plain(saying(thrust(-0.2, 0.026)))).toBe("The motor gave the thrust of its curve, give or take 6 %.");
+  expect(plain(saying(thrust(-0.2, 0.026)))).toBe("The motor gave the total impulse of its curve, give or take 6 %.");
   expect(isSurprising(thrust(-3.2, 0.01))).toBe(true);
   expect(plain(intervalText(thrust(-1, 0.01)))).toBe("With 95 percent probability between -6.8 and -3.1 %. Usually within 5.2 %.");
+});
+
+test("impulse, burn time and average thrust of a motor go together", () => {
+  // The force is that of the curve times the first and divided by the second: ember_sim/propulsion/bank.py.
+  const impulse = estimate("thrust_scale", "x", 0.05, Math.log(0.958) / 0.05, 0.004);
+  const time = estimate("burn_time_scale", "x", 0.05, Math.log(1.026) / 0.05, 0.003);
+  const drag = estimate("ca_scale", "x", 0.105, 1.5, 0.02);
+  const found = estimatesOf({ parameters: [impulse, time, drag], correlations: [[1, 0.5, 0], [0.5, 1, 0], [0, 0, 1]] });
+  expect(found.map((e) => e.name)).toEqual(["thrust_scale", "burn_time_scale", "average_thrust", "ca_scale"]);
+  expect(found.slice(0, 3).map((e) => plain(saying(e)))).toEqual([
+    "The motor gave 4.2 % less total impulse than its curve.", "The motor burned 2.6 % longer than its curve.", "The motor pushed 6.6 % less than its curve on average.",
+  ]);
+  const thrust = found[2]!;
+  expect(thrust.deviation / thrust.value).toBeCloseTo(Math.sqrt(0.004 ** 2 + 0.003 ** 2 - 0.004 * 0.003), 9);
+  expect(putIn({ vehicle: "Sparrow", parameters: { thrust_scale: 0.95, burn_time_scale: 1.03 } }, "average_thrust")).toBeCloseTo(0.95 / 1.03, 9);
+  expect(putIn({ vehicle: "Sparrow", parameters: { ca_scale: 1.1 } }, "average_thrust")).toBeNull();
+  // One alone says nothing else.
+  expect(estimatesOf({ parameters: [impulse, drag], correlations: [[1, 0], [0, 1]] })).toEqual([impulse, drag]);
 });
 
 test("the sign of an estimate decides about the words", () => {

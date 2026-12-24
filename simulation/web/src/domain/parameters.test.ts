@@ -16,7 +16,7 @@ test("what varies as usual depends on the rocket, in round numbers of the unit p
 
 test("what holds for every flight is told as a difference", () => {
   const text = (name: string, value: number | number[]) => correctionText(registry.find((p) => p.name === name)!, value);
-  expect(text("thrust_scale", 0.965)).toBe("Thrust -3.5 %");
+  expect(text("thrust_scale", 0.965)).toBe("Total impulse -3.5 %");
   expect(text("gimbal_bias", [0.0056, -0.0019])).toBe("Gimbal zero x +0.32°, y -0.11°");
   expect(text("gimbal_gain", [1, 0.9])).toBe("Gimbal travel y -10 %");
   expect(text("wind_offset", [1, -0.8, 0])).toBe("Extra wind east +1 m/s, north -0.8 m/s");

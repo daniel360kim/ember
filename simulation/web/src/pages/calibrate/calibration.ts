@@ -91,6 +91,23 @@ export interface Calibration {
   notes: Note[];
 }
 
+export const AVERAGE_THRUST = "average_thrust";
+
+/** Impulse and burn time are what is estimated. Where both were, the average thrust that follows from them comes after them: a static firing shows all three. */
+export function estimatesOf({ parameters, correlations }: Pick<Calibration, "parameters" | "correlations">): ParameterEstimate[] {
+  const [i, k] = ["thrust_scale", "burn_time_scale"].map((name) => parameters.findIndex((e) => e.name === name)) as [number, number];
+  if (i < 0 || k < 0) return parameters;
+  const [impulse, time] = [parameters[i]!, parameters[k]!];
+  const [a, b] = [impulse.deviation / impulse.value, time.deviation / time.value]; // of the logarithms
+  const off = Math.sqrt(a ** 2 + b ** 2 - 2 * correlations[i]![k]! * a * b);
+  const [value, spread] = [impulse.value / time.value, Math.hypot(impulse.spread, time.spread)];
+  const thrust = {
+    ...impulse, name: AVERAGE_THRUST, parameter: AVERAGE_THRUST, spread, value, deviation: value * off, learned: 1 - (off / spread) ** 2,
+    interval: [value * Math.exp(-1.96 * off), value * Math.exp(1.96 * off)] as [number, number],
+  };
+  return parameters.toSpliced(Math.max(i, k) + 1, 0, thrust);
+}
+
 /** Recorded quantities in a few words, and in one or two. */
 const NAMES: Record<string, readonly [name: string, short: string]> = {
   altitude: ["Altitude", "Altitude"], "position.up": ["Height", "Height"], "position.east": ["Position, east", "East"], "position.north": ["Position, north", "North"], vertical_speed: ["Climb rate", "Climb rate"], speed: ["Speed", "Speed"],

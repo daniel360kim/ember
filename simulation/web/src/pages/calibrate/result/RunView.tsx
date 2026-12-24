@@ -11,7 +11,7 @@ import { useQuery } from "../../../state/query";
 import { isActive, useMetrics, useRun, useRunsStore } from "../../../state/runs";
 import { Badge, Button, EmptyState, ErrorIcon, Notice, Readout, ReadoutRow, Section, StatusDot } from "../../../ui";
 import styles from "../calibrate.module.css";
-import { useCalibration, useOtherCalibration, type Calibration, type CalibrationConfig } from "../calibration";
+import { estimatesOf, useCalibration, useOtherCalibration, type Calibration, type CalibrationConfig } from "../calibration";
 import { repeatCalibration, useLogs } from "../data";
 import { logId } from "../setup/setup";
 import { kindOf, unknownLabel, withLabels } from "../unknowns";
@@ -133,7 +133,7 @@ function Result({ run, result, config }: { run: RunInfo; result: Calibration; co
       <div className={styles.resultScroll}>
         <div className={`panes ${styles.result}`}>
           <div className={styles.found}>
-            <Estimates title="Rocket and day" estimates={result.parameters} simulated={simulated} others={others} explained />
+            <Estimates title="Rocket and day" estimates={estimatesOf(result)} simulated={simulated} others={others} explained />
             <Notes notes={result.notes} />
             <OpenQuestions result={result} config={config} />
             {result.instruments.length > 0 && (

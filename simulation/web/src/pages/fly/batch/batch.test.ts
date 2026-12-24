@@ -47,7 +47,7 @@ test("parameters and their components have names", () => {
   expect(parameterName("wind_offset", 0)).toBe("Extra wind, east");
   expect(parameterName("cg_offset", 1)).toBe("CG offset, y");
   expect(parameterName("thrust_misalign", "magnitude")).toBe("Thrust misalignment, size");
-  expect(parameterName("thrust_scale", null)).toBe("Thrust");
+  expect(parameterName("thrust_scale", null)).toBe("Total impulse");
 });
 
 test("the most unusual parameters of a flight come first, by how close to its limit each was", () => {
@@ -56,7 +56,7 @@ test("the most unusual parameters of a flight come first, by how close to its li
     thrust_scale: between(0.9, 1.1), wind_offset: between([-2, -2, 0], [2, 2, 0]), ca_scale: fixed(1), gust_seed: between(0, 1000),
   };
   const found = deviationsOf({ thrust_scale: 1.05, wind_offset: [0.2, -1.9, 0], ca_scale: 1, gust_seed: 990 }, [info("thrust_scale"), info("wind_offset", "m/s"), info("ca_scale"), info("gust_seed")], spread);
-  expect(found.map((d) => d.name)).toEqual(["Extra wind, north", "Thrust"]);
+  expect(found.map((d) => d.name)).toEqual(["Extra wind, north", "Total impulse"]);
   expect(found[0]!.position).toBeCloseTo(-0.95);
   expect(found[0]!.text).toBe("-1.9 m/s");
 });

@@ -2,7 +2,7 @@ import type { SimulatedFlight } from "../../api/types";
 import { parameterUnit } from "../../domain/parameters";
 import { formatNumber, sentence } from "../../lib/format";
 import { displayUnit, unitLabel } from "../../lib/units";
-import { hasForces, type Calibration, type Estimate } from "./calibration";
+import { AVERAGE_THRUST, hasForces, type Calibration, type Estimate } from "./calibration";
 import { unknownLabel } from "./unknowns";
 
 /** What estimates mean, in the words of somebody who builds rockets. */
@@ -98,8 +98,9 @@ export const isSurprising = (estimate: Estimate): boolean => Math.abs(distance(e
 type Said = readonly [more: string, less: string, same: string];
 
 const SAID: Record<string, Said> = {
-  thrust_scale: ["the motor gave * more thrust than its curve", "the motor gave * less thrust than its curve", "the motor gave the thrust of its curve"],
-  burn_time_scale: ["the motor burned * longer, for the same total impulse", "the motor burned * shorter, for the same total impulse", "the motor burned as long as its curve"],
+  thrust_scale: ["the motor gave * more total impulse than its curve", "the motor gave * less total impulse than its curve", "the motor gave the total impulse of its curve"],
+  burn_time_scale: ["the motor burned * longer than its curve", "the motor burned * shorter than its curve", "the motor burned as long as its curve"],
+  [AVERAGE_THRUST]: ["the motor pushed * harder than its curve on average", "the motor pushed * less than its curve on average", "the motor pushed as hard as its curve on average"],
   propellant_mass_scale: ["the motor held * more propellant than its data say", "the motor held * less propellant than its data say", "the motor held as much propellant as its data say"],
   "thrust_misalign.x": ["the thrust pointed * askew, towards +x", "the thrust pointed * askew, towards -x", "the thrust pointed straight in x"],
   "thrust_misalign.y": ["the thrust pointed * askew, towards +y", "the thrust pointed * askew, towards -y", "the thrust pointed straight in y"],
@@ -196,6 +197,8 @@ export function headline({ parameters, errors, converged, chance, apogee, channe
 
 /** What was put into a simulated flight, for one parameter or component of a calibration; null if that was nothing. */
 export function putIn({ parameters }: SimulatedFlight, name: string): number | null {
+  const { thrust_scale: impulse, burn_time_scale: time } = parameters as Record<string, number | undefined>;
+  if (name === AVERAGE_THRUST) return impulse || time ? (impulse ?? 1) / (time ?? 1) : null;
   const [parameter = "", component] = name.split(".");
   const value = parameters[parameter];
   if (value === undefined) return null;
