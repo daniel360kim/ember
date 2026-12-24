@@ -556,6 +556,10 @@ before the ignition to the apogee.
 
 ## Run it again
 
+`ember verify` takes a minute and needs nothing else. It compares a few flights with theory, the native code with the
+Python it came from, and a slope with the difference of two flights, on the computer where it runs. The rest compares
+Ember with other programs and with recorded flights:
+
 ```bash
 export EMBER_OPENROCKET_JAR=/path/to/OpenRocket.jar     # 26.11 or newer, and a JDK
 pip install rocketpy

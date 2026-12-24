@@ -39,7 +39,7 @@ def test_a_converged_run(su2, tmp_path):
     assert len(s.history["ca"]) == len(s.history["residual"]) == s.info["iterations"]
     last = seen[-1]
     assert last.case == CASE and 0 < last.steps <= s.info["iterations"] and 0.0 < last.fraction < 1.0
-    assert last.residual == s.history["residual"][last.steps - 1] and last.ca == s.history["ca"][last.steps - 1] and last.cn == 0.0
+    assert last.residual == s.history["residual"][last.steps - 1] and last.ca == s.history["ca"][last.steps - 1] and last.cn is None
     # The stand-in returns cp = x, so the picture must show the distance from the nose.
     z = s.mesh.vertices[s.mesh.faces].mean(axis=1)[:, 2]
     np.testing.assert_allclose(s.cp, G.length - z, atol=5e-3)

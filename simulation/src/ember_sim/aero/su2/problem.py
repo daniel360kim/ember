@@ -17,7 +17,7 @@ from .case import FreeStream, Su2Case, Su2Options
 from .config import Reference, Wall
 from .flowfield import body_skin, cut_at_plane, nodal_values, plane_slice, revolved_skin
 from .meridian import BASE, STING, Layers, meridian_mesh, rounded_tips, wall_pieces, with_sting
-from .meshfile import Mesh
+from .meshfile import Mesh, MeshingError
 from .output import read_breakdown, read_solution, read_version
 from .space import SYMMETRY, space_mesh
 from .surface import skin_surface, symmetric
@@ -197,8 +197,11 @@ def _space(g: VehicleGeometry, case: Su2Case, layers: Layers, options: Su2Option
     try:
         half = symmetric(g, case.phi)
         skin = skin_surface(g, case.phi, half, refine=options.refine, inviscid=not case.viscous)
-        return space_mesh(skin, g.length, half, layers if case.viscous else None, refine=options.refine, far=options.far)
-    except ValueError as e:
+        mesh = space_mesh(skin, g.length, half, layers if case.viscous else None, refine=options.refine, far=options.far)
+        if g.mesh is not None and g.fins and not case.viscous:
+            mesh.notes.append("the fins of the CAD model keep their blunt trailing edges, and flow without viscosity loses lift there")
+        return mesh
+    except MeshingError as e:
         if g.mesh is None:
             raise
         mesh = _space(replace(g, mesh=None), case, layers, options)
@@ -232,6 +235,9 @@ def wall_layers(cases: Sequence[Su2Case], options: Su2Options, g: VehicleGeometr
     total is 1.3 times the turbulent thickness 0.37 x Re^-0.2 at the tail. Heights grow by 1.2 from one
     cell to the next, and by 1.3 in three dimensions, where cells are dear. Without viscosity a few
     layers remain in the meridian plane, for accuracy.
+
+    Wall functions would allow far fewer cells, but those of SU2 8.5 raise the pressure on the whole wall:
+    by 0.07 of the dynamic pressure at Mach 0.3, which a blunt base does not balance.
     """
     if not cases[0].viscous:
         return Layers(0.01 * g.ref_diameter / options.refine, 1.2, 0.1 * g.ref_diameter)

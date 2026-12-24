@@ -54,8 +54,8 @@ const settingsOf = (run: MockRun): Settings => ({ solver: "panel", machs: [0.1],
 const conditionsOf = ({ machs, alphas_deg }: Settings) => machs.flatMap((mach) => alphas_deg.map((alphaDeg) => ({ mach, alphaDeg })));
 const vehicleOf = ({ config }: MockRun): VehicleSpec => (typeof config.vehicle === "string" ? (VEHICLES[config.vehicle] ?? VEHICLES.atlas!) : completeVehicle(config.vehicle as object));
 
-function sourceOf(solver: AeroRun["solver"], mach: number): string {
-  if (solver === "auto") return mach < 0.4 ? "lbm" : "euler";
+function sourceOf(solver: AeroRun["solver"]): string {
+  if (solver === "auto") return "euler";
   return solver === "su2_3d" || solver === "su2_axisymmetric" ? "su2-rans" : solver!;
 }
 
@@ -63,7 +63,7 @@ function solve(run: MockRun, n: number): AeroSolution {
   const settings = settingsOf(run);
   const { mach, alphaDeg } = conditionsOf(settings)[n]!;
   const spec = vehicleOf(run);
-  const source = sourceOf(settings.solver, mach);
+  const source = sourceOf(settings.solver);
   const [axial, normal] = FINDS[source]!;
   const { ca, cn, cm, cp, cn_alpha } = coefficients(spec, mach, alphaDeg * RAD, settings.altitude, false);
   return {
@@ -90,10 +90,10 @@ export function iterate(run: MockRun): { row: MetricsRow; total: number; text: s
   const i = run.metrics.length % ITERATIONS;
   const { ca, cn, cm } = solve(run, n);
   const settled = (value: number | null) => (value ?? 0) * (1 - Math.exp(-i / 4));
-  const { mach, alphaDeg } = conditions[n]!;
+  const text = `Mach ${conditions[n]!.mach} at ${conditions[n]!.alphaDeg} deg`;
   return {
-    row: { iteration: i * 50, residual: 10 ** (-1 - i / 6), ca: settled(ca), cn: settled(cn), cm: settled(cm) },
-    total: conditions.length * ITERATIONS, text: `Mach ${mach}, ${alphaDeg} deg`, summary: { conditions: conditions.length },
+    row: { iteration: run.metrics.length * 50, condition: text, residual: 10 ** (-1 - i / 6), ca: settled(ca), cn: settled(cn), cm: settled(cm) },
+    total: conditions.length * ITERATIONS, text, summary: { conditions: conditions.length },
   };
 }
 

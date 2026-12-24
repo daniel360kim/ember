@@ -119,7 +119,10 @@ def caveats(case: Su2Case, walls: Sequence[Wall], options: Su2Options) -> list[s
     """What SU2 8.5 does not do right in this combination of settings."""
     out = []
     if case.solver == "3d" and case.viscous:
-        out.append("viscous solutions in three dimensions have about a sixth too much drag, most of it at the base; use the axisymmetric solver for drag and this one for the effect of incidence")
+        out.append(
+            "viscous solutions in three dimensions have about a sixth too much drag, most of it at the base; "
+            "use the axisymmetric solver for drag and this one for the effect of incidence"
+        )
     if case.turbulence == "sa":
         if options.rough and any(w.roughness > 0.0 for w in walls):
             out.append("walls were taken as smooth, because SU2 crashes on rough ones with the SA model; use 'sst' to include roughness")
@@ -157,7 +160,7 @@ def _numerics(case: Su2Case, careful: bool, restarted: bool, reached: float) -> 
         if case.solver == "3d" and not careful:
             # Purely upwind extrapolation on tetrahedra is dissipative enough for the flow to separate from the
             # lee side of a body at incidence. At 4 deg that adds two thirds to the normal force of an
-            # ogive-cylinder. With half of it central the total is within 6 percent of attached flow.
+            # ogive-cylinder. With half of it central the total is within 7 percent of attached flow.
             out["MUSCL_KAPPA_FLOW"] = 0.5
     if case.viscous:
         # SU2 leaves the r-direction of the convection out of the SA model in axisymmetric flow. The

@@ -82,7 +82,7 @@ export function effectOf(samples: readonly AeroSample[]): string {
 }
 
 /** What wind tunnels say about corrections of this kind for rockets of this kind (ember_sim.aero.advice). */
-export const adviceOf = ({ summary }: Pick<RunInfo, "summary">): { text: string; worse: boolean } | null => (summary.advice as { text: string; worse: boolean } | null | undefined) ?? null;
+export const adviceOf = ({ summary }: Pick<RunInfo, "summary">): { text: string; worse: boolean } | null => (summary.advice as { text: string; worse: boolean } | undefined) ?? null;
 
 /** Makes the vehicle fly with a database file, or with the built-in model alone. An edit like any other: it can be undone and has to be saved. */
 export function flyWith(file: string | null): void {

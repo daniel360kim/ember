@@ -28,7 +28,7 @@ from typing import Callable, Mapping, Sequence
 
 import numpy as np
 from scipy.linalg import cho_factor, cho_solve, solve_triangular
-from scipy.ndimage import maximum_filter1d
+from scipy.ndimage import maximum_filter1d, white_tophat
 
 from .errors import FREEDOM, Channel, ErrorModel, Process, lasting
 
@@ -41,6 +41,7 @@ _LONGEST_STEP = 3.0                         # in units of the usual spread; beyo
 _PROBE = 0.2                                # of a step, to find out how the simulation bends along it
 _NEGLIGIBLE = 0.05                          # standard deviations by which an unknown may still be off when the fit ends
 _LEAST_EVIDENCE = 12                        # independent values that a channel counts for, at least
+_JUMP = 5                                   # intervals of the clock in which a change has to be over to be a jump
 _LOOKS, _NEAR = 4, 0.5                      # how often the errors are worked out at most, and standard deviations by which the unknowns may still move then
 _REWEIGHTED = 8                             # iterations after which weights and errors stay, because they could change back and forth for ever
 
@@ -197,17 +198,24 @@ def _allow_for_errors(result: Fit, simulate: Simulate, record: np.ndarray, chann
     result.mean, result.spread = model.judge(difference, jacobian)
 
 
-def _edges(channels: Sequence[Channel], simulated: np.ndarray) -> list[np.ndarray]:
-    """(n,) for each channel: errors where something jumps. An acceleration that ends at a burnout is off by all of it if that comes a little early.
-
-    The three values around a jump count as independent, so all in all it is taken to be exact to half of ``timing``.
-    """
-    return [c.timing * maximum_filter1d(np.abs(np.gradient(simulated[rows])), 3) for rows, c in zip(_places(channels), channels)]
-
-
 def _doubts(channels: Sequence[Channel], simulated: np.ndarray) -> list[np.ndarray]:
-    """(n,) for each channel: errors to be expected at certain values. A fit that insists on such values gets nowhere."""
-    return [np.hypot(c.doubt, edge) for c, edge in zip(channels, _edges(channels, simulated))]
+    """(n,) for each channel: errors to be expected at certain values. An acceleration that ends at a burnout is off by all of
+    it if that comes a little early, and a fit that insists on such values gets nowhere."""
+    return [np.hypot(c.doubt, c.timing * maximum_filter1d(slope, 3)) for c, slope in zip(channels, _slopes(channels, simulated))]
+
+
+def _edges(channels: Sequence[Channel], simulated: np.ndarray) -> list[np.ndarray]:
+    """(n,) for each channel: errors of single values because something jumps there.
+
+    A slope that goes on for longer has no such errors: being early or late there is a lasting error, which the processes
+    stand for. The three values around a jump count as independent, so all in all it is taken to be exact to half of ``timing``.
+    """
+    return [c.timing * maximum_filter1d(white_tophat(slope, _JUMP), 3) for c, slope in zip(channels, _slopes(channels, simulated))]
+
+
+def _slopes(channels: Sequence[Channel], simulated: np.ndarray) -> list[np.ndarray]:
+    """(n,) for each channel: change per interval."""
+    return [np.abs(np.gradient(simulated[rows])) for rows in _places(channels)]
 
 
 def _settled_weights(channels: Sequence[Channel], difference: np.ndarray, doubts: list[np.ndarray], jacobian: np.ndarray, z: np.ndarray,

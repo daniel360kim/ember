@@ -65,10 +65,12 @@ export const SOLVERS: readonly SolverInfo[] = [
 
 /** Methods of the built-in solver, and the Mach numbers they cover. */
 export const CFD_METHODS: readonly { value: SolverId; label: string; mach: readonly [number, number] }[] = [
-  { value: "auto", label: "By Mach number", mach: CFD.mach },
+  { value: "auto", label: "Euler", mach: CFD.mach },
   { value: "lbm", label: "Lattice Boltzmann", mach: [0.01, 0.3] },
-  { value: "euler", label: "Euler", mach: [0.1, 5] },
 ];
+
+/** "auto" is the Euler solver. */
+export const methodOf = (id: SolverId): SolverId => (id === "euler" ? "auto" : id);
 
 /** The entry of SOLVERS a run belongs to. */
 export const solverInfo = (id: SolverId): SolverInfo => SOLVERS.find((s) => s.id === id) ?? SOLVERS.find((s) => s.id === "auto")!;

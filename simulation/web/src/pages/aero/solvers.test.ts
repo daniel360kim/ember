@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { conditionCount, conditionProblems, conditionsText, firstConditions, limitsOf, missingTools, runConfig, solverInfo, SOLVERS, sourceName, suggestedName, switchSolver, type RunSetup } from "./solvers";
+import { conditionCount, conditionProblems, conditionsText, firstConditions, limitsOf, methodOf, missingTools, runConfig, solverInfo, SOLVERS, sourceName, suggestedName, switchSolver, type RunSetup } from "./solvers";
 
 const setup = (rest: Partial<RunSetup>) => ({ solver: "panel", machs: [0.1], alphas_deg: [0, 4], phis_deg: [0], ...rest }) as RunSetup;
 const problems = (solver: RunSetup["solver"], rest: Partial<RunSetup>) => conditionProblems(setup({ solver, ...rest })).map((e) => e.path);
@@ -10,7 +10,6 @@ test("conditions a solver cannot handle are caught before the run starts", () =>
   expect(problems("su2_axisymmetric", {})).toEqual(["alphas_deg"]);
   expect(problems("euler", { machs: [2], alphas_deg: [-4] })).toEqual(["alphas_deg"]);
   expect(problems("auto", { machs: [0.05, 5] })).toEqual([]);
-  expect(problems("euler", { machs: [0.05] })).toEqual(["machs"]); // each method has its own range
   expect(conditionProblems(setup({ solver: "lbm", machs: [0.8] }))[0]!.message).toBe("Lattice Boltzmann covers Mach 0.01 to 0.3");
 });
 
@@ -20,6 +19,7 @@ test("every solver starts with conditions it can solve", () => {
 
 test("the methods of the built-in solver share one entry", () => {
   expect(solverInfo("lbm")).toBe(solverInfo("auto"));
+  expect([methodOf("euler"), methodOf("lbm")]).toEqual(["auto", "lbm"]);
   expect(sourceName("lbm")).toBe("Lattice Boltzmann");
   expect(sourceName("my_tunnel")).toBe("My tunnel");
 });

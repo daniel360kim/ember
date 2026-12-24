@@ -23,7 +23,7 @@ from .voxel import is_mirrored
 
 Solver = Literal["auto", "lbm", "euler"]
 
-LBM_FASTEST, EULER_SLOWEST, EULER_FASTEST = 0.3, 0.1, 5.0      # Mach numbers the solvers cover
+LBM_FASTEST, EULER_FASTEST = 0.3, 5.0       # Mach numbers up to which the solvers work
 _FACETS = 480                   # around the body at most; what they cut off a circle is 0.003 of the finest cells allowed in a run
 
 
@@ -31,9 +31,9 @@ _FACETS = 480                   # around the body at most; what they cut off a c
 class CfdCase:
     """One flow to solve with a built-in solver.
 
-    "auto" takes the lattice Boltzmann solver below Mach 0.3 and the Euler solver from there. The latter works from
-    Mach 0.1 and is several times faster for the normal force of a streamlined vehicle; the former follows separated,
-    unsteady flow around any shape and, at Reynolds numbers low enough, resolves friction.
+    "auto" is the Euler solver. The lattice Boltzmann solver, for Mach numbers up to 0.3, takes about ten times as long
+    and is no closer to wind tunnels for rockets with fins (docs/flow-solvers.md). It does better on bodies without them,
+    follows separated, unsteady flow around any shape and, at Reynolds numbers low enough, resolves friction.
     """
 
     mach: float
@@ -60,17 +60,15 @@ class CfdCase:
                 raise ValueError(f"{name} must be positive, not {value}")
         if self.cells_per_diameter < 4:
             raise ValueError(f"{self.cells_per_diameter} cells across the body cannot represent it; use at least 12, better 24")
-        if self.solver == "lbm" and not 0.0 < self.mach <= LBM_FASTEST:
-            raise ValueError(f"the lattice Boltzmann solver covers Mach numbers up to {LBM_FASTEST}, not {self.mach}; use solver='euler'")
-        if self.solver == "euler" and not EULER_SLOWEST <= self.mach <= EULER_FASTEST:
-            raise ValueError(f"the Euler solver covers Mach {EULER_SLOWEST} to {EULER_FASTEST}, not {self.mach}")
-        if self.solver == "auto" and not 0.0 < self.mach <= EULER_FASTEST:
+        if not 0.0 < self.mach <= EULER_FASTEST:
             raise ValueError(f"Mach {self.mach} is outside the range of the built-in solvers, 0 to {EULER_FASTEST}")
+        if self.solver == "lbm" and self.mach > LBM_FASTEST:
+            raise ValueError(f"the lattice Boltzmann solver covers Mach numbers up to {LBM_FASTEST}, not {self.mach}; use solver='euler'")
 
     @property
     def method(self) -> Literal["lbm", "euler"]:
         """The solver that is used."""
-        return self.solver if self.solver != "auto" else "lbm" if self.mach < LBM_FASTEST else "euler"
+        return "euler" if self.solver == "auto" else self.solver
 
 
 @dataclass
