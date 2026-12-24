@@ -83,7 +83,8 @@ def run_job(run: Run) -> dict[str, Any]:
     for warning in built.warnings:
         run.message(warning, "warning")
     geometry = built.geometry
-    results = _Results(run, spec, geometry, build_aero(geometry, vehicle.aero), len(wanted))
+    computed = vehicle.aero.model_copy(update={"drag_factor": 1.0})     # a solver knows nothing of what flights have shown either
+    results = _Results(run, spec, geometry, build_aero(geometry, computed), len(wanted))
     if spec.solver.startswith("su2"):
         _solve_with_su2(run, spec, geometry, wanted, results)
     else:

@@ -12,7 +12,7 @@ from ember_sim.core.params import EpisodeParams
 from ember_sim.sim.result import Flight, FlightEvent
 from ember_sim.spec import SimulationSpec
 
-STEP, RAIL, LONGEST = 0.04, 1.2, 8.0        # s, m, s
+STEP, RAIL, LONGEST = 0.04, 1.2, 10.0       # s, m, s
 THRUST, BURN, DRY, PROPELLANT, DRAG = 28.0, 1.6, 0.35, 0.03, 4.5e-4      # N, s, kg, kg, kg/m
 
 

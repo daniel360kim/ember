@@ -101,7 +101,7 @@ function useSource({ log, columns, scales, time_offset }: CalibrationConfig): Lo
 function useCompared(main: string): Compared[] {
   const { slots } = useOverlay();
   const runs = useRunsStore((s) => s.runs);
-  const results = [useOtherCalibration(slots[0] || null), useOtherCalibration(slots[1] || null), useOtherCalibration(slots[2] || null), useOtherCalibration(slots[3] || null), useOtherCalibration(slots[4] || null)];
+  const results = [useOtherCalibration(slots[0] || null), useOtherCalibration(slots[1] || null), useOtherCalibration(slots[2] || null), useOtherCalibration(slots[3] || null), useOtherCalibration(slots[4] || null)].map(({ data }) => data);
   return results.flatMap((result, i) => (result && slots[i] !== main ? [{ id: slots[i]!, name: runs.find((r) => r.id === slots[i])?.name ?? "another", color: OTHER_COLORS[i]!, result }] : []));
 }
 

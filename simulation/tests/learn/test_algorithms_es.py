@@ -120,6 +120,8 @@ def test_all_candidates_fly_the_same_episodes():
     x, ep = env.state.x.unflatten(0, (3, 2)), env.state.ctx.ep.data.unflatten(0, (3, 2))
     assert torch.equal(x[0], before[:2]) and torch.equal(x[0], x[1]) and torch.equal(x[0], x[2]) and not torch.equal(x[0, 0], x[0, 1])
     assert torch.equal(ep[0], ep[2]) and not torch.equal(ep[0, 0], ep[0, 1]) and torch.equal(env.state.obs[:2], env.state.obs[4:])
+    with pytest.raises(ValueError, match="flies 6 rockets, and this is the state of 2"):
+        env.state = env.state.rows(slice(2))
 
 
 @pytest.mark.filterwarnings("error")
@@ -137,7 +139,7 @@ def test_candidates_flown_together_do_what_each_would_do_alone(policy):
     start, alone = env.state, []
     for candidate in candidates:
         torch.nn.utils.vector_to_parameters(candidate.float(), es.actor.parameters())
-        env._state, memory, flying = start, es.actor.initial_memory(8), torch.ones(8, dtype=torch.bool)
+        env.state, memory, flying = start, es.actor.initial_memory(8), torch.ones(8, dtype=torch.bool)
         cost = torch.zeros(8)
         with torch.no_grad():
             while flying.any():

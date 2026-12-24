@@ -3,6 +3,8 @@
 export interface AeroOptions {
   /** Aerodynamic database file (panel, CFD or wind tunnel) blended over the built-in model */
   database: string | null;
+  /** Factor on the computed drag, for a rocket whose flights have shown another one; a calibration finds it */
+  drag_factor: number;
   /** Axial strips for distributed body loads */
   strips: number;
   /** Force the static centre of pressure to this station (testing only) [m] */
@@ -272,8 +274,8 @@ export interface CostWeights {
 }
 
 export interface DesignConstraint {
-  /** Quantity */
-  metric: "min_stability" | "max_stability" | "rail_exit_speed" | "max_mach" | "max_acceleration" | "landing_speed" | "thrust_to_weight" | "mass" | "length";
+  /** Quantity; optimize/design.py says what each one is */
+  metric: "min_stability" | "max_stability" | "rail_exit_speed" | "max_mach" | "max_acceleration" | "landing_speed" | "thrust_to_weight" | "mass" | "length" | "apogee" | "wind_limit" | "max_tilt" | "nozzle_use";
   /** Smallest allowed value */
   low: number | null;
   /** Largest allowed value */
@@ -362,8 +364,8 @@ export interface EvaluationSpec {
   guidance: GuidanceSpec;
   /** Controllers to compare */
   contenders: Contender[];
-  /** Variation between flights, the same for every controller */
-  dispersions: DispersionSpec;
+  /** Variation between flights, the same for every controller; blank varies everything over the spread that is usual for this vehicle */
+  dispersions: DispersionSpec | null;
   /** Flights per controller */
   flights: number;
   /** Largest initial tilt [deg] */
@@ -473,6 +475,10 @@ export interface Gimbal {
   resolution_deg: number;
   /** PWM frame plus servo transport delay [s] */
   command_delay: number;
+  /** How far the thrust leans toward body x and y when the nozzle is told to stand in the middle; a calibration finds it [deg] */
+  zero_deg: [number, number];
+  /** How far the nozzle turns toward body x and y for each degree that it is told to; a calibration finds it */
+  travel: [number, number];
   /** Mount mass that swings with the motor [kg] */
   moving_mass: number;
   /** CG of that mass above the pivot (negative is below) [m] */
@@ -795,8 +801,8 @@ export interface MissionSpec {
   simulation: SimulationSpec;
   /** Number of flights; the first is always nominal */
   flights: number;
-  /** Variation between flights */
-  dispersions: DispersionSpec;
+  /** Variation between flights; blank varies everything over the spread that is usual for this vehicle */
+  dispersions: DispersionSpec | null;
   /** Random seed */
   seed: number;
 }
@@ -936,8 +942,8 @@ export interface OptimizationSpec {
   launch: LaunchSpec;
   /** What may change */
   variables: DesignVariable[];
-  /** Goal */
-  objective: "maximize_apogee" | "target_apogee" | "minimize_mass" | "minimize_drift";
+  /** Goal; 'maximize_wind' is the strongest wind in which the rocket still flies upright */
+  objective: "maximize_apogee" | "target_apogee" | "minimize_mass" | "minimize_drift" | "maximize_wind";
   /** Apogee for 'target_apogee' [m] */
   target: number | null;
   /** Limits every design must respect */
@@ -1373,8 +1379,8 @@ export interface TrainingSpec {
   environment: EnvironmentSpec;
   /** What to learn */
   task: AscentTask | LandingTask;
-  /** Domain randomisation */
-  randomization: DispersionSpec;
+  /** Domain randomisation; blank varies everything over the spread that is usual for this vehicle */
+  randomization: DispersionSpec | null;
   /** Iterations over which randomisation grows from zero to full */
   randomization_ramp: number;
   /** What the policy's inputs come from */
@@ -1446,6 +1452,8 @@ export interface TuneSpec {
   vehicle: string | VehicleSpec;
   /** Site and weather */
   environment: EnvironmentSpec;
+  /** Rail or pad */
+  launch: LaunchSpec;
   /** Starting point; its type fixes what is tuned */
   controller: NoController | PidSpec | LqrSpec | MpcSpec | MppiSpec | IndiSpec | PolicySpec | FirmwareSpec;
   /** Navigation filter */
@@ -1458,8 +1466,8 @@ export interface TuneSpec {
   method: "cma" | "gradient";
   /** 0 minimises the average cost, 1 the worst flights */
   robustness: number;
-  /** Variation between flights */
-  dispersions: DispersionSpec;
+  /** Variation between flights; blank varies everything over the spread that is usual for this vehicle */
+  dispersions: DispersionSpec | null;
   /** Flights per candidate */
   flights: number;
   /** Search iterations */

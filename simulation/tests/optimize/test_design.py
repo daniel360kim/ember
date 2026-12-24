@@ -13,9 +13,10 @@ import pytest
 from ember_sim import jobs
 from ember_sim.optimize.design import Bench, Study, Variable, optimize
 from ember_sim.runs import RunStore
+from ember_sim.sim.mission import run_mission
 from ember_sim.sim.result import Flight, FlightEvent
 from ember_sim.sim.vehicle import compile_vehicle
-from ember_sim.spec import OptimizationSpec, VehicleSpec
+from ember_sim.spec import MissionSpec, OptimizationSpec, VehicleSpec
 from ember_sim.studio.analysis import Design as DesignPage
 
 CONFIGS = Path(__file__).resolve().parents[2] / "configs"
@@ -88,6 +89,32 @@ def test_what_does_not_fit_together_is_out_of_the_question(sparrow):
     assert "root_chord" in bench.measure([-0.05])[1]
 
 
+def test_what_is_inside_has_to_stay_inside():
+    """The wiring of Atlas is 600 mm long and lies in the middle of a tube of 800 mm. In a design it may not even stick out by as
+    much as a motor tube may in a drawing."""
+    bench = Bench(study_of(VehicleSpec.from_yaml(CONFIGS / "vehicles" / "atlas.yaml"), {TUBE: (0.2, 0.9)}, objective="minimize_mass"))
+    assert [bench.measure([length])[1] for length in (0.6, 0.58, 0.5, 0.4)] == [
+        "", "'wiring and adhesive': reaches 10.0 mm past the tail", "'wiring and adhesive': reaches 50.0 mm past the tail",
+        "'wiring and adhesive': is longer (600.0 mm) than the whole airframe (550.0 mm)"]
+
+
+@pytest.mark.parametrize("lean, limit", [
+    (lambda wind: 30.0 * 5.0 / np.maximum(12.3 - wind, 0.8), 7.3),              # degrees; more and more until the rocket lies on its side
+    (lambda wind: np.where(wind < 9.876, 10.0, 170.0), 9.876),                  # over at once
+    (lambda wind: 0.5 * wind, 30.0), (lambda wind: 60.0 * wind, 0.5),           # beyond the strongest and below the weakest wind that is tried
+])
+def test_the_strongest_wind_it_withstands(sparrow, monkeypatch, lean, limit):
+    """By formula. 30 degrees are allowed."""
+    class Simulator:
+        def fly(self, ep):
+            return [Flight(np.zeros(1), {}, [], {"max_tilt": np.radians(tilt)}) for tilt in lean(ep.wind_scale[:, 0].numpy())]
+
+    bench = Bench(study_of(sparrow, {SPAN: (0.03, 0.1)}, objective="maximize_wind", environment={"wind": {"model": "constant", "speed": 4.0, "from_deg": 90.0}, "turbulence": {"model": "dryden"}}))
+    monkeypatch.setattr(bench, "_simulator", lambda vehicle, stop: Simulator())
+    assert bench.wind_limit(bench.built(sparrow)) == pytest.approx(limit, abs=0.02)
+    assert (bench.storm.wind.speed, bench.storm.wind.from_deg, bench.storm.turbulence.model) == (1.0, pytest.approx(90.0), "none")
+
+
 def test_what_a_study_cannot_see_is_said(sparrow):
     document = sparrow.model_dump(mode="json", by_alias=True)
     document["stages"][0]["measured"] = {"mass": 0.1, "cg": [0, 0, 0.3]}
@@ -148,6 +175,13 @@ def test_the_best_design_and_the_price_of_a_limit(sparrow, formula):
     front = [study.designs[k].metrics for k in report["front"]]
     order = np.argsort([m["min_stability"] for m in front])
     assert report["best"] in report["front"] and len(front) > 5 and (np.diff([front[k]["apogee"] for k in order]) < 0.0).all()
+
+
+def test_more_of_a_goal_is_better(sparrow, monkeypatch):
+    """Longer fins let it withstand more wind here, and cost height."""
+    monkeypatch.setattr(Bench, "measure", lambda self, values: ({"wind_limit": 5.0 + 50.0 * values[0], "apogee": 700.0 - 4000.0 * values[0]}, ""))
+    study = optimize(study_of(sparrow, {SPAN: (0.03, 0.1)}, objective="maximize_wind", constraints=[{"metric": "apogee", "low": 500.0}], population=6))
+    assert study.best.values[0] == pytest.approx(0.05, abs=1e-5) and study.prices()[0] == pytest.approx(50.0 / 4000.0, rel=1e-3)
 
 
 def test_a_target_is_met_and_then_the_search_stops(sparrow, formula):
@@ -240,6 +274,22 @@ def test_several_processes_find_the_same(sparrow):
     assert [d.values for d in alone.designs] == [d.values for d in together.designs]
     for a, b in zip(alone.designs, together.designs):
         assert a.metrics == pytest.approx(b.metrics, rel=1e-9) and a.problem == b.problem
+
+
+@pytest.mark.slow
+def test_the_strongest_wind_in_a_mission():
+    """A mission with the same autopilot stays within 30 degrees of the vertical in a little less wind than the limit, and not in a little more."""
+    atlas = VehicleSpec.from_yaml(CONFIGS / "vehicles" / "atlas.yaml")
+    rod = {"mode": "rail", "rail_length": 1.8}
+    bench = Bench(study_of(atlas, {TUBE: (0.6, 0.9)}, objective="maximize_wind", launch=rod))
+    for length in (0.65, 0.8):          # of which the first goes over at once
+        metrics, problem = bench.measure([length])
+        assert problem == "" and 8.0 < metrics["wind_limit"] < 14.0 and 0.0 < metrics["nozzle_use"] < 0.5
+        for share, upright in ((0.985, True), (1.015, False)):
+            flight = run_mission(MissionSpec(
+                vehicle=bench.vehicle([length]), launch=rod, environment={"wind": {"model": "power_law", "speed": share * metrics["wind_limit"]}},
+                controller={"type": "lqr"}, estimator={"type": "truth"}, simulation={"stop": "burnout"})).flights[0]
+            assert (flight.summary["max_tilt"] < np.radians(30.0)) == upright
 
 
 @pytest.mark.slow

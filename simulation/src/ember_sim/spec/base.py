@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
-from typing import Any, Literal, get_args, get_origin
+from typing import Any, Literal, Mapping, get_args, get_origin
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_serializer
@@ -80,6 +80,17 @@ class Spec(BaseModel):
     @classmethod
     def from_yaml(cls, path: str | Path):
         return cls.model_validate(read_yaml(Path(path).read_text(encoding="utf-8")) or {})
+
+    def with_values(self, values: Mapping[str, Any]):
+        """A copy with other values in some places, such as ``{"stages.0.parts.2.span": 0.06}``, checked like a file."""
+        document = self.model_dump(mode="json", by_alias=True)
+        for path, value in values.items():
+            *way, last = [int(key) if key.isdigit() else key for key in path.split(".")]
+            node = document
+            for key in way:
+                node = node[key]
+            node[last] = value
+        return type(self).model_validate(document)
 
 
 _DISPLAY = {"m": ("mm", 1e3), "kg": ("g", 1e3)}

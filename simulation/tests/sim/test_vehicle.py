@@ -11,7 +11,7 @@ from ember_sim.core.state import S
 from ember_sim.io.v1_yaml import load_vehicle
 from ember_sim.sim.vehicle import compass_direction, compile_vehicle, relocate
 from ember_sim.spec import Airbrakes, EnvironmentSpec, FinControl, LaunchSpec, PhysicsOptions, ReactionWheel, Stage, VehicleSpec
-from ember_sim.spec.vehicle import BodyTube, FinSet, MotorMount, NoseCone, Structure
+from ember_sim.spec.vehicle import BodyTube, FinSet, InnerTube, MotorMount, NoseCone, Placement, Structure
 
 F64 = torch.float64
 
@@ -80,6 +80,15 @@ def test_upper_stage_without_a_motor_coasts():
     assert v.configurations[0].built.geometry.length == pytest.approx(v.configurations[1].built.geometry.length + 0.6)
 
 
+def test_a_part_that_reaches_into_the_stage_below_fits():
+    """Though it sticks out of what is left once that stage has dropped off."""
+    top = Stage(name="payload", body=[NoseCone(length=0.2, diameter=0.06), BodyTube(length=0.3, diameter=0.06)],
+                parts=[InnerTube(name="coupler", length=0.16, diameter=0.057, placement=Placement(offset=-0.08))])
+    bottom = Stage(name="booster", body=[BodyTube(length=0.6, diameter=0.06)], motors=[MotorMount(motor="Estes F15")])
+    assert compile_vehicle(VehicleSpec(name="two", stages=[top, bottom])).warnings == []
+    assert compile_vehicle(VehicleSpec(name="one", stages=[top])).warnings == ["'coupler': reaches 80.0 mm past the tail"]
+
+
 def test_bending_is_followed_until_a_stage_drops_off():
     """The measured frequency is that of the complete rocket. What is left of it is steered by nobody, and
     its mode, at a kilohertz here, would only slow the simulation down."""
@@ -113,6 +122,22 @@ def test_a_relocated_vehicle_is_the_one_compiled_there(atlas):
                 ctx = ctx.replace(on_rail=ctx.on_rail * on_rail)
                 torch.testing.assert_close(a.plant(t, x, u, ctx), b.plant(t, x, u, ctx), rtol=0, atol=0)
             assert (a.plant.guide is None) == (b.plant.guide is None)
+
+
+def test_what_a_calibration_has_found_can_stand_in_the_vehicle_file(atlas):
+    """It flies like the plain vehicle with these parameters. Those of a flight come on top: factors are multiplied, the rest is added."""
+    plain = atlas.model_copy(deep=True, update={"structure": Structure(flexible=True)})
+    found = plain.model_copy(deep=True)
+    gimbal, found.aero.drag_factor = found.stages[0].motors[0].gimbal, 1.2
+    gimbal.zero_deg, gimbal.travel = (0.5, -0.3), (1.12, 0.94)
+    ours, theirs = (compile_vehicle(spec).plant for spec in (found, plain))
+    t, x, u, ctx = conditions(ours)
+    ep = ctx.ep.replace(gimbal_bias=[0.01, 0.02], gimbal_gain=[1.1, 0.9], ca_scale=0.95)
+    both = ctx.ep.replace(gimbal_bias=[0.01 + math.radians(0.5), 0.02 - math.radians(0.3)], gimbal_gain=[1.12 * 1.1, 0.94 * 0.9], ca_scale=1.2 * 0.95)
+    result = ours(t, x, u, ctx.replace(ep=ep))
+    torch.testing.assert_close(result, theirs(t, x, u, ctx.replace(ep=both)), rtol=1e-11, atol=1e-11)
+    assert not torch.allclose(result, theirs(t, x, u, ctx.replace(ep=ep)))
+    assert "travel" in found.to_yaml() and "travel" not in plain.to_yaml() and "drag_factor" not in plain.to_yaml()
 
 
 def conditions(plant, rows=8):

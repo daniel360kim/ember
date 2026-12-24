@@ -40,7 +40,7 @@ Unknown coefficients (the panel method has no drag) are `null`.
 | `GET /api/meta` | version, torch version, devices, workspace and runs folder, tool availability `{cad, gmsh, su2, compiler, onnx, gymnasium}` |
 | `GET /api/schemas` | `{name: JSON Schema}` for vehicle, mission, training, aero, evaluate, tune, calibrate, optimize; includes the defaults of nested objects |
 | `GET /api/channels` | `sim.result.CHANNELS` as JSON |
-| `GET /api/parameters` | `core.param_defs.PARAMS` as JSON |
+| `GET /api/parameters` | `core.param_defs.PARAMS` as JSON; the usual spreads of a certain vehicle are in its analysis |
 | `GET /api/materials` | materials and finishes |
 
 ## Vehicles
@@ -62,13 +62,16 @@ A vehicle id is the file stem in `<workspace>/configs/vehicles`.
 | `POST /api/vehicles/cad` | `{spec, stage}` | how the CAD model of a stage was understood: `{findings: [{topic, text, confidence}], parts: [{name, inside, mass, cg, material, volume, external, color}], transform, warnings}` |
 | `POST /api/vehicles/aero` | `{spec, machs, alphas_deg, altitude, power_on, database?}` | `{mach, alpha_deg, series: {ca, cn, cm, cp, cn_alpha, ca_friction, ca_pressure, ca_base}, air: {density, pressure, temperature, sound_speed, viscosity}, warnings}`, each series `[mach][alpha]`, `air` the standard atmosphere at the altitude; `database` is a file name in `configs/aero` or the id of an aero run, in place of the one the vehicle names |
 
-`Analysis = {length, diameter, ref_area, mass: {total, dry, propellant}, cg: {loaded, empty}, cp, stability: {loaded, empty, doubt}, inertia: {loaded, empty}, thrust_to_weight, motors: [{mount, name, count, impulse, average_thrust, burn_time, class, diameter, length, mass}], items: [{name, kind, mass, cg, computed}], stations: {name: [aft, fore]}, steering, geometry, aero_database, warnings: [..]}`
+`Analysis = {length, diameter, ref_area, mass: {total, dry, propellant}, cg: {loaded, empty}, cp, stability: {loaded, empty, doubt}, inertia: {loaded, empty}, thrust_to_weight, motors: [{mount, name, count, impulse, average_thrust, burn_time, class, diameter, length, mass}], items: [{name, kind, mass, cg, computed}], stations: {name: [aft, fore]}, steering, spreads: {name: [low, high]}, geometry, aero_database, warnings: [..]}`
 
 `computed` is the mass of a weighed component by its size and material, else null. `steering` is null without a
 gimbal, else what the gimbal has to overcome (`studio/steering.py` has the theory): `{mount, pivot, speed, aero, gimbal,
 top_speed, balance_speed, min_gain, max_incidence_deg, growth_rate}`. `aero` and `gimbal` are the moments about the
 CG in N m per degree, of angle of attack and of deflection, at each airspeed in `speed`; `aero` is positive when it
 turns the rocket over. `min_gain` is the smallest proportional gain that holds it up to `top_speed`, the end of the burn.
+
+`spreads` are the usual limits of every episode parameter for this vehicle. They are what varies in a mission, a comparison, a
+search of gains or a training whose `dispersions` or `randomization` are null.
 
 `geometry` is a fingerprint of the external shape. Whatever was computed for the same shape carries the same one.
 `aero_database` is null when the vehicle names no database, else `{file, problem}`. With a `problem` (another shape, no
@@ -246,7 +249,7 @@ steered, so parachutes open as the vehicle file says, whatever a contender of th
 | --- | --- |
 | `POST /api/deploy/export` | body `{run?, checkpoint?, target: "cpp"\|"onnx"\|"torchscript", class_name?}`; `{files: [{name, text or base64}], report}` |
 | `GET /api/deploy/firmware` | whether the flight computer's own code can fly here: `{source, compiler, problem}`; `problem` is null if it can |
-| `POST /api/deploy/check` | body `{vehicle, controller?}`, the controller of the type `firmware`; what the flight computer does on the nominal climb of that vehicle: `{launch: {time, weakest_thrust, problem}, answers: [{toward, lean_deg, x_deg, y_deg, turn}]}` |
+| `POST /api/deploy/check` | body `{vehicle, controller?}`, the controller of the type `firmware`; what the flight computer does on the nominal climb of that vehicle: `{launch: {time, weakest_thrust, problem}, answers: [{toward, lean_deg, x_deg, y_deg, turn}], linkage: {file, line, old, new} or null}`, the last being the line of the firmware that would make up for what the vehicle file says about the linkage |
 | `POST /api/deploy/rehearsal` | body `{mission, flight?}` or `{run, flight?}`; *binary*: that flight with the flight computer in charge, as from a run, and watched until some seconds after the touchdown |
 
 `checkpoint` is a file name among the checkpoints of `run`, by default the best one, or without a run a `.pt` file in the
@@ -310,8 +313,9 @@ Signals are thinned out for a plot, the way down more than the climb. With the `
 rocket left; they are there all the same, as the instruments show them, so that somebody can see it and say `time_offset`. With `columns`
 the titles do not say what is what. The keys of notes and problems are there for programs, and stay when a text changes.
 
-A job `calibrate` takes `path` as its `log`, and leaves
-`artifacts/calibration.json`; `Calibration.report` in `ember_sim/sysid/calibrate.py` describes it.
+A job `calibrate` takes `path` as its `log`, and leaves `artifacts/calibration.json`; `Calibration.report` in
+`ember_sim/sysid/calibrate.py` describes it. What it has found stands in `artifacts/vehicle.yaml`, as far as a vehicle file has a place
+for it, and in full in `artifacts/dispersions.yaml` as corrections for flights of the vehicle as it was. Use one or the other, not both.
 
 ## Design studies
 

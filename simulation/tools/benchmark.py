@@ -38,9 +38,9 @@ from ember_sim.io.v1_yaml import load_vehicle  # noqa: E402
 from ember_sim.learn.env import Dynamics, GraphDynamics  # noqa: E402
 from ember_sim.sim.dispersion import sample_dispersions  # noqa: E402
 from ember_sim.sim.flight import FlightSimulator  # noqa: E402
-from ember_sim.sim.mission import build_simulator  # noqa: E402
+from ember_sim.sim.mission import dispersions_of, simulator_for  # noqa: E402
 from ember_sim.sim.vehicle import compile_vehicle  # noqa: E402
-from ember_sim.spec import DispersionSpec, EnvironmentSpec, LaunchSpec, MissionSpec, Turbulence, VehicleSpec  # noqa: E402
+from ember_sim.spec import EnvironmentSpec, LaunchSpec, MissionSpec, Turbulence, VehicleSpec  # noqa: E402
 from ember_sim.spec.control import PidSpec  # noqa: E402
 
 CPU = torch.device("cpu")
@@ -145,8 +145,7 @@ def flights(vehicle: VehicleSpec, folder: Path, batch: int) -> None:
     native = partial(CompiledPlant, background=False)
 
     def simulator(mission: MissionSpec, rhs: Any) -> FlightSimulator:
-        sim = build_simulator(mission, base_dir=folder, native=False)
-        return FlightSimulator(sim.vehicle, sim.settings, sim.launch, sim.loop, rhs=rhs)
+        return simulator_for(mission, compile_vehicle(vehicle, mission.environment, mission.launch, base_dir=folder), base_dir=folder, rhs=rhs)
 
     print("\none flight, float64")
     nominal = EpisodeParams.nominal(1, dtype=torch.float64)
@@ -157,7 +156,8 @@ def flights(vehicle: VehicleSpec, folder: Path, batch: int) -> None:
         seconds = seconds_per_call(lambda: flown.append(sim.fly(nominal)[0]), CPU, budget)  # noqa: B023
         summary = flown[-1].summary
         print(f"  {name:10}{seconds:7.3f} s   apogee {summary['apogee']:.3f} m, {summary['flight_time']:.3f} s in the air", flush=True)
-    sim, ep = simulator(gusty, native), sample_dispersions(DispersionSpec.typical(), batch, 0, dtype=torch.float64)
+    sim = simulator(gusty, native)
+    ep = sample_dispersions(dispersions_of(gusty, sim.vehicle), batch)
     sim.fly(nominal)
     seconds = seconds_per_call(lambda: sim.fly(ep), CPU, 1.0)
     print(f"\n{batch} dispersed flights in gusts, float64\n  compiled  {seconds:7.3f} s   {1e3 * seconds / batch:.1f} ms each", flush=True)

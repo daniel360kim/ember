@@ -183,7 +183,7 @@ def test_the_run_holds_report_and_pictures(flown):
 
 
 def test_starting_tilts_are_spread_evenly_and_leave_the_nominal_flight_alone():
-    ep = starts(specification(Contender(name="none", controller=NoController()), flights=20_000, initial_tilt_deg=4.0))
+    ep = starts(specification(Contender(name="none", controller=NoController()), flights=20_000, initial_tilt_deg=4.0), CROOKED)
     size = np.degrees(ep.launch_tilt.norm(dim=-1).numpy())
     assert size[0] == 0.0 and 3.9 < size.max() < 4.0 and np.mean(size < 2.0) == pytest.approx(0.25, abs=0.01)
     assert abs(ep.launch_tilt.mean(0)).max() < 1e-3
@@ -216,6 +216,7 @@ def test_the_firmware_is_judged_by_its_steering(eager):  # noqa: F811
     comparison = compare(EvaluationSpec(vehicle=atlas_spec(), contenders=contenders, flights=1, seed=1))
     firmware, pid = (e.judged[0] for e in comparison.entrants)
     assert (firmware.outcome, pid.outcome) == ("held", "held") and len(firmware.tilt) == len(pid.tilt)
+    assert max(e.numbers["tilt_max_deg"] for e in (firmware, pid)) < 0.5
     # They coast to within some metres: how soon the rocket turns over after burnout depends on a tenth of a degree.
     assert firmware.numbers["apogee"] == pytest.approx(pid.numbers["apogee"], rel=0.1)
     assert comparison.report()["contenders"][0]["controller"]["opens_parachute"] is True, "the report names it as it was given"

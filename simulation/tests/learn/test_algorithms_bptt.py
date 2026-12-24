@@ -10,7 +10,8 @@ from small_runs import F64, atlas, lively_actor, make_env, training
 from ember_sim.learn.algorithms import bptt as module
 from ember_sim.learn.algorithms import make_algorithm
 from ember_sim.learn.algorithms.bptt import tame
-from ember_sim.spec import AscentTask, BpttSpec, DispersionSpec, PolicyNetSpec
+from ember_sim.sim.dispersion import usual_dispersions
+from ember_sim.spec import AscentTask, BpttSpec, PolicyNetSpec
 
 
 def test_gradient_of_a_window_matches_finite_differences_on_the_atlas(monkeypatch):
@@ -19,7 +20,7 @@ def test_gradient_of_a_window_matches_finite_differences_on_the_atlas(monkeypatc
     Without free play and without sensors, whose resolution would be a staircase: both have gradients that are not exact on purpose.
     """
     monkeypatch.setattr(module, "_LOUDEST", math.inf)
-    varied = DispersionSpec.typical()
+    varied = usual_dispersions(atlas().configurations[0].built.geometry)
     del varied.parameters["gimbal_backlash"]
     policy = PolicyNetSpec(hidden=[8], observations=["attitude_error", "body_rate", "previous_action"])
     env = make_env(training(AscentTask(start="flight"), envs=2, policy=policy, randomization=varied), atlas(free_play=False), dtype=F64)

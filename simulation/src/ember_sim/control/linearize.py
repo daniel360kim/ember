@@ -113,7 +113,8 @@ def _held_upright(plant: "Plant", t: Tensor, x: Tensor, u: Tensor, ctx: EpisodeC
     before = u[twice]
     out = plant.evaluate(t[twice], torch.cat([x, x + faster]), before, rows(ctx, twice))
     trim = _trimmed(plant, out, before)
-    push = (trim - before)[:, :2] * out.thrust.force_b[:, 2:3] / out.mass.mass      # sideways, by the nozzle in its new place
+    moved = (trim - before)[:, :2] * (plant.servo.travel if plant.servo is not None else 0.0)
+    push = moved * out.thrust.force_b[:, 2:3] / out.mass.mass       # sideways, by the nozzle in its new place
     accel, resisted = (out.accel_w + torch.nn.functional.pad(push, (0, 1))).chunk(2)
     lifted = torch.cummax((accel[:, 2:] > 0).to(t.dtype), dim=0).values
     creep = out.xdot[:count, S.POS] - x[:, S.VEL]
@@ -160,11 +161,11 @@ def rows(value: Any, index: Any) -> Any:
 
 
 def _trimmed(plant: "Plant", out: PlantOutput, u: Tensor) -> Tensor:
-    """The deflection that cancels the pitch and yaw acceleration left without it, as far as there is thrust."""
+    """The command that cancels the pitch and yaw acceleration left without it, as far as there is thrust."""
     if plant.servo is None:
         return u
     lever = out.mass.cg[:, 2:3] - plant.mass.pivot[:, 2:3]
-    gain = out.thrust.force_b[:, 2:3] * lever / out.mass.inertia.diagonal(dim1=1, dim2=2)[:, :2]
+    gain = out.thrust.force_b[:, 2:3] * lever / out.mass.inertia.diagonal(dim1=1, dim2=2)[:, :2] * plant.servo.travel.flip(1)
     turn = torch.stack([u[:, 1], -u[:, 0]], dim=-1)
     turn = (gain * turn - out.omega_dot[:, :2]) * gain / (gain**2 + _WEAK**2)
     gimbal = torch.stack([-turn[:, 1], turn[:, 0]], dim=-1).clamp(-plant.servo.limit, plant.servo.limit)

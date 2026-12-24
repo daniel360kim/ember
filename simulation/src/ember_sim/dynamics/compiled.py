@@ -1623,7 +1623,7 @@ def _some_conditions(plant: Plant, rows: int, dtype: torch.dtype) -> tuple[Tenso
     generator = torch.Generator().manual_seed(0)
     uniform = lambda low, high, size: low + (high - low) * torch.rand(rows, size, generator=generator, dtype=dtype)  # noqa: E731
     normal = lambda spread, size: spread * torch.randn(rows, size, generator=generator, dtype=dtype)  # noqa: E731
-    ep = EpisodeParams(torch.cat([uniform(*(p.spread or (p.nominal, p.nominal)), p.size) for p in PARAMS], dim=-1))
+    ep = EpisodeParams(torch.cat([uniform(*p.spread, p.size) for p in PARAMS], dim=-1))
     ctx = plant.context(ep)
     t = uniform(0.0, 5.0, 1)
     x = torch.cat([

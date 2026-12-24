@@ -22,6 +22,7 @@ from ..learn.policy import checkpoint_path
 from ..sim.assemble import build_loop
 from ..sim.dispersion import sample_dispersions
 from ..sim.flight import FlightSimulator
+from ..sim.mission import dispersions_of
 from ..sim.result import Flight, FlightEvent
 from ..sim.statistics import GENTLE
 from ..sim.vehicle import compile_vehicle, find_vehicle
@@ -31,7 +32,6 @@ from .firmware import FirmwareController, check_launch
 
 if TYPE_CHECKING:
     from ..runs import RunStore
-    from ..sim.vehicle import Vehicle
 
 _ON_THE_GROUND = 12.0       # s for which the flight computer is watched after touchdown. It takes 5 to be sure of it, and may start over once
 _LATE = 0.25                # s, difference between two events that is worth a remark
@@ -74,7 +74,7 @@ def rehearse(mission: MissionSpec, *, number: int = 0, store: "RunStore | None" 
     loop = build_loop(vehicle, estimator=EstimatorSpec(type="mahony"), guidance=GuidanceSpec(), controller=computer, dt=dt)
     settings = mission.simulation.model_copy(update={"stop": "landing", "dtype": "float64", "device": None})
     simulator = FlightSimulator(vehicle, settings, mission.launch, loop, rhs=CompiledPlant, ground_time=_ON_THE_GROUND)
-    ep = sample_dispersions(mission.dispersions, number + 1, mission.seed).index(slice(number, None))
+    ep = sample_dispersions(dispersions_of(mission, vehicle), number + 1, mission.seed).index(slice(number, None))
 
     flight = simulator.fly(ep, seed=mission.seed, numbers=[number])[0]
     moments = [Moment(e.detail, e.time, e.altitude, e.speed) for e in flight.events if e.name == "flight_computer"]

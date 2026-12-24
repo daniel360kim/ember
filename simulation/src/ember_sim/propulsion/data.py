@@ -289,6 +289,39 @@ def motor_from_curve(designation: str, manufacturer: str, time, thrust, *, prope
     )
 
 
+def curve_of(motor: MotorData) -> ThrustCurve:
+    """The motor as a thrust curve for a vehicle file, from which :func:`motor_from_spec` makes the same motor again.
+
+    A grain is told by its moments of inertia. Of one that is no cylinder comes the cylinder with the same ones at ignition and
+    when half of it has burnt.
+    """
+    time, thrust = _corners(motor.time, motor.thrust)
+    half = int(np.argmin(np.abs(motor.prop_mass - 0.5 * motor.prop_mass[0])))
+    left = motor.prop_mass[half] / motor.prop_mass[0]
+    first, later = 2.0 * motor.prop_inertia[[0, half], 1] / motor.prop_mass[[0, half]]      # sum of the squares of both radii
+    burns_forward = motor.prop_cg[half] > motor.prop_cg[0] + 1e-6
+    ring = first if burns_forward else (later - first) / (1.0 - left)                       # their difference at ignition
+    outer, port = (2.0 * math.sqrt(max(0.5 * (first + sign * ring), 0.0)) for sign in (1.0, -1.0))
+    length = math.sqrt(12.0 * (motor.prop_inertia[0, 0] - 0.5 * motor.prop_inertia[0, 1]) / motor.prop_mass[0])
+    centre = float(motor.prop_cg[0])
+    digits = lambda value: float(f"{value:.9g}")  # noqa: E731  nanometres
+    return ThrustCurve(
+        name=motor.designation, manufacturer=motor.manufacturer, time=time.tolist(), thrust=thrust.tolist(), propellant_mass=motor.propellant_mass,
+        total_mass=motor.total_mass, diameter=motor.diameter, length=motor.length, burn="end" if burns_forward else "core",
+        propellant_diameter=digits(min(outer, motor.diameter)), core_diameter=digits(port),
+        propellant_length=digits(min(length, 2.0 * centre, 2.0 * (motor.length - centre))), propellant_offset=digits(centre),
+        exit_diameter=digits(motor.exit_diameter), case_cg=digits(motor.case_cg), case_inertia=tuple(motor.case_inertia.tolist()),
+    )
+
+
+def _corners(time: np.ndarray, value: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Without the samples that lie on a straight line between their neighbours, such as those of :func:`subdivide`."""
+    slope = np.diff(value) / np.diff(time)
+    bends = np.abs(np.diff(slope)) > 1e-6 * np.abs(slope).max()
+    kept = np.concatenate([[True], bends, [True]])
+    return time[kept], value[kept]
+
+
 def motor_from_spec(spec: ThrustCurve, exit_diameter: float | None = None, **about) -> MotorData:
     """Motor from a ``ThrustCurve`` specification, with the defaults its fields document."""
     grain_length = spec.propellant_length or spec.length

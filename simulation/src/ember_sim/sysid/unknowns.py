@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, replace
-from typing import Sequence
+from typing import Mapping, Sequence
 
 import numpy as np
 
@@ -55,8 +55,11 @@ def components(p: ParamDef) -> tuple[str, ...]:
     return () if p.size == 1 else ENU if p.name == "wind_offset" else XYZ[:p.size]
 
 
-def episode_unknowns(names: Sequence[str]) -> list[Unknown]:
-    """The components of episode parameters by name: ``thrust_scale``, ``wind_offset`` for all three of it, ``wind_offset.east`` for one."""
+def episode_unknowns(names: Sequence[str], spreads: Mapping[str, tuple[float, float]]) -> list[Unknown]:
+    """The components of episode parameters by name: ``thrust_scale``, ``wind_offset`` for all three of it, ``wind_offset.east`` for one.
+
+    ``spreads`` are the usual ones of the vehicle, see ``sim.dispersion.usual_spreads``.
+    """
     found: dict[str, Unknown] = {}
     for name in names:
         whole, _, part = name.partition(".")
@@ -72,12 +75,12 @@ def episode_unknowns(names: Sequence[str]) -> list[Unknown]:
             raise ValueError(f"{whole!r} has {f'the components {", ".join(parts)}' if parts else 'no components'}, not {part!r}")
         for k, label in enumerate(parts or [""]):
             if not part or part == label:
-                unknown = _unknown(p, f"{whole}.{label}" if label else whole, k)
+                unknown = _unknown(p, spreads[whole], f"{whole}.{label}" if label else whole, k)
                 found[unknown.name] = unknown
     return list(found.values())
 
 
-def given_unknowns(asked: Sequence[Unknown], *, weighed: bool, weather_known: bool) -> list[Unknown]:
+def given_unknowns(asked: Sequence[Unknown], spreads: Mapping[str, tuple[float, float]], *, weighed: bool, weather_known: bool) -> list[Unknown]:
     """What a simulation takes from the vehicle file and the weather report, but nobody knows exactly: mass, wind and rail.
 
     Whoever takes them for exact blames thrust and drag for them. What only shows in combination with something
@@ -86,12 +89,12 @@ def given_unknowns(asked: Sequence[Unknown], *, weighed: bool, weather_known: bo
     names = {u.name for u in asked}
     doubts = {"dry_mass_scale": _WEIGHED if weighed else None, "wind_offset.east": _FORECAST if weather_known else None,
               "wind_offset.north": _FORECAST if weather_known else None, "launch_tilt.x": None, "launch_tilt.y": None}
-    return [u if (spread := doubts[u.name]) is None else replace(u, spread=spread) for u in episode_unknowns(list(doubts)) if u.name not in names]
+    return [u if (spread := doubts[u.name]) is None else replace(u, spread=spread) for u in episode_unknowns(list(doubts), spreads) if u.name not in names]
 
 
-def _unknown(p: ParamDef, name: str, component: int) -> Unknown:
-    """The usual spread of a parameter, as given for randomization, counts as one standard deviation."""
-    low, high = p.spread
+def _unknown(p: ParamDef, spread: tuple[float, float], name: str, component: int) -> Unknown:
+    """The usual ``spread`` of a parameter, as given for randomization, counts as one standard deviation."""
+    low, high = spread
     if p.unit == "x" and low > 0.0:
         return Unknown(name, "x", p.nominal, max(abs(math.log(low)), abs(math.log(high))), True, (0.0, math.inf), p.name, component)
     # Delays, free play and wind factors cannot be negative.

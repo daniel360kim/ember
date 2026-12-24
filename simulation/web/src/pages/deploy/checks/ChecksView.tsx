@@ -4,6 +4,7 @@ import { Button, StatusDot, SuccessIcon, tip, useCommands, type Tone } from "../
 import { useStartBatch } from "../batch/flown";
 import type { Board } from "../board";
 import { DownloadAll } from "../code/CodeView";
+import { CopyLine } from "../code/Installing";
 import { useChosen } from "../data";
 import styles from "../deploy.module.css";
 import { checksOf, verdictOn, type Check, type CheckState, type CheckView } from "./checks";
@@ -21,7 +22,7 @@ export function RunChecks({ board, schemas }: ChecksProps) {
   const many = useStartBatch(board, schemas);
   const [missing, few] = [rehearsal === null || rehearsal instanceof Error, batch === null || batch instanceof Error];
   const busy = flying.one || flying.many || many.busy;
-  const ready = obstacle === null && choice.conditions !== null && many.ready;
+  const ready = obstacle === null && choice.conditions !== null;
   const run = () => {
     if (missing) one.start();
     if (few) many.start();
@@ -72,7 +73,7 @@ export function ChecksView({ board, schemas, onShow }: ChecksProps & { onShow: (
 
 const MORE: Record<CheckView, string> = { code: "Read it", flight: "Look at it", flights: "Look at them" };
 
-function Line({ check: { title, state, grave, text, detail, view }, onShow }: { check: Check; onShow: (view: CheckView) => void }) {
+function Line({ check: { title, state, grave, text, detail, code, view }, onShow }: { check: Check; onShow: (view: CheckView) => void }) {
   const { tone, label } = STATES[state];
   return (
     <li data-state={state}>
@@ -88,6 +89,7 @@ function Line({ check: { title, state, grave, text, detail, view }, onShow }: { 
           </button>
         )}
       </p>
+      {code && <CopyLine text={code} what="Line" />}
     </li>
   );
 }

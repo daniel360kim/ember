@@ -1,7 +1,6 @@
 import type { MissionSpec, VehicleSpec } from "../../../api/specs";
-import type { FieldError, JsonSchema, ParameterInfo, Tool } from "../../../api/types";
+import type { FieldError, JsonSchema, Tool } from "../../../api/types";
 import { controllerText, isSteered } from "../../../domain/controllers";
-import { typicalDispersions } from "../../../domain/parameters";
 import { windText } from "../../../domain/weather";
 import { emptyValue, modelShape, shapeOf } from "../../../form/schema";
 import { formatNumber, plural } from "../../../lib/format";
@@ -22,7 +21,7 @@ export function defaultMission(schema: JsonSchema, vehicle: VehicleSpec, length:
   const { vehicle: _, ...blank } = emptyValue(shapeOf(schema)) as MissionSpec;
   const wind = { ...blank.environment.wind, model: "power_law" as const, speed: 2.5 };
   const launch = { ...blank.launch, mode: "rail" as const, rail_length: guideFor(length) };
-  const common = { ...blank, name: "", dispersions: { enabled: true, parameters: {} } };
+  const common = { ...blank, name: "" };
   if (!isSteered(vehicle)) return { ...common, environment: { ...blank.environment, wind }, launch: { ...launch, elevation_deg: 85, azimuth_deg: wind.from_deg } };
   return {
     ...common,
@@ -49,12 +48,11 @@ export function variableGroups(mission: Mission, vehicle: VehicleSpec): string[]
 
 export const FLIGHTS = 200;
 
-/** Turns one flight into a batch of `flights`, or back. What varies is kept, and starts as everything that matters. */
-export function withFlights(mission: Mission, flights: number, vehicle: VehicleSpec, parameters: readonly ParameterInfo[]): Mission {
-  if (flights === 1 || Object.keys(mission.dispersions.parameters).length > 0) return { ...mission, flights };
-  const groups = variableGroups(mission, vehicle);
-  return { ...mission, flights, dispersions: { enabled: true, parameters: typicalDispersions(parameters.filter((p) => groups.includes(p.group))) } };
-}
+/** Turns one flight into a batch of `flights`, or back. What somebody has said about the differences is kept. */
+export const withFlights = (mission: Mission, flights: number): Mission => ({ ...mission, flights, dispersions: varies(mission) ? mission.dispersions : null });
+
+/** Whether somebody has said what varies. */
+export const varies = ({ dispersions }: Pick<Mission, "dispersions">): boolean => dispersions !== null && Object.keys(dispersions.parameters).length > 0;
 
 /** Whether a mistake belongs to this part of the document. */
 export const isUnder = (path: string, root: string): boolean => path === root || path.startsWith(`${root}.`);
@@ -80,7 +78,7 @@ export function problemsOf(mission: Mission, vehicle: VehicleSpec, tools: Partia
   if ((atmosphere.model === "profile" || wind.model === "profile") && atmosphere.profile.length < 2) at("environment.atmosphere", "There is no weather yet. Load it, or set the wind by hand");
   if (wind.model === "log" && wind.reference_height <= wind.roughness_length) at("environment.wind.reference_height", "Must be above the roughness length");
   if (flights > 1) {
-    for (const [name, { distribution, low, high }] of Object.entries(dispersions.parameters)) {
+    for (const [name, { distribution, low, high }] of Object.entries(dispersions?.parameters ?? {})) {
       const highs = [high ?? low].flat();
       if (distribution !== "fixed" && [low].flat().some((v, i) => (highs[i] ?? highs[0]!) < v)) at(`dispersions.parameters.${name}.high`, "Lies below the lower limit");
     }

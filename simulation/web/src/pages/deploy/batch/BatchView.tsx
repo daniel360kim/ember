@@ -32,8 +32,8 @@ interface BatchProps {
 }
 
 export function FlyMany({ board, schemas }: BatchProps) {
-  const { flights, busy, obstacle, ready, start } = useStartBatch(board, schemas);
-  const disabled = obstacle !== null || !ready;
+  const { flights, busy, obstacle, start } = useStartBatch(board, schemas);
+  const disabled = obstacle !== null;
   useCommands([{ id: "deploy.many", section: "Deploy", title: `Rehearse ${flights} flights`, icon: DeployIcon, keys: "mod+enter", disabled: disabled || busy, run: start }]);
   return (
     <span {...tip(obstacle ? sentence(obstacle) : "Everything varies as much as it does from one real flight to the next", { keys: obstacle ? undefined : "mod+enter" })}>

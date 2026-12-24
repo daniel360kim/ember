@@ -46,7 +46,8 @@ if TYPE_CHECKING:
 
 _STEP = 1e-4            # difference step for the controller, in the SI unit of each of its inputs
 _FASTEST = 1e-3         # what is left of a mode after one tick, below which it is delay and not dynamics
-_TINY = 1e-9            # relative size of a coupling that is rounding error
+_LASTING = 0.999        # what is left of a mode after one tick, from which on it may never die out
+_TINY = 1e-6            # relative size of a coupling that is rounding error; firmware and networks on board compute in single precision
 _WARM_UP = 0.5          # s of flight that fill the memories of filters and policies
 _RESPONSE = 2.0         # s, length of the step response
 _TURN = np.array([[0.0, 1.0], [-1.0, 0.0]])  # nozzle command (dx, dy) to the channels described above
@@ -130,8 +131,8 @@ class LoopModel:
 
     def round_trip(self, i: int) -> "RoundTrip":
         """The transfer from ``v`` round to ``turn`` at one instant."""
-        moved = _reached(self.a[i], self.b[i])
-        return RoundTrip(self.dt, moved.T @ self.a[i] @ moved, moved.T @ self.b[i], self.c[i] @ moved)
+        kept = _without_idle(self.a[i], self.b[i])
+        return RoundTrip(self.dt, kept.T @ self.a[i] @ kept, kept.T @ self.b[i], self.c[i] @ kept)
 
     def step_response(self, i: int) -> dict[str, np.ndarray]:
         closed, push = self.a[i] + self.b[i] @ self.c[i], self.e[i] + self.b[i] @ self.d[i]
@@ -143,6 +144,22 @@ class LoopModel:
             "step_time": np.arange(len(history)) * self.dt,
             "step_tilt": history[:, tilt, [0, 1]], "step_nozzle": history[:, nozzle, [0, 1]] * [1.0, -1.0],
         }
+
+
+def _without_idle(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """Orthonormal basis of the states without the modes that last and that the input never moves.
+
+    Only among the few modes that last is looked for idle ones. Which of all modes the input moves cannot be told: a policy that
+    remembers its last observations hands them on from tick to tick, and after a dozen steps rounding errors look like something moved.
+    """
+    t, q, count = scipy.linalg.schur(a.T, output="real", sort=lambda real, imaginary: math.hypot(real, imaginary) > _LASTING)
+    lasting = q[:, :count]      # lasting.T @ a = t[:count, :count].T @ lasting.T
+    return _others(lasting @ _others(_reached(t[:count, :count].T, lasting.T @ b)))
+
+
+def _others(basis: np.ndarray) -> np.ndarray:
+    """Orthonormal basis of all that is at right angles to an orthonormal ``basis``."""
+    return np.linalg.qr(basis, mode="complete")[0][:, basis.shape[1]:]
 
 
 def _reached(a: np.ndarray, start: np.ndarray) -> np.ndarray:
@@ -160,9 +177,9 @@ def _reached(a: np.ndarray, start: np.ndarray) -> np.ndarray:
 
 @dataclass(frozen=True)
 class RoundTrip:
-    """``-L`` as a system with only those modes that the command moves.
+    """``-L`` as a system without idle modes, which last although the command does not move them.
 
-    The others do whatever they do, loop or no loop. An attitude estimate that integrates the gyro, for
+    They do whatever they do, loop or no loop. An attitude estimate that integrates the gyro, for
     example, never loses the error it started with. That is no instability of the loop.
     """
 
@@ -249,6 +266,9 @@ class Surroundings:
     before: list[tuple[NavState, Reference]]            # and what it has seen in the ticks before, oldest first
 
     def closed_by(self, controller: Controller) -> LoopModel:
+        if not controller.numeric_memory:
+            raise ValueError("what this controller remembers is a heap of bytes, which has no slope, so its loop cannot be analysed. "
+                             "Of a policy on board analyse the policy itself, a controller of the type 'policy'")
         controller = _precise(controller)
         memory = controller.initial_memory(len(self.step.time), dtype=torch.float64)
         with torch.no_grad():

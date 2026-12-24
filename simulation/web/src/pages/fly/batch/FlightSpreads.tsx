@@ -1,4 +1,6 @@
 import { useMemo, type CSSProperties } from "react";
+import type { Analysis } from "../../../api/types";
+import { parametersFor, typicalDispersions } from "../../../domain/parameters";
 import { useParameters } from "../../../state/catalog";
 import type { Flown } from "../replay/facts";
 import styles from "../fly.module.css";
@@ -6,10 +8,11 @@ import { deviationsOf } from "./batch";
 
 const MOST = 6;
 
-/** What chance dealt to one flight of a batch: the parameters that were furthest from the middle. */
-export function FlightSpreads({ flown }: { flown: Flown }) {
+/** What chance dealt to one flight of a batch: the parameters that were furthest from the middle. `analysis`: of its vehicle. */
+export function FlightSpreads({ flown, analysis }: { flown: Flown; analysis: Analysis | null }) {
   const { data: known } = useParameters();
-  const deviations = useMemo(() => (known ? deviationsOf(flown.flight.parameters, known, flown.mission.dispersions.parameters) : []), [flown, known]);
+  const { dispersions } = flown.mission;
+  const deviations = useMemo(() => (known && analysis ? deviationsOf(flown.flight.parameters, known, dispersions?.parameters ?? typicalDispersions(parametersFor(known, analysis))) : []), [flown, known, analysis]);
   if (deviations.length === 0) return null;
   return (
     <section className={styles.spreads}>

@@ -39,6 +39,7 @@ from ..core.params import PARAMS, EpisodeParams, param_slice
 from ..runs import Run, Snapshot
 from ..spec.control import FirmwareSpec
 from ..spec.jobs import Contender, EvaluationSpec
+from ..spec.mission import DispersionSpec
 from ..spec.simulation import SimulationSpec
 from .factory import build_controller
 from .linearize import require_gimbal
@@ -153,6 +154,7 @@ class Comparison:
     """
 
     def __init__(self, spec: EvaluationSpec, *, base_dir: str | Path | None = None):
+        from ..sim.dispersion import usual_dispersions
         from ..sim.vehicle import compile_vehicle, find_vehicle
 
         names = [c.name for c in spec.contenders]
@@ -162,7 +164,7 @@ class Comparison:
         self.spec = spec
         self.vehicle = compile_vehicle(design, spec.environment, spec.launch, base_dir=folder)
         self.gimbal_limit = math.radians(require_gimbal(self.vehicle).limit_deg)
-        self.parameters = starts(spec)
+        self.parameters = starts(spec, spec.dispersions or usual_dispersions(self.vehicle.configurations[0].built.geometry, "recovery"))
         nominal, given = EpisodeParams.nominal(1, dtype=torch.float64).data, self.parameters.data
         self.varied = [p.name for p in PARAMS if bool((given[:, param_slice(p.name)] != nominal[:, param_slice(p.name)]).any())]
         self.entrants = [Entrant(c.name, simulator, [], []) for c, simulator in zip(spec.contenders, self._simulators(base_dir))]
@@ -362,11 +364,11 @@ def compare(spec: EvaluationSpec, *, base_dir: str | Path | None = None, progres
     return comparison
 
 
-def starts(spec: EvaluationSpec) -> EpisodeParams:
+def starts(spec: EvaluationSpec, dispersions: DispersionSpec) -> EpisodeParams:
     """Episode parameters of all flights. The starting tilt goes on top of what ``launch_tilt`` disperses."""
     from ..sim.dispersion import sample_dispersions
 
-    ep = sample_dispersions(spec.dispersions, spec.flights, spec.seed)
+    ep = sample_dispersions(dispersions, spec.flights, spec.seed)
     u = np.random.default_rng([spec.seed % 2**32, 1]).random((spec.flights, 2))
     size, angle = math.radians(spec.initial_tilt_deg) * np.sqrt(u[:, 0]), 2.0 * np.pi * u[:, 1]      # evenly spread over a disc
     size[0] = 0.0

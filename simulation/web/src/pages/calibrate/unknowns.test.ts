@@ -42,5 +42,5 @@ test("names of parameters, also inside texts of the server", () => {
   expect(unknownLabel("gimbal_bias.x")).toBe("Gimbal zero, x");
   expect(unknownLabel("barometer lag")).toBe("barometer lag");
   expect(withLabels("ca_scale = 1.4 is 3.2 times its usual spread away; see gimbal_gain.y and time_offset")).toBe("drag = 1.4 is 3.2 times its usual spread away; see gimbal travel, y and time_offset");
-  expect(kindOf("wind_offset.east", [{ name: "wind_offset", size: 3, nominal: 0, unit: "m/s", group: "air", doc: "", spread: null }])).toEqual({ unit: "m/s", usual: 0 });
+  expect(kindOf("wind_offset.east", [{ name: "wind_offset", size: 3, nominal: 0, unit: "m/s", group: "air", doc: "", spread: [-3, 3] }])).toEqual({ unit: "m/s", usual: 0 });
 });

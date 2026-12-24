@@ -41,9 +41,9 @@ def steering(design: "Design", aero: "AeroForces") -> dict[str, Any] | None:
 
     Returns:
         ``pivot`` of the gimbal from the tail of the complete vehicle, m; ``speed`` (m/s) with ``aero`` and
-        ``gimbal``, the moments in N m per degree of angle of attack
-        and of deflection, ``aero`` positive when it turns the rocket over. ``top_speed`` is where the burn
-        ends; None for a motor that is not lit on the pad. Up to there, ``min_gain`` is the smallest
+        ``gimbal``, the moments in N m per degree of angle of attack and of commanded deflection, the latter about
+        the axis for which it is weaker; ``aero`` is positive when it turns the rocket over. ``top_speed`` is where
+        the burn ends; None for a motor that is not lit on the pad. Up to there, ``min_gain`` is the smallest
         proportional gain that holds the rocket, degree per degree, ``max_incidence_deg`` the angle of attack
         it can come back from, and ``growth_rate`` (1/s) how fast it falls over without control.
         ``balance_speed`` is where both moments are equal, None when that is far beyond the top speed.
@@ -135,7 +135,7 @@ class _Burn:
         self.thrust, steered = thrust.sum(1), thrust[:, own].sum(1)
         # A swinging motor also moves the CG, away from the line of thrust.
         aside = (turned.cg - state.cg).numpy()[:, 0] / _SMALL
-        self.gimbal = steered * (self.cg - pivot) - self.thrust * aside
+        self.gimbal = min(gimbal.travel) * (steered * (self.cg - pivot) - self.thrust * aside)
         impulse = np.append(0.0, np.cumsum(0.5 * (steered[1:] + steered[:-1]) * np.diff(self.time)))
         self.dying = float(np.interp(_STEERS * impulse[-1], impulse, self.time))
         self.liftoff = float(self.time[np.argmax(self.thrust > self.mass * G0)])

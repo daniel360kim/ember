@@ -14,6 +14,7 @@ from flight_vehicles import F64, chute, motor, simulator, stage, vehicle
 from ember_sim.control.base import Controller, Orders
 from ember_sim.control.guidance_base import HoldVertical
 from ember_sim.core.math3d import quat_error
+from ember_sim.core.param_defs import PARAMS
 from ember_sim.dynamics import compiled
 from ember_sim.dynamics.compiled import CompiledPlant
 from ember_sim.dynamics.interfaces import NEVER
@@ -24,7 +25,7 @@ from ember_sim.sim.adaptive import IntegrationError
 from ember_sim.sim.dispersion import sample_dispersions
 from ember_sim.sim.flight import FlightSimulator, FlightStopped
 from ember_sim.sim.loop import ActuatorChain, ClosedLoop
-from ember_sim.spec import DispersionSpec, EnvironmentSpec, LaunchSpec, PhysicsOptions
+from ember_sim.spec import Dispersion, DispersionSpec, EnvironmentSpec, LaunchSpec, PhysicsOptions
 from ember_sim.spec.environment import Gust, Turbulence, Wind
 from ember_sim.spec.vehicle import Avionics, FinSet, Gimbal, Ignition
 
@@ -159,7 +160,9 @@ def both_ways(cache):
 
 
 def scattered(rows, dtype=F64):
-    return sample_dispersions(DispersionSpec.typical(), rows, 5, dtype=dtype)
+    """Every parameter varied over its usual spread."""
+    usual = DispersionSpec(parameters={p.name: Dispersion(low=p.spread[0], high=p.spread[1]) for p in PARAMS})
+    return sample_dispersions(usual, rows, 5, dtype=dtype)
 
 
 def assert_native(sim, ticks=True):

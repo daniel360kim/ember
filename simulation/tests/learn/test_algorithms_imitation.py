@@ -19,7 +19,7 @@ FLYING = AscentTask(start="flight", initial_tilt_deg=3.0)
 
 def student(policy: PolicyNetSpec, *, envs: int = 8, estimator: str = "truth", task: AscentTask = FLYING, randomization: DispersionSpec | None = None,
             iterations: int = 100, compile: bool = False, **algorithm):
-    spec = training(task, envs=envs, estimator=estimator, policy=policy, randomization=randomization or DispersionSpec.typical())
+    spec = training(task, envs=envs, estimator=estimator, policy=policy, randomization=randomization)
     env = make_env(spec, compile=compile)
     torch.manual_seed(0)
     actor = ActorNet(policy, env.obs_dim, env.act_dim)

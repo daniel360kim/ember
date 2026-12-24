@@ -41,7 +41,7 @@ test("a verdict is about what is sure", () => {
 });
 
 test("the sign of an estimate decides about the words", () => {
-  expect(plain(clauseOf(estimate("ca_scale", "x", 0.105, 1.5, 0.02)))).toBe("the drag is 17 % higher than computed");
+  expect(plain(clauseOf(estimate("ca_scale", "x", 0.105, 1.5, 0.02)))).toBe("the drag is 17 % higher than in the vehicle file");
   // Positive about world x leans to the south, positive about y to the east: ember_sim/dynamics/plant.py, LaunchGuide.
   expect(clauseOf(estimate("launch_tilt.x", "rad", 0.0175, 1, 0.001))).toContain("further to the south");
   expect(clauseOf(estimate("launch_tilt.y", "rad", 0.0175, 1, 0.001))).toContain("further to the east");

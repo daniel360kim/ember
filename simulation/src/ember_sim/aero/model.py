@@ -82,6 +82,7 @@ class AeroForces(nn.Module):
         self.ref_area, self.ref_length = float(t.ref_area), float(t.ref_diameter)
         self.cp_override = t.cp_override
         self.correction: DatabaseCorrection | None = None
+        self.drag_factor = 1.0                          # on all of the axial force, that of the correction included
         self.by_mach = _Uniform(t.mach[1] - t.mach[0], t.channels)
         self.by_crossflow_mach = _Uniform(t.crossflow_step, t.crossflow)
         self._cuts = t.channel_sizes
@@ -155,8 +156,8 @@ class AeroForces(nn.Module):
             m = m - rigid[..., 1] + self.cp_override * rigid[..., 0]
         along, spin_drag = self._axial(flow, by_re, axial, exhaust_area, airbrake)
 
-        half_rho = -0.5 * air.density
-        normal, drag = half_rho * ep.cn_scale, half_rho * ep.ca_scale
+        half_rho, ca_scale = -0.5 * air.density, self.drag_factor * ep.ca_scale
+        normal, drag = half_rho * ep.cn_scale, half_rho * ca_scale
         q_s = -half_rho * v2 * self.ref_area
         f, m = normal * f, normal * (m + (ep.cp_shift - zc) * f)   # m about the CG from here on
         f_z = drag * along
@@ -169,7 +170,7 @@ class AeroForces(nn.Module):
         if self.correction is not None:
             df, dm, d_ca, d_cl = self.correction(mach, alpha, across / speed, zc - ep.cp_shift)
             f, m = f - q_s * ep.cn_scale * df, m - q_s * ep.cn_scale * dm
-            f_z = f_z - q_s * ep.ca_scale * d_ca
+            f_z = f_z - q_s * ca_scale * d_ca
             m_z = m_z + q_s * self.ref_length * d_cl
 
         force = torch.cat([f, f_z], dim=-1)

@@ -19,7 +19,7 @@ import numpy as np
 
 from ..loading import loading
 from ..runs import RunStore
-from ..spec import MissionSpec
+from ..spec import DispersionSpec, MissionSpec
 from . import container
 from .configs import buildable
 from .loops import located
@@ -83,7 +83,7 @@ class Previews:
 
         s = mission.simulation
         nominal = mission.model_copy(update={
-            "name": "", "flights": 1, "dispersions": mission.dispersions.corrections, "controller": located(mission.controller, self._store),
+            "name": "", "flights": 1, "dispersions": (mission.dispersions or DispersionSpec()).corrections, "controller": located(mission.controller, self._store),
             "simulation": s.model_copy(update={"output_rate": min(s.output_rate, RECORDED / s.t_max)}),
         })
         with buildable():

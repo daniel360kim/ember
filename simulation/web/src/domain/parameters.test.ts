@@ -1,10 +1,21 @@
 import { expect, test } from "vitest";
 import list from "../../mock/fixtures/parameters.json";
 import type { ParameterInfo } from "../api/types";
-import { correctionsIn, correctionText } from "./parameters";
+import { correctionsIn, correctionText, parametersFor, usualDispersions } from "./parameters";
+
+const registry = list as unknown as ParameterInfo[];
+
+test("what varies as usual depends on the rocket, in round numbers of the unit people see", () => {
+  const known = parametersFor(registry, { spreads: { cp_shift: [-0.0527, 0.0527] } });
+  const { parameters } = usualDispersions(known, ["motor", "aero", "air"]);
+  expect(parameters.cp_shift).toEqual({ distribution: "uniform", low: -0.053, high: 0.053 });
+  expect(parameters.thrust_scale).toMatchObject({ low: 0.95, high: 1.05 });
+  expect(parameters.wind_offset).toMatchObject({ low: [-3, -3, 0], high: [3, 3, 0] });
+  expect(parameters.gimbal_bias).toBeUndefined();
+});
 
 test("what holds for every flight is told as a difference", () => {
-  const text = (name: string, low: number | number[]) => correctionText((list as unknown as ParameterInfo[]).find((p) => p.name === name)!, { distribution: "fixed", low, high: null });
+  const text = (name: string, low: number | number[]) => correctionText(registry.find((p) => p.name === name)!, { distribution: "fixed", low, high: null });
   expect(text("thrust_scale", 0.965)).toBe("Thrust -3.5 %");
   expect(text("gimbal_bias", [0.0056, -0.0019])).toBe("Gimbal zero x +0.32°, y -0.11°");
   expect(text("gimbal_gain", [1, 0.9])).toBe("Gimbal travel y -10 %");

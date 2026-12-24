@@ -63,10 +63,10 @@ export function TuneRun({ run }: { run: RunInfo }) {
 /** Flies the gains of a search that was stopped too early for that against those it started from. */
 function Test({ config, summary }: { config: TuneConfig; summary: TuneSummary }) {
   const { busy, start } = useStart("evaluate");
-  const { name, vehicle, environment, estimator, guidance, dispersions, controller } = config;
+  const { name, vehicle, environment, launch, estimator, guidance, dispersions, controller } = config;
   const contenders = [{ name: `Before, ${designText(controller)}`, controller }, { name: `After, ${designText(summary.controller)}`, controller: summary.controller }];
   return (
-    <Button busy={busy} onClick={() => void start({ name: `Test of ${name}`, vehicle, environment, estimator, guidance, dispersions, contenders })}>
+    <Button busy={busy} onClick={() => void start({ name: `Test of ${name}`, vehicle, environment, launch, estimator, guidance, dispersions, contenders })}>
       Test them now
     </Button>
   );

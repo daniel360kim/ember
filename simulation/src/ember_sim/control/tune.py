@@ -5,7 +5,7 @@
     result = tune(TuneSpec.from_yaml(path), base_dir=path.parent)
     result.controller           # the specification of the best controller
 
-*What is minimised.* Candidates fly boosts from the pad in the training environment (``learn.env``), every flight
+*What is minimised.* Candidates fly boosts from pad or rod in the training environment (``learn.env``), every flight
 with a dispersed rocket, air and starting tilt of its own. What it costs is what it would cost a policy in
 training: mostly the squared tilt, a little nozzle work, and a lot if the rocket is lost. The objective blends
 the average over all flights with the average over the worst tenth, by ``robustness``.
@@ -172,11 +172,16 @@ class Trials:
     def __init__(self, spec: TuneSpec, candidates: int, *, rounds: int, base_dir: str | Path | None = None):
         """``rounds`` says how often :meth:`fly` will be called, which decides whether native code is worth building."""
         from ..learn.env import RocketVecEnv
+        from ..sim.vehicle import compile_vehicle, find_vehicle
 
+        if spec.launch.mode == "free":
+            raise ValueError("candidates are judged by whole boosts, which begin on the ground; choose the launch mode 'pad' or 'rail'")
+        design, folder = find_vehicle(spec.vehicle, base_dir)
+        vehicle = compile_vehicle(design, spec.environment, spec.launch, base_dir=folder)
         task = AscentTask(start="pad", initial_tilt_deg=_TILT, guidance=spec.guidance)
         training = TrainingSpec(vehicle=spec.vehicle, environment=spec.environment, task=task, randomization=spec.dispersions, estimator=spec.estimator,
                                 num_envs=candidates * spec.flights, seed=spec.seed, device="cpu", algorithm=BpttSpec(horizon=None), iterations=rounds)
-        self.env = RocketVecEnv(training, base_dir=base_dir, autoreset=False)
+        self.env = RocketVecEnv(training, vehicle, base_dir=base_dir, autoreset=False)
         self.candidates, self.flights, self.base_dir = candidates, spec.flights, base_dir
 
     def build(self, controller: ControllerSpec) -> Controller:
@@ -410,7 +415,7 @@ def run_job(run: Run) -> dict[str, Any]:
         run.message("the search has found nothing better than the starting point")
     contenders = [Contender(name="before", controller=spec.controller), Contender(name="after", controller=tuned.controller)]
     comparison = Comparison(EvaluationSpec(
-        vehicle=spec.vehicle, environment=spec.environment, estimator=spec.estimator, guidance=spec.guidance, contenders=contenders,
+        vehicle=spec.vehicle, environment=spec.environment, launch=spec.launch, estimator=spec.estimator, guidance=spec.guidance, contenders=contenders,
         dispersions=spec.dispersions, flights=_CHECKED, initial_tilt_deg=_TILT, seed=spec.seed + _FRESH))
     record(run, comparison, lambda fraction, text: run.progress(0.8 + 0.2 * fraction, text))
     return {

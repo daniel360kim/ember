@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from test_model_shapes import air, loads, model_rocket, rocket
 
-from ember_sim.aero import AeroDatabase, AeroPoint, build_aero, static_coefficients
+from ember_sim.aero import AeroDatabase, AeroPoint, build_aero, drag_breakdown, static_coefficients
 from ember_sim.aero.build import _inviscid_model
 from ember_sim.aero.coefficients import coefficients_at
 from ember_sim.aero.correction import FADE_ALPHA, FADE_MACH
@@ -195,6 +195,17 @@ def test_damping_still_comes_from_the_engineering_model(corrected, plain):
     v, w, cg = (3.0, 0.0, 150.0), (0.0, 2.0, 1.0), (0.0, 0.0, 0.2)
     added = [loads(m, v, w, cg).moment_b - loads(m, v, (0.0, 0.0, 0.0), cg).moment_b for m in (plain, corrected)]
     np.testing.assert_allclose(added[1], added[0], rtol=0.03)
+
+
+def test_the_drag_factor_of_a_vehicle_multiplies_all_of_the_drag(shape, plain, grid, corrected):
+    """That of the samples as well, and nothing else."""
+    mach, alpha = np.array([0.3, 0.75, 2.0]), np.radians([0.0, 7.0, 3.0])
+    for database, usual in ((grid, corrected), (None, plain)):
+        a, b = (static_coefficients(m, mach, alpha) for m in (build_aero(shape, AeroOptions(drag_factor=1.3), database), usual))
+        np.testing.assert_allclose(a["ca"], 1.3 * b["ca"], rtol=1e-9)
+        np.testing.assert_allclose(a["cn"], b["cn"], rtol=1e-9)
+    total = [float(sum(sum(part.values()) for part in drag_breakdown(m, 0.3).values())[0]) for m in (build_aero(shape, AeroOptions(drag_factor=1.3)), plain)]
+    assert total[0] == pytest.approx(1.3 * total[1]) and total[1] == pytest.approx(float(static_coefficients(plain, 0.3, 0.0)["ca"]), rel=1e-3)
 
 
 def test_parameters_act_on_the_corrected_model(corrected):

@@ -1,6 +1,6 @@
 import { api } from "../../../api/client";
 import type { DesignConstraint, OptimizationSpec, VehicleSpec } from "../../../api/specs";
-import type { Analysis, Note, RunInfo } from "../../../api/types";
+import type { Note, RunInfo } from "../../../api/types";
 import { notesFrom } from "../../../domain/notes";
 import { decimalsFor, formatFixed, plural, sentence } from "../../../lib/format";
 import { displayUnit, unitLabel, type UnitMeta } from "../../../lib/units";
@@ -186,14 +186,6 @@ export function remarksOf({ variables, designs, best, notes }: Study): { text: s
   return texts.length > 0 ? { text: texts.join(" "), pressing: edge !== "" || others.some(({ key }) => key === "fixed") } : null;
 }
 
-/** Says which components reach past an end of a design, though they did not in the rocket as it was. The server does not check that. */
-export function sticksOut(before: Pick<Analysis, "stations" | "length">, after: Pick<Analysis, "stations" | "length">): string | null {
-  const past = ({ stations, length }: typeof before, name: string) => (stations[name] ? Math.max(-stations[name][0], stations[name][1] - length) : 0);
-  const out = Object.keys(after.stations).filter((name) => past(after, name) > 1e-3 && past(before, name) <= 1e-3);
-  const most = 1e3 * Math.max(...out.map((name) => past(after, name)));
-  return out.length > 0 ? `${upper(out.join(" and "))} no longer fit${out.length > 1 ? "" : "s"} in: ${out.length > 1 ? "they reach" : "it reaches"} up to ${most.toFixed(0)} mm past the end of this rocket.` : null;
-}
-
 // --- comparing designs -----------------------------------------------------------------------------------------
 
 /** Something that designs can be laid out by: a metric, a dimension that was varied, or the round of the search. */
@@ -236,7 +228,7 @@ type Line = { x: number[]; y: number[] };
 
 /** Which of two values of the goal is better; negative if it is the first. */
 const compared = ({ name, target }: Study["objective"], a: number, b: number): number =>
-  name === "maximize_apogee" ? b - a : name === "target_apogee" ? Math.abs(a - target!) - Math.abs(b - target!) : a - b;
+  name.startsWith("maximize") ? b - a : name === "target_apogee" ? Math.abs(a - target!) - Math.abs(b - target!) : a - b;
 
 /**
  * The most that is to be had of the goal: along a limited metric for every value of it or better, and along the rounds of the

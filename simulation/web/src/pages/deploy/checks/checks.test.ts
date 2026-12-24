@@ -19,7 +19,7 @@ const REPORT = {
 
 type Side = FirmwareCheck["answers"][number]["toward"];
 const answers = (turns: Partial<Record<Side, number>>): FirmwareCheck["answers"] => (Object.keys(turns) as Side[]).map((toward) => ({ toward, lean_deg: 3, x_deg: -2.5, y_deg: 0, turn: turns[toward]! }));
-const FIRMWARE: FirmwareCheck = { launch: { time: 0.3, weakest_thrust: 0.5, problem: null }, answers: answers({ "+x": -3.5, "-x": -3.6, "+y": -3.5, "-y": -3.6 }) };
+const FIRMWARE: FirmwareCheck = { launch: { time: 0.3, weakest_thrust: 0.5, problem: null }, answers: answers({ "+x": -3.5, "-x": -3.6, "+y": -3.5, "-y": -3.6 }), linkage: null };
 const BATCH: Summary = { count: 100, never: 0, early: 0, atBurnout: 0, fast: 0, lost: 0, fastest: 12, delay: { min: 0.02, max: 0.4 } };
 
 /** A burn of 3 s, steered from 0.3 s on with `nozzle` degrees, 2 degrees off vertical at most. */
@@ -71,6 +71,15 @@ test("a policy that the flight computer cannot run is only that", () => {
   const groups = checksOf(evidence({ network: { ...HEADER, obstacle: "the policy sees velocity" } }));
   expect(groups.flatMap((g) => g.checks)).toHaveLength(1);
   expect(verdictOn(groups)).toMatchObject({ tone: "danger", title: "Not ready to fly", text: "Signals: the policy sees velocity." });
+});
+
+test("what the design knows about the linkage goes to the board, in a line to copy", () => {
+  const spec = { ...VEHICLE, stages: [{ motors: [{ gimbal: { limit_deg: 5, zero_deg: [0.5, -0.3], travel: [1.12, 1] } }], parts: [] }] } as unknown as VehicleSpec;
+  const line = { file: "servos.h", line: 52, old: "  AxisCal cal_x_{}, cal_y_{};", new: "  AxisCal cal_x_{92.68f, 5.357f, 1.0f}, cal_y_{91.80f, 6.000f, 1.0f};" };
+  expect(lines({ board: board("mahony", spec), firmware: { ...FIRMWARE, linkage: line } }).get("linkage")).toMatchObject({
+    state: "look", code: "AxisCal cal_x_{92.68f, 5.357f, 1.0f}, cal_y_{91.80f, 6.000f, 1.0f};",
+    text: "By the design, the thrust leans 0.5° towards +x and 0.3° towards −y when it is told to stand in the middle and turns 12 % further in x than it is told to. The board can make up for that, with this as line 52 of servos.h. Once it does, set the linkage in the design back to a straight one, or it counts twice.",
+  });
 });
 
 test("a nozzle that pushes the wrong way, or not alike, is found by what it does to the rocket", () => {

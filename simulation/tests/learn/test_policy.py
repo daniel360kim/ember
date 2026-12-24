@@ -207,7 +207,7 @@ def test_policy_controller_repeats_the_environment_bit_by_bit(task, estimator, p
     env = make_env(training(task, envs=3, estimator=estimator, policy=policy), dtype=F64)
     env._generator = None                       # no sensor noise, which neither side could repeat
     draw = torch.Generator().manual_seed(1)
-    env._state = env._episodes(3, draw, 1.0)
+    env.state = env._episodes(3, draw, 1.0)
     s, plant, actor = env.state, env.plant, lively_actor(env)
     controller = env.controller(actor)
     loop = build_loop(atlas(task.type), estimator=env.spec.estimator, guidance=env.task.guidance, controller=controller)
@@ -217,8 +217,8 @@ def test_policy_controller_repeats_the_environment_bit_by_bit(task, estimator, p
     with torch.no_grad():
         for k in range(24):
             action, hidden = actor(obs, hidden)
-            obs = env._advance(env._state, action, None)
-            env._state, obs = obs[0], obs[0].obs
+            obs = env._advance(env.state, action, None)
+            env.state, obs = obs[0], obs[0].obs
 
             command, memory.controller = loop.controller(nav, ref, memory.controller)
             if env.task.lights_motor:

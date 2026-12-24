@@ -226,8 +226,9 @@ class Rollouts(nn.Module):
         return torch.cat([nozzle, nozzle.new_zeros(len(nozzle), others)], dim=-1) if others else nozzle
 
     def _context(self, misaligned: Tensor) -> EpisodeContext:
-        n = len(misaligned)
-        ep = EpisodeParams(self.episode.expand(n, -1)).replace(gimbal_bias=misaligned)
+        """``misaligned`` is an angle of the servos, and has the zero in it that the vehicle file knows of."""
+        n, servo = len(misaligned), self.plant.servo
+        ep = EpisodeParams(self.episode.expand(n, -1)).replace(gimbal_bias=misaligned * servo.travel - servo.zero)
         return EpisodeContext(ep, self.t_ignite.expand(n, -1), misaligned.new_zeros(n, 1), self.t_deploy.expand(n, -1), self.fill_time.expand(n, -1))
 
 
