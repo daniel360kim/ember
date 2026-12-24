@@ -35,7 +35,7 @@ const RECENT = 5;
 /** Everybody who could take part. `schema`: of a mission. `again`: an earlier comparison to repeat. */
 export function entrantsFor(schema: JsonSchema, design: Design, saved: readonly SavedDesign[], trainings: readonly RunInfo[], again: CompareSettings["again"] = null): EntrantGroup[] {
   const plain = emptyValue(modelShape(schema, "PidSpec")) as ControllerSpec;
-  const standard = STANDARD.map((id) => KINDS.find((k) => k.id === id)!).map((kind): Entrant => ({ id: `standard:${kind.id}`, name: kind.name, about: "", controller: switchKind(schema, kind, plain), estimator: null }));
+  const standard = STANDARD.map((id) => KINDS.find((k) => k.id === id)!).map((kind): Entrant => ({ id: `standard:${kind.id}`, name: kind.name, about: kind.type === "firmware" ? "its steering only" : "", controller: switchKind(schema, kind, plain), estimator: null }));
   const trained = trainings.filter((run) => run.status !== "queued" && run.status !== "failed").slice(0, RECENT);
   const groups: EntrantGroup[] = [
     { title: "On the left", entrants: [{ id: PRESENT_ENTRANT, name: designText(design.controller), about: "as it is now", controller: design.controller, estimator: null }] },

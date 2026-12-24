@@ -8,7 +8,7 @@ import { ChartFrame, LegendEntry, type ChartHeight } from "./ChartFrame";
 import styles from "./charts.module.css";
 import { panesOf, readableStep, shownUnit, valueAt, type LineSeries } from "./data";
 import { toImage, toTable } from "./export";
-import type { Limit, Marker, Span } from "./plot";
+import type { Limit, Marker, Span } from "./look";
 import { Plot } from "./Plot";
 import { ChartSync } from "./sync";
 

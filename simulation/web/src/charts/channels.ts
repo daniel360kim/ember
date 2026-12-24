@@ -1,7 +1,7 @@
 import type { ChannelInfo } from "../api/types";
 import type { Flight } from "../state/flights";
 import type { LineSeries } from "./data";
-import type { Marker } from "./plot";
+import type { Marker } from "./look";
 
 /** Series of a recorded channel, one per component, for a LineChart over the time of the flight. */
 export function channelSeries(flight: Flight, channels: Record<string, ChannelInfo>, name: string, style: Partial<LineSeries> = {}): LineSeries[] {

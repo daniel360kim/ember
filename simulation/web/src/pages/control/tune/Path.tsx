@@ -42,7 +42,7 @@ export function Path({ table, config, named }: PathProps) {
         <LineChart title="Gains / start" height="fill" x={NONE} xLabel={ROUND} series={gains} yLog limits={START} sync={sync} compactLegend={!named} />
       </div>
       <div className={`${styles.scorePath} ${styles.chart}`}>
-        <LineChart title="Cost of the best" height="fill" x={NONE} xLabel={ROUND} series={score} yLog sync={sync} />
+        <LineChart title={config?.method === "gradient" ? "Cost" : "Cost of the best"} height="fill" x={NONE} xLabel={ROUND} series={score} yLog sync={sync} />
       </div>
       <div className={`${styles.heldPath} ${styles.chart}`}>
         <LineChart title="Flights held" height="fill" x={NONE} xLabel={ROUND} series={held} sync={sync} />

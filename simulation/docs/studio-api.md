@@ -211,7 +211,8 @@ Both are kept, so that the page can ask while somebody drags a gain. Like everyw
 by a file.
 
 The jobs `tune` and `evaluate` write `artifacts/comparison.json`, which grows while an evaluation is under way, and `tune` also
-`artifacts/controller.yaml`; `ember_sim/control/evaluate.py` and `tune.py` describe the contents.
+`artifacts/controller.yaml`; `ember_sim/control/evaluate.py` and `tune.py` describe the contents. They compare how rockets are
+steered, so parachutes open as the vehicle file says, whatever a contender of the type `firmware` would order.
 
 ## Deployment
 
