@@ -69,7 +69,7 @@ export interface AscentTask {
   initial_rate_deg_s: number;
   /** Start at ignition, at a random time in the burn, or both */
   start: "pad" | "flight" | "mixed";
-  /** Tilt that ends the episode as a failure [deg] */
+  /** Angle between the nose and where it should point that ends the episode as a failure [deg] */
   max_tilt_deg: number;
   /** Attitude reference */
   guidance: GuidanceSpec;
