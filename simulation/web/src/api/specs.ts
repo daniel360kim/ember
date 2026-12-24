@@ -439,9 +439,9 @@ export interface FirmwareSpec {
   source: string | null;
   /** CMD_PID_SET proportional gain */
   kp: number;
-  /** CMD_PID_SET integral gain */
+  /** CMD_PID_SET integral gain [1/s] */
   ki: number;
-  /** CMD_PID_SET derivative gain */
+  /** CMD_PID_SET derivative gain [s] */
   kd: number;
   /** The state machine opens the recovery devices that the vehicle opens at the apogee; otherwise they open as the vehicle file says, and the flight computer is followed until burnout */
   opens_parachute: boolean;
@@ -1237,7 +1237,7 @@ export interface ShacSpec {
 export interface SimulationSpec {
   /** Adaptive 5(4) with event location, or fixed-step RK4 */
   integrator: "dopri5" | "rk4";
-  /** Relative tolerance; 1e-5 places the apogee of a model rocket within millimetres */
+  /** Relative tolerance; 1e-5 places an apogee of 460 m within 2 cm, and one of 3.6 km within half a metre */
   rtol: number;
   /** Absolute tolerance scale */
   atol: number;
