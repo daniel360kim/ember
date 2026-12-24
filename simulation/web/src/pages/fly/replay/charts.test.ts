@@ -36,6 +36,7 @@ test("shows the gimbal limit only when it matters", () => {
   expect(limitsFor("gimbal", { limit: 0.08, largest: 0.02, steered: true })).toEqual([]);
   expect(limitsFor("gimbal", { limit: 0.08, largest: 0.07, steered: true })).toHaveLength(2);
   expect(limitsFor("stability", { limit: null, largest: 0, steered: false })).toHaveLength(1);
+  expect(limitsFor("computer_state", { limit: 0.08, largest: 0, steered: true })[1]).toEqual({ y: 2, label: "boost" });
 });
 
 test("a vector is coloured by its length", () => {

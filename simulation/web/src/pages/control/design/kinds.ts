@@ -1,5 +1,5 @@
 import type { ControllerSpec, JsonSchema } from "../../../api/types";
-import { CONTROLLERS, type ControllerType } from "../../../domain/controllers";
+import { controllerText, CONTROLLERS, type ControllerType } from "../../../domain/controllers";
 import { shapeOf, switchVariant } from "../../../form/schema";
 
 /** The controllers to choose from, in the order in which somebody would try them. */
@@ -68,6 +68,9 @@ export function kindOf(controller: ControllerSpec): Kind | null {
 
 /** Name of a controller of this kind, as short as in a table. */
 export const kindName = (controller: ControllerSpec): string => kindOf(controller)?.name ?? CONTROLLERS[controller.type].name;
+
+/** Kind and gains, as a name: "PID, scheduled 0.8 0.1 0.15". */
+export const designText = (controller: ControllerSpec): string => ("kp" in controller ? controllerText(controller).replace(/^\S+/, kindName(controller)) : kindName(controller));
 
 /** Another kind of controller, with every setting that both have. `schema`: of a mission. */
 export function switchKind(schema: JsonSchema, kind: Kind, controller: ControllerSpec): ControllerSpec {

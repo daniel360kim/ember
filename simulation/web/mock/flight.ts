@@ -131,6 +131,7 @@ export function simulateFlight(vehicle: Analysis, seed: number, stopAtBurnout = 
   const apogee = events.find((e) => e.name === "apogee");
   const data: MockFlight["data"] = {};
   for (const [name, values] of Object.entries(rows)) {
+    if (values.length === 0) continue; // the flight computer here has no states
     const size = values.length / time.length;
     data[name] = [Float32Array.from(values), size === 1 ? [time.length] : [time.length, size]];
   }
@@ -153,6 +154,10 @@ export function simulateSnapshot(iteration: number, skill: number, count = 48): 
   const dt = 0.05;
   const noise = random(iteration + 7);
   const time = Float32Array.from({ length: steps }, (_, i) => i * dt);
+  // Every other rocket joins somewhere in the burn, the same one at the same time in every iteration.
+  const chance = random(3);
+  const start = Array.from({ length: count }, (_, n) => (n % 2 ? 0 : 0.6 * MOTOR.burn_time * chance.uniform()));
+  const clock = Float32Array.from({ length: steps * count }, (_, i) => start[i % count]! + time[Math.floor(i / count)]!);
   const position = new Float32Array(steps * count * 3);
   const quaternion = new Float32Array(steps * count * 4);
   const gimbal = new Float32Array(steps * count * 2);
@@ -169,11 +174,12 @@ export function simulateSnapshot(iteration: number, skill: number, count = 48): 
     let living = 1;
     for (let k = 0; k < steps; k++) {
       const i = k * count + n;
-      const burn = thrustAt(k * dt, 1);
+      const burn = thrustAt(clock[i]!, 1);
       if (living && Math.hypot(a, b) > 0.78) {
         living = 0;
         outcome[n] = 0;
       }
+      if (clock[i]! > MOTOR.burn_time) living = 0; // held until burnout
       position.set(p, i * 3);
       quaternion.set(tiltQuaternion(a, b), i * 4);
       gimbal.set([Math.max(-0.087, Math.min(0.087, a * skill)), Math.max(-0.087, Math.min(0.087, b * skill))], i * 2);
@@ -195,10 +201,10 @@ export function simulateSnapshot(iteration: number, skill: number, count = 48): 
     }
   }
   return {
-    header: { iteration, success_rate: outcome.reduce((s, o) => s + (o === 1 ? 1 : 0), 0) / count },
+    header: { iteration, task: "ascent", vehicle: "Atlas", gimbal_limit: 0.087, success_rate: outcome.reduce((s, o) => s + (o === 1 ? 1 : 0), 0) / count },
     arrays: {
       time: [time, [steps]], position: [position, [steps, count, 3]], quaternion: [quaternion, [steps, count, 4]], gimbal: [gimbal, [steps, count, 2]],
-      thrust: [thrust, [steps, count]], alive: [alive, [steps, count]], outcome: [outcome, [count]], c_tilt: [tilt, [steps, count]],
+      thrust: [thrust, [steps, count]], alive: [alive, [steps, count]], outcome: [outcome, [count]], c_tilt: [tilt, [steps, count]], c_flight_time: [clock, [steps, count]],
     },
   };
 }

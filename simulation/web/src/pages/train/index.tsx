@@ -43,7 +43,7 @@ export default function TrainPage() {
     );
   }
   if (vehicle && setup && schemas) return <Gymnasium vehicle={vehicle} setup={setup} schema={schemas.training} run={run ?? null} />;
-  return <Page title="Train">{run && <RunView id={run} />}</Page>;
+  return <Page title="Train">{run && <RunView key={run} id={run} />}</Page>;
 }
 
 interface GymnasiumProps {
@@ -110,7 +110,7 @@ function Gymnasium({ vehicle, setup, schema, run }: GymnasiumProps) {
             </TabPanel>
           </div>,
           <div key="main" className={styles.main}>
-            {run ? <RunView id={run} /> : <BeforeTraining vehicle={vehicle} setup={setup} schema={schema} check={check} problem={problem} advice={advice} />}
+            {run ? <RunView key={run} id={run} /> : <BeforeTraining vehicle={vehicle} setup={setup} schema={schema} check={check} problem={problem} advice={advice} />}
           </div>,
         ]}
       </SplitPane>

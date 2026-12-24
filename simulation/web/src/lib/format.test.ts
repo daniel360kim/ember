@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { fieldLabel, formatAgo, formatDuration, formatFixed, formatNumber, formatQuantity, humanize, sentence } from "./format";
+import { decimalsFor, fieldLabel, formatAgo, formatDuration, formatFixed, formatNumber, formatQuantity, humanize, sentence } from "./format";
 
 test("formatNumber keeps the integer part and significant figures", () => {
   expect(formatNumber(12345.6)).toBe("12,346");
@@ -55,4 +55,13 @@ test("labels drop the unit the value already shows", () => {
   expect(fieldLabel("filter_hz", "Hz")).toBe("Filter");
   expect(fieldLabel("mass_override", "kg")).toBe("Mass override");
   expect(fieldLabel("limit_deg")).toBe("Limit deg");
+});
+
+test("numbers of a column share their decimals", () => {
+  const column = (values: (number | null)[]) => values.map((v) => formatFixed(v, decimalsFor(values)));
+  expect(column([1.6, 2.758, 5])).toEqual(["1.60", "2.76", "5.00"]);
+  expect(column([17.3, 5.94, null])).toEqual(["17.3", "5.9", "—"]);
+  expect(column([1234, 5.5])).toEqual(["1234", "6"]);
+  expect(column([0.0312, 0.2])).toEqual(["0.031", "0.200"]);
+  expect(column([0, 0])).toEqual(["0", "0"]);
 });

@@ -527,7 +527,7 @@ def _print_result(run: "Run", info: Mapping[str, Any]) -> None:
 #: The numbers of a flight whose names do not give their unit: the unit they are shown in, and its size in SI units.
 _UNITS = {
     **dict.fromkeys(["apogee", "burnout_altitude", "drift", "landing_east", "landing_north"], ("m", 1.0)),
-    **dict.fromkeys(["apogee_time", "burnout_time", "flight_time"], ("s", 1.0)),
+    **dict.fromkeys(["apogee_time", "burnout_time", "deployment_delay", "flight_time"], ("s", 1.0)),
     **dict.fromkeys(["max_speed", "rail_exit_speed", "deployment_speed", "landing_speed"], ("m/s", 1.0)),
     **dict.fromkeys(["max_tilt", "max_alpha"], ("deg", math.pi / 180)),
     **dict.fromkeys(["min_stability", "max_stability"], ("calibers", 1.0)),

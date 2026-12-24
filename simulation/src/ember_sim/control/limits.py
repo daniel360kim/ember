@@ -110,7 +110,8 @@ def _crossings(trip: RoundTrip) -> list[tuple[float, int]]:
     w = np.geomspace(0.05, math.pi / trip.dt, 2000)
     loop, found = trip.transfer(w), []
     for channel in (0, 1):
-        gain = np.log(np.abs(one_channel(loop, channel)))
+        with np.errstate(divide="ignore"):      # a controller may do nothing at all
+            gain = np.log(np.abs(one_channel(loop, channel)))
         k = np.flatnonzero(np.diff(np.signbit(gain)))
         found += [(float(f), channel) for f in w[k] * (w[k + 1] / w[k]) ** (gain[k] / (gain[k] - gain[k + 1]))]
     return found

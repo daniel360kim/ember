@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { api } from "../api/client";
-import type { EstimatorSpec, VehicleSpec } from "../api/specs";
+import type { EstimatorSpec, GuidanceSpec, VehicleSpec } from "../api/specs";
 import type { ControllerSpec, ControllerSummary } from "../api/types";
 import { formatNumber } from "../lib/format";
 import { useQuery } from "../state/query";
@@ -65,8 +65,15 @@ export const MAIN_SETTINGS: Partial<Record<ControllerType, string[]>> = {
   mppi: ["samples", "horizon"], policy: ["checkpoint"],
 };
 
+/** Settings of the guidance for the way back to the pad, and those that each kind of guidance has no use for. */
+export const RETURN_SETTINGS = ["position_gain", "velocity_gain", "max_lean_deg"];
+export const UNUSED_GUIDANCE: Record<GuidanceSpec["type"], string[]> = {
+  vertical: ["profile", ...RETURN_SETTINGS], launch_attitude: ["profile", ...RETURN_SETTINGS], attitude_profile: RETURN_SETTINGS, return_to_pad: ["profile"],
+};
+
 export const CONTROL_LABELS = {
   "PidSpec.kp": "Kp, on tilt", "PidSpec.ki": "Ki, on its sum", "PidSpec.kd": "Kd, on rate", "FirmwareSpec.kp": "Kp, on tilt", "FirmwareSpec.ki": "Ki, on its sum", "FirmwareSpec.kd": "Kd, on rate",
+  "FirmwareSpec.opens_parachute": "Opens the parachute",
   "PolicySpec.checkpoint": "Training", "EstimatorSpec.type": "Attitude from", "EstimatorSpec.rate": "Filter rate", "GuidanceSpec.type": "Hold", "GuidanceSpec.profile": "Attitudes", tilt_max_deg: "Tilt allowed",
   rate_max_deg_s: "Rate allowed", gimbal_max_deg: "Deflection allowed",
 };

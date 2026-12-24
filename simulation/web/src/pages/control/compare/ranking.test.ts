@@ -30,7 +30,11 @@ test("the headline does not call chance a victory", () => {
   const two = [contender("PID", 0.98, 2.7), contender("LQR", 1, 1.6)];
   expect(headline(comparison(two, [pair("PID", "LQR", 0, 4, 0.125, [2.7, 2.1, 3.3])]))).toMatchObject({ sure: true, title: "LQR is the best" });
   expect(headline(comparison(two, [pair("PID", "LQR", 0, 4, 0.125, [0.1, -0.2, 0.4])]))).toMatchObject({ sure: false, title: "LQR and PID are about equal" });
-  expect(headline(comparison(two, [pair("PID", "LQR", 0, 40, 1e-9, [0.1, -0.2, 0.4])])).text).toContain("40 more of 200 flights");
+  expect(headline(comparison(two, [pair("PID", "LQR", 0, 40, 1e-9, [0.1, -0.2, 0.4])])).text).toContain("40 more flights of 200 than PID");
+  // Holding one more flight by luck does not make up for more tilt in all others.
+  const calmer = headline(comparison(two, [pair("PID", "LQR", 0, 1, 1, [-0.5, -0.7, -0.3])]));
+  expect(calmer).toMatchObject({ sure: true, title: "PID is calmer than LQR" });
+  expect(calmer.text).toBe("LQR holds 1 more flight, which could be chance. Where both hold, PID tilts 0.5° less.");
 });
 
 test("only a lead that can be seen is marked", () => {
@@ -39,6 +43,7 @@ test("only a lead that can be seen is marked", () => {
   expect(bestIn(comparison([contender("a", 1, 1.601), contender("b", 1, 1.6)], []), "tilt_rms_deg", measure).size).toBe(0);
 });
 
-test("lost flights keep a curve below one", () => {
-  expect(cumulative([3, null, 1, 2])).toEqual({ x: [1, 2, 3], y: [0.25, 0.5, 0.75] });
+test("flights without a number keep a curve below one", () => {
+  expect(cumulative([3, null, 1, 2], 5)).toEqual({ x: [0, 1, 2, 3, 5], y: [0, 0.25, 0.5, 0.75, 0.75] });
+  expect(cumulative([3, 1], 2)).toEqual({ x: [0, 1, 3], y: [0, 0.5, 1] });
 });

@@ -14,12 +14,14 @@ wrong way. Two things keep that in bounds:
 *Exploration.* A random share of every action shows the critic what an action does by itself. Without any, the
 last action, which policies commonly observe, is a function of the other observations. The critic can then
 ascribe the value to either; its slope along the last action came out a hundred times too steep, and nothing was
-learned. The paper learns the size of the noise, here it is fixed.
+learned. The paper learns the size of the noise, here it fades in the course of the run.
 
 *A head start.* The actor first follows the cost of the window alone, until the critic has seen a few.
 
-On the ascent of the Atlas the slopes remain poor where rockets fly calmly, because the value of losing one
-towers over everything else, and plain ``bptt`` ends up better.
+The slopes remain the weak spot. At the end of the preset for the Atlas their direction was half right (a cosine of
+0.5 with the gradient of what really followed), and hardly right at all for rockets that flew calmly (0.1): their
+small values are drowned by those of the few that are about to be lost. Plain ``bptt`` with the same window ends up a
+little better on that task.
 """
 
 from __future__ import annotations
@@ -35,7 +37,7 @@ from .base import OnPolicy, descend, faded
 from .bptt import tame
 from .critic import Critic, lambda_returns
 
-_NOISE = 0.3        # standard deviation of the exploration, before squashing
+_NOISE = 0.3        # standard deviation of the exploration before squashing, in the first iteration
 _START = 8          # windows the critic learns from before the actor listens to it
 _MINIBATCHES = 4    # of each pass over a window when the critic learns
 
@@ -54,7 +56,7 @@ class Shac(OnPolicy):
     def iterate(self, i: int) -> dict[str, float]:
         rate = self.actor_optimizer.param_groups[0]["lr"] = faded(self.spec.actor_lr, i, self.iterations)
         self.critic_optimizer.param_groups[0]["lr"] = faded(self.spec.critic_lr, i, self.iterations)
-        loss, obs, returns = self.window()
+        loss, obs, returns = self.window(faded(_NOISE, i, self.iterations))
         norm = descend(self.actor_optimizer, loss, self.spec.grad_clip)
         self.detach()
         error = self.learn_values(obs, returns)
@@ -63,8 +65,8 @@ class Shac(OnPolicy):
             "gradient_norm": norm, "learning_rate": rate,
         }
 
-    def window(self) -> tuple[Tensor, Tensor, Tensor]:
-        """Fly the next window.
+    def window(self, noise: float) -> tuple[Tensor, Tensor, Tensor]:
+        """Fly the next window, exploring with a standard deviation of ``noise``.
 
         Returns:
             Discounted cost per rocket with a graph; the observations (n, obs_dim) on the way; and what followed each
@@ -76,8 +78,7 @@ class Shac(OnPolicy):
         for _ in range(self.spec.horizon):
             seen.append(self.obs.detach())
             latent, memory = self.actor.latent(self.obs, self.memory)
-            noise = torch.randn(latent.shape, generator=self.generator, device=latent.device, dtype=latent.dtype)
-            action = torch.tanh(latent + _NOISE * noise)
+            action = torch.tanh(latent + noise * torch.randn(latent.shape, generator=self.generator, device=latent.device, dtype=latent.dtype))
             action.register_hook(tame)
             steps.append(self.fly(action, memory))
         cost, after, terminated, truncated = (torch.stack([getattr(s, name) for s in steps]) for name in ("cost", "final_obs", "terminated", "truncated"))

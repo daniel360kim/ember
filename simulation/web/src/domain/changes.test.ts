@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import schemas from "../../mock/fixtures/schemas.json";
 import type { MissionSpec, TrainingSpec } from "../api/specs";
 import type { JsonSchema } from "../api/types";
-import { emptyValue, shapeOf } from "../form/schema";
+import { emptyValue, modelShape, shapeOf } from "../form/schema";
 import { setIn } from "../lib/path";
 import { changesBetween, changesText } from "./changes";
 import { byHand, withWeather } from "./weather";
@@ -23,7 +23,7 @@ test("says what is different, with units", () => {
   expect(text(change("environment.wind.speed", 4))).toBe("wind 4 m/s");
   expect(text(change("launch.azimuth_deg", 270))).toBe("launch towards 270°");
   expect(text(change("controller.schedule", "authority"))).toBe("gains following the thrust");
-  expect(text(change("environment.gravity", "constant"))).toBe("Gravity constant");
+  expect(text(change("environment.gravity", "constant"))).toBe("gravity constant");
   expect(text({ ...change("controller.kp", 1.2), name: "other" })).toBe("Kp 1.2");
 });
 
@@ -53,7 +53,7 @@ test("weather that was loaded is one change, and so is still air", () => {
 
 test("another place is one change", () => {
   const { environment } = base;
-  expect(text(change("environment.site.elevation", 212))).toBe("Site elevation 212 m");
+  expect(text(change("environment.site.elevation", 212))).toBe("site elevation 212 m");
   expect(text({ ...base, environment: { ...environment, site: { ...environment.site, name: "field", latitude_deg: 41.8, elevation: 212 } } })).toBe("other site");
 });
 
@@ -72,5 +72,8 @@ test("trainings: the algorithm first, then the network, and lists of layers as o
   const against = (after: Partial<TrainingSpec>) => changesText(changesBetween(training, usual, { ...usual, ...after }), 5);
   expect(against({ algorithm: { type: "ppo", learning_rate: 1e-3 } as TrainingSpec["algorithm"], num_envs: 64 })).toBe("algorithm PPO, rockets 64");
   expect(against({ policy: { ...usual.policy, type: "gru", hidden: [32, 16], observations: ["attitude_error"] } })).toBe("network GRU, hidden layers 32-16, other observations");
+  expect(against({ policy: { ...usual.policy, history: 3 }, task: { ...usual.task, initial_rate_deg_s: 20 } as TrainingSpec["task"] })).toBe("steps seen 3, initial rate 20 °/s");
   expect(against({ randomization: { enabled: true, parameters: {} }, init_from: "20260101-shac" })).toBe("other spreads, other first policy");
+  // Another task is one change, whatever its settings are made of.
+  expect(against({ task: emptyValue(modelShape(training, "LandingTask")) as TrainingSpec["task"] })).toBe("task landing");
 });

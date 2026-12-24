@@ -1,8 +1,11 @@
 import { api } from "../../../api/client";
+import type { EvaluationSpec, VehicleSpec } from "../../../api/specs";
 import type { ControllerSpec, Influence, RunInfo } from "../../../api/types";
 import type { Query } from "../../../state/query";
 import { useGrowing } from "../../../state/runs";
-import type { UnitMeta } from "../../../lib/units";
+
+/** What a comparison was started with. */
+export type CompareConfig = EvaluationSpec & { vehicle: VehicleSpec };
 
 /** Contents of artifacts/comparison.json of a comparison or a search; ember_sim.control.evaluate describes them. Angles in deg. */
 export interface Comparison {
@@ -56,6 +59,11 @@ export interface Pair {
   differences: Record<string, { mean: number; interval: [number, number]; first_better: number }>;
 }
 
-export const useComparison = (run: RunInfo): Query<Comparison> => useGrowing(`comparison:${run.id}`, run, async () => JSON.parse(await api.runs.artifactText(run.id, "comparison.json")) as Comparison);
+const FILE = "comparison.json";
 
-export const measureUnit = ({ unit }: Measure): UnitMeta => ({ unit });
+/** What a comparison or a search has found so far; null as long as there is nothing. */
+export const useComparison = (run: RunInfo): Query<Comparison | null> =>
+  useGrowing(`comparison:${run.id}`, run, async () => {
+    const { artifacts } = await api.runs.get(run.id); // to ask for a file that is not there yet would count as an error
+    return artifacts.includes(FILE) ? (JSON.parse(await api.runs.artifactText(run.id, FILE)) as Comparison) : null;
+  });

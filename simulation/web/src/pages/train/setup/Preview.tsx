@@ -14,7 +14,7 @@ import { shapeOf } from "../gym/shape";
 import { NetworkFacts } from "../NetworkFacts";
 import styles from "../train.module.css";
 import { costText, percentText, stepsParts } from "../words";
-import { AdviceNotice } from "./Algorithm";
+import { AdviceNotice } from "./AdviceNotice";
 import { ALGORITHM_TYPES, ALGORITHMS, type AlgorithmType } from "./algorithms";
 import { totalSteps, withAlgorithm, type Advice, type TrainingSetup } from "./training";
 
@@ -42,7 +42,7 @@ export function Preview({ schema, vehicle, training, usual, onChange, check, pro
       <section>
         <h2 className="section">Algorithm</h2>
         <AlgorithmPicker value={training.algorithm.type} onChange={(type) => onChange(withAlgorithm(schema, training, usual, type))} experience={experience} landing={training.task.type === "landing"} />
-        {advice && <AdviceNotice advice={advice} onTake={() => onChange(advice.apply(training))} />}
+        {advice && <AdviceNotice advice={advice} training={training} onChange={onChange} />}
       </section>
       <div className={cx("panes", styles.price)}>
         <section>
@@ -108,7 +108,7 @@ function AlgorithmPicker({ value, onChange, experience, landing }: AlgorithmPick
     event.currentTarget.querySelectorAll<HTMLElement>("[role=radio]")[next]!.focus();
   };
   return (
-    <div className={styles.algorithms}>
+    <div>
       <div className={styles.algorithmHead} aria-hidden>
         <span />
         <span />

@@ -16,7 +16,7 @@ const NONE: number[] = [];
 
 /** The same rockets under another policy, next to the one on screen. */
 export interface Other {
-  /** "iteration 0" */
+  /** "first", "best" */
   label: string;
   crowd: Crowd;
 }
@@ -80,15 +80,16 @@ interface SpreadProps {
 function Spread({ title, crowd, values, selected, others, limits = NO_LIMITS, chart }: SpreadProps) {
   const series = useMemo((): LineSeries[] => {
     const { time, low, middle, high } = bandsOf(crowd, values);
-    const band: LineSeries = { id: "crowd", label: "Median", x: time, y: middle, unit: DEGREES, color: CROWD, band: { low, high, label: "5–95 %" } };
-    if (selected === null) return [band];
+    const band = (label: string): LineSeries => ({ id: "crowd", label: "Median", x: time, y: middle, unit: DEGREES, color: CROWD, band: { low, high, label } });
+    if (selected === null) return [band("5–95 %")];
+    // Short names, or the legend would take the room of the curves.
     return [
-      band,
+      band(""),
       ...others.flatMap(({ label, crowd: other }, i): LineSeries[] => {
         const own = other.snapshot.channels.tilt;
         return own ? [{ id: label, label, ...historyOf(other, own, selected), unit: DEGREES, color: OTHERS[i]!, dashed: true }] : [];
       }),
-      { id: "chosen", label: `Rocket ${selected}`, ...historyOf(crowd, values, selected), unit: DEGREES, color: CHOSEN },
+      { id: "chosen", label: "Rocket", ...historyOf(crowd, values, selected), unit: DEGREES, color: CHOSEN },
     ];
   }, [crowd, values, selected, others]);
   return <LineChart title={title} height="fill" series={series} limits={limits} {...chart} />;

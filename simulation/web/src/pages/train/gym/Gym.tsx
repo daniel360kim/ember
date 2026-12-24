@@ -6,8 +6,8 @@ import { ColorBar } from "../../../scene";
 import { CloseIcon, IconButton, Segmented, Select, StatusDot, tip, type Tone } from "../../../ui";
 import { usePage } from "../page";
 import styles from "../train.module.css";
-import { blankState, readChannel, stateAt, tallyAt, type Crowd } from "./crowd";
-import { endingText, GymScene, type Layout, type Watch } from "./GymScene";
+import { blankState, endingText, readChannel, stateAt, tallyAt, type Crowd } from "./crowd";
+import { GymScene, type Layout, type Watch } from "./GymScene";
 import { PHASES, quantitiesOf, type QuantityInfo } from "./paint";
 import type { Shape } from "./shape";
 

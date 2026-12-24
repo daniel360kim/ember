@@ -5,7 +5,8 @@ import { navigate } from "../../../app/router";
 import { runDuration, RunStatusLabel } from "../../../domain/run";
 import { RunProgress } from "../../../domain/RunProgress";
 import { formatDuration, sentence } from "../../../lib/format";
-import { isActive } from "../../../state/runs";
+import { isActive, useRun } from "../../../state/runs";
+import { useVehicle } from "../../../state/vehicle";
 import { Button, ChevronLeftIcon, confirm, IconButton, Menu, MoreIcon, Notice, ResetIcon, RunsIcon, StopIcon, toast, TrashIcon } from "../../../ui";
 import styles from "../control.module.css";
 
@@ -31,6 +32,9 @@ export function JobHead({ run, view, onRepeat, children }: JobHeadProps) {
     }
   };
   const active = isActive(run);
+  const { detail } = useRun(run.id);
+  const flown = (detail?.config as { vehicle?: { name?: string } } | undefined)?.vehicle?.name;
+  const open = useVehicle((s) => s.draft?.name);
   return (
     <>
       <header className={styles.jobHead}>
@@ -38,6 +42,7 @@ export function JobHead({ run, view, onRepeat, children }: JobHeadProps) {
         <h2 className="truncate">{run.name}</h2>
         <RunStatusLabel run={run} />
         {!active && run.started && <span className="dim">{formatDuration(runDuration(run))}</span>}
+        {flown && flown !== open && <span className="truncate dim">about {flown}</span>}
         <div className={styles.jobActions}>
           {children}
           {active && (

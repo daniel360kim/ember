@@ -32,3 +32,8 @@ export function environmentOf({ wind, turbulence }: Conditions, schema: JsonSche
     turbulence: { ...blank.turbulence, model: wind > 0 && turbulence > 0 ? "dryden" : "none", intensity: turbulence },
   };
 }
+
+/** Those of an earlier job. */
+export const conditionsOf = ({ environment: { wind, turbulence }, dispersions }: { environment: EnvironmentSpec; dispersions: DispersionSpec }): Conditions => ({
+  wind: wind.model === "none" ? 0 : wind.speed, turbulence: turbulence.model === "none" ? 0 : turbulence.intensity, dispersions,
+});

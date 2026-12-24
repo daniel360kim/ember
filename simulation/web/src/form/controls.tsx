@@ -80,11 +80,11 @@ export function TupleControl({ value, onChange, shape, path, id, invalid }: Widg
   const values = value ?? shape.items.map(() => null);
   const range = shape.items.length === 2 && !/xy$|positions/.test(path.join("."));
   return (
-    <div className={styles.tuple} data-many={shape.items.length > 2 || undefined}>
+    <div className={styles.tuple} data-many={shape.items.length > 2 || undefined} data-range={range || undefined}>
       {shape.items.map((item, i) => (
         <div key={i}>
           {range ? i > 0 && <span>to</span> : <span>{AXES[i] ?? i + 1}</span>}
-          <InlineControl shape={item} value={values[i]} onChange={(v) => onChange(setIn(values, [i], v))} path={[...path, i]} id={i === 0 ? id : `${id}-${i}`} invalid={invalid} />
+          <InlineControl shape={item} value={values[i]} onChange={(v) => onChange(setIn(values, [i], v))} path={[...path, i]} id={i === 0 ? id : `${id}-${i}`} invalid={invalid} hideUnit={range && i === 0} />
         </div>
       ))}
     </div>

@@ -1,8 +1,9 @@
+import { useEffect } from "react";
 import { api } from "../api/client";
 import type { Container, EmberArray } from "../api/emb1";
 import type { FlightEvent, FlightHeader } from "../api/types";
 import { column } from "../lib/sample";
-import { fetchQuery, useQuery, type Query } from "./query";
+import { fetchQuery, useInStep, useQuery, type Query } from "./query";
 
 /** One simulated flight. Channel names and units are those of GET /api/channels. */
 export class Flight {
@@ -24,6 +25,11 @@ export class Flight {
     this.summary = header.summary;
     this.parameters = header.parameters;
     this.warnings = header.warnings;
+  }
+
+  /** What the rocket did. The other events are what its flight computer believed and ordered (COMPUTER_EVENTS in ember_sim.sim.result). */
+  get happened(): FlightEvent[] {
+    return this.events.filter(({ name }) => name !== "flight_computer" && name !== "release");
   }
 
   get channels(): string[] {
@@ -103,7 +109,23 @@ export function useFlight(run: string | null, n = 0, channels?: string[]): Loade
 /** The same outside a component, for what is about to be shown. */
 export const fetchFlight = (run: string, n = 0): Promise<Flight> => fetchQuery(flightKey(run, n), () => loadFlight(run, n));
 
-export function useSnapshot(run: string | null, iteration: number | null): Loaded<Snapshot> {
-  const key = run && iteration !== null ? `snapshot:${run}/${iteration}` : null;
-  return useQuery(key, async () => new Snapshot(await api.runs.snapshot(run!, iteration!)));
+/** The flights recorded after an iteration of a training, and which one it is. */
+export interface RecordedFlights {
+  iteration: number;
+  snapshot: Snapshot;
+}
+
+const snapshotKey = (run: string, iteration: number): string => `snapshot:${run}/${iteration}`;
+const loadSnapshot = async (run: string, iteration: number): Promise<RecordedFlights> => ({ iteration, snapshot: new Snapshot(await api.runs.snapshot(run, iteration)) });
+
+/** The flights after an iteration, for going through a training. Those shown last stay until the next ones are there. */
+export function useSnapshot(run: string, iteration: number | null): Query<RecordedFlights> & { stale: boolean } {
+  return useInStep(iteration === null ? null : snapshotKey(run, iteration), () => loadSnapshot(run, iteration!), run);
+}
+
+/** Asks for flights that will probably be looked at next. */
+export function usePrefetchedSnapshot(run: string, iteration: number | null): void {
+  useEffect(() => {
+    if (iteration !== null) void fetchQuery(snapshotKey(run, iteration), () => loadSnapshot(run, iteration)).catch(() => {}); // it says so when it is asked for
+  }, [run, iteration]);
 }

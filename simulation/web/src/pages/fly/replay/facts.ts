@@ -43,13 +43,18 @@ export interface FlightFacts {
 
 const RAD = Math.PI / 180;
 
+/** m/s, up to which even a thin canopy opens without harm, and up to which a touchdown is a landing without any. Mirror GENTLE and SOFT in ember_sim.sim.statistics. */
+export const GENTLE = 15;
+export const SOFT = 2;
+
 /** Mirrors ember_sim.sim.statistics.outcome. */
 export function outcomeOf(events: readonly FlightEvent[]): Outcome {
   const names = new Set(events.map((e) => e.name));
   const ending = (["failed", "lost_control", "no_liftoff", "timeout"] as const).find((name) => names.has(name));
   if (ending) return ending;
-  if (!names.has("landing")) return "ended";
-  return names.has("deploy") ? "landed" : "ballistic";
+  const down = events.find((e) => e.name === "landing");
+  if (!down) return "ended";
+  return names.has("deploy") || down.speed <= SOFT ? "landed" : "ballistic";
 }
 
 /** Value of a channel at a time; NaN when it was not recorded. */

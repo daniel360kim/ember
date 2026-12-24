@@ -9,7 +9,7 @@ Flight n has the same episode parameters, gusts and starting tilt for every cont
 draw their noise from the same seed. So the contenders can be compared flight by flight, which tells
 two controllers apart with far fewer flights than two averages would. (A simulator draws the noise of a
 batch in one go. Once two contenders fly differently their rockets no longer get the same numbers. That
-moves the RMS tilt of a flight by 0.01 degrees, where flights differ from each other by a degree or two.)
+typically moves the RMS tilt of a flight by 0.01 degrees, where flights differ from each other by a degree or two.)
 
 A flight counts as *held* if the nose stays within ``max_tilt_deg`` of where the guidance wants it while
 the flight computer steers, that is from leaving the pad or rail to burnout. All flights go on to

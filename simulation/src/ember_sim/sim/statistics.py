@@ -20,18 +20,24 @@ from .result import Flight, FlightEvent
 Outcome = Literal["landed", "ballistic", "lost_control", "no_liftoff", "timeout", "ended", "failed"]
 SUCCESSFUL = ("landed", "ended")
 
+#: Speed, m/s, up to which even the thin canopy of a model rocket opens without harm.
+GENTLE = 15.0
+#: Speed, m/s, up to which a touchdown is a landing without any canopy: on a motor, as ``LandingTask.touchdown_speed`` asks in training.
+SOFT = 2.0
+
 #: The numbers a flight is judged by, in the order in which they are shown.
 HEADLINES = (
     "apogee", "apogee_time", "max_speed", "max_mach", "max_dynamic_pressure", "max_acceleration", "burnout_time", "burnout_altitude", "max_tilt", "max_alpha",
-    "min_stability", "max_stability", "rail_exit_speed", "deployment_speed", "landing_speed", "flight_time", "drift", "landing_east", "landing_north",
+    "min_stability", "max_stability", "rail_exit_speed", "deployment_speed", "deployment_delay", "landing_speed", "flight_time", "drift", "landing_east",
+    "landing_north",
 )
 
 
 def outcome(events: Sequence[FlightEvent]) -> Outcome:
     """How a flight ended, in one word, from its events.
 
-    landed        came down with a recovery device open
-    ballistic     hit the ground without one
+    landed        came down with a recovery device open, or touched down softly on its motor
+    ballistic     hit the ground without either
     lost_control  the nose dropped below the horizon under thrust, whatever followed
     no_liftoff    never left the pad or rail
     timeout       still in the air when the simulation gave up
@@ -43,8 +49,15 @@ def outcome(events: Sequence[FlightEvent]) -> Outcome:
         if name in names:
             return name
     if "landing" in names:
-        return "landed" if "deploy" in names else "ballistic"
+        return "ballistic" if crash(events) else "landed"
     return "ended"
+
+
+def crash(events: Sequence[FlightEvent]) -> FlightEvent | None:
+    """The touchdown, if nothing has slowed the rocket down."""
+    if any(e.name == "deploy" for e in events):
+        return None
+    return next((e for e in events if e.name == "landing" and e.speed > SOFT), None)
 
 
 def derived_events(times: np.ndarray, data: Mapping[str, np.ndarray]) -> list[FlightEvent]:
@@ -78,6 +91,7 @@ def headline_numbers(times: np.ndarray, data: Mapping[str, np.ndarray], events: 
                                     angle of attack in rad, static margin in calibres
     rail_exit_speed                 when the rail lets go
     deployment_speed                when the first recovery device opens
+    deployment_delay                from the apogee until then, negative before it
     landing_speed, flight_time      at touchdown; time counts from the ignition command
     landing_east, landing_north,
     drift                           where it came down, and how far that is from the pad
@@ -104,10 +118,19 @@ def headline_numbers(times: np.ndarray, data: Mapping[str, np.ndarray], events: 
     for name, event in (("rail_exit_speed", "rail_exit"), ("deployment_speed", "deploy"), ("landing_speed", "landing")):
         if event in first:
             out[name] = first[event].speed
+    if "deploy" in first:
+        out["deployment_delay"] = first["deploy"].time - out["apogee_time"]
     if "landing" in first:
         east, north = (float(v) for v in data["position"][-1, :2])
         out.update(flight_time=first["landing"].time, landing_east=east, landing_north=north, drift=math.hypot(east, north))
     return out
+
+
+def hard_opening(event: FlightEvent, apogee_time: float) -> str:
+    """What to say about a recovery device that opens faster than ``GENTLE``."""
+    after = event.time - apogee_time
+    return (f"{event.detail!r} opens at {event.speed:.0f} m/s, {abs(after):.1f} s {'after' if after >= 0 else 'before'} the apogee; "
+            f"a thin canopy may tear from {GENTLE:.0f} m/s on")
 
 
 def _boost_numbers(data: Mapping[str, np.ndarray], boost: np.ndarray) -> dict[str, float]:

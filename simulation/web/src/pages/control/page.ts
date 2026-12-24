@@ -65,7 +65,7 @@ const UNSAVED = "\0unsaved";
 const currentKey = (): string => useVehicle.getState().id ?? UNSAVED;
 
 export function setDesign(setup: Setup, design: Design): void {
-  usePage.setState((s) => ({ setups: { ...s.setups, [currentKey()]: { ...setup, design } } }));
+  usePage.setState((s) => ({ setups: { ...s.setups, [currentKey()]: { ...setup, design } }, refused: [] }));
 }
 
 /** Goes on from another design; null for the usual gains. Returns what takes that back. */
@@ -75,14 +75,14 @@ export function startFrom(origin: Origin | null): () => void {
   const put = (setup: Setup | undefined) =>
     usePage.setState((s) => {
       const { [key]: _, ...others } = s.setups;
-      return { setups: setup ? { ...others, [key]: setup } : others, time: null };
+      return { setups: setup ? { ...others, [key]: setup } : others, time: null, refused: [] };
     });
   put(origin ? { design: origin.design, origin } : undefined);
   return () => put(before);
 }
 
 /** The PID with the gains and the attitude filter that the flight computer has now. */
-export const usualDesign = (schema: JsonSchema): Design => ({
+const usualDesign = (schema: JsonSchema): Design => ({
   controller: emptyValue(modelShape(schema, "PidSpec")) as ControllerSpec,
   estimator: { ...(emptyValue(modelShape(schema, "EstimatorSpec")) as EstimatorSpec), type: "mahony" },
 });

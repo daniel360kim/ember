@@ -23,7 +23,6 @@ from .grids import stretched_edges
 from .problem import Problem
 from .voxel import crossings
 
-_ALONG = np.cos(np.radians(45.0))       # up to this incidence dead air trails behind a base rather than beside it
 _NARROWEST = 0.1                # radius of a base in diameters of the body; smaller flat ends are edges of fins
 _CORNERS = 96                   # of a cylinder
 _COARSEST = 1.4                 # cells across the body on the coarsest grid of the multigrid cycle, or up to twice as many
@@ -45,9 +44,9 @@ class EulerRun:
         edges = stretched_edges(problem.mesh, problem.spacing, problem.case.far * problem.width, multiple=2**coarser, symmetric=problem.symmetric)
         self.cells = int(np.prod([len(e) - 1 for e in edges]))
         problem.require(self.cells, _BYTES)
-        ends, along = flat_ends(problem.mesh, _NARROWEST * problem.width), -problem.reference.flow[2]       # cosine of the incidence
-        tails = ends if along > _ALONG else []
-        self.base = "covered" if tails else "doubtful" if ends and along > 0.0 else "solved"
+        ends = flat_ends(problem.mesh, _NARROWEST * problem.width)
+        tails = ends if problem.nose_first else []
+        self.base = "covered" if tails else "doubtful" if ends and problem.reference.flow[2] < 0.0 else "solved"
         beyond = 2.0 * edges[2][0] - edges[2][1]
         self._solver = EulerSolver(with_tails(problem.mesh, tails, beyond), edges, self._mach, problem.reference.flow, symmetric=problem.symmetric,
                                    device=problem.device, dtype=problem.dtype, levels=coarser + 1)

@@ -50,12 +50,12 @@
   font-weight: 600;
 }
 
-.primary:hover {
+.primary:hover:not(:disabled) {
   background: var(--ember-hover);
   border-color: var(--ember-hover);
 }
 
-.primary:active {
+.primary:active:not(:disabled) {
   background: var(--ember-pressed);
   border-color: var(--ember-pressed);
 }
@@ -66,7 +66,7 @@
   color: var(--text-dim);
 }
 
-.quiet:hover {
+.quiet:hover:not(:disabled) {
   background: var(--hover);
   border-color: transparent;
   color: var(--text);
@@ -83,7 +83,7 @@
   color: var(--danger);
 }
 
-.danger:hover {
+.danger:hover:not(:disabled) {
   background: var(--danger-dim);
   border-color: var(--danger-hover);
   color: var(--danger-hover);

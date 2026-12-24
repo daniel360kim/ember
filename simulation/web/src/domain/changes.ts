@@ -23,7 +23,8 @@ const NAMES: Record<string, string> = {
   "environment.wind.from_deg": "wind from", "environment.turbulence.model": "turbulence model", "environment.turbulence.intensity": "turbulence", "launch.mode": "launch",
   "launch.rail_length": "guide", "launch.elevation_deg": "launch elevation", "launch.azimuth_deg": "launch towards", "launch.height": "tail above ground",
   "environment.atmosphere.model": "air", "environment.atmosphere.ground_temperature": "temperature", "environment.atmosphere.ground_pressure": "pressure", "environment.atmosphere.relative_humidity": "humidity",
-  "algorithm.type": "algorithm", "task.type": "task", "task.start": "starts", "task.initial_tilt_deg": "initial tilt", "policy.type": "network", "policy.hidden": "hidden layers", "policy.action": "output", num_envs: "rockets",
+  "algorithm.type": "algorithm", "task.type": "task", "task.start": "starts", "task.initial_tilt_deg": "initial tilt", "policy.type": "network", "policy.hidden": "hidden layers", "policy.action": "output", "policy.history": "steps seen", "algorithm.learning_rate": "step size",
+  "algorithm.actor_lr": "step size", "algorithm.horizon": "window", num_envs: "rockets", max_env_steps: "step limit", sim_dt: "physics step",
   iterations: "iterations", randomization_ramp: "ramp", max_minutes: "time limit", eval_every: "evaluations every", eval_episodes: "evaluation flights", snapshot_envs: "recorded rockets",
 };
 
@@ -91,7 +92,7 @@ export function changesBetween(schema: JsonSchema, before: object, after: object
   }
   // Another controller or algorithm brings settings of its own; that they are new goes without saying. All networks have the same ones.
   const switched = [...found.keys()].filter((path) => path.endsWith(".type") && path !== "policy.type").map((path) => path.slice(0, -4));
-  return [...found.values()].filter(({ path }) => path.endsWith(".type") || !switched.some((root) => path.startsWith(root))).sort((a, b) => rank(a) - rank(b));
+  return [...found.values()].filter(({ path }) => !switched.some((root) => path.startsWith(root) && path !== `${root}type`)).sort((a, b) => rank(a) - rank(b));
 }
 
 /** "wind 4 m/s, Kp 1.2": what is different about `after`. */
@@ -102,7 +103,8 @@ export function changesText(changes: readonly Change[], most = 3): string {
 
 function nameOf(path: string): string {
   const parts = path.split(".").filter((part) => !OBVIOUS.has(part) && !/^\d+$/.test(part));
-  return parts.map((part) => humanize(part.replace(/_deg(_s)?$|_hz$/, ""))).map((word, i) => (i > 0 ? word.charAt(0).toLowerCase() + word.slice(1) : word)).join(" ");
+  // In the middle of a sentence only names like Kp and CP keep their capital letter.
+  return parts.map((part) => humanize(part.replace(/_deg(_s)?$|_hz$/, "")).replace(/^[A-Z](?=[a-z]{2})/, (first) => first.toLowerCase())).join(" ");
 }
 
 const ICE = 273.15;

@@ -71,7 +71,7 @@ export function Plot(props: PlotProps) {
     const bars = first.kind === "bars";
     const references = (self: uPlot) => {
       drawMarkers(self, latest.current.markers, markerLabels, bars);
-      drawLimits(self, latest.current.limits.map((l) => ({ at: l.y * unitScale, label: l.label })));
+      drawLimits(self, latest.current.limits.map(({ y, label, side }) => ({ at: y * unitScale, label, side })));
     };
 
     const u = new uPlot(

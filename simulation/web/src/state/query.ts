@@ -108,12 +108,12 @@ export function useLasting<T, Q extends Query<T>>(query: Q & Query<T>, owner: st
  * that hands on the signal, and a server that minds it: any other would work on both.
  */
 export function useInStep<T>(key: string | null, load: (signal: AbortSignal) => Promise<T>, owner: string, patience = Infinity): Query<T> & { stale: boolean; reload: () => void } {
-  const [asked, ask] = useState(() => ({ key, load, request: new AbortController() }));
+  const [asked, ask] = useState(() => ({ key, load, owner, request: new AbortController() }));
   const query = useQuery(asked.key, () => asked.load(asked.request.signal));
   const { loading } = query;
   useEffect(() => {
     if (key === asked.key || (loading && patience === Infinity)) return;
-    const next = () => ask({ key, load, request: new AbortController() });
+    const next = () => ask({ key, load, owner, request: new AbortController() });
     if (!loading) return next();
     const timer = setTimeout(() => {
       asked.request.abort();
@@ -121,8 +121,9 @@ export function useInStep<T>(key: string | null, load: (signal: AbortSignal) => 
     }, patience);
     return () => clearTimeout(timer);
   }, [key, asked, loading, patience]);
-  const { data, ...rest } = useLasting(query, owner);
-  return { ...rest, data: key === null ? null : data, stale: key !== asked.key || loading };
+  const { data, error, ...rest } = useLasting(query, asked.owner);
+  const mine = key !== null && asked.owner === owner;
+  return { ...rest, data: mine ? data : null, error: mine ? error : null, stale: key !== asked.key || loading };
 }
 
 /** Marks everything whose key starts with `prefix` as out of date. */

@@ -62,8 +62,8 @@ export async function exportPolicy(run: RunInfo, checkpoint: Checkpoint, target:
     for (const { name, text, base64 } of files) download(text ?? new Blob([Uint8Array.from(atob(base64!), (c) => c.charCodeAt(0))]), name);
     const { parity, notes } = report;
     const worst = parity && Math.max(...Object.values(parity).map((d) => d.largest_deg));
-    const checked = worst === null ? "Nobody has compared it with the original, because there is no compiler here." : `On the same readings its nozzle angles differ by at most ${formatNumber(worst, 1)}° from the original.`;
-    toast.success(`Exported ${files.map((f) => f.name).join(" and ")}`, { detail: [checked, ...notes.map(sentence)].join("\n") });
+    const checked = worst === null ? "Nobody has compared it with the original, because there is no compiler here" : `On the same readings its nozzle angles differ by ${worst < 0.001 ? "less than 0.001" : `up to ${formatNumber(worst, 1)}`}° from the original`;
+    toast.success(`Exported ${files.map((f) => f.name).join(" and ")}`, { detail: [checked, ...notes].map((note) => `${sentence(note).replace(/\.$/, "")}.`).join(" ") });
   } catch (error) {
     toast.error("The policy could not be exported", error);
   }

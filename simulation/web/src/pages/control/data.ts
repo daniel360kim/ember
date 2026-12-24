@@ -20,7 +20,7 @@ export interface Drawn {
 }
 
 /** Id of the one being worked on. No file is called like this. */
-export const PRESENT = "\0present";
+const PRESENT = "\0present";
 
 /** What is on screen: the present design first, then the saved ones that are ticked, each in its colour. */
 export function useDrawn(design: Design, name: string): Drawn[] {
@@ -33,10 +33,19 @@ export function useDrawn(design: Design, name: string): Drawn[] {
   }, [slots, saved, design, name]);
 }
 
+/**
+ * Changes when other controllers are on screen, or in other colours. The present one gets another name with every step of a
+ * slider, but charts need not be drawn again before there is something new to show: then its name is up to date as well.
+ */
+const lookOf = (drawn: readonly Drawn[]): string => drawn.map(({ id, name, color }, i) => [id, color, i > 0 && name].join("\n")).join("\n\n");
+
 // --- stability ------------------------------------------------------------------------------------------
 
 /** Whether there is anything to fly: a policy has to come from somewhere. */
 export const canSteer = ({ controller }: Design): boolean => controller.type !== "none" && !(controller.type === "policy" && !controller.checkpoint);
+
+/** Earlier answers may stand in for new ones while a gain is dragged, but not those of another controller or of another rocket. */
+const ownerOf = (vehicle: string | null, drawn: Drawn | undefined): string => `${vehicle} ${drawn?.id} ${drawn?.design.controller.type}`;
 
 export interface LoopView {
   data: LoopAnalysis | null;
@@ -49,7 +58,7 @@ export interface LoopView {
 export function useLoop(drawn: Drawn | undefined, time: number | null): LoopView {
   const vehicle = useVehicle((s) => s.draft);
   const key = vehicle && drawn && canSteer(drawn.design) ? `loop:${identity(vehicle)}:${JSON.stringify(drawn.design)}:${time ?? ""}` : null;
-  return useInStep(key, () => api.control.analyze({ vehicle: vehicle!, ...drawn!.design, ...(time !== null && { time }) }), `${useVehicle.getState().id} ${drawn?.id}`);
+  return useInStep(key, () => api.control.analyze({ vehicle: vehicle!, ...drawn!.design, ...(time !== null && { time }) }), ownerOf(useVehicle.getState().id, drawn));
 }
 
 export interface AnalysedLoop {
@@ -65,7 +74,7 @@ export function useLoops(drawn: readonly Drawn[], time: number | null): { presen
   const present = useLoop(drawn[0], time);
   const same = present.data?.time ?? time;
   const answers = [present, useLoop(drawn[1], same), useLoop(drawn[2], same), useLoop(drawn[3], same), useLoop(drawn[4], same), useLoop(drawn[5], same)].map((view) => view.data);
-  const loops = useMemo(() => answers.flatMap((analysis, i) => (analysis && drawn[i] ? [{ drawn: drawn[i], analysis }] : [])), [drawn, ...answers]);
+  const loops = useMemo(() => answers.flatMap((analysis, i) => (analysis && drawn[i] ? [{ drawn: drawn[i], analysis }] : [])), [lookOf(drawn), ...answers]);
   return { present, loops };
 }
 
@@ -79,7 +88,9 @@ export interface Trial {
   error: Error | null;
   /** A flight with the present settings is on its way. */
   stale: boolean;
-  /** Flies one that takes too long to be flown with every change; null for the others, and once it was asked for. */
+  /** Takes too long to be flown with every change. */
+  slow: boolean;
+  /** Flies such a one; null for the others, and once it was asked for. */
   start: (() => void) | null;
 }
 
@@ -92,15 +103,23 @@ function useTrial(drawn: Drawn | undefined, missionFor: ((design: Design) => Mis
   const mission = useMemo(() => (drawn && missionFor && canSteer(drawn.design) ? missionFor(drawn.design) : null), [drawn, missionFor]);
   const key = useMemo(() => mission && `trial:${JSON.stringify(mission)}`, [mission]);
   const waits = usePage((s) => drawn !== undefined && isSlow(drawn.design) && key !== null && !s.slow.includes(key));
-  const { data, error, stale } = useInStep(waits ? null : key, async () => new Flight(await api.control.tryOut(mission!)), `${vehicle} ${drawn?.id}`);
+  const { data, error, stale } = useInStep(waits ? null : key, async () => new Flight(await api.control.tryOut(mission!)), ownerOf(vehicle, drawn));
   return useMemo(
-    () => (drawn ? { drawn, flight: data, error, stale: stale && !waits, start: waits ? () => usePage.setState((s) => ({ slow: [...s.slow, key!] })) : null } : null),
+    () => (drawn ? { drawn, flight: data, error, stale: stale && !waits, slow: isSlow(drawn.design), start: waits ? () => usePage.setState((s) => ({ slow: [...s.slow, key!] })) : null } : null),
     [drawn, data, error, stale, waits, key],
   );
 }
 
-/** The same kick for every controller on screen, the present one first. */
-export function useTrials(drawn: readonly Drawn[], missionFor: ((design: Design) => MissionSpec) | null): Trial[] {
+/** A quick flight that has been computed. */
+export interface Tried {
+  drawn: Drawn;
+  flight: Flight;
+}
+
+/** The same kick for every controller on screen, the present one first. `tried`: those that have flown. */
+export function useTrials(drawn: readonly Drawn[], missionFor: ((design: Design) => MissionSpec) | null): { trials: Trial[]; tried: Tried[] } {
   const trials = [useTrial(drawn[0], missionFor), useTrial(drawn[1], missionFor), useTrial(drawn[2], missionFor), useTrial(drawn[3], missionFor), useTrial(drawn[4], missionFor), useTrial(drawn[5], missionFor)];
-  return useMemo(() => trials.filter((t) => t !== null), trials);
+  const flights = trials.map((t) => t?.flight ?? null);
+  const tried = useMemo(() => flights.flatMap((flight, i) => (flight ? [{ drawn: drawn[i]!, flight }] : [])), [lookOf(drawn), ...flights]);
+  return { trials: trials.filter((t) => t !== null), tried };
 }

@@ -77,7 +77,7 @@ def shock_tube(cells: int) -> float:
 
 
 def test_shock_tube_converges_to_the_exact_solution():
-    coarse, fine = shock_tube(40), shock_tube(80)
+    coarse, fine = shock_tube(35), shock_tube(70)
     assert fine < 0.006                                             # mean density is 0.5
     assert coarse / fine > 1.7, "first order is the limit with shocks"
 
@@ -168,7 +168,7 @@ def test_supersonic_cone():
     mach, half_angle = 2.0, np.radians(15)
     mesh, width = cone(half_angle), 2 * np.tan(half_angle)
     edges = stretched_edges(mesh, width / 12, 1.0, multiple=8, symmetric=True)
-    _, level, cp, field = steady(mesh, mach, edges, 25)
+    _, level, cp, field = steady(mesh, mach, edges, 20)
     shock, expected = taylor_maccoll(half_angle, mach)
 
     z, size = level.point[:, 2], np.linalg.norm(level.area, axis=1)
@@ -200,4 +200,4 @@ def test_slow_flow_over_a_sphere_follows_potential_theory():
     exact = 1 - 2.25 * (1 - cosine**2)
     for low, high in ((0.9, 1.0), (0.6, 0.9), (0.25, 0.6)):
         band = (cosine > low) & (cosine <= high)
-        assert np.average(cp[band], weights=size[band]) == pytest.approx(np.average(exact[band], weights=size[band]), abs=0.16)
+        assert np.average(cp[band], weights=size[band]) == pytest.approx(np.average(exact[band], weights=size[band]), abs=0.08)

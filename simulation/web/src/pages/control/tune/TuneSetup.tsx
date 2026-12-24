@@ -1,18 +1,18 @@
 import type { JsonSchema, RunInfo } from "../../../api/types";
-import { CONTROLLERS, controllerText } from "../../../domain/controllers";
-import { runDuration } from "../../../domain/run";
+import { CONTROLLERS } from "../../../domain/controllers";
 import { RunList } from "../../../domain/RunList";
-import { formatDuration, formatNumber } from "../../../lib/format";
+import { formatNumber } from "../../../lib/format";
 import { useParameters } from "../../../state/catalog";
-import { useRuns } from "../../../state/runs";
 import { useVehicle } from "../../../state/vehicle";
 import { Button, Checkbox, Field, NumberField, Segmented, Slider, SlidersIcon, TextField, tip, useCommands } from "../../../ui";
 import styles from "../control.module.css";
 import { ConditionsForm } from "../jobs/ConditionsForm";
+import { guessText, useSearchPace } from "../jobs/pace";
 import { useStart } from "../jobs/useStart";
+import { designText } from "../design/kinds";
 import { fieldName } from "../design/names";
 import { usePage, type Design } from "../page";
-import { CANDIDATES, gainsText, suggestedName, tuneConfig, TUNED, tunedFields, tuneSummary, tuningProblem, type Bound, type TuneSettings } from "./tuning";
+import { burnsOf, gainsText, suggestedName, tuneConfig, TUNED, tunedFields, tuneSummary, tuningProblem, type Bound, type TuneSettings } from "./tuning";
 
 const METHODS = [
   { value: "cma", label: "Evolution", hint: "Flies 16 candidates at a time and moves towards the better ones. Works for every controller." },
@@ -35,8 +35,8 @@ export function TuneSetup({ schema, design }: TuneSetupProps) {
     const { on, low, high } = fields.find((f) => f.name === name)!;
     set({ bounds: { ...settings.bounds, [name]: { on, low, high, ...changes } } });
   };
-  const candidates = settings.method === "cma" ? CANDIDATES : 1;
-  const flights = candidates * settings.flights * settings.iterations;
+  const burns = burnsOf(settings);
+  const guess = guessText(useSearchPace(), burns);
   return (
     <div className={styles.job}>
       <div className={styles.jobColumns}>
@@ -44,7 +44,7 @@ export function TuneSetup({ schema, design }: TuneSetupProps) {
           <section>
             <h2>Search better gains</h2>
             <p className={styles.hint}>
-              Many candidates fly the same burns, each with a rocket and air that are a little off, and what holds the rocket upright best wins. The search starts from {controllerText(controller)}, on the left, and does not change it.
+              Many candidates fly the same burns from a pad without a rail or rod, each with a rocket and air that are a little off, and what holds the rocket upright best wins. The search starts from {designText(controller)}, on the left, and does not change it.
             </p>
           </section>
           {TUNED[controller.type] ? (
@@ -97,7 +97,7 @@ export function TuneSetup({ schema, design }: TuneSetupProps) {
                   <Field label="Flights per candidate">{(id) => <NumberField id={id} value={settings.flights} integer min={1} max={4096} onChange={(n) => n !== null && set({ flights: n })} />}</Field>
                 </div>
                 <p className={styles.hint}>
-                  {flights.toLocaleString("en-US")} burns, then 200 flights each to compare the result with the gains of now. <LastTime />
+                  {burns.toLocaleString("en-US")} burns, then 200 flights each to compare the result with the gains of now{guess && `: ${guess}, going by the last search`}.
                 </p>
                 <Field label="Name" className={styles.jobName}>{(id) => <TextField id={id} value={settings.name} placeholder={suggestedName(design)} onChange={(name) => set({ name })} />}</Field>
               </section>
@@ -124,11 +124,6 @@ function robustnessText(share: number): string {
 function resultOf(run: RunInfo): string {
   const summary = tuneSummary(run.summary);
   return summary ? gainsText(summary.gains, (name) => fieldName(summary.controller.type, name, true)) : "";
-}
-
-function LastTime() {
-  const last = useRuns("tune").find((r) => r.status === "done");
-  return last ? <>The last search took {formatDuration(runDuration(last))}.</> : null;
 }
 
 /** The button that starts the search. */

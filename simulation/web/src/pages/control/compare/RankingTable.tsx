@@ -1,14 +1,14 @@
 import type { CSSProperties, KeyboardEvent } from "react";
-import { controllerText } from "../../../domain/controllers";
 import { cx } from "../../../lib/dom";
-import { formatNumber, plural } from "../../../lib/format";
+import { decimalsFor, formatFixed, plural } from "../../../lib/format";
 import { unitLabel } from "../../../lib/units";
 import { tip } from "../../../ui";
 import styles from "../control.module.css";
+import { designText } from "../design/kinds";
 import type { Comparison, Contender } from "./comparison";
 import { bestIn, type Ranked } from "./ranking";
 
-interface RankingProps {
+interface RankingTableProps {
   comparison: Comparison;
   all: readonly Ranked[];
   picked: Ranked;
@@ -26,8 +26,17 @@ const COLUMNS: { measure: string; header: string; hint: string }[] = [
 ];
 
 /** Who is best, by the median of all flights. A click on a row looks at that controller below. */
-export function Ranking({ comparison, all, picked, onPick }: RankingProps) {
-  const columns = COLUMNS.filter(({ measure }) => comparison.measures[measure]);
+export function RankingTable({ comparison, all, picked, onPick }: RankingTableProps) {
+  /** The usual flight, and one that only one in twenty is worse than. */
+  const spreadOf = ({ numbers }: Contender, measure: string) => {
+    const spread = numbers[measure] ?? {};
+    return { median: spread.p50, worse: comparison.measures[measure]!.better > 0 ? spread.p5 : spread.p95 };
+  };
+  const columns = COLUMNS.filter(({ measure }) => comparison.measures[measure]).map((column) => {
+    const spreads = all.map(({ contender }) => spreadOf(contender, column.measure));
+    return { ...column, decimals: { median: decimalsFor(spreads.map((s) => s.median)), worse: decimalsFor(spreads.map((s) => s.worse)) } };
+  });
+  const whole = all.every(({ contender }) => Number.isInteger(100 * contender.held.rate));
   const lowest = Math.max(0, Math.min(0.97, ...all.map(({ contender }) => contender.held.interval[0])) - 0.01);
   const move = (event: KeyboardEvent) => {
     const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
@@ -61,15 +70,15 @@ export function Ranking({ comparison, all, picked, onPick }: RankingProps) {
                 </span>
               </th>
               <td>
-                <Held contender={r.contender} lowest={lowest} />
+                <Held contender={r.contender} lowest={lowest} decimals={whole ? 0 : 1} />
               </td>
-              {columns.map(({ measure }) => {
-                const spread = r.contender.numbers[measure] ?? {};
+              {columns.map(({ measure, decimals }) => {
+                const { median, worse } = spreadOf(r.contender, measure);
                 const best = bestIn(comparison, measure, comparison.measures[measure]!).has(r.contender.name);
                 return (
                   <td key={measure} className={cx("num", styles.right, best && styles.best)}>
-                    {formatNumber(spread.p50, 3)}
-                    <small>{formatNumber(comparison.measures[measure]!.better > 0 ? spread.p5 : spread.p95, 3)}</small>
+                    {formatFixed(median, decimals.median)}
+                    <small>{formatFixed(worse, decimals.worse)}</small>
                   </td>
                 );
               })}
@@ -84,20 +93,20 @@ export function Ranking({ comparison, all, picked, onPick }: RankingProps) {
 
 /** The gains, unless the name says them already. */
 function settingsText({ name, controller }: Contender): string {
-  const text = controllerText(controller);
+  const text = designText(controller);
   return name.includes(text) || text === name ? "" : text;
 }
 
 /** Share of flights held, with its confidence interval as a bar. */
-function Held({ contender: { held }, lowest }: { contender: Contender; lowest: number }) {
+function Held({ contender: { held }, lowest, decimals }: { contender: Contender; lowest: number; decimals: number }) {
   const place = (share: number) => (share - lowest) / (1 - lowest);
   const [low, high] = held.interval;
   return (
     <span className={styles.held}>
       <span className="num">
-        {formatNumber(100 * held.rate, 3)} %
+        {formatFixed(100 * held.rate, decimals)} %
         <small>
-          {formatNumber(100 * low, 3)} to {formatNumber(100 * high, 3)}
+          {formatFixed(100 * low, 1)} to {formatFixed(100 * high, 1)}
         </small>
       </span>
       <span className={styles.interval} style={{ "--low": place(low), "--high": place(high), "--at": place(held.rate) } as CSSProperties} />

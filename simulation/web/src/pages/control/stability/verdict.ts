@@ -23,7 +23,7 @@ export function verdictOf(analysis: LoopAnalysis, controller: ControllerSpec): V
   if (!steers(analysis)) return { tone: "neutral", title: "This controller does not move the nozzle", text: "It gave no command at any time of the burn." };
   const remedy = remedyFor(controller, sweep, burn);
   const lost = unstableSpans(sweep);
-  if (lost.length > 0) return { ...unstable(analysis, lost), remedy };
+  if (lost.length > 0) return { ...unstable(analysis, lost, controller), remedy };
   const everywhere = (limit: "good" | "least") => MARGIN_LIST.every((m) => sweep.time.every((_, i) => !sweep.steers[i] || marginAt(sweep, m, i) >= m[limit]));
   const good = everywhere("good");
   const thin = thinnest(sweep);
@@ -48,7 +48,7 @@ const percent = (share: number): string => `${formatNumber(100 * share, 2)} %`;
 
 /** Who is to blame for a thin margin. */
 function causeOf(id: MarginId, { burn, phase }: LoopAnalysis, i: number): string {
-  if (id === "down") return `At ${formatNumber(burn.speed[i], 2)} m/s the air turns the rocket over with ${percent(burn.tipping[i]! / burn.authority[i]!)} of what the nozzle can do.`;
+  if (id === "down") return `At ${formatNumber(burn.speed[i], 2)} m/s it takes ${formatNumber(burn.tipping[i]! / burn.authority[i]!, 2)}° of nozzle to hold each degree of tilt against the air.`;
   const taker = phase && mainTaker(phase);
   return taker ? `${TAKERS[taker].blame} is what limits it.` : "";
 }
@@ -60,10 +60,10 @@ export const TAKERS = {
 } as const;
 
 /** What takes most of the phase that the controller gains. */
-export const mainTaker = (phase: PhaseBudget): keyof typeof TAKERS => (["servo", "delay", "sampling"] as const).reduce((a, b) => (phase[b] < phase[a] ? b : a));
+const mainTaker = (phase: PhaseBudget): keyof typeof TAKERS => (["servo", "delay", "sampling"] as const).reduce((a, b) => (phase[b] < phase[a] ? b : a));
 
 /** The margin that is smallest compared with what is good, and when. */
-export function thinnest(sweep: LoopSweep): { id: MarginId; i: number; value: number } {
+function thinnest(sweep: LoopSweep): { id: MarginId; i: number; value: number } {
   let found = { id: "disc" as MarginId, i: 0, value: Infinity, share: Infinity };
   sweep.time.forEach((_, i) => {
     if (!sweep.steers[i]) return;
@@ -94,7 +94,7 @@ export function unstableSpans({ steers: steering, stable }: LoopSweep): [number,
 /** A tilt that grows by less than this factor does no harm. */
 const HARMLESS = 2;
 
-function unstable({ sweep, burn, growth }: LoopAnalysis, spans: [number, number][]): Omit<Verdict, "remedy"> {
+function unstable({ sweep, burn, growth }: LoopAnalysis, spans: [number, number][], controller: ControllerSpec): Omit<Verdict, "remedy"> {
   const { time } = sweep;
   const step = (time.at(-1)! - time[0]!) / Math.max(1, time.length - 1);
   const lasting = step * spans.reduce((sum, [a, b]) => sum + b - a + 1, 0);
@@ -108,7 +108,10 @@ function unstable({ sweep, burn, growth }: LoopAnalysis, spans: [number, number]
     : lasting < 0.5 ? `Unstable for ${seconds} ${moment((time[first]! + time[last]!) / 2, burn)}`
     : `Unstable from ${formatNumber(time[first], 2)} to ${formatNumber(time[last], 2)} s`;
   const lost = spans.flatMap(([a, b]) => Array.from({ length: b - a + 1 }, (_, k) => a + k));
-  return { tone: growth < HARMLESS ? "warn" : "danger", title, text: `${growthText(growth)} ${directionText(sweep, lost)}` };
+  const text = `${growthText(growth)} ${directionText(sweep, lost, "kp" in controller)}`;
+  // A network answers larger tilts less than proportionally, so what grows at first may stay small.
+  if (controller.type === "policy") return { tone: "warn", title, text: `${text} That is about small tilts. The policy may still hold the rocket, with a nozzle that never rests; try it.` };
+  return { tone: growth < HARMLESS ? "warn" : "danger", title, text };
 }
 
 function growthText(growth: number): string {
@@ -117,13 +120,13 @@ function growthText(growth: number): string {
   return growth < 100 ? `A small tilt grows ${formatNumber(growth, 2)}-fold.` : "A small tilt grows more than a hundredfold: the rocket turns over.";
 }
 
-/** Whether the gains are too high or too low at the unstable instants, and by how much. */
-function directionText(sweep: LoopSweep, lost: readonly number[]): string {
-  if (lost.some((i) => sweep.least_gain[i] == null || sweep.most_gain[i] == null)) return "No common factor on the gains would hold it.";
+/** Whether the controller answers too strongly or too weakly at the unstable instants, and by how much. `gains`: it has some that people set. */
+function directionText(sweep: LoopSweep, lost: readonly number[], gains: boolean): string {
+  if (lost.some((i) => sweep.least_gain[i] == null || sweep.most_gain[i] == null)) return gains ? "No common factor on the gains would hold it." : "It would not hold the rocket if it answered more or less strongly, either.";
   const [least, most] = [Math.max(...lost.map((i) => sweep.least_gain[i]!)), Math.min(...lost.map((i) => sweep.most_gain[i]!))];
-  if (most < 1 && least > 1) return "The gains are too high at one time and too low at another, so no fixed gains of this proportion will do.";
-  if (most < 1) return `The gains are too high: servo and delay allow ${percent(most)} of them.`;
-  return `The gains are too low to hold the rocket against the air. It takes at least ${formatNumber(least, 2)} times as much.`;
+  if (most < 1 && least > 1) return gains ? "The gains are too high at one time and too low at another, so no fixed gains of this proportion will do." : "It answers a tilt too strongly at one time and too weakly at another.";
+  if (most < 1) return gains ? `The gains are too high: servo and delay allow ${percent(most)} of them.` : `It answers a tilt too strongly: servo and delay allow ${percent(most)} of that.`;
+  return `${gains ? "The gains are too low" : "It answers a tilt too weakly"} to hold the rocket against the air. It takes at least ${formatNumber(least, 2)} times as much.`;
 }
 
 /** Names a moment by what happens then. */
@@ -162,7 +165,7 @@ function centred(room: readonly { up: number; down: number }[]): { shift: number
 }
 
 /** What would leave more room, for controllers whose gains can simply be changed. */
-export function remedyFor(controller: ControllerSpec, sweep: LoopSweep, burn: BurnFacts): Remedy | undefined {
+function remedyFor(controller: ControllerSpec, sweep: LoopSweep, burn: BurnFacts): Remedy | undefined {
   if (!("kp" in controller)) return undefined;
   const room = roomOf(sweep);
   if (!room || room.length === 0) return undefined;
@@ -188,7 +191,7 @@ function scheduled({ steers: steering }: LoopSweep, { time, authority }: BurnFac
 }
 
 /** All gains by the same factor, to three digits. */
-export function scaled(controller: ControllerSpec, factor: number): ControllerSpec {
+function scaled(controller: ControllerSpec, factor: number): ControllerSpec {
   if (!("kp" in controller)) return controller;
   const times = (gain: number) => Number((gain * factor).toPrecision(3));
   return { ...controller, kp: times(controller.kp), ki: times(controller.ki), kd: times(controller.kd) };

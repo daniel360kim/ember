@@ -90,7 +90,8 @@ def test_rehearsal_of_a_flight(client, app, vehicle, run, monkeypatch):
 
     def fake(mission, number, store):
         asked.append((mission.vehicle.name, number))
-        flight = Flight(None, {}, [FlightEvent("apogee", 5.0, 90.0, 2.0)], {"apogee": 90.0, "landing_speed": float("nan")})
+        events = [FlightEvent("flight_computer", 3.6, 60.0, 30.0, "APOGEE"), FlightEvent("release", 3.6, 60.0, 30.0), FlightEvent("apogee", 5.0, 90.0, 2.0)]
+        flight = Flight(None, {}, events, {"apogee": 90.0, "landing_speed": float("nan")})
         return Rehearsal(flight, [Moment("ARMED", 0.0, 0.4, 0.0)], ["The flight computer did not notice the launch"])
 
     monkeypatch.setattr(rehearsal, "rehearse", fake)
@@ -98,7 +99,8 @@ def test_rehearsal_of_a_flight(client, app, vehicle, run, monkeypatch):
     answer = client.post("/api/deploy/rehearsal", json={"run": flight.id, "flight": 2}).json()
     assert asked == [("Test Rocket", 2)] and answer["problems"] == ["The flight computer did not notice the launch"]
     assert answer["moments"] == [{"state": "ARMED", "time": 0.0, "altitude": 0.4, "speed": 0.0}]
-    assert answer["events"][0]["name"] == "apogee" and answer["summary"] == {"apogee": 90.0, "landing_speed": None}
+    assert [e["name"] for e in answer["events"]] == ["apogee"], "what really happened; the beliefs of the flight computer are its moments"
+    assert answer["summary"] == {"apogee": 90.0, "landing_speed": None}
 
     post = lambda **body: client.post("/api/deploy/rehearsal", json=body)  # noqa: E731
     assert post(run=flight.id, flight=3).json()["errors"][0]["path"] == "flight"
