@@ -9,7 +9,10 @@ flies ordinary finned rockets just as well.
 
 ## Start
 
-Python 3.10 or newer:
+**On Windows, without Python or a command line:** download the installer from the
+[releases](https://github.com/daniel360kim/ember/releases), open it, and start *Ember Studio* from the Start menu.
+
+Everywhere else, and to work on Ember itself, with Python 3.10 or newer:
 
 ```bash
 git clone https://github.com/daniel360kim/ember.git

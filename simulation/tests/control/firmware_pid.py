@@ -11,6 +11,7 @@ import numpy as np
 import torch
 
 from ember_sim.control.base import Controller
+from ember_sim.deploy.native import self_contained
 
 FIRMWARE = Path(__file__).resolve().parents[3] / "firmware" / "flight_computer" / "src" / "control"
 COMPILER = shutil.which("g++")
@@ -53,7 +54,7 @@ def compile_firmware(folder: Path) -> ctypes.CDLL:
     source, library = folder / "pid.cpp", folder / "pid.so"
     source.write_text(_HARNESS, encoding="utf-8")
     parts = [source, FIRMWARE / "pid.cpp", FIRMWARE / "pid_controller.cpp"]
-    subprocess.run([COMPILER, "-std=c++17", "-O1", "-shared", "-fPIC", f"-I{FIRMWARE}", *map(str, parts), "-o", str(library)], check=True)
+    subprocess.run([COMPILER, "-std=c++17", "-O1", "-shared", "-fPIC", f"-I{FIRMWARE}", *map(str, parts), "-o", str(library), *self_contained([COMPILER])], check=True)
     return ctypes.CDLL(str(library))
 
 

@@ -677,6 +677,15 @@ class _LegRun:
 
     # -- events ---------------------------------------------------------------------------
 
+    def events(self) -> list[Event]:
+        """Those of the laws. Of these the first is asked for in every step, however small, while the next sample may be minutes away."""
+        going, *others = self.laws.events(self.kind)
+        return [replace(going, fn=self._goes_on), *others]
+
+    def _goes_on(self, t: Tensor, x: Tensor, ctx: _Context) -> Tensor:
+        self.batch.look(self.kind, t, x, ctx)
+        return ctx.going
+
     def on_event(self, t: Tensor, x: Tensor, ctx: _Context, fired: dict[str, Tensor]) -> tuple[Tensor, _Context]:
         for name, rows in fired.items():
             if name == "leg_end" or not bool(rows.any()):
@@ -907,7 +916,7 @@ class _Batch:
             stepping = dict(rtol=s.rtol, atol=s.atol, dt0=s.dt, dt_max=s.dt_max * (_LONG_STEPS if leg.kind == "falling" else 1.0))
         end = integrate(
             run.body, leg.t, leg.x, leg.ctx, t_end=torch.where(leg.ctx.going > 0, leg.t.clamp_min(s.t_max), leg.t), layout=run.body.plant.layout,
-            events=run.laws.events(leg.kind), on_event=run.on_event, stops=run.laws.stops, on_stop=run.on_stop, observe=run.observe,
+            events=run.events(), on_event=run.on_event, stops=run.laws.stops, on_stop=run.on_stop, observe=run.observe,
             sample_dt=1.0 / s.output_rate, sample_from=torch.ceil(leg.t * s.output_rate - 1e-9) / s.output_rate, shortcut=run.shortcut(leg), **stepping,
         )
         self._time_is_up(run, end)

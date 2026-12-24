@@ -184,6 +184,7 @@ null if it always deflects it.
 What a flight would be while somebody is still at its settings. No run is made and nothing is written. `flights` and
 `dispersions` are ignored, and the numbers in `summary` are to the last digit those of a run of one flight. (In a batch
 the noise of the sensors is drawn for all flights together, so the nominal one there differs by as much as noise does.)
+Where a run could record more than 600 000 samples, `t_max` times `output_rate`, a preview takes fewer.
 The arrays are thinned to what a drawing needs: `time`, `position`, `speed` and `tilt` at up to a thousand instants and at
 every event.
 
@@ -192,6 +193,9 @@ launch or gain costs little more than the flight itself, and it keeps the last a
 are looked at every time. A client whose settings have changed meanwhile closes the connection (in a browser, by
 aborting the request), and its flight is dropped. A flight that takes more than ten seconds of processor time is given
 up with 503. The first preview of a new kind of vehicle has to wait until its native code is built.
+
+The server flies previews with the code it was started with, while a run always has the code on the disk. After an edit
+of the simulator, start the Studio again to see it in previews, too.
 
 Whoever asks for previews is about to fly: the server then keeps a process ready, in which the next run starts at once.
 

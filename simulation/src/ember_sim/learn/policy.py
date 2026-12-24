@@ -12,7 +12,6 @@ flight what it was trained with, down to the last bit.
 from __future__ import annotations
 
 import math
-import os
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Mapping, Sequence
@@ -27,6 +26,7 @@ from ..control.linearize import reference_plant, require_gimbal
 from ..core.interp import Table1D
 from ..core.params import EpisodeParams
 from ..dynamics.interfaces import NEVER
+from ..files import replace_file
 from ..spec.training import PolicyNetSpec
 from .observations import FEATURES, Observer
 
@@ -447,7 +447,7 @@ def save_policy(path: str | Path, controller: PolicyController, **extra: Any) ->
     path = Path(path)
     partial = path.with_name(path.name + ".partial")  # the Studio may look at the file at any moment
     torch.save(checkpoint, partial)
-    os.replace(partial, path)
+    replace_file(partial, path)
 
 
 def load_policy(source: str | Path, vehicle: "Vehicle | None" = None, *, store: "RunStore | None" = None) -> PolicyController:

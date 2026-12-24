@@ -1,3 +1,5 @@
+import os
+
 from ember_sim.core.param_defs import PARAMS
 from ember_sim.jobs import JOBS
 from ember_sim.sim.result import CHANNELS
@@ -47,7 +49,7 @@ def test_su2_is_found_where_a_run_would_find_it(monkeypatch, tmp_path):
     su2 = next(t for t in tools.TOOLS if t.name == "su2")
     monkeypatch.setenv("EMBER_SU2", str(tmp_path))
     assert not su2.found
-    program = tmp_path / "bin" / "SU2_CFD"
+    program = tmp_path / "bin" / ("SU2_CFD.exe" if os.name == "nt" else "SU2_CFD")
     program.parent.mkdir()
     program.touch(mode=0o755)
     assert su2.found

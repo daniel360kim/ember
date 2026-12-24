@@ -1,11 +1,11 @@
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { ApiError, api } from "../../../api/client";
 import type { MissionSpec, VehicleSpec } from "../../../api/specs";
 import { usePaced } from "../../../lib/dom";
 import { sentence } from "../../../lib/format";
 import { placeName } from "../../../lib/path";
 import { Flight } from "../../../state/flights";
-import { useInStep } from "../../../state/query";
+import { invalidate, useInStep } from "../../../state/query";
 import { useVehicle } from "../../../state/vehicle";
 import { forVehicle, type Mission } from "./mission";
 
@@ -16,7 +16,7 @@ const PATIENCE = 250;
 
 /** What a flight with the settings on screen would be. */
 export interface Preview {
-  /** The last one that was flown for this vehicle; null before the first. */
+  /** The last one that was flown for this vehicle; null before the first and while there is a problem. */
   flight: Flight | null;
   /** The settings have changed since, and their flight is on its way. */
   stale: boolean;
@@ -39,9 +39,17 @@ export function usePreview(mission: Mission, vehicle: VehicleSpec, ready: boolea
   const { type } = forVehicle(mission, vehicle).controller;
   // It flies hundreds of short flights in its head for every step of a real one.
   const slow = type === "mppi";
-  const wanted = useMemo(() => (ready && !slow ? nominalMission(mission, vehicle) : null), [mission, vehicle, ready, slow]);
+  const wanted = useMemo(() => (ready && !slow ? { id, mission: nominalMission(mission, vehicle) } : null), [id, mission, vehicle, ready, slow]);
+  useEffect(() => {
+    // What a vehicle refers to, a policy and the firmware are files. The server looks at them with every request, so it has to be asked again.
+    const lookAgain = () => invalidate("preview:");
+    lookAgain(); // before the first request below
+    addEventListener("focus", lookAgain);
+    return () => removeEventListener("focus", lookAgain);
+  }, []);
   const flown = usePaced(wanted, PACE);
-  const key = useMemo(() => flown && `preview:${JSON.stringify(flown)}`, [flown]);
-  const { data, error, stale } = useInStep(key, async (signal) => new Flight(await api.preview(flown!, signal)), id ?? "", PATIENCE);
-  return { flight: data, stale: stale || flown !== wanted, problem: slow ? "MPPI takes too long to be flown with every change." : error && flown && reasonOf(error, flown) };
+  const key = useMemo(() => flown && `preview:${JSON.stringify(flown.mission)}`, [flown]);
+  const { data, error, stale } = useInStep(key, async (signal) => new Flight(await api.preview(flown!.mission, signal)), flown?.id ?? "", PATIENCE);
+  const problem = slow ? "MPPI takes too long to be flown with every change." : error && flown && reasonOf(error, flown.mission);
+  return { flight: flown?.id === id && !problem ? data : null, stale: stale || flown !== wanted, problem };
 }

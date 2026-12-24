@@ -22,6 +22,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal, Mapping, Sequence
 
+from ..files import replace_file
 from ..spec import VehicleSpec
 from .configs import SUFFIXES, ConfigError, S, absolute_paths, read_vehicle, validate
 
@@ -63,7 +64,7 @@ def write_atomic(path: Path, data: bytes) -> None:
             f.write(data)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(tmp, path)
+        replace_file(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)
 

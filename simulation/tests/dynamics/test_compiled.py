@@ -436,7 +436,8 @@ def test_the_compiler_runs_once_per_structure_and_source(filled, builds, monkeyp
     for _ in range(2):
         assert_native_rod(filled, modules=(Selective(),))
     assert len(builds) == 2
-    assert all((filled / f"{Path(name).stem}{suffix}").stat().st_mode & 0o777 == 0o600 for name in builds for suffix in (".so", ".json")), "only the user may change them"
+    if os.name != "nt":
+        assert all((filled / f"{Path(name).stem}{suffix}").stat().st_mode & 0o777 == 0o600 for name in builds for suffix in (".so", ".json")), "only the user may change them"
 
 
 def damaged(library, monkeypatch):
@@ -475,6 +476,7 @@ def test_a_library_that_is_not_right_is_never_used(filled, monkeypatch, wrong):
     torch.testing.assert_close(fast(*given), plant(*given), rtol=0, atol=0)
 
 
+@pytest.mark.skipif(os.name == "nt", reason="who may write to a folder is not a matter of mode bits there")
 def test_a_folder_that_others_can_write_to_is_refused(tmp_path):
     folder = tmp_path / "shared"
     folder.mkdir()

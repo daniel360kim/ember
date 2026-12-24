@@ -1,6 +1,7 @@
 """What SU2 is told, and the axes it is told it in."""
 
 import math
+import os
 
 import numpy as np
 import pytest
@@ -128,7 +129,7 @@ def test_missing_su2_is_explained(monkeypatch, tmp_path):
     monkeypatch.setenv("EMBER_SU2", str(tmp_path))
     with pytest.raises(Su2NotFound, match="EMBER_SU2"):
         find_su2()
-    program = tmp_path / "bin" / "SU2_CFD"
+    program = tmp_path / "bin" / ("SU2_CFD.exe" if os.name == "nt" else "SU2_CFD")
     program.parent.mkdir()
     program.write_text("#!/bin/sh\n")
     program.chmod(0o755)
