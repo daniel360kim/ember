@@ -68,7 +68,7 @@ function Ways({ run, result, onClose }: { run: RunInfo; result: Calibration; onC
     <Dialog title="Use what was found" width={560} onClose={onClose} footer={<Button variant="quiet" onClick={onClose}>Close</Button>}>
       <div className={styles.ways}>
         <Way title="Fly the calibrated rocket" action={<Button data-autofocus disabled={!ready} onClick={() => fly(false)}>{open.length > 0 ? "Fly with these values" : "Fly it"}</Button>}>
-          {open.length > 0 ? `Every flight is corrected by ${inShort(open)}.` : outdated.length > 0 ? "There is nothing left to correct them by." : "All of it stands in the vehicle already, so there is nothing to correct."} Launch and weather stay as they are on the Fly page.
+          {open.length > 0 ? `Every flight is corrected by ${inShort(open)}.` : outdated.length > 0 ? "There is nothing left to correct flights by." : "All of it stands in the vehicle already, so there is nothing to correct."} Launch and weather stay as they are on the Fly page.
         </Way>
         <Way title="See what is still uncertain" action={<Button disabled={!ready} onClick={() => fly(true)}>Vary around them</Button>}>
           A batch of flights that vary around these values by as much as this log leaves open, and by the usual spreads in everything else.
