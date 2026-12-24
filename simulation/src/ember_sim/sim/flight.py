@@ -60,7 +60,7 @@ from ..spec.environment import LaunchSpec
 from ..spec.simulation import SimulationSpec
 from ..spec.vehicle import Ignition, RecoveryTrigger
 from .adaptive import RK4, Event, IntegrationError, Samples, Solution, integrate, next_tick
-from .loop import ClosedLoop, LoopMemory
+from .loop import MAX_EXTRA_DELAY, ClosedLoop, LoopMemory
 from .native import FOR_PYTHON, MARKED, QUIET, SOURCES, TICK, NativeLeg, NativeLegs
 from .result import CHANNELS, Flight, FlightEvent
 from .statistics import GENTLE, crash, derived_events, hard_opening, headline_numbers
@@ -859,6 +859,8 @@ class _Batch:
                  should_stop: Callable[[], bool] | None):
         if len(numbers) != ep.batch:
             raise ValueError(f"{len(numbers)} flight numbers for {ep.batch} flights")
+        if (delay := float(ep.control_delay.max())) > 1.000001 * MAX_EXTRA_DELAY:      # single precision rounds the limit itself up
+            raise ValueError(f"there is no room for a control_delay of {delay:.3g} s, only for {MAX_EXTRA_DELAY:g} s; a longer one belongs into command_delay of the gimbal")
         self.sim = sim
         # A fresh object: it caches views, and those made in inference mode would break autograd elsewhere.
         self.ep = EpisodeParams(ep.data)

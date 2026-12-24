@@ -238,7 +238,8 @@ class Bench:
         return FlightSimulator(vehicle, SimulationSpec(stop=stop), self.launch, _autopilot(vehicle), rhs=lambda plant: CompiledPlant(plant, background=False))
 
     def built(self, vehicle: VehicleSpec) -> Vehicle:
-        return compile_vehicle(vehicle, self.environment, self.launch, base_dir=self.folder)
+        steered = any(m.gimbal for stage in vehicle.stages for m in stage.motors)
+        return compile_vehicle(vehicle, self.environment, self.launch, base_dir=self.folder, computer=steered)
 
     def remarks(self) -> list[Note]:
         """What in the vehicle may keep a study from seeing the effect of a change."""

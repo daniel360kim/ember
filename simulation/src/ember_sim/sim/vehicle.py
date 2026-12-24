@@ -96,6 +96,7 @@ def compile_vehicle(
     physics: PhysicsOptions | None = None,
     base_dir: str | Path | None = None,
     database: AeroDatabase | None = None,
+    computer: bool = True,
 ) -> Vehicle:
     """Build the dynamics of every configuration the vehicle flies in.
 
@@ -104,6 +105,8 @@ def compile_vehicle(
         launch: rail or pad; ``None`` or mode ``"free"`` leaves the vehicle unconstrained.
         base_dir: folder that relative file references in the spec start from.
         database: aerodynamic database, overriding ``spec.aero.database``.
+        computer: whether a flight computer is at work. The airframe only bends for one, because nothing else feels it,
+            and to follow a fast vibration takes many times as long as the flight.
     """
     base, environment = Path(base_dir) if base_dir is not None else None, _environment(environment)
     if database is None and spec.aero.database:
@@ -114,7 +117,7 @@ def compile_vehicle(
     for attached in range(len(spec.stages), 0, -1):
         stages = spec.stages[:attached]
         guide = _guide(launch) if attached == len(spec.stages) else None
-        configurations.append(_configuration(spec, stages, environment, guide, motors, base, database, physics))
+        configurations.append(_configuration(spec, stages, environment, guide, motors, base, database, physics, computer))
         database = None if attached > 1 else database  # a database describes the full stack only
     # What does not fit shows in the full stack. In the others, a motor that stood in the stage below seems to stick out.
     return Vehicle(spec, configurations, list(configurations[0].built.warnings))
@@ -150,7 +153,8 @@ def _guide(launch: LaunchSpec | None) -> LaunchGuide | None:
     return LaunchGuide(compass_direction(launch.elevation_deg, launch.azimuth_deg), length, (0.0, 0.0, launch.height), launch.rail_friction)
 
 
-def _configuration(spec: VehicleSpec, stages: Sequence[Stage], environment, guide, motor_cache: dict[int, MotorData], base, database, physics):
+def _configuration(spec: VehicleSpec, stages: Sequence[Stage], environment, guide, motor_cache: dict[int, MotorData], base, database, physics,
+                   computer: bool):
     from ..aero import build_aero
 
     built = build_geometry(stages, base_dir=base)
@@ -184,9 +188,7 @@ def _configuration(spec: VehicleSpec, stages: Sequence[Stage], environment, guid
     aero = build_aero(built.geometry, spec.aero, database, brake_area=brakes.cd * brakes.area if brakes else None)
     servo = GimbalServo(gimbal) if gimbal else None
     modules = _modules(spec, built)
-    # The rigid motion does not feel the bending, only the flight computer does, and nothing is steered
-    # any more once a stage has dropped off.
-    if spec.structure.flexible and len(stages) == len(spec.stages):
+    if spec.structure.flexible and computer and len(stages) == len(spec.stages):    # nothing is steered any more once a stage has dropped off
         modules.append(_bending(spec, stages, built, bank, aero, servo, pivot, swing))
     plant = Plant(
         environment, bank, MassModel(built.airframe, bank, pivot, swing),

@@ -19,14 +19,14 @@ from torch import Tensor, nn
 
 from ..control.base import Controller, NavState, Reference
 from ..control.guidance_base import Guidance
-from ..core.params import EpisodeParams
+from ..core.params import PARAM_INDEX, EpisodeParams
 from ..core.types import PlantOutput
 from ..dynamics.interfaces import EpisodeContext
 from ..estimation.base import Estimator
 from ..sensors.base import SensorSuite
 from ..spec.vehicle import Gimbal
 
-MAX_EXTRA_DELAY = 0.05  # s, largest ep.control_delay the command history has room for
+MAX_EXTRA_DELAY = PARAM_INDEX["control_delay"].largest      # s; the command history has room for no more
 
 
 @dataclass

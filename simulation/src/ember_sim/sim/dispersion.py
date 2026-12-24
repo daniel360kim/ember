@@ -70,7 +70,7 @@ def _draw(p: ParamDef, d: Dispersion, flights: int, seed: int) -> np.ndarray:
     else:  # normal, with low and high two standard deviations from the mean
         values = 0.5 * (low + high) + 0.25 * (high - low) * rng.standard_normal((flights, p.size))
     values[0] = p.nominal
-    return values
+    return values if p.largest is None else values.clip(max=p.largest)
 
 
 def _bounds(p: ParamDef, which: str, value: float | list[float]) -> np.ndarray:

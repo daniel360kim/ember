@@ -140,7 +140,7 @@ def build_simulator(mission: MissionSpec, *, base_dir: str | Path | None = None,
 
     s, device = mission.simulation, torch.device(mission.simulation.device or "cpu")
     spec, folder = find_vehicle(mission.vehicle, base_dir)
-    vehicle = compile_vehicle(spec, mission.environment, mission.launch, physics=s.physics, base_dir=folder)
+    vehicle = compile_vehicle(spec, mission.environment, mission.launch, physics=s.physics, base_dir=folder, computer=needs_computer(mission))
     vehicle = vehicle.to(device=device, dtype=getattr(torch, s.dtype))
     return simulator_for(mission, vehicle, base_dir=base_dir, rhs=CompiledPlant if native and device.type == "cpu" else None)
 
@@ -162,15 +162,19 @@ def dispersions_of(mission: MissionSpec, vehicle: Vehicle) -> DispersionSpec:
     return usual_dispersions(built.geometry, *(group for group, does in matters.items() if not does))
 
 
+def needs_computer(mission: MissionSpec) -> bool:
+    """Whether something steers, or an attitude filter is watched. Else control ticks would change nothing and only hold up the integrator."""
+    return mission.controller.type != "none" or mission.estimator.type != "truth"
+
+
 def _flight_computer(mission: MissionSpec, vehicle: Vehicle, base_dir: str | Path | None) -> ClosedLoop | None:
     from ..control.factory import build_controller
     from .assemble import build_loop
 
-    steers = mission.controller.type != "none"
-    if not steers and mission.estimator.type == "truth":
-        return None     # its control ticks would change nothing and only hold up the integrator
+    if not needs_computer(mission):
+        return None
     dt = 1.0 / vehicle.spec.avionics.control_rate
-    controller = build_controller(mission.controller, vehicle, dt=dt, base_dir=base_dir) if steers else None
+    controller = build_controller(mission.controller, vehicle, dt=dt, base_dir=base_dir) if mission.controller.type != "none" else None
     return build_loop(vehicle, estimator=mission.estimator, guidance=mission.guidance, controller=controller, dt=dt)
 
 
