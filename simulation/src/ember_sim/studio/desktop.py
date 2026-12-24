@@ -8,6 +8,7 @@ user has to know is said in a message box.
 
 from __future__ import annotations
 
+import ctypes
 import json
 import os
 import shutil
@@ -62,6 +63,7 @@ def _show(folder: Path) -> None:
     from .threads import use_one_core
 
     use_one_core()
+    _tell_the_installer()
     _use_the_bundled_compiler()
     threading.Thread(target=_warm_up_the_compiler, daemon=True).start()
     sock = listen("127.0.0.1", None)
@@ -126,6 +128,12 @@ def workspace() -> Path:
         shutil.copytree(examples, folder / "configs")
     folder.mkdir(exist_ok=True)
     return folder
+
+
+def _tell_the_installer() -> None:
+    """Hold a mutex, by whose name it sees that this program runs. It is gone when the process ends, however that happens."""
+    if os.name == "nt":
+        ctypes.WinDLL("kernel32").CreateMutexW(None, False, "EmberStudioIsRunning")
 
 
 def _use_the_bundled_compiler() -> None:

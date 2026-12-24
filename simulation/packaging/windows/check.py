@@ -1,4 +1,4 @@
-"""Uses the installer as its user would: installs, starts from the Start menu, designs, flies, imports CAD, closes the window, removes.
+"""Uses the installer as its user would: updates an older version, starts from the Start menu, designs, flies, imports CAD, closes the window, removes.
 
     python simulation/packaging/windows/check.py SETUP.exe FOLDER_FOR_PICTURES
 
@@ -24,6 +24,7 @@ LOCAL, ROAMING, HOME = Path(os.environ["LOCALAPPDATA"]), Path(os.environ["APPDAT
 APP = LOCAL / "Programs" / "Ember Studio"
 DATA = LOCAL / "Ember Studio"
 LINK = ROAMING / "Microsoft/Windows/Start Menu/Programs/Ember Studio.lnk"
+OLDER = "https://github.com/daniel360kim/ember/releases/download/v2.0.0-beta.1/Ember-Studio-2.0.0-beta.1-Windows-Setup.exe"
 PAGES = ["", "design", "aero", "fly", "control", "train", "runs", "deploy", "calibrate"]
 
 failures: list[str] = []
@@ -74,6 +75,30 @@ def ask(path: str, body=None):
     return json.loads(call(path, body))
 
 
+def install(setup: Path) -> None:
+    subprocess.run([setup, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/TASKS=desktopicon"], check=True, timeout=1200)
+    assert (APP / "python" / "pythonw.exe").exists() and LINK.exists()
+
+
+def start() -> str:
+    os.environ["PATH"] = r"C:\Windows\System32;C:\Windows"       # no Python, compiler or git of a developer
+    os.startfile(LINK)
+    where = wait(address, 180)
+    wait(lambda: DATA.exists() and b"workspace" in call("meta"), 60)
+    return where
+
+
+def close() -> None:
+    subprocess.run([r"C:\Windows\System32\taskkill.exe", "/F", "/IM", "msedge.exe"], capture_output=True, check=False)
+    wait(lambda: address() is None, 90)
+
+
+def left_over() -> list[str]:
+    """Programs from the installed folder that still run."""
+    find = f"(Get-Process | Where-Object Path -like '{APP}*').ProcessName"
+    return subprocess.run([r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe", "-NoProfile", "-Command", find], capture_output=True, text=True, check=False).stdout.split()
+
+
 def show(picture: Path) -> None:
     """Put a small copy into the log, for those who can read that and nothing else."""
     from PIL import Image
@@ -109,18 +134,28 @@ def fly(name: str, flights: int = 1) -> tuple[dict, float]:
 def main(setup: Path, pictures: Path) -> int:
     pictures.mkdir(parents=True, exist_ok=True)
 
+    @step("an older version with a rocket of its user")
+    def _():
+        older = setup.with_name("older.exe")
+        urllib.request.urlretrieve(OLDER, older)
+        install(older)
+        start()
+        time.sleep(15)
+        call("vehicles", {"spec": {**ask("vehicles/sparrow")["spec"], "name": "Mine"}})
+        close()
+        wait(lambda: not left_over(), 60)
+        (APP / "python" / "left.py").touch()
+
     @step("install without an administrator")
     def _():
-        subprocess.run([setup, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/TASKS=desktopicon"], check=True, timeout=1200)
-        assert (APP / "python" / "pythonw.exe").exists() and LINK.exists()
+        install(setup)
+        assert not (APP / "python" / "left.py").exists(), "files of the older version are gone"
         return f"{sum(f.stat().st_size for f in APP.rglob('*') if f.is_file()) / 1e9:.2f} GB from a download of {setup.stat().st_size / 1e6:.0f} MB"
 
     @step("start from the Start menu")
     def _():
-        os.environ["PATH"] = r"C:\Windows\System32;C:\Windows"       # no Python, compiler or git of a developer
-        os.startfile(LINK)
-        where = wait(address, 180)
-        wait(lambda: DATA.exists() and b"workspace" in call("meta"), 60)
+        where = start()
+        assert "Mine" in [v["name"] for v in ask("vehicles")], "the rockets of the user stay"
         return where
 
     @step("what is there")
@@ -201,13 +236,17 @@ def main(setup: Path, pictures: Path) -> int:
 
     print("--- log.txt\n" + (DATA / "log.txt").read_text(encoding="utf-8", errors="replace")[-6000:], flush=True)
 
+    @step("an update while it runs")
+    def _():
+        asked = subprocess.run([setup, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"], timeout=300, check=False)
+        assert asked.returncode != 0 and address() and b"workspace" in call("meta"), "it asks to close the program, and nobody answers here"
+        return "refused, and the program goes on"
+
     @step("it ends when its window is closed")
     def _():
-        subprocess.run([r"C:\Windows\System32\taskkill.exe", "/F", "/IM", "msedge.exe"], capture_output=True, check=False)
-        wait(lambda: address() is None, 90)
-        left = subprocess.run([r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe", "-NoProfile", "-Command", f"(Get-Process | Where-Object Path -like '{APP}*').ProcessName"], capture_output=True, text=True, check=False)
+        close()
         time.sleep(3)
-        return left.stdout.split() or "nothing is left running"
+        return left_over() or "nothing is left running"
 
     @step("remove")
     def _():

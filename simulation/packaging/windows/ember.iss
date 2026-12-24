@@ -12,6 +12,8 @@ DefaultDirName={autopf}\Ember Studio
 DisableProgramGroupPage=yes
 DisableDirPage=auto
 PrivilegesRequired=lowest
+; Held by studio/desktop.py while the program runs. Its files cannot be replaced then, so the user is asked to close it.
+AppMutex=EmberStudioIsRunning
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
