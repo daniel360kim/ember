@@ -711,7 +711,7 @@ def _rocketpy_coefficients(t: Tunnel | Steep) -> Coefficients:
     g = built.geometry
     rocket = rocketpy.Rocket(radius=0.5 * g.ref_diameter, mass=1.0, inertia=(1.0, 1.0, 1.0), power_off_drag=0.0, power_on_drag=0.0,
                              center_of_mass_without_motor=0.0, coordinate_system_orientation="tail_to_nose")
-    rocketpy_oracle._add_surfaces(rocket, stages[0], built)      # as for its flights
+    rocketpy_oracle.add_surfaces(rocket, stages[0], built)      # as for its flights
     slope, station = (np.array([float(f(m)) for m in np.atleast_1d(t.mach)]) for f in (rocket.total_lift_coeff_der, rocket.cp_position))
     return {"slope": slope, "centre": (g.length - station) / g.ref_diameter}
 

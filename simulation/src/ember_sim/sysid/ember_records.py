@@ -21,14 +21,16 @@ from .quantities import NotALog
 
 STATES = ("IDLE", "ARMED", "BOOST", "COAST", "APOGEE", "DESCENT", "LANDED", "ERROR")
 
-_ACCELEROMETER_STEP = 0.488e-3 * G0             # m/s^2, LSM6DSR at +-16 g
-_GYRO_STEP = math.radians(70e-3)                # rad/s, LSM6DSR at +-2000 deg/s, as the driver in lsm6dsr.h has it
+#: What one step of the integers in a record is worth.
+ACCELEROMETER_STEP = 0.488e-3 * G0              # m/s^2, LSM6DSR at +-16 g
+GYRO_STEP = math.radians(70e-3)                 # rad/s, LSM6DSR at +-2000 deg/s, as the driver in lsm6dsr.h has it
+ANGLE_STEP = math.radians(0.01)                 # rad, nozzle angles come in hundredths of a degree
+QUATERNION_SCALE = 32767.0                      # steps for 1
 _TELEMETRY_RATE_STEP = math.radians(0.061)      # rad/s, kGyroLsbDps: on the way to the ground rates are converted to another step
-_ANGLE_STEP = math.radians(0.01)                # rad, nozzle angles come in hundredths of a degree
-_QUATERNION_SCALE = 32767.0
 
-_MAGIC = 0x4C45
-_SD_RECORD = np.dtype([
+#: A record on the SD card, and the number that each begins with.
+SD_MAGIC = 0x4C45
+SD_RECORD = np.dtype([
     ("magic", "<u2"), ("seq", "<u2"), ("t_us", "<u4"), ("accel", "<i2", 3), ("gyro", "<i2", 3), ("quaternion", "<i2", 3), ("pressure", "<f4"),
     ("temperature", "<i2"), ("altitude", "<i4"), ("gimbal", "<i2", 2), ("climb", "<i2"), ("state", "u1"), ("flags", "u1"),
 ])
@@ -60,7 +62,7 @@ def read(data: bytes) -> Recording:
 
 
 def _is_sd_log(start: bytes) -> bool:
-    return start[:2] == struct.pack("<H", _MAGIC)
+    return start[:2] == struct.pack("<H", SD_MAGIC)
 
 
 # --- the SD card --------------------------------------------------------------------------
@@ -78,8 +80,8 @@ def read_sd_log(data: bytes) -> Recording:
         notes.append(Note("gaps", f"{lost} of {lost + len(records)} records are missing"))
     time = 1e-6 * (float(records["t_us"][0]) + np.append(0.0, np.cumsum(np.diff(records["t_us"]), dtype=float)))     # wraps after 71 minutes
     signals = {
-        **_vector("specific_force", time, _ACCELEROMETER_STEP * records["accel"]),
-        **_vector("omega", time, _GYRO_STEP * records["gyro"]),
+        **_vector("specific_force", time, ACCELEROMETER_STEP * records["accel"]),
+        **_vector("omega", time, GYRO_STEP * records["gyro"]),
         "pressure": (time, records["pressure"].astype(float)),
         **_attitude(time, records["quaternion"]),
         **_nozzle(time, records["gimbal"]),
@@ -89,14 +91,14 @@ def read_sd_log(data: bytes) -> Recording:
 
 def _records(data: bytes) -> np.ndarray:
     """Every complete record. After torn bytes the search goes on at the next magic number that another one follows at the right distance."""
-    raw, size = np.frombuffer(data, np.uint8), _SD_RECORD.itemsize
-    starts = np.flatnonzero((raw[:-1] == _MAGIC & 0xFF) & (raw[1:] == _MAGIC >> 8))
+    raw, size = np.frombuffer(data, np.uint8), SD_RECORD.itemsize
+    starts = np.flatnonzero((raw[:-1] == SD_MAGIC & 0xFF) & (raw[1:] == SD_MAGIC >> 8))
     starts = starts[np.isin(starts + size, starts) | (starts + 2 * size > len(raw))]
     pieces, at = [], 0
     while (k := int(np.searchsorted(starts, at))) < len(starts) and starts[k] + size <= len(raw):
         at = int(starts[k])
-        block = np.frombuffer(data, _SD_RECORD, (len(raw) - at) // size, at)
-        torn = np.flatnonzero(block["magic"] != _MAGIC)
+        block = np.frombuffer(data, SD_RECORD, (len(raw) - at) // size, at)
+        torn = np.flatnonzero(block["magic"] != SD_MAGIC)
         pieces.append(block[:torn[0]] if len(torn) else block)
         at += len(pieces[-1]) * size
     if not pieces:
@@ -146,7 +148,7 @@ def read_telemetry(data: bytes) -> Recording:
         **_nozzle(time, fast["gimbal"]),
     }
     if len(accel):
-        signals.update(_vector("specific_force", 1e-3 * accel["t_ms"], _ACCELEROMETER_STEP * accel["accel"]))
+        signals.update(_vector("specific_force", 1e-3 * accel["t_ms"], ACCELEROMETER_STEP * accel["accel"]))
     return Recording(signals, _states(time, fast["state"]), notes)
 
 
@@ -173,13 +175,13 @@ def _vector(name: str, time: np.ndarray, values: np.ndarray) -> dict[str, tuple[
 
 def _attitude(time: np.ndarray, xyz: np.ndarray) -> dict[str, tuple[np.ndarray, np.ndarray]]:
     """The firmware leaves out w after making it positive."""
-    vector = xyz / _QUATERNION_SCALE
+    vector = xyz / QUATERNION_SCALE
     w = np.sqrt(np.clip(1.0 - (vector**2).sum(axis=1), 0.0, None))
     return {**_vector("quaternion", time, vector), "quaternion.w": (time, w)}
 
 
 def _nozzle(time: np.ndarray, angles: np.ndarray) -> dict[str, tuple[np.ndarray, np.ndarray]]:
-    return {"gimbal_command.x": (time, -_ANGLE_STEP * angles[:, 0]), "gimbal_command.y": (time, _ANGLE_STEP * angles[:, 1])}
+    return {"gimbal_command.x": (time, -ANGLE_STEP * angles[:, 0]), "gimbal_command.y": (time, ANGLE_STEP * angles[:, 1])}
 
 
 def _states(time: np.ndarray, states: np.ndarray) -> list[tuple[str, float]]:

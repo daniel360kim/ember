@@ -11,7 +11,7 @@ from studio_support import HOSTILE
 from ember_sim.spec import CalibrationSpec
 from ember_sim.studio.example_log import ExampleLog
 from ember_sim.studio.routes import logs
-from ember_sim.sysid.ember_records import _SD_RECORD
+from ember_sim.sysid.ember_records import SD_RECORD
 
 G0 = 9.80665
 
@@ -81,7 +81,7 @@ def test_a_log_without_a_launch_shows_its_signals(client):
 
 def test_recordings_of_the_rocket(client):
     t = np.arange(0.0, 6.0, 0.005)
-    records = np.zeros(len(t), _SD_RECORD)
+    records = np.zeros(len(t), SD_RECORD)
     records["magic"], records["seq"], records["t_us"], records["state"] = 0x4C45, np.arange(len(t)), 1e6 * t, np.where(t < 2.0, 1, 2)
     records["accel"][:, 2] = np.where(t < 2.0, G0, 25.0) / (0.488e-3 * G0)
     records["pressure"] = 101325.0 * (1 - 0.5 * 15.0 * np.maximum(t - 2.0, 0.0) ** 2 / 44330.0) ** 5.255

@@ -176,14 +176,14 @@ def _flight_computer(r: _Readings, label: str) -> bytes:
     gyro, accel, command = r.gyroscope(), r.accelerometer(), r.true("gimbal_command")
     quaternion = _attitude(gyro, accel, r.quaternion()[0], r.step)
     n = len(r.time)
-    records = np.zeros(n, layout._SD_RECORD)
-    records["magic"], records["seq"] = layout._MAGIC, np.arange(n) % 65536
+    records = np.zeros(n, layout.SD_RECORD)
+    records["magic"], records["seq"] = layout.SD_MAGIC, np.arange(n) % 65536
     records["t_us"] = np.round((r.time - r.time[0] + _SWITCHED_ON) * 1e6)
-    records["accel"] = np.clip(np.round(accel / layout._ACCELEROMETER_STEP), -32768, 32767)
-    records["gyro"] = np.clip(np.round(gyro / layout._GYRO_STEP), -32768, 32767)
-    records["quaternion"] = np.round(np.where(quaternion[:, 3:] < 0.0, -1.0, 1.0) * quaternion[:, :3] * layout._QUATERNION_SCALE)
+    records["accel"] = np.clip(np.round(accel / layout.ACCELEROMETER_STEP), -32768, 32767)
+    records["gyro"] = np.clip(np.round(gyro / layout.GYRO_STEP), -32768, 32767)
+    records["quaternion"] = np.round(np.where(quaternion[:, 3:] < 0.0, -1.0, 1.0) * quaternion[:, :3] * layout.QUATERNION_SCALE)
     records["pressure"] = r.barometer()
-    records["gimbal"] = np.round(np.column_stack([-command[:, 0], command[:, 1]]) / layout._ANGLE_STEP)
+    records["gimbal"] = np.round(np.column_stack([-command[:, 0], command[:, 1]]) / layout.ANGLE_STEP)
     phases = [("liftoff", "BOOST"), ("burnout", "COAST"), ("apogee", "APOGEE"), ("deploy", "DESCENT"), ("landing", "LANDED")]
     records["state"] = layout.STATES.index("ARMED")
     for event, state in phases:

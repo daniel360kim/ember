@@ -13,7 +13,7 @@ import pytest
 from ember_sim.core.constants import G0
 from ember_sim.deploy.firmware import find_firmware
 from ember_sim.deploy.native import compile_cpp, find_compiler
-from ember_sim.sysid.ember_records import _records, read_sd_log, read_telemetry
+from ember_sim.sysid.ember_records import read_sd_log, read_telemetry
 from ember_sim.sysid.flightlog import read_log
 from ember_sim.sysid.quantities import NotALog
 
@@ -105,7 +105,7 @@ def test_damaged_logs(written):
     records[:, 4:8] = np.frombuffer(np.arange(100_000_000, 100_000_000 + len(records) * 1000, 1000, dtype="<u4").tobytes(), np.uint8).reshape(-1, 4)
     log = read_sd_log(data[:800 * size] + b"\xff" * 13 + older.tobytes())
     assert len(log.signals["pressure"][0]) == 800 and [note.text for note in log.notes] == ["2000 records behind the end of the log belong to another recording"]
-    assert len(_records(b"xx" + data + b"EL")) == 2000
+    assert len(read_sd_log(b"xx" + data + b"EL").signals["pressure"][0]) == 2000
     with pytest.raises(NotALog, match="no record"):
         read_sd_log(b"EL and nothing more")
 
