@@ -353,29 +353,32 @@ def fin_parts(fin: FinGeometry, mach: np.ndarray, reynolds: np.ndarray) -> list[
 def _edge_drag(fin: FinGeometry, area: float, mach: np.ndarray) -> np.ndarray:
     """Pressure drag area of a fin set with total planform ``area``, by its section.
 
-    Square leading edge: 0.4 of the stagnation pressure on a long plate, whose separation bubble
-    returns part of the face pressure (Hoerner p. 3-12, Fig. 22), 0.94 above Mach 1.2 (p. 18-14).
-    Round: none while subcritical, two thirds of the stagnation pressure above. Both follow
-    cos^2 of the sweep. Square trailing edge: Hoerner's 0.135 / C_fB^(1/3) with C_fB the
-    friction on the base area (p. 3-21), then the measured supersonic base pressure; a rounded
-    one is given half of it.
+    An edge feels only the flow normal to it, so a swept one reaches a given state at a higher Mach number,
+    and its drag follows cos^2 of the sweep. Square leading edge: 0.4 of the stagnation pressure on a long plate,
+    whose separation bubble returns part of the face pressure (Hoerner p. 3-12, Fig. 22), 0.94 above Mach 1.2
+    (p. 18-14). Round: two thirds of the stagnation pressure from Mach 1.4, and it begins at Mach 0.5, where the
+    flow around it turns supersonic: 0.2 at Mach 0.8, where a plate with a round nose had 0.1 to 0.4 (Tain and
+    Cumpsty, Proc. IMechE C 214, 2000, reduced second-hand).
+
+    Square trailing edge: Hoerner's 0.135 / C_fB^(1/3) with C_fB the friction on the base area (p. 3-21), then
+    the measured supersonic base pressure; a rounded one is given half of it.
     """
     chord, cos_sweep = mean_chord(fin.outline)
     ratio = fin.thickness / chord
     frontal = fin.count * fin.thickness * float(np.max(fin.outline[:, 1]))
-    cp0 = stagnation_cp(mach)
     if fin.section == "double_wedge":
         return area * thickness_wave_drag(ratio, 4.0, mach)
     if fin.section == "airfoil":  # never more than the round edge it is made of
-        return np.minimum(area * thickness_wave_drag(ratio, 7.5, mach), frontal * (2.0 / 3.0) * cp0)
+        return np.minimum(area * thickness_wave_drag(ratio, 7.5, mach), frontal * (2.0 / 3.0) * stagnation_cp(mach))
+    normal = mach * cos_sweep
     if fin.section == "square":
-        leading, share = (0.4 + 0.54 * smoothstep(mach, 0.8, 1.2)) * cp0, 1.0
+        leading, share = 0.4 + 0.54 * smoothstep(normal, 0.8, 1.2), 1.0
     else:
-        leading, share = (2.0 / 3.0) * smoothstep(mach, 0.75, 1.2) * cp0, 0.5
+        leading, share = (2.0 / 3.0) * smoothstep(normal, 0.5, 1.4), 0.5
     typical = skin_friction(_TYPICAL_REYNOLDS * chord, 0.0, fin.roughness / chord)
     slow = 0.135 / np.cbrt(2.0 * typical / ratio) * (1.0 + 1.08 * mach**2)
     trailing = np.where(mach < 0.95, np.minimum(slow, _EDGE_BASE[1][0]), _table(mach, _EDGE_BASE))
-    return frontal * (leading * cos_sweep**2 + share * trailing)
+    return frontal * (leading * stagnation_cp(normal) * cos_sweep**2 + share * trailing)
 
 
 def thickness_wave_drag(ratio: float, shape: float, mach: np.ndarray) -> np.ndarray:
