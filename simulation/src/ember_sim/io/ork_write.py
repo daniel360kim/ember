@@ -8,8 +8,8 @@ x axis points aft from the nose tip and roll angles run the other way round, so 
 
   * A measured airframe becomes an override of mass and CG on the whole stage.
   * Every motor brings its thrust curve along, with the nozzle exit that Ember flies it with, so that
-    both programs burn the same motor. OpenRocket before 26.11 does not look for curves in the file and
-    takes one with the same maker and designation from its own database.
+    both programs burn the same motor. OpenRocket before 26.11 looks for neither. It takes a motor of the
+    same maker and designation from its own database, and says of both when it opens the file.
   * Every motor sits in an inner tube: the vehicle's own motor tube if one fits, else a weightless
     one made for it.
   * Site, weather and rail become a simulation that is ready to run. Its aerodynamics are those of
@@ -26,6 +26,7 @@ import re
 import uuid
 import xml.etree.ElementTree as ET
 import zipfile
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -367,6 +368,8 @@ class _StageWriter:
 
     def _motors(self, holder: ET.Element, mount: MotorMount) -> None:
         motor = resolve_motor(mount.motor, self.base_dir)
+        if not motor.designation:       # by which readers of these files tell a motor from an empty mount
+            motor = replace(motor, designation="unnamed")
         aft = self.built.stage_offsets[self.i] + mount.station
         event = self._event(f"the ignition of {mount.name!r}", mount.ignition, IGNITIONS, self.i + 1)
         if (tube := self._tube_around(mount, motor, aft)) is not None:
@@ -482,11 +485,12 @@ def _engine(motor: MotorData) -> tuple[str, ET.Element]:
     OpenRocket reads the file, works out the checksum again and takes the motor only if it is the same. It counts in
     milliseconds, tenths of a gram, millimetres from the front end and millinewtons, so the file is rounded to these.
     """
-    time, first = np.unique(np.round(1e3 * motor.time).astype(int), return_index=True)
-    left = motor.prop_mass[first]
+    samples = np.round(1e3 * motor.time, 6)
+    time = np.unique([np.floor(samples), np.ceil(samples)])     # on both sides of each, so that a jump of the thrust stays one
+    thrust, left, grain_cg = (np.interp(time, samples, values) for values in (motor.thrust, motor.prop_mass, motor.prop_cg))
     mass = motor.case_mass + left
-    cg = np.divide(motor.case_mass * motor.case_cg + left * motor.prop_cg[first], mass, out=np.full(len(mass), motor.case_cg), where=mass > 0.0)
-    counts = {0: time, 2: 1e4 * mass, 4: 1e3 * (motor.length - cg), 5: 1e3 * motor.thrust[first]}      # by OpenRocket's number for each kind of data
+    cg = np.divide(motor.case_mass * motor.case_cg + left * grain_cg, mass, out=np.full(len(mass), motor.case_cg), where=mass > 0.0)
+    counts = {0: time, 2: 1e4 * mass, 4: 1e3 * (motor.length - cg), 5: 1e3 * thrust}        # by OpenRocket's number for each kind of data
     counts = {kind: np.round(values).astype(int) for kind, values in counts.items()}
     checksum = hashlib.md5(b"".join(np.array([kind, len(values), *values], ">i4").tobytes() for kind, values in counts.items()), usedforsecurity=False)
 
