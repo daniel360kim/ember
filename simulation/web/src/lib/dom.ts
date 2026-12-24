@@ -37,6 +37,20 @@ export function usePaced<T>(value: T, delay: number): T {
   return paced;
 }
 
+/** Whether something has been so for `delay` ms without a break. */
+export function useEnduring(condition: boolean, delay: number): boolean {
+  const [enduring, setEnduring] = useState(false);
+  useEffect(() => {
+    if (!condition) return;
+    const timer = setTimeout(() => setEnduring(true), delay);
+    return () => {
+      clearTimeout(timer);
+      setEnduring(false);
+    };
+  }, [condition, delay]);
+  return condition && enduring;
+}
+
 /** Size of an element in CSS pixels, null until it is laid out. */
 export function useSize(ref: RefObject<HTMLElement | null>): { width: number; height: number } | null {
   const [size, setSize] = useState<{ width: number; height: number } | null>(null);

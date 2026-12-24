@@ -2,7 +2,7 @@
 import { act, useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { render } from "../test/render";
-import { usePaced } from "./dom";
+import { useEnduring, usePaced } from "./dom";
 
 let change: (value: number) => void;
 function Paced() {
@@ -35,4 +35,20 @@ test("a change that comes while another one is let through is not forgotten", as
   expect(text()).toBe("1");
   await wait(100);
   expect(text()).toBe("2");
+});
+
+test("what has just begun does not endure yet, not from the start and not after a break", async () => {
+  const Probe = ({ on }: { on: boolean }) => <p>{String(useEnduring(on, 100))}</p>;
+  const { text, rerender } = await render(<Probe on />);
+  expect(text()).toBe("false");
+  await wait(100);
+  expect(text()).toBe("true");
+  await rerender(<Probe on={false} />);
+  expect(text()).toBe("false");
+  await wait(10);
+  await rerender(<Probe on />);
+  await wait(90);
+  expect(text()).toBe("false");
+  await wait(10);
+  expect(text()).toBe("true");
 });

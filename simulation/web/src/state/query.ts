@@ -23,6 +23,8 @@ interface Entry {
 const KEEP = 30;
 const cache = new Map<string, Entry>();
 const IDLE: Query<never> = { data: null, error: null, loading: false };
+/** What is asked for as soon as React has drawn the component. */
+const STARTING: Query<never> = { data: null, error: null, loading: true };
 
 function set(entry: Entry, state: Query<unknown>): void {
   entry.state = state;
@@ -86,7 +88,7 @@ export function useQuery<T>(key: string | null, load: () => Promise<T>): Query<T
     // `load` is a new closure on every render; the key says when it is a different request.
     [key],
   );
-  const state = useSyncExternalStore(subscribe, () => (key === null ? IDLE : (cache.get(key)?.state ?? IDLE))) as Query<T>;
+  const state = useSyncExternalStore(subscribe, () => (key === null ? IDLE : (cache.get(key)?.state ?? STARTING))) as Query<T>;
   const reload = useCallback(() => {
     if (key !== null) invalidate(key);
   }, [key]);

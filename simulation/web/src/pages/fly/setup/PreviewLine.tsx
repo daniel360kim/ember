@@ -1,5 +1,5 @@
 import { figureOf } from "../../../domain/figures";
-import { useSettled } from "../../../lib/dom";
+import { useEnduring } from "../../../lib/dom";
 import { quantity } from "../../../lib/format";
 import { Readout, StatusDot, tip } from "../../../ui";
 import { OUTCOMES } from "../batch/batch";
@@ -27,8 +27,8 @@ const LONG = 1000;
 
 /** What the settings above lead to, in one line. */
 export function PreviewLine({ preview: { flight, stale, problem }, mission }: { preview: Preview; mission: Pick<Mission, "launch"> }) {
-  const old = useSettled(stale, NOTICED) && stale;
-  const long = useSettled(stale, LONG) && stale;
+  const old = useEnduring(stale, NOTICED);
+  const long = useEnduring(stale, LONG);
   const outcome = flight && OUTCOMES[outcomeOf(flight.events)];
   return (
     <section className={styles.preview} aria-label="Preview of the flight" aria-busy={stale}>

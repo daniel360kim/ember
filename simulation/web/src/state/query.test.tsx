@@ -80,6 +80,21 @@ test("asks for one thing at a time and then for the newest, leaving out what cam
   expect(view.text()).toBe("<4>|-|false");
 });
 
+test("an earlier answer never passes for the present one, not even for a moment", async () => {
+  const drawn: string[] = [];
+  const load = (id: string) => async () => `<${id}>`;
+  function Ask({ id }: { id: string }) {
+    const { data, stale } = useInStep(`moment/${id}`, load(id), "me");
+    drawn.push(`${id} ${data} ${stale}`);
+    return null;
+  }
+  const view = await render(<Ask id="1" />);
+  await view.rerender(<Ask id="2" />);
+  expect(drawn.at(-1)).toBe("2 <2> false");
+  expect(drawn).not.toContain("2 <1> false");
+  expect(drawn).not.toContain("1 null false");
+});
+
 test("goes on after a question that could not be answered", async () => {
   const { asked, Follow, answer, fail } = slowServer();
   const view = await render(<Follow id="a" />);
