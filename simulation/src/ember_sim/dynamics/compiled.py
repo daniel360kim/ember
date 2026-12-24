@@ -78,7 +78,7 @@ from ..core.params import PARAMS, EpisodeParams
 from ..core.state import S
 from ..core.types import PlantOutput
 from ..deploy.native import self_contained
-from ..files import replace_file
+from ..files import add_file
 from .interfaces import NEVER, EpisodeContext
 from .plant import Plant
 
@@ -1141,7 +1141,7 @@ class _Library:
             note.write_text(json.dumps({"numbers": numbers, "digest": _digest(library.read_bytes())}))
             for file in (library, note):        # in this order, because the note says that the library is complete
                 file.chmod(0o600)               # nobody else may change it, whatever the umask
-                replace_file(file, self.folder / file.name)
+                add_file(file, self.folder / file.name)
         return loaded
 
 

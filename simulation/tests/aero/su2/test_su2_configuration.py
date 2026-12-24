@@ -1,7 +1,7 @@
 """What SU2 is told, and the axes it is told it in."""
 
-import os
 import math
+import os
 
 import numpy as np
 import pytest

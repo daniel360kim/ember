@@ -1,8 +1,8 @@
 """Starting, watching, stopping, resuming and judging runs, against a stand-in for SU2 with known behaviour."""
 
-import os
 import dataclasses
 import json
+import os
 import sys
 from pathlib import Path
 

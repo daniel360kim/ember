@@ -372,7 +372,8 @@ def test_the_compiler_runs_once_per_structure_and_source(filled, builds, monkeyp
     for _ in range(2):
         assert_native_rod(filled, modules=(Selective(),))
     assert len(builds) == 2
-    assert all((filled / f"{Path(name).stem}{suffix}").stat().st_mode & 0o777 == 0o600 for name in builds for suffix in (".so", ".json")), "only the user may change them"
+    if os.name != "nt":
+        assert all((filled / f"{Path(name).stem}{suffix}").stat().st_mode & 0o777 == 0o600 for name in builds for suffix in (".so", ".json")), "only the user may change them"
 
 
 def damaged(library, monkeypatch):
