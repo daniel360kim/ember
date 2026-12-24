@@ -1,5 +1,5 @@
 import type { AeroResult } from "../../api/types";
-import { formatNumber, humanize, sentence } from "../../lib/format";
+import { formatNumber, sentence } from "../../lib/format";
 import { Notice, Section } from "../../ui";
 import styles from "./aero.module.css";
 import { DEG } from "./curves";
@@ -100,7 +100,7 @@ function Drag({ parts, total, estimated }: { parts: Record<string, number>; tota
       {known.map(([name, value]) => (
         <div key={name}>
           <dt>
-            {humanize(name)}
+            {sentence(name)}
             {estimated.includes(name) && ", from the built-in model"}
           </dt>
           <dd className="num">{formatNumber(plain(value), 3)}</dd>

@@ -278,6 +278,11 @@ def test_a_database_belongs_to_the_skin_it_was_computed_with(shape):
     assert not d.matches(replace(shape, mesh=fatter)) and not d.matches(shape)
 
 
+def test_a_database_belongs_to_the_section_of_the_fins(shape):
+    other = "airfoil" if shape.fins[0].section != "airfoil" else "square"
+    assert not AeroDatabase.for_geometry(shape).matches(replace(shape, fins=[replace(f, section=other) for f in shape.fins]))
+
+
 def test_wrong_databases_are_refused(shape, plain, grid):
     other = model_rocket(count=4)
     with pytest.raises(ValueError, match="different external shape"):

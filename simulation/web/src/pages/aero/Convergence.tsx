@@ -4,7 +4,7 @@ import { MetricsTable } from "../../state/metrics";
 import { useMetrics } from "../../state/runs";
 import { ChartIcon, EmptyState } from "../../ui";
 import styles from "./aero.module.css";
-import { splitRestarts } from "./conditions";
+import { latestCondition, withoutStart } from "./conditions";
 import type { Flow } from "./flow";
 
 /** Residuals and coefficients over the iterations of a finished solution. */
@@ -28,7 +28,7 @@ export function Convergence({ flow }: { flow: Flow }) {
 /** The same for the condition that is being solved right now. */
 export function LiveConvergence({ run }: { run: string }) {
   const { table } = useMetrics(run);
-  const latest = useMemo(() => new MetricsTable(splitRestarts(table.rows).at(-1) ?? []), [table]);
+  const latest = useMemo(() => new MetricsTable(latestCondition(table.rows)), [table]);
   if (latest.rows.length === 0) {
     return (
       <EmptyState icon={ChartIcon} title="Waiting for the first numbers">
@@ -41,10 +41,11 @@ export function LiveConvergence({ run }: { run: string }) {
 
 function Curves({ id, table }: { id: string; table: MetricsTable }) {
   const sync = useChartSync();
-  const runs = useMemo(() => [{ id, name: id, table }], [id, table]);
+  const runs = useMemo(() => [{ id, name: id, table: new MetricsTable(withoutStart(table.rows)) }], [id, table]);
   return (
     <div className={styles.convergence}>
       <MetricsGrid runs={runs} axis={table.axes[0] ?? "iteration"} sync={sync} height={210} />
+      <p className={styles.remark}>Forces as the solver finds them, before estimated parts are added. The first fifth of the iterations, when the flow is only starting, is left out.</p>
     </div>
   );
 }

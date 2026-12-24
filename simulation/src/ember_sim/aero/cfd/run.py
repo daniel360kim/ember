@@ -65,7 +65,13 @@ class FlowSolver(Protocol):
 
 
 class _Windows:
-    """Means over consecutive stretches of a run; a run has settled when two of them agree."""
+    """Means over consecutive stretches of a run. It has settled when little changes from one to the next and little is to come.
+
+    Slow flows settle slowly: at Mach 0.1 a window may change by two percent when ten are still to come. Changes that shrink
+    by a factor r from window to window add up to r / (1 - r) times the last one.
+    """
+
+    _SLOWEST = 0.9              # largest r believed; tiny changes do not shrink, they tremble
 
     def __init__(self, length: int, tolerance: float):
         self._length, self._tolerance = length, tolerance
@@ -74,7 +80,7 @@ class _Windows:
         self._means: list[tuple[np.ndarray, np.ndarray, np.ndarray]] = []       # surface, loads, their spread
 
     def add(self, surface: np.ndarray, loads: np.ndarray) -> bool:
-        """True when the last two complete windows have the same mean loads."""
+        """True when a window is complete and the mean loads are where they will stay."""
         self._sum = self._sum + surface
         self._loads.append(loads)
         if len(self._loads) < self._length:
@@ -82,9 +88,10 @@ class _Windows:
         self._close()
         if len(self._means) < 3:
             return False                                                        # the first one is the start-up
-        before, now = self._means[-2][1], self._means[-1][1]
-        scale = np.maximum(np.abs(now), [0.05, 0.05, 0.1])
-        return bool((np.abs(now - before) <= self._tolerance * scale).all())
+        earlier, before, now = (means[1] for means in self._means[-3:])
+        last, scale = now - before, np.maximum(np.abs(now), [0.05, 0.05, 0.1])
+        shrink = np.divide(last, before - earlier, out=np.zeros(3), where=before != earlier).clip(0.0, self._SLOWEST)
+        return bool((np.abs(last) * np.maximum(1.0, shrink / (1.0 - shrink)) <= self._tolerance * scale).all())
 
     def _close(self) -> None:
         loads = np.array(self._loads)

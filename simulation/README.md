@@ -26,6 +26,9 @@ A C++ compiler (`g++` or `clang++`) is worth having: Ember compiles the physics 
 flights more than ten times faster, and it flies the firmware's own code. `ember doctor` says what is
 there, what each missing part is good for and how to get it.
 
+`ember verify` flies cases whose answers are known from theory and compares, in about a minute. Run it once after the
+installation: your processor and your compiler have a share in every result.
+
 ## What it does
 
 | In the Studio | On the command line | |
