@@ -579,9 +579,12 @@ def _chosen(cells: Sequence[_Cell], i: _Var) -> _Cell:
 
 def _gather(x: np.ndarray, dim: int, index: np.ndarray, **_: Any) -> np.ndarray:
     """Elements of each row, by numbers known at run time."""
-    if x.ndim != 2 or dim % 2 != 1:
-        raise _Unsupported("gather along anything but the last of two dimensions")
-    return _array([_chosen(row, i) if isinstance(i, _Var) else row[i] for row, line in zip(x, index) for i in line]).reshape(index.shape)
+    x, index = np.moveaxis(x, dim, -1), np.moveaxis(index, dim, -1)
+    if x.shape[:-1] != index.shape[:-1]:
+        raise _Unsupported("gather with an index that leaves out some of the rows")
+    lines = zip(x.reshape(-1, x.shape[-1]), index.reshape(-1, index.shape[-1]))
+    chosen = _array([_chosen(row, i) if isinstance(i, _Var) else row[i] for row, line in lines for i in line])
+    return np.moveaxis(chosen.reshape(index.shape), -1, dim)
 
 
 def _scatter_add(x: np.ndarray, dim: int, index: np.ndarray, source: np.ndarray) -> np.ndarray:
@@ -640,7 +643,7 @@ _RULES: dict[str, Callable[..., Any]] = {
     **_SMOOTH,
     "add": lambda a, b, alpha=1: a + b * alpha, "sub": lambda a, b, alpha=1: a - b * alpha, "rsub": lambda a, b, alpha=1: b - a * alpha,
     "mul": operator.mul, "div": _divide, "neg": operator.neg, "reciprocal": lambda x: _divide(1.0, x), "rsqrt": lambda x: _divide(1.0, _SMOOTH["sqrt"](x)),
-    "pow": _power, "abs": _elementwise(abs, "abs({})", operands=1), "sgn": _sign, "sign": _sign, "atan2": _elementwise(np.arctan2, "atan2({}, {})", _REAL),
+    "pow": _power, "abs": _elementwise(abs, "abs({})", operands=1), "round": _elementwise(np.round, "nearest({})", _REAL, operands=1), "sgn": _sign, "sign": _sign, "atan2": _elementwise(np.arctan2, "atan2({}, {})", _REAL),
     "remainder": _elementwise(np.remainder, "remainder({}, {})"), "sigmoid": lambda x: _divide(1.0, 1.0 + _SMOOTH["exp"](-x)),
     "maximum": _maximum, "minimum": _minimum, "clamp": _clamp, "clamp_min": _maximum, "clamp_max": _minimum,
     "gt": _elementwise(operator.gt, "{} > {}", _MASK), "ge": _elementwise(operator.ge, "{} >= {}", _MASK), "eq": _elementwise(operator.eq, "{} == {}", _MASK),
@@ -731,7 +734,7 @@ class _Symbolic(Tensor):
         return result if rule is _reveal else cls(program, _array(result))
 
 
-# --- the numbers and the structure of a plant ------------------------------------------------------------
+# --- the numbers and the structure of an object -----------------------------------------------------------
 
 
 class _Unseen:
@@ -815,6 +818,14 @@ def _separate(plant: nn.Module, number: Callable[[str, Tensor | float], Any], fi
         elif hasattr(value, "__dict__") and _is_plain(vars(value)):
             structure.append(f"{path}: {name} {vars(value)!r}")
             twin = value
+        elif isinstance(value, (tuple, list)) and all(isinstance(v, float) or _is_plain(v) for v in value):
+            structure.append(f"{path}: {len(value)} values")
+            twin = kind(replica(f"{path}[{k}]", v) for k, v in enumerate(value))
+        elif dataclasses.is_dataclass(value) and all(isinstance(v, float) or _is_plain(v) for v in vars(value).values()):
+            structure.append(f"{path}: {name}")
+            twin = object.__new__(kind)
+            for attribute, v in attributes(path, vars(value)).items():
+                object.__setattr__(twin, attribute, v)      # it may be frozen
         else:
             structure.append(f"{path}: {name}, not used")
             twin = _Unseen(path)
@@ -824,29 +835,80 @@ def _separate(plant: nn.Module, number: Callable[[str, Tensor | float], Any], fi
     return replica("plant", plant), structure
 
 
-def _as_data(value: Tensor | float, dtype: torch.dtype) -> Tensor:
-    """A number or table of the vehicle in the form in which C++ reads it."""
-    if isinstance(value, float):
-        return torch.tensor([value], dtype=dtype)
-    if not value.is_floating_point():
-        value = -value.long() if value.dtype == torch.bool else value.long()        # true is minus one
-    return value.contiguous()
+class _Parts:
+    """An object taken apart into its numbers and a description of everything else.
+
+    Attributes:
+        numbers: tensors and floats by path.
+        structure: the description.
+        data: the numbers in the form in which C++ reads them, in the same order. Tensors stay where they are if possible.
+    """
+
+    def __init__(self, thing: nn.Module, dtype: torch.dtype):
+        self.thing, self.dtype = thing, dtype
+        self.numbers: dict[str, Tensor | float] = {}
+        _, self.structure = _separate(thing, self.numbers.setdefault, frozenset())
+        tensors = [v for v in self.numbers.values() if isinstance(v, Tensor)]
+        if not all(v.is_cpu and (v.dtype == dtype or not v.is_floating_point()) for v in tensors):
+            raise _Unsupported("it has to be on the CPU, and of one precision")
+        self.data = [self._readable(v) for v in self.numbers.values()]
+
+    def _readable(self, value: Tensor | float) -> Tensor:
+        if isinstance(value, float):
+            return torch.tensor([value], dtype=self.dtype)
+        if not value.is_floating_point():
+            value = -value.long() if value.dtype == torch.bool else value.long()        # true is minus one
+        return value.detach().contiguous()
+
+    @property
+    def floats(self) -> dict[str, float]:
+        return {path: v for path, v in self.numbers.items() if isinstance(v, float)}
 
 
 # --- recording ----------------------------------------------------------------------------------------------
 
 
-def _flatten(value: Any) -> list[Tensor]:
-    """The tensors in nested dataclasses and dictionaries."""
+def flatten(value: Any) -> list[Tensor]:
+    """The tensors in nested dataclasses, dictionaries and tuples, always in the same order. There may be None among them, which counts for nothing."""
     if isinstance(value, Tensor):
         return [value]
-    if not isinstance(value, dict) and not dataclasses.is_dataclass(value):
-        raise _Unsupported(f"an output of the plant that is a {type(value).__name__}")
-    parts = value.values() if isinstance(value, dict) else (getattr(value, f.name) for f in dataclasses.fields(value))
-    return [tensor for part in parts for tensor in _flatten(part)]
+    if value is None:
+        return []
+    if isinstance(value, EpisodeParams):
+        return [value.data]
+    if dataclasses.is_dataclass(value):
+        parts = [getattr(value, f.name) for f in dataclasses.fields(value)]
+    elif isinstance(value, (dict, tuple, list)):
+        parts = value.values() if isinstance(value, dict) else value
+    else:
+        raise _Unsupported(f"a {type(value).__name__} among the inputs or outputs of a function")
+    return [tensor for part in parts for tensor in flatten(part)]
 
 
-def _held(u: Tensor, ctx: EpisodeContext) -> tuple[Tensor, ...]:
+def assembler(template: Any, places: Iterator[int] | None = None) -> Callable[[Sequence[Tensor]], Any]:
+    """The reverse of :func:`flatten`: puts (rows, width) tensors of real numbers into something nested like ``template``."""
+    places = places if places is not None else iter(range(1_000_000))
+    if isinstance(template, Tensor):
+        k, shape = next(places), template.shape[1:]
+        if template.dtype == torch.bool:
+            return lambda values: values[k] > 0.5
+        return (lambda values: values[k]) if len(shape) == 1 else (lambda values: values[k].unflatten(1, shape))
+    if template is None:
+        return lambda values: None
+    if isinstance(template, EpisodeParams):
+        k = next(places)
+        return lambda values: EpisodeParams(values[k])
+    if isinstance(template, dict):
+        entries = {name: assembler(part, places) for name, part in template.items()}
+        return lambda values: {name: part(values) for name, part in entries.items()}
+    if isinstance(template, (tuple, list)):
+        items = [assembler(part, places) for part in template]
+        return lambda values: tuple(part(values) for part in items)
+    kind, parts = type(template), [assembler(getattr(template, f.name), places) for f in dataclasses.fields(template)]
+    return lambda values: kind(*[part(values) for part in parts])
+
+
+def held(u: Tensor, ctx: EpisodeContext) -> tuple[Tensor, ...]:
     """What stays the same during a step, as (rows, width) tensors."""
     return u, ctx.ep.data, ctx.t_ignite, ctx.on_rail, ctx.t_deploy, ctx.fill_time
 
@@ -856,8 +918,8 @@ def _evaluate(plant: Any, t: Tensor, x: Tensor, *held: Tensor) -> PlantOutput:
     return plant.evaluate(t, x, u, EpisodeContext(EpisodeParams(parameters), t_ignite, on_rail, t_deploy, fill_time))
 
 
-def _record_plant(plant: Plant, dtype: torch.dtype, fixed: frozenset[str], widths: Sequence[int], *, gradient: bool) -> _Program:
-    """All outputs of the plant for ``t, x, *held``, or the sensitivities to these inputs for given ones to all outputs."""
+def _record(function: Callable, thing: nn.Module, dtype: torch.dtype, fixed: frozenset[str], widths: Sequence[int], *, gradient: bool = False) -> _Program:
+    """All outputs of ``function(thing, *inputs)``, or the sensitivities to these inputs for given ones to all outputs."""
     program = _Program(dtype)
     slots = iter(range(1_000_000))
 
@@ -865,34 +927,60 @@ def _record_plant(plant: Plant, dtype: torch.dtype, fixed: frozenset[str], width
         kind, shape = (_REAL, ()) if isinstance(value, float) else (_KINDS[value.dtype], tuple(value.shape))
         return _Symbolic(program, _Table(program, next(slots), kind, np.arange(math.prod(shape)).reshape(shape)))
 
-    twin, _ = _separate(plant, symbol, fixed)
+    twin, _ = _separate(thing, symbol, fixed)
     inputs = [program.input(w).requires_grad_(gradient) for w in widths]
     with torch.set_grad_enabled(gradient):
-        outputs = _flatten(_evaluate(twin, *inputs))
+        outputs = flatten(function(twin, *inputs))
     if gradient:
         outputs = _vjp(outputs, [program.input(*v.shape[1:]) for v in outputs], inputs)
     program.output(*outputs)
     return program
 
 
+def _write(functions: dict[str, tuple[Callable, Sequence[int]]], parts: _Parts, *, gradient: bool = False) -> tuple[str, dict[str, float]]:
+    """C++ for functions of an object, given by name with the widths of their inputs, and the floats that are compiled
+    in because Python code branches on them."""
+    paths, fixed = list(parts.numbers), frozenset()
+    while True:
+        try:
+            programs = {name: _record(function, parts.thing, parts.dtype, fixed, widths, gradient=gradient) for name, (function, widths) in functions.items()}
+            return _source(programs, parts.data), {path: parts.numbers[path] for path in sorted(fixed)}
+        except _BranchedOn as branch:
+            names = {paths[k] for k in branch.slots}
+            if any(isinstance(parts.numbers[name], Tensor) for name in names):
+                raise _Unsupported(f"a Python branch on the numbers in {' and '.join(sorted(names))}") from None
+            fixed |= names
+
+
+class _Watched:
+    """The state derivative ``f(t, x)`` for a function that is recorded or checked.
+
+    ``everything`` is what the plant said at the latest call, one (rows, width) tensor for each output, the
+    derivative first. ``derivatives`` are those of all calls.
+    """
+
+    def __init__(self, evaluate: Callable[[Tensor, Tensor], list[Tensor]]):
+        self.evaluate, self.everything, self.derivatives = evaluate, [], []
+
+    def __call__(self, t: Tensor, x: Tensor) -> Tensor:
+        self.everything = self.evaluate(t, x)
+        self.derivatives.append(self.everything[0])
+        return self.everything[0]
+
+
 def _record_function(function: Callable, structure: dict[str, Any], plant: _Loaded, widths: Sequence[int]) -> _Program:
     """``function(f, *inputs)``, where ``f(t, x)`` calls the C++ function of the plant.
 
-    The last ``widths`` are those of :func:`_held`. The derivatives that ``f`` returned are outputs,
+    The last ``widths`` are those of :func:`held`. The derivatives that ``f`` returned are outputs,
     too, because the gradient needs them.
     """
     program = _Program(plant.dtype)
     inputs = [program.input(w) for w in widths]
     held = inputs[2 - len(plant.inputs):]
-    derivatives: list[Tensor] = []
-
-    def f(t: Tensor, x: Tensor) -> Tensor:
-        derivatives.append(_invoke(plant, [t, x, *held])[0])
-        return derivatives[-1]
-
+    f = _Watched(lambda t, x: _invoke(plant, [t, x, *held]))
     with torch.no_grad():
         outputs = function(f, *inputs[:-len(held)], **structure)
-    program.output(*outputs, *derivatives)
+    program.output(*outputs, *f.derivatives)
     program.shown = len(outputs)
     return program
 
@@ -983,6 +1071,7 @@ static inline I remainder(I a, I b) { I r = a % b; return r < 0 ? r + b : r; }
 constexpr bool FINE = sizeof(real) == 8;
 constexpr real HALVES = FINE ? 6755399441055744.0 : 12582912.0f, PI_HIGH = FINE ? 3.141592653589793116 : 3.1415927410125732f,
                PI_LOW = FINE ? 1.2246467991473532e-16 : -8.7422776573475858e-8f;
+static inline V nearest(V a) { return abs(a) < HALVES / 4 ? a + HALVES - HALVES : a; }     // whole number, the even one of two
 static inline V half_turns(V a) { return a * (real)0.31830988618379067154 + HALVES; }
 static inline V reduced(V a, V turns) { const V n = turns - HALVES; return a - n * PI_HIGH - n * PI_LOW; }
 static inline V signed_by(V turns, V a) { return (V)((I)a ^ ((I)turns << (8 * sizeof(real) - 1))); }
@@ -1256,16 +1345,19 @@ class _Library:
         parts: returns what the code depends on, besides the source of the physics, torch and the processor.
         numbers: the floats of the plant by path. Some may turn out to be compiled into the code.
         write: returns the C++ source, and the numbers that are compiled into it.
-        load: makes a function of a library, or raises if it is not right.
+        load: makes a function of a library. With True as its second argument it checks it, too, and raises if it is not right.
 
     In the end there is either the function, ``loaded``, or the reason why there is none, ``failure``.
     """
 
+    _right: set[tuple[str, str]] = set()        # path and digest of all files that this process has checked
+
     def __init__(self, folder: Path, kind: str, parts: Callable[[], Sequence[str | bytes]], numbers: dict[str, float],
-                 write: Callable[[], tuple[str, dict[str, float]]], load: Callable[[Path], _Loaded]):
+                 write: Callable[[], tuple[str, dict[str, float]]], load: Callable[[Path, bool], Any]):
         self.folder, self.kind, self.parts, self.numbers, self.write, self.load = folder, kind, parts, numbers, write, load
-        self.loaded: _Loaded | None = None
+        self.loaded: Any = None
         self.failure: Exception | None = None
+        self.compiled_in: dict[str, float] = {}
         self.builder = threading.Thread(target=self._attempt, args=[self._build], name=f"building native code ({kind})")
 
     def obtain(self, *, background: bool) -> None:
@@ -1276,35 +1368,40 @@ class _Library:
             if not background:
                 self.builder.join()
 
-    def _attempt(self, way: Callable[[], _Loaded | None]) -> None:
+    def _attempt(self, way: Callable[[], Any]) -> None:
         try:
             with torch.inference_mode(False):
                 self.loaded = way()
         except Exception as error:  # noqa: BLE001 - whatever it is, there is still the eager plant
             self.failure = error
 
-    def _find(self) -> _Loaded | None:
+    def _find(self) -> Any:
         self.name = f"{self.kind}-{_digest(_SOURCE, torch.__version__, _processor(), *self.parts())[:32]}"
         for note in sorted(_private(self.folder).glob(f"{self.name}-*.json")):
             with contextlib.suppress(Exception):        # damaged, or no longer right: it will be built again
                 facts, library = json.loads(note.read_text()), note.with_suffix(".so")
                 if all(self.numbers.get(path) == v for path, v in facts["numbers"].items()) and _digest(library.read_bytes()) == facts["digest"]:
-                    return self.load(library)
+                    known = str(library), facts["digest"]
+                    loaded = self.load(library, known not in self._right)
+                    self._right.add(known)
+                    self.compiled_in = facts["numbers"]
+                    return loaded
         return None
 
-    def _build(self) -> _Loaded:
+    def _build(self) -> Any:
         """Write, compile and check the library, and only then put it into the cache."""
         _tidy(self.folder)
         with tempfile.TemporaryDirectory(dir=self.folder, prefix=f"{self.name}-") as scratch:
             source, numbers = self.write()
             library = Path(scratch) / f"{self.name}-{_digest(json.dumps(numbers))[:16]}.so"
             _compile(f'{source}extern "C" const char name[] = "{self.name}";\n', library)
-            loaded = self.load(library)
+            loaded = self.load(library, True)
             note = library.with_suffix(".json")
             note.write_text(json.dumps({"numbers": numbers, "digest": _digest(library.read_bytes())}))
             for file in (library, note):        # in this order, because the note says that the library is complete
                 file.chmod(0o600)               # nobody else may change it, whatever the umask
                 os.replace(file, self.folder / file.name)
+        self.compiled_in = numbers
         return loaded
 
 
@@ -1339,17 +1436,23 @@ class _Loaded:
         shown: outputs that are for the caller. The others are for the gradient function, which takes the
             inputs, these other outputs, and the sensitivity to each output shown.
         address: pointers to the function and to its data, for programs that call it.
+        owner: as given.
     """
 
     def __init__(self, library: ctypes.CDLL, name: str, data: ctypes.Array, dtype: torch.dtype, owner: Any):
-        self.dtype, self._data, self._owner = dtype, data, owner
+        self.dtype = dtype
         self._block, self._layout = (ctypes.cast(getattr(library, symbol), ctypes.c_void_p) for symbol in (name, f"{name}_layout"))
-        self.address = (ctypes.c_void_p * 2)(self._block, ctypes.addressof(data))
+        self.give(data, owner)
         self._run = library.run
         self._run.argtypes, self._run.restype = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int64, ctypes.c_int, *[ctypes.c_void_p] * 3, ctypes.c_int], None
         layout = ctypes.cast(self._layout, ctypes.POINTER(ctypes.c_int))
         inputs, outputs, self.shown = layout[:3]
         self.inputs, self.outputs = layout[3:3 + inputs], layout[3 + inputs:3 + inputs + outputs]
+
+    def give(self, data: ctypes.Array, owner: Any) -> None:
+        """Exchange the data."""
+        self._data, self.owner = data, owner
+        self.address = (ctypes.c_void_p * 2)(self._block, ctypes.addressof(data))
 
     def __call__(self, inputs: Sequence[Tensor | None], wanted: Sequence[bool]) -> list[Tensor | None]:
         """The outputs that are wanted, (rows, width) each. Inputs that are None count as zero."""
@@ -1382,18 +1485,6 @@ class _Differentiable(torch.autograd.Function):
         return None, None, None, *ctx.gradient([*ctx.saved_tensors, *seeds, *[None] * ctx.absent], ctx.needs_input_grad[3:])
 
 
-def _assembler(template: Any, places: Iterator[int]) -> Callable[[Sequence[Tensor]], Any]:
-    """The reverse of :func:`_flatten`: puts (rows, width) tensors into nested dataclasses and dictionaries like ``template``."""
-    if isinstance(template, Tensor):
-        k, shape = next(places), template.shape[1:]
-        return (lambda values: values[k]) if len(shape) == 1 else (lambda values: values[k].unflatten(1, shape))
-    if isinstance(template, dict):
-        entries = {name: _assembler(part, places) for name, part in template.items()}
-        return lambda values: {name: part(values) for name, part in entries.items()}
-    kind, parts = type(template), [_assembler(getattr(template, f.name), places) for f in dataclasses.fields(template)]
-    return lambda values: kind(*[part(values) for part in parts])
-
-
 # --- checking ------------------------------------------------------------------------------------------------------
 
 _TOLERANCE = {torch.float64: 1e-10, torch.float32: 1e-3}    # difference from the eager plant, over the largest value; a good library stays 100 times below
@@ -1413,7 +1504,7 @@ def _some_conditions(plant: Plant, rows: int, dtype: torch.dtype) -> tuple[Tenso
     ], dim=-1)
     phase = torch.arange(rows).unsqueeze(-1) % 4        # guided, burning, coasting, descending
     never = torch.full_like(t, NEVER)
-    return t, x, *_held(uniform(-0.1, 0.1, plant.controls.dim), ctx.replace(
+    return t, x, *held(uniform(-0.1, 0.1, plant.controls.dim), ctx.replace(
         on_rail=ctx.on_rail * (phase == 0),
         t_ignite=torch.where(phase < 2, t * uniform(0.0, 1.0, ctx.t_ignite.shape[1]), never),
         t_deploy=torch.where(phase == 3, t * uniform(0.0, 1.0, ctx.t_deploy.shape[1]), never),
@@ -1480,6 +1571,130 @@ def _compare(loaded: _Loaded, reference: Callable[[Sequence[Tensor]], list[Tenso
                 raise _Unsupported(f"output {k} of the native code is off by {float((off / allowed).max()):.2g} times what is allowed")
 
 
+# --- functions of other objects --------------------------------------------------------------------------------------------
+
+
+class CompiledFunctions:
+    """Functions of an object, such as a flight computer, as native code that other native code can call.
+
+    ::
+
+        native = CompiledFunctions("tick", loop, {"tick": tick}, {"tick": (t, x, ctx)})
+        native["tick"].address      # None instead of a function while it is being built, or if that is not possible
+
+    How they are recorded, built, kept and checked is told at the top of this file.
+
+    Args:
+        kind: what the files are called, besides a hash.
+        thing: every tensor and float in it is a variable of the code. The others of its attributes are compiled in.
+        functions: by name, defined at the top level of a module. They are called with ``thing`` and their inputs,
+            and return tensors, nested in dataclasses, dictionaries or tuples if they like.
+        examples: the inputs of one call of each, nested in the same way, with a row for each rocket.
+        sources: the code of what the functions use beyond the physics and the classes of the modules in ``thing``.
+        background: False waits for the compiler.
+    """
+
+    def __init__(self, kind: str, thing: nn.Module, functions: dict[str, Callable], examples: dict[str, Sequence[Any]], *,
+                 sources: Sequence[str | bytes] = (), background: bool = True, cache_dir: str | Path | None = None):
+        self._kind, self._thing, self._functions, self._sources, self._background = kind, thing, functions, sources, background
+        self._folder = Path(cache_dir) if cache_dir is not None else default_cache_dir()
+        self._dtype = next(v.dtype for v in flatten(tuple(examples.values())) if v.is_floating_point())
+        self._examples = {name: [v.detach().flatten(1).to(self._dtype) for v in flatten(given)] for name, given in examples.items()}
+        self._assemblers = {name: assembler(given) for name, given in examples.items()}
+        self._nesting = [f"{name}: {_nesting(given)}" for name, given in examples.items()]
+        self._look_up(_Parts(thing, self._dtype))
+
+    def __getitem__(self, name: str) -> _Loaded | None:
+        if self._library.loaded is None:
+            return None
+        function = self._library.loaded[name]
+        if function.owner is not self._parts.data:
+            function.give(_pointers(self._parts.data), self._parts.data)
+        return function
+
+    @property
+    def failure(self) -> Exception | None:
+        """Why there is no native code, if there will be none."""
+        return self._library.failure
+
+    def wait(self) -> bool:
+        """Block until the code is there. False if there will be none."""
+        if self._library.builder.is_alive():
+            self._library.builder.join()
+        return self._library.loaded is not None
+
+    def refresh(self) -> None:
+        """Read the numbers of the object again. If something else in it has changed, too, there will be other code."""
+        parts = _Parts(self._thing, self._dtype)
+        if parts.structure != self._parts.structure or any(parts.numbers[path] != v for path, v in self._library.compiled_in.items()):
+            self._look_up(parts)
+        self._parts = parts
+
+    def _call(self, name: str) -> Callable[..., Any]:
+        """A function in the form ``f(thing, *inputs)`` with (rows, width) tensors of real numbers for inputs."""
+        function, assemble = self._functions[name], self._assemblers[name]
+        return lambda thing, *inputs: function(thing, *assemble(inputs))
+
+    def _look_up(self, parts: _Parts) -> None:
+        def hashed() -> list[str | bytes]:
+            return [*parts.structure, *(_source_of(type(m)) for m in self._thing.modules()), *self._nesting, *self._sources,
+                    *(f"{f.__module__}.{f.__qualname__}" for f in self._functions.values()), *(_source_of(f) for f in self._functions.values())]
+
+        def write() -> tuple[str, dict[str, float]]:
+            return _write({name: (self._call(name), [v.shape[1] for v in self._examples[name]]) for name in self._functions}, parts)
+
+        def load(path: Path, check: bool) -> dict[str, _Loaded]:
+            library, data = _open(path), _pointers(parts.data)
+            loaded = {name: _Loaded(library, name, data, self._dtype, parts.data) for name in self._functions}
+            for name, function in loaded.items() if check else ():
+                eager = lambda *inputs, name=name: [v.flatten(1).to(self._dtype) for v in flatten(self._call(name)(self._thing, *inputs))]  # noqa: E731
+                _check(function, eager, _variations(self._examples[name]))
+            return loaded
+
+        self._parts = parts
+        self._library = _Library(self._folder, self._kind, hashed, parts.floats, write, load)
+        self._library.obtain(background=self._background)
+
+
+class CompiledSource:
+    """C++ that is written by hand, to follow the head of all native code: a library that is built once and kept like the others.
+
+    Args:
+        kind: what the file is called, besides a hash.
+        dtype: what ``real`` is in it.
+    """
+
+    def __init__(self, kind: str, source: str, dtype: torch.dtype, *, background: bool = True, cache_dir: str | Path | None = None):
+        source = lanes(dtype) + source
+        self._library = _Library(Path(cache_dir) if cache_dir is not None else default_cache_dir(), kind, lambda: [source], {},
+                                 lambda: (source, {}), lambda path, check: _open(path))
+        self._library.obtain(background=background)
+
+    @property
+    def library(self) -> ctypes.CDLL | None:
+        """None while it is being built, or if that is not possible."""
+        return self._library.loaded
+
+    def wait(self) -> bool:
+        """Block until the library is there. False if there will be none."""
+        if self._library.builder.is_alive():
+            self._library.builder.join()
+        return self._library.loaded is not None
+
+
+def _nesting(value: Any) -> str:
+    """The types and widths in something that :func:`flatten` can take."""
+    if isinstance(value, Tensor):
+        return f"{value.dtype} {tuple(value.shape[1:])}"
+    if value is None or isinstance(value, EpisodeParams):
+        return type(value).__name__
+    if isinstance(value, (tuple, list)):
+        entries = enumerate(value)
+    else:
+        entries = value.items() if isinstance(value, dict) else ((f.name, getattr(value, f.name)) for f in dataclasses.fields(value))
+    return f"{type(value).__name__}({', '.join(f'{name}: {_nesting(part)}' for name, part in entries)})"
+
+
 # --- the compiled plant ------------------------------------------------------------------------------------------------
 
 
@@ -1530,16 +1745,10 @@ class CompiledPlant:
         if any(isinstance(v, Tensor) and v.requires_grad for v in numbers.values()):
             raise _Unsupported("gradients with respect to the numbers of a vehicle need the plant itself")
         self.plant = copy.deepcopy(plant)
-        self._numbers: dict[str, Tensor | float] = {}
-        _, self._structure = _separate(self.plant, self._numbers.setdefault, frozenset())
-        tensors = [v for v in self._numbers.values() if isinstance(v, Tensor)]
-        kinds = {v.dtype for v in tensors if v.is_floating_point()}
-        if len(kinds) != 1 or not all(v.is_cpu for v in tensors):
-            raise _Unsupported("the plant has to be on the CPU, and of one precision")
-        self._dtype = kinds.pop()
-        self._data = [_as_data(v, self._dtype) for v in self._numbers.values()]
+        self._dtype = next(v.dtype for v in numbers.values() if isinstance(v, Tensor) and v.is_floating_point())
+        self._parts = _Parts(self.plant, self._dtype)
         self._conditions = _some_conditions(self.plant, 40, self._dtype)
-        self._assemble = _assembler(_evaluate(self.plant, *self._conditions), iter(range(1000)))
+        self._assemble = assembler(_evaluate(self.plant, *self._conditions))
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self.plant, name)
@@ -1552,12 +1761,12 @@ class CompiledPlant:
 
     def __call__(self, t: Tensor, x: Tensor, u: Tensor, ctx: EpisodeContext) -> Tensor:
         """State derivative, like ``plant(t, x, u, ctx)``."""
-        outputs = self._call((t, x, *_held(u, ctx)), 1, self._plant_code)
+        outputs = self._call((t, x, *held(u, ctx)), 1, self._plant_code)
         return outputs[0] if outputs is not None else self.plant(t, x, u, ctx)
 
     def evaluate(self, t: Tensor, x: Tensor, u: Tensor, ctx: EpisodeContext) -> PlantOutput:
         """Everything known at one instant, like ``plant.evaluate(t, x, u, ctx)``."""
-        outputs = self._call((t, x, *_held(u, ctx)), None, self._plant_code)
+        outputs = self._call((t, x, *held(u, ctx)), None, self._plant_code)
         return self._assemble(outputs) if outputs is not None else self.plant.evaluate(t, x, u, ctx)
 
     # -- and what is built on it ----------------------------------------------------------------------
@@ -1583,9 +1792,26 @@ class CompiledPlant:
         if getattr(sys.modules[function.__module__], function.__qualname__, None) is not function:
             raise TypeError(f"{function.__qualname__} is not defined at the top level of its module, so what it refers to could change without notice")
         inputs = [v if isinstance(v, Tensor) else u.new_full((len(u), 1), v) for v in inputs]
-        everything = (*inputs, *_held(u, ctx))
+        everything = (*inputs, *held(u, ctx))
         outputs = self._call(everything, None, lambda gradient: self._function_code(function, structure, everything, gradient))
         return outputs if outputs is not None else function(lambda t, x: self(t, x, u, ctx), *inputs, **structure)
+
+    # -- for other native code ------------------------------------------------------------------------
+
+    @property
+    def build_options(self) -> dict[str, Any]:
+        """How this code was asked for: ``background`` and ``cache_dir``, for more that goes with it."""
+        return {"background": self._background, "cache_dir": self._cache_dir}
+
+    def native(self, function: Callable[..., Sequence[Tensor]] | None = None, inputs: Sequence[Tensor] = (), u: Tensor | None = None,
+               ctx: EpisodeContext | None = None, **structure: Any) -> _Loaded | None:
+        """The code of the plant, whose inputs are ``t, x, *held(u, ctx)`` and whose first output is the state derivative, or of what :meth:`run`
+        does with these arguments. None while it is being built, or if that is not possible."""
+        if not self._usable:
+            return None
+        if function is None:
+            return self._plant_code(False)
+        return self._function_code(function, structure, (*inputs, *held(u, ctx)), False)
 
     def wait(self, *, gradient: bool = False) -> bool:
         """Block until no code is being built any more, that for gradients of the plant included if wanted. False if some of it failed."""
@@ -1658,30 +1884,22 @@ class CompiledPlant:
             return None
 
         def parts() -> list[str | bytes]:
-            return [*self._structure, *(_source_of(type(m)) for m in self.plant.modules()), f"gradient: {gradient}"]
+            return [*self._parts.structure, *(_source_of(type(m)) for m in self.plant.modules()), f"gradient: {gradient}"]
 
         def write() -> tuple[str, dict[str, float]]:
-            paths, fixed = list(self._numbers), frozenset()
-            while True:
-                try:
-                    program = _record_plant(self.plant, self._dtype, fixed, [v.shape[1] for v in self._conditions], gradient=gradient)
-                    return _source({"block": program}, self._data), {path: self._numbers[path] for path in sorted(fixed)}
-                except _BranchedOn as branch:
-                    names = {paths[k] for k in branch.slots}
-                    if any(isinstance(self._numbers[name], Tensor) for name in names):
-                        raise _Unsupported(f"a Python branch on the numbers in {' and '.join(sorted(names))}") from None
-                    fixed |= names
+            return _write({"block": (_evaluate, [v.shape[1] for v in self._conditions])}, self._parts, gradient=gradient)
 
-        def eager(*inputs: Tensor) -> list[Tensor]:
-            return [v.flatten(1) for v in _flatten(_evaluate(self.plant, *inputs))]
-
-        def load(path: Path) -> _Loaded:
-            loaded = _Loaded(_open(path), "block", _pointers(self._data), self._dtype, self._data)
-            _check_gradient(loaded, value, eager, self._conditions) if gradient else _check(loaded, eager, self._conditions)
+        def load(path: Path, check: bool) -> _Loaded:
+            loaded = _Loaded(_open(path), "block", _pointers(self._parts.data), self._dtype, self._parts.data)
+            if check:
+                _check_gradient(loaded, value, self._outputs, self._conditions) if gradient else _check(loaded, self._outputs, self._conditions)
             return loaded
 
-        floats = {path: v for path, v in self._numbers.items() if isinstance(v, float)}
-        return _Library(self._folder, "gradient" if gradient else "plant", parts, floats, write, load)
+        return _Library(self._folder, "gradient" if gradient else "plant", parts, self._parts.floats, write, load)
+
+    def _outputs(self, *inputs: Tensor) -> list[Tensor]:
+        """All outputs of the eager plant for ``t, x, *held``, (rows, width) each."""
+        return [v.flatten(1) for v in flatten(_evaluate(self.plant, *inputs))]
 
     def _function_library(self, function: Callable, structure: dict[str, Any], inputs: Sequence[Tensor], gradient: bool) -> _Library | None:
         plant = self._plant_code(gradient)
@@ -1700,11 +1918,12 @@ class CompiledPlant:
             return _source({"block": program}, ()), {}
 
         def eager(*inputs: Tensor) -> Sequence[Tensor]:
-            return function(lambda t, x: _evaluate(self.plant, t, x, *inputs[own:]).xdot, *inputs[:own], **structure)
+            return function(_Watched(lambda t, x: self._outputs(t, x, *inputs[own:])), *inputs[:own], **structure)
 
-        def load(path: Path) -> _Loaded:
+        def load(path: Path, check: bool) -> _Loaded:
             loaded = _Loaded(_open(path), "block", plant.address, self._dtype, plant)
-            _check_gradient(loaded, value, eager, examples) if gradient else _check(loaded, eager, examples)
+            if check:
+                _check_gradient(loaded, value, eager, examples) if gradient else _check(loaded, eager, examples)
             return loaded
 
         return _Library(self._folder, function.__name__.strip("_"), parts, {}, write, load)

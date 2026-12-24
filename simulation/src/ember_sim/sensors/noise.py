@@ -19,9 +19,9 @@ class FlightNoise:
     flight out of a large batch can therefore be flown again alone and meets the same noise.
     """
 
-    def __init__(self, seed: int, flights: Sequence[int], draws: int):
+    def __init__(self, seed: int, flights: Sequence[int], draws: int, dtype: np.dtype | type = np.float64):
         """``draws`` is how many numbers a flight needs at every tick."""
-        self.seed, self.flights, self.draws = seed % 2**32, [int(n) for n in flights], draws
+        self.seed, self.flights, self.draws, self.dtype = seed % 2**32, [int(n) for n in flights], draws, dtype
         self._blocks: dict[int, np.ndarray] = {}
 
     def at(self, rows: np.ndarray, ticks: np.ndarray) -> np.ndarray:
@@ -38,5 +38,6 @@ class FlightNoise:
         if k not in self._blocks:
             if len(self._blocks) >= _KEPT:
                 del self._blocks[min(self._blocks)]
-            self._blocks[k] = np.stack([np.random.default_rng([self.seed, _PURPOSE, n, k]).standard_normal((_TICKS, self.draws)) for n in self.flights])
+            drawn = [np.random.default_rng([self.seed, _PURPOSE, n, k]).standard_normal((_TICKS, self.draws)) for n in self.flights]
+            self._blocks[k] = np.stack(drawn).astype(self.dtype, copy=False)
         return self._blocks[k]

@@ -1,6 +1,7 @@
 """Whole flights: the exported policy against the trained one, and the flight computer in charge of everything."""
 
 from collections import defaultdict
+from functools import partial
 
 import numpy as np
 import pytest
@@ -40,9 +41,9 @@ def boost():
     vehicle = compile_vehicle(atlas_spec(), air, launch)
     ep = EpisodeParams.nominal(1, dtype=F64).replace(launch_tilt=torch.tensor([[0.0175, -0.01]], dtype=F64))
 
-    def fly(controller):
+    def fly(controller, rhs=CompiledPlant):
         loop = build_loop(vehicle, estimator=EstimatorSpec(type="mahony"), guidance=GuidanceSpec(), controller=controller, dt=DT)
-        return FlightSimulator(vehicle, SimulationSpec(stop="burnout", output_rate=100.0), launch, loop, rhs=CompiledPlant).fly(ep, seed=3)[0].data
+        return FlightSimulator(vehicle, SimulationSpec(stop="burnout", output_rate=100.0), launch, loop, rhs=rhs).fly(ep, seed=3)[0].data
 
     fly.vehicle = vehicle
     return fly
@@ -64,7 +65,7 @@ def test_the_pid_of_the_firmware_commands_what_that_of_the_simulator_does(boost,
     them are sensor noise in two different filters and a derivative over one millisecond instead of ten."""
     pid, seen, forward = build_controller(PidSpec(), boost.vehicle, dt=DT), [], PidController.forward
     monkeypatch.setattr(PidController, "forward", lambda self, nav, ref, memory: seen.append((nav, ref)) or forward(self, nav, ref, memory))
-    boost(pid)
+    boost(pid, rhs=lambda plant: partial(CompiledPlant(plant)))         # only the plant in native code, because nobody can watch a controller there
     monkeypatch.undo()
 
     source = altered_firmware(tmp_path / "firmware", kDefaultAccelThresholdMps2=20, kDefaultHoldS=0.1)

@@ -32,7 +32,7 @@ from typing import Callable, Literal, Sequence
 
 import numpy as np
 import torch
-from torch import Tensor
+from torch import Tensor, nn
 
 from ..core.constants import G0, P_SL
 from ..core.math3d import cross, matvec, quat_error, quat_exp, quat_from_two_vectors, quat_mul, quat_rotate, quat_to_matrix, safe_norm, tilt_angle
@@ -50,6 +50,7 @@ from ..spec.simulation import SimulationSpec
 from ..spec.vehicle import Ignition, RecoveryTrigger
 from .adaptive import RK4, Event, IntegrationError, Samples, Solution, integrate, next_tick
 from .loop import ClosedLoop, LoopMemory
+from .native import FOR_PYTHON, MARKED, QUIET, TICK, NativeLeg, NativeLegs
 from .result import CHANNELS, Flight, FlightEvent
 from .statistics import derived_events, headline_numbers
 from .vehicle import Configuration, Vehicle, compass_direction
@@ -216,7 +217,8 @@ class FlightSimulator:
             fins, brakes or a wheel to drive. A stage separation ends it as well.
         rhs: turns a plant into the function ``(t, x, u, ctx) -> x_dot`` that is integrated, for
             example ``dynamics.compiled.CompiledPlant``. If the result also has the methods
-            ``evaluate`` or ``run`` of that, the sensors and the integrator make use of them.
+            ``evaluate`` or ``run`` of that, the sensors and the integrator make use of them, and
+            with ``native`` whole stretches of a flight are flown in native code (``sim.native``).
     """
 
     def __init__(self, vehicle: Vehicle, settings: SimulationSpec | None = None, launch: LaunchSpec | None = None,
@@ -261,6 +263,9 @@ class FlightSimulator:
             FlightStopped: ``should_stop`` returned true.
         """
         with torch.inference_mode():
+            for body in self.bodies:
+                if body.legs is not None:
+                    body.legs.refresh()
             batch = _Batch(self, ep, seed, range(ep.batch) if numbers is None else numbers, progress, should_stop)
             legs = [batch.launch()]
             while legs:
@@ -307,6 +312,9 @@ class _Body:
         self.evaluate = (self._f if hasattr(self._f, "evaluate") else self.plant).evaluate
         if hasattr(self._f, "run"):     # the integrator hands over whole steps; see integrate
             self.run = lambda function, inputs, ctx, **structure: self._f.run(function, inputs, ctx.u, ctx.plant, **structure)
+        self.computer = _Computer(sim.loop) if self.steered else None
+        self.laws = _Laws(sim, self)
+        self.legs = NativeLegs(self._f, self.laws, self.computer) if hasattr(self._f, "native") else None
         self.last: tuple[Tensor, Tensor, PlantOutput] | None = None     # what the plant worked out most recently, and where
 
     def __call__(self, t: Tensor, x: Tensor, ctx: _Context) -> Tensor:
@@ -348,6 +356,7 @@ _HEARD = (2, 4, 4, 1, 1)    # widths of the parts of _Context.heard
 class _Context:
     """What the integrator carries along besides the state, one row per rocket."""
 
+    u: Tensor                   # (B, nu) plant input
     plant: EpisodeContext
     liftoff: Tensor             # (B, 1) s, when thrust first exceeds weight; NEVER if it does not, or without a pad
     seen: Tensor                # (B, E) see Timeline
@@ -356,15 +365,15 @@ class _Context:
     switched: Tensor            # (B, N) bool, whether that has been dealt with
     going: Tensor               # (B, 1) 1 while the leg goes on, then minus the _End
     cg: Tensor                  # (B, 1) m, station of the centre of gravity at the last control tick, or where the leg began
-    u: Tensor                   # (B, nu) plant input
+    top: Tensor                 # (B, 1) m, height above which turning around counts as an apogee
     memory: LoopMemory | None   # of the flight computer, once it has started
     heard: Tensor               # (B, 12) from its last tick, else NaN: nozzle command, reference attitude, estimated attitude, altitude and vertical speed
 
     def rows(self, keep: Tensor) -> _Context:
         p, m = self.plant, self.memory
         return _Context(
-            EpisodeContext(p.ep.index(keep), p.t_ignite[keep], p.on_rail[keep], p.t_deploy[keep], p.fill_time[keep]),
-            *(getattr(self, k)[keep] for k in ("liftoff", "seen", "fill_time", "switches", "switched", "going", "cg", "u")),
+            self.u[keep], EpisodeContext(p.ep.index(keep), p.t_ignite[keep], p.on_rail[keep], p.t_deploy[keep], p.fill_time[keep]),
+            *(getattr(self, k)[keep] for k in ("liftoff", "seen", "fill_time", "switches", "switched", "going", "cg", "top")),
             LoopMemory(*(getattr(m, k)[keep] for k in m.__dataclass_fields__)) if m is not None else None, self.heard[keep],
         )
 
@@ -406,6 +415,93 @@ class _Piece:
     marks: list[_Mark]
 
 
+class _Laws(nn.Module):
+    """What the integrator asks for at every step of a leg, as functions of time, state and context and of the numbers of one configuration.
+
+    They consist of torch operators and look at none of their arguments in Python, so that ``sim.native`` can translate them.
+    """
+
+    def __init__(self, sim: FlightSimulator, body: _Body):
+        super().__init__()
+        self.guide, self.propulsion, self.mass = body.plant.guide, body.plant.propulsion, body.plant.mass
+        self.on_rail = self.guide is not None and self.guide.length > 0
+        self.length, self.ground_height, self.heights = body.length, sim.settings.ground_height, tuple(sim.timeline.heights)
+        self.burnouts, self.control_end, self.motors = sim.burnouts, sim.control_end, bool(sim.lit_mounts)
+        self.tick = sim.loop.dt if body.steered else None       # s
+
+    def events(self, kind: LegKind) -> list[Event]:
+        """Only what can happen in this kind of leg, so that no function needs to be switched off."""
+        events = [Event("leg_end", lambda t, x, ctx: ctx.going, -1, terminal=True)]
+        rate = lambda x: x[:, S.VEL][:, 2:3]  # noqa: E731
+        if kind == "guided":
+            if self.on_rail:    # a pad lets go at liftoff, which is known in advance
+                events.append(Event("rail_exit", lambda t, x, ctx: self.travel(t, x, ctx) - self.guide.length, 1, terminal=True))
+                events.append(Event("slides_back", lambda t, x, ctx: (x[:, S.VEL] * self.guide.direction(ctx.plant.ep)).sum(-1) + _SLIDING, -1, terminal=True))
+            return events
+        if kind == "climbing":
+            return [*events, Event("landing", lambda t, x, ctx: self.clearance(t, x, ctx) + _DIP, -1, terminal=True),
+                    Event("apogee", lambda t, x, ctx: torch.where(x[:, 2:3] > ctx.top, rate(x), 1.0), -1, terminal=True)]
+        events.append(Event("landing", self.clearance, -1, terminal=True))
+        for k, height in enumerate(self.heights):
+            above = lambda t, x, ctx, k=k, height=height: torch.where(ctx.seen[:, 3 + k:4 + k] < NEVER, 1.0, x[:, 2:3] - height)  # noqa: E731
+            events.append(Event(f"height {k}", above, -1))
+        if self.motors:
+            events.append(Event("climb", lambda t, x, ctx: torch.where(self.burnt_out(t, ctx), -1.0, rate(x)), 1, terminal=True))
+        return events
+
+    def clearance(self, t: Tensor, x: Tensor, ctx: _Context) -> Tensor:
+        """Height of the lower end of the airframe above the ground it lands on, m (B, 1)."""
+        q = x[:, S.QUAT]
+        upright = 1.0 - 2.0 * (q[:, 0:1] ** 2 + q[:, 1:2] ** 2)     # vertical component of the body axis
+        tail = -ctx.cg * upright
+        return x[:, 2:3] - self.ground_height + torch.minimum(tail, tail + self.length * upright)
+
+    def travel(self, t: Tensor, x: Tensor, ctx: _Context) -> Tensor:
+        """Distance the tail has moved along the rail, m (B, 1).
+
+        The state follows the centre of gravity, which also moves inside the airframe while
+        propellant burns: by 12 mm on the 5 m rail of a large motor.
+        """
+        ep = ctx.plant.ep
+        motors = self.propulsion.sample(t, ctx.plant.t_ignite, torch.full_like(t, P_SL), ep)
+        return self.guide.travel(x[:, S.POS], self.mass(motors, torch.zeros_like(x[:, S.GIMBAL]), ep)[0].cg, ep)
+
+    def burnt_out(self, t: Tensor, ctx: _Context) -> Tensor:
+        """Rows (B, 1) in which every motor lit so far, or about to be, has burnt out."""
+        burnouts = ctx.switches[:, self.burnouts]
+        return ~((burnouts > t + 1e-9) & (burnouts < NEVER)).any(-1, keepdim=True)
+
+    def stops(self, t: Tensor, ctx: _Context) -> Tensor:
+        """The switches, and the next control tick as the last column if there is a flight computer."""
+        if self.tick is None:
+            return ctx.switches
+        tick, end = next_tick(t, self.tick), ctx.switches[:, self.control_end]
+        return torch.cat([ctx.switches, torch.where(tick < end - 1e-9, tick, NEVER)], dim=-1)
+
+    def observe(self, t: Tensor, x: Tensor, ctx: _Context) -> Tensor:
+        """What the plant needs besides the state to be evaluated again, and what the flight computer said."""
+        p = ctx.plant
+        return torch.cat([ctx.u, p.t_ignite, p.on_rail, p.t_deploy, p.fill_time, ctx.heard], dim=-1)
+
+
+class _Computer(nn.Module):
+    """One step of the flight computer, for every row. It returns the new context, and first where Python has to look at that: nowhere."""
+
+    def __init__(self, loop: ClosedLoop):
+        super().__init__()
+        self.loop = loop
+
+    def forward(self, t: Tensor, x: Tensor, ctx: _Context, out: PlantOutput, noise: Tensor) -> tuple[Tensor, _Context]:
+        """``out`` is what the plant says at this instant, ``noise`` the random numbers of the sensors."""
+        u = ctx.u
+        if self.loop.controller is None:
+            nav, ref, memory = self.loop.observe(t, out, x, ctx.plant, ctx.memory, noise)
+        else:
+            u, nav, ref, memory = self.loop.tick(t, out, x, ctx.plant, ctx.memory, noise)
+        heard = torch.cat([memory.command[:, :2], ref.quat, nav.quat, nav.altitude, nav.velocity[:, 2:3]], dim=-1)
+        return torch.zeros_like(t), replace(ctx, u=u, memory=memory, heard=heard, cg=out.mass.cg[:, 2:3])
+
+
 class _LegRun:
     """What the integrator calls back while one leg is flown."""
 
@@ -413,7 +509,7 @@ class _LegRun:
         self.batch, self.sim, self.kind = batch, batch.sim, leg.kind
         self.body = self.sim.bodies[leg.stage]
         self.body.last = None
-        self.loop = self.sim.loop if self.body.steered else None
+        self.laws, self.loop = self.body.laws, self.sim.loop if self.body.steered else None
         self.rows = leg.rows
         self.marks: list[_Mark] = []
 
@@ -436,9 +532,11 @@ class _LegRun:
         if self.kind == "guided":
             ctx = self._give_up(everyone, t, x, ctx)
         elif self.kind == "falling":    # it may have toppled over where it stood
-            ctx = self._finish("landing", "", self.clearance(t, x, ctx) <= 0.0, t, x, ctx)
+            ctx = self._finish("landing", "", self.laws.clearance(t, x, ctx) <= 0.0, t, x, ctx)
             if self.sim.settings.stop == "apogee":
                 ctx = self._end(_End.OVER, everyone, ctx)
+        # At liftoff thrust and weight balance, so for some microseconds a rocket may as well sink.
+        ctx = replace(ctx, top=torch.where(x[:, S.VEL][:, 2:3] < 0.01, x[:, 2:3] + _HOP, -math.inf))
         self.mark("", "", everyone, t, x, ctx)      # the uniform output need not include this instant
         return replace(leg, x=x, ctx=ctx)
 
@@ -467,32 +565,6 @@ class _LegRun:
 
     # -- events ---------------------------------------------------------------------------
 
-    def events(self, leg: _Leg) -> list[Event]:
-        """Only what can happen in this kind of leg, so that no function needs to be switched off."""
-        events = [Event("leg_end", lambda t, x, ctx: ctx.going, -1, terminal=True)]
-        rate = lambda t, x, ctx: x[:, S.VEL][:, 2]  # noqa: E731
-        if self.kind == "guided":
-            guide = self.body.plant.guide
-            along = guide.direction(leg.ctx.plant.ep)
-            if guide.length > 0:    # a pad lets go at liftoff, which is known in advance
-                events.append(Event("rail_exit", lambda t, x, ctx: self._travel(t, x, ctx) - guide.length, 1, terminal=True))
-                events.append(Event("slides_back", lambda t, x, ctx: (x[:, S.VEL] * along).sum(-1) + _SLIDING, -1, terminal=True))
-            return events
-        if self.kind == "climbing":
-            # At liftoff thrust and weight balance, so for some microseconds a rocket may as well sink.
-            off = torch.where(rate(leg.t, leg.x, leg.ctx) < 0.01, leg.x[:, 2] + _HOP, -math.inf)
-            hits = lambda t, x, ctx: self.clearance(t, x, ctx) + _DIP  # noqa: E731
-            return [*events, Event("landing", hits, -1, terminal=True),
-                    Event("apogee", lambda t, x, ctx: torch.where(x[:, 2] > off, rate(t, x, ctx), 1.0), -1, terminal=True)]
-        events.append(Event("landing", self.clearance, -1, terminal=True))
-        unseen = leg.ctx.seen >= NEVER
-        for k, height in enumerate(self.sim.timeline.heights):
-            if bool(unseen[:, 3 + k].any()):
-                events.append(Event(f"height {k}", lambda t, x, ctx, height=height: x[:, 2] - height, -1))
-        if bool((leg.ctx.switches[:, self.sim.burnouts][:, self.sim.lit_mounts] > leg.t).any()):    # a motor burns, or may be lit
-            events.append(Event("climb", lambda t, x, ctx: torch.where(self._burnt_out(t, ctx)[:, 0], -1.0, rate(t, x, ctx)), 1, terminal=True))
-        return events
-
     def on_event(self, t: Tensor, x: Tensor, ctx: _Context, fired: dict[str, Tensor]) -> tuple[Tensor, _Context]:
         for name, rows in fired.items():
             if name == "leg_end" or not bool(rows.any()):
@@ -513,34 +585,7 @@ class _LegRun:
                 ctx = self._see(3 + int(name.split()[1]), rows, t, ctx)
         return self._switch(t, x, self.sim.schedule(ctx, self.body))
 
-    def clearance(self, t: Tensor, x: Tensor, ctx: _Context) -> Tensor:
-        """Height of the lower end of the airframe above the ground it lands on, m (B, 1)."""
-        height = x[:, 2:3] - self.sim.settings.ground_height
-        if bool((height > self.body.length).all()):
-            return height       # out of reach for either end, so the centre of gravity will do
-        q = x[:, S.QUAT]
-        upright = 1.0 - 2.0 * (q[:, 0:1] ** 2 + q[:, 1:2] ** 2)     # vertical component of the body axis
-        tail = -ctx.cg * upright
-        return height + torch.minimum(tail, tail + self.body.length * upright)
-
-    def _travel(self, t: Tensor, x: Tensor, ctx: _Context) -> Tensor:
-        """Distance the tail has moved along the rail, m (B, 1).
-
-        The state follows the centre of gravity, which also moves inside the airframe while
-        propellant burns: by 12 mm on the 5 m rail of a large motor.
-        """
-        plant, ep = self.body.plant, ctx.plant.ep
-        motors = plant.propulsion.sample(t, ctx.plant.t_ignite, torch.full_like(t, P_SL), ep)
-        return plant.guide.travel(x[:, S.POS], plant.mass(motors, torch.zeros_like(x[:, S.GIMBAL]), ep)[0].cg, ep)
-
     # -- stops ----------------------------------------------------------------------------
-
-    def stops(self, t: Tensor, ctx: _Context) -> Tensor:
-        """The switches, and the next control tick as the last column if there is a flight computer."""
-        if self.loop is None:
-            return ctx.switches
-        tick, end = next_tick(t, self.loop.dt), ctx.switches[:, self.sim.control_end]
-        return torch.cat([ctx.switches, torch.where(tick < end - 1e-9, tick, NEVER)], dim=-1)
 
     def on_stop(self, t: Tensor, x: Tensor, ctx: _Context, hit: Tensor) -> tuple[Tensor, _Context]:
         if self.loop is not None:
@@ -551,17 +596,11 @@ class _LegRun:
 
     def _tick(self, t: Tensor, x: Tensor, ctx: _Context, rows: Tensor) -> _Context:
         """One step of the flight computer for the marked rows."""
-        out, u, noise = self.body.output(t, x, ctx, rows), ctx.u, self.batch.noise(self.rows, t)
-        if self.loop.controller is None:
-            nav, ref, memory = self.loop.observe(t, out, x, ctx.plant, ctx.memory, noise)
-        else:
-            u, nav, ref, memory = self.loop.tick(t, out, x, ctx.plant, ctx.memory, noise)
-        heard = torch.cat([memory.command[:, :2], ref.quat, nav.quat, nav.altitude, nav.velocity[:, 2:3]], dim=-1)
-        cg = out.mass.cg[:, 2:3]
-        if not bool(rows.all()):
-            u, heard, cg = (torch.where(rows, new, old) for new, old in ((u, ctx.u), (heard, ctx.heard), (cg, ctx.cg)))
-            memory = ctx.memory.where(rows, memory)
-        return replace(ctx, u=u, memory=memory, heard=heard, cg=cg)
+        _, after = self.body.computer(t, x, ctx, self.body.output(t, x, ctx, rows), self.batch.noise(self.rows, t))
+        if bool(rows.all()):
+            return after
+        u, heard, cg = (torch.where(rows, new, old) for new, old in ((after.u, ctx.u), (after.heard, ctx.heard), (after.cg, ctx.cg)))
+        return replace(ctx, u=u, memory=ctx.memory.where(rows, after.memory), heard=heard, cg=cg)
 
     def _switch(self, t: Tensor, x: Tensor, ctx: _Context) -> tuple[Tensor, _Context]:
         """Deal with every switch that is due, also with those that only become due by it."""
@@ -580,7 +619,7 @@ class _LegRun:
             if self.kind == "guided":
                 ctx = self._give_up(rows, t, x, ctx)
             if self.sim.settings.stop == "burnout":
-                ctx = self._end(_End.OVER, rows & self._burnt_out(t, ctx), ctx)
+                ctx = self._end(_End.OVER, rows & self.laws.burnt_out(t, ctx), ctx)
         elif what == "control_end":
             # The nozzle stays where it was sent; fins, brakes and wheel are let go.
             u = torch.cat([ctx.u[:, :2], torch.zeros_like(ctx.u[:, 2:])], dim=-1)
@@ -616,14 +655,9 @@ class _LegRun:
 
     # -- small steps ----------------------------------------------------------------------
 
-    def _burnt_out(self, t: Tensor, ctx: _Context) -> Tensor:
-        """Rows (B, 1) in which every motor lit so far, or about to be, has burnt out."""
-        burnouts = ctx.switches[:, self.sim.burnouts]
-        return ~((burnouts > t + 1e-9) & (burnouts < NEVER)).any(-1, keepdim=True)
-
     def _give_up(self, rows: Tensor, t: Tensor, x: Tensor, ctx: _Context) -> _Context:
         """Nothing left will lift a rocket that still stands on its pad without a burning motor."""
-        stands = rows & self._burnt_out(t, ctx) & (ctx.seen[:, Timeline.LIFTOFF:Timeline.LIFTOFF + 1] >= NEVER)
+        stands = rows & self.laws.burnt_out(t, ctx) & (ctx.seen[:, Timeline.LIFTOFF:Timeline.LIFTOFF + 1] >= NEVER)
         return self._finish("no_liftoff", "no motor is lit" if self._never_lit(ctx) else "thrust stayed below weight", stands, t, x, ctx)
 
     def _never_lit(self, ctx: _Context) -> bool:
@@ -651,15 +685,31 @@ class _LegRun:
     # -- recording ------------------------------------------------------------------------
 
     def observe(self, t: Tensor, x: Tensor, ctx: _Context) -> Tensor:
-        """What the plant needs besides the state to be evaluated again, and what the flight computer said."""
         self.batch.look(self.kind, t, x, ctx)
-        p = ctx.plant
-        return torch.cat([ctx.u, p.t_ignite, p.on_rail, p.t_deploy, p.fill_time, ctx.heard], dim=-1)
+        return self.laws.observe(t, x, ctx)
 
     def mark(self, name: str, detail: str, rows: Tensor, t: Tensor, x: Tensor, ctx: _Context) -> None:
         keep = rows[:, 0].nonzero()[:, 0]
         if len(keep):
             self.marks.append(_Mark(name, detail, keep, t[keep], x[keep], self.observe(t, x, ctx)[keep]))
+
+    # -- in native code -------------------------------------------------------------------
+
+    def shortcut(self, leg: _Leg) -> NativeLeg | None:
+        """Flies the leg from one switch with consequences to the next, if the plant is native code."""
+        if self.body.legs is None:
+            return None
+        self.body.legs.ask(leg.t, leg.x, leg.ctx, self.loop.sensors.draws if self.loop is not None else 0)
+        stops = [{"bend": MARKED, "open": QUIET}.get(what, FOR_PYTHON) for what, _ in self.sim.switches]
+        return NativeLeg(self.body.legs, self.kind, leg.ctx, stops if self.loop is None else [*stops, TICK], leg.ctx.switched, self)
+
+    def random_numbers(self, t: Tensor) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        return self.batch.coming_noise(self.rows, t)
+
+    def catch_up(self, t: Tensor, x: Tensor, ctx: _Context, marks: tuple[Tensor, ...]) -> None:
+        self.batch.look(self.kind, t, x, ctx)
+        if len(marks[0]):
+            self.marks.append(_Mark("", "", *marks))
 
 
 class _Batch:
@@ -672,7 +722,8 @@ class _Batch:
         self.sim = sim
         # A fresh object: it caches views, and those made in inference mode would break autograd elsewhere.
         self.ep = EpisodeParams(ep.data)
-        self._noise = FlightNoise(seed, numbers, sim.loop.sensors.draws) if sim.loop is not None else None
+        precision = np.float64 if ep.data.dtype == torch.float64 else np.float32
+        self._noise = FlightNoise(seed, numbers, sim.loop.sensors.draws, precision) if sim.loop is not None else None
         self.progress, self.should_stop, self._looked, self._fraction, self._top = progress, should_stop, 0.0, 0.0, 0.0
         self.notes: list[list[str]] = [list(sim.warnings) for _ in range(ep.batch)]
         self.events: list[list[FlightEvent]] = [[] for _ in range(ep.batch)]
@@ -694,7 +745,7 @@ class _Batch:
         ctx = _Context(
             plant=context, liftoff=like.new_full((b, 1), NEVER), seen=seen, fill_time=like.new_ones(b, len(sim.timeline.devices)),
             switches=like.new_full((b, n), NEVER), switched=torch.zeros(b, n, dtype=torch.bool, device=like.device),
-            going=like.new_ones(b, 1), cg=like.new_zeros(b, 1), u=like.new_zeros(b, plant.controls.dim),
+            going=like.new_ones(b, 1), cg=like.new_zeros(b, 1), top=like.new_zeros(b, 1), u=like.new_zeros(b, plant.controls.dim),
             memory=None, heard=like.new_full((b, sum(_HEARD)), math.nan),
         )
         return _Leg(kind, 0, torch.arange(b, device=like.device), like.new_zeros(b, 1), x, ctx)
@@ -724,8 +775,8 @@ class _Batch:
             stepping = dict(rtol=s.rtol, atol=s.atol, dt0=s.dt, dt_max=s.dt_max * (_LONG_STEPS if leg.kind == "falling" else 1.0))
         end = integrate(
             run.body, leg.t, leg.x, leg.ctx, t_end=torch.where(leg.ctx.going > 0, leg.t.clamp_min(s.t_max), leg.t), layout=run.body.plant.layout,
-            events=run.events(leg), on_event=run.on_event, stops=run.stops, on_stop=run.on_stop, observe=run.observe,
-            sample_dt=1.0 / s.output_rate, sample_from=torch.ceil(leg.t * s.output_rate - 1e-9) / s.output_rate, **stepping,
+            events=run.laws.events(leg.kind), on_event=run.on_event, stops=run.laws.stops, on_stop=run.on_stop, observe=run.observe,
+            sample_dt=1.0 / s.output_rate, sample_from=torch.ceil(leg.t * s.output_rate - 1e-9) / s.output_rate, shortcut=run.shortcut(leg), **stepping,
         )
         self._time_is_up(run, end)
         self.pieces.append(_Piece(run.body, leg.rows, end.samples, run.marks))
@@ -759,6 +810,12 @@ class _Batch:
         """Random numbers (b, n) for the sensors at the control tick at time ``t`` (b, 1) of these flights."""
         ticks = (t[:, 0] / self.sim.loop.dt).round().long()
         return torch.as_tensor(self._noise.at(rows.cpu().numpy(), ticks.cpu().numpy())).to(t)
+
+    def coming_noise(self, rows: Tensor, t: Tensor) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """The same for native code: numbers for many ticks, which of the flights in there these are, and which tick is their next one after ``t``."""
+        ticks = (next_tick(t[:, 0], self.sim.loop.dt) / self.sim.loop.dt).round().long().numpy()
+        first, numbers = self._noise.window(int(ticks.min()), int(ticks.max()))
+        return numbers, rows.numpy(), ticks - first
 
     def note(self, rows: Tensor, text: str) -> None:
         """Add a warning to these flights."""
@@ -912,10 +969,9 @@ def _settling_time(plant: Plant) -> float:
 def _tabulate(piece: _Piece, ep: EpisodeParams) -> tuple[np.ndarray, np.ndarray, dict[str, np.ndarray]]:
     """Flight, time and channels of everything recorded in one leg, samples first."""
     samples, marks = piece.samples, piece.marks
-    alive = samples.alive.nonzero(as_tuple=True)
-    rows = piece.rows[torch.cat([alive[1], *(m.rows for m in marks)])]
-    t = torch.cat([samples.t[alive].unsqueeze(-1), *(m.t for m in marks)])
-    x, held = torch.cat([samples.x[alive], *(m.x for m in marks)]), torch.cat([samples.observed[alive], *(m.held for m in marks)])
+    rows = piece.rows[torch.cat([samples.row, *(m.rows for m in marks)])]
+    t = torch.cat([samples.times.unsqueeze(-1), *(m.t for m in marks)])
+    x, held = torch.cat([samples.states, *(m.x for m in marks)]), torch.cat([samples.extras, *(m.held for m in marks)])
     parts = [_channels(piece.body, *(a[i:i + _INSTANTS] for a in (t, x, held)), ep.index(rows[i:i + _INSTANTS])) for i in range(0, len(t), _INSTANTS)]
     return rows.cpu().numpy(), t[:, 0].cpu().double().numpy(), {k: torch.cat([p[k] for p in parts]).cpu().numpy() for k in (parts[0] if parts else ())}
 
