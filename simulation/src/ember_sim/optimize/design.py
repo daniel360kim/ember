@@ -30,7 +30,6 @@ share of this iteration's designs that keep all limits.
 
 from __future__ import annotations
 
-import copy
 import json
 import math
 import os
@@ -151,18 +150,10 @@ class Bench:
         self.environment, self.launch = spec.environment, spec.launch
         self.variables = [Variable.of(self.original, v) for v in spec.variables]
         self.asked = {OBJECTIVES[spec.objective], *(c.metric for c in spec.constraints)}
-        self._document = self.original.model_dump(mode="json", by_alias=True)
         self._known_warnings = {_without_numbers(w) for w in self.built(self.original).warnings}
 
     def vehicle(self, values: Sequence[float]) -> VehicleSpec:
-        document = copy.deepcopy(self._document)
-        for variable, value in zip(self.variables, values):
-            *way, last = [int(key) if key.isdigit() else key for key in variable.path.split(".")]
-            node = document
-            for key in way:
-                node = node[key]
-            node[last] = value
-        return VehicleSpec.model_validate(document)
+        return self.original.with_values({variable.path: value for variable, value in zip(self.variables, values)})
 
     def measure(self, values: Sequence[float]) -> tuple[dict[str, float], str]:
         """Metrics of a design, and why it is out of the question or a blank."""
@@ -281,9 +272,8 @@ class Study:
     @property
     def vehicle(self) -> VehicleSpec:
         """The best design, renamed so that the two can be told apart in a list."""
-        name = self.bench.original.name
         suffix = f" ({self.spec.name})"
-        return self.bench.vehicle(self.best.values).model_copy(update={"name": name if name.endswith(suffix) else name + suffix})
+        return self.bench.vehicle(self.best.values).model_copy(update={"name": self.bench.original.name.removesuffix(suffix) + suffix})
 
     # -- trying designs --------------------------------------------------------------------
 

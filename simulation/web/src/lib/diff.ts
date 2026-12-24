@@ -20,3 +20,6 @@ export function differences(documents: unknown[], omit: readonly string[] = []):
   const paths = [...new Set(flat.flatMap((map) => [...map.keys()]))].filter((path) => !omit.includes(path));
   return paths.map((path) => ({ path, values: flat.map((map) => map.get(path)) })).filter(({ values }) => new Set(values.map((v) => JSON.stringify(v))).size > 1);
 }
+
+/** Whether two JSON documents say the same. */
+export const same = (a: unknown, b: unknown): boolean => differences([a, b]).length === 0;

@@ -20,6 +20,7 @@ from ember_sim.sim.dispersion import sample_dispersions
 from ember_sim.sim.result import Flight
 from ember_sim.sim.vehicle import compile_vehicle
 from ember_sim.spec import CalibrationSpec, MissionSpec, VehicleSpec
+from ember_sim.spec.vehicle import ThrustCurve
 from ember_sim.sysid.calibrate import calibrate
 from ember_sim.sysid.experiment import Experiment
 from ember_sim.sysid.unknowns import episode_unknowns, given_unknowns
@@ -155,6 +156,12 @@ def test_the_job_leaves_its_results_in_the_run(rocket, tmp_path):
     mission = MissionSpec(vehicle="sparrow", flights=3, dispersions=dispersions)
     ep = sample_dispersions(mission.dispersions, 3)
     assert (ep.thrust_scale == pytest.approx(summary["parameters"]["thrust_scale"]["value"], rel=1e-5)) and (ep.wind_offset[:, 1:] == 0.0).all()
+
+    before, after = (VehicleSpec.model_validate(v) for v in (run.config["vehicle"], yaml.safe_load((run.path / "artifacts" / "vehicle.yaml").read_text())))
+    change, = report["vehicle"]
+    assert (change["path"], change["parameters"]) == ("stages.0.motors.0.motor", ["thrust_scale"]), "there is no place for the wind"
+    assert after.name == f"{before.name} (calibration)" and after.stages[0].motors[0].motor == ThrustCurve.model_validate(change["value"])
+    assert after.stages[0].parts == before.stages[0].parts
 
     metrics = run.metrics()
     assert metrics[-1]["rms_altitude"] < metrics[0]["rms_altitude"] and metrics[0].keys() >= {"iteration", "cost", "thrust_scale", "wind_offset.east"}

@@ -1,10 +1,10 @@
 import { expect, test } from "vitest";
 import type { VehicleSpec } from "../../../api/specs";
-import type { MotorCurve, ParameterInfo } from "../../../api/types";
+import type { ParameterInfo } from "../../../api/types";
 import type { Mission } from "../../fly/setup/mission";
-import type { ParameterEstimate } from "../calibration";
-import { motorAsFlown } from "./motor";
-import { corrections, missionWith, remainders } from "./takeover";
+import type { ParameterEstimate, VehicleChange } from "../calibration";
+import { corrections, missionWith, remainders, withoutCorrections } from "./takeover";
+import { missingIn, relativeTo, withChanges } from "./vehicle";
 
 const parameters: ParameterInfo[] = [
   { name: "thrust_scale", size: 1, nominal: 1, unit: "x", group: "motor", doc: "", spread: [0.95, 1.05] },
@@ -35,12 +35,29 @@ test("the mission goes on from the one that is set", () => {
   expect(missionWith(own, vehicle, remainders(estimates, parameters), parameters, true)).toMatchObject({ flights: 500, dispersions: { parameters: { ca_scale: { low: 0.8 }, thrust_scale: { distribution: "normal" } } } });
 });
 
-test("the motor as flown has the thrust, the burn and the impulse that were found", () => {
-  const motor = { name: "Estes F15", manufacturer: "Estes", diameter: 0.029, length: 0.114, impulse: 49.6, propellant_mass: 0.06, total_mass: 0.102, time: [0, 1, 3.4], thrust: [0, 20, 0] } as MotorCurve;
-  const flown = motorAsFlown(motor, [found("thrust_scale", 0.95, 0), found("burn_time_scale", 1.03, 0)]);
-  const impulse = (time: number[], thrust: number[]) => time.slice(1).reduce((sum, t, i) => sum + ((t - time[i]!) * (thrust[i]! + thrust[i + 1]!)) / 2, 0);
-  expect(flown.time.at(-1)).toBeCloseTo(3.4 * 1.03, 5);
-  expect(impulse(flown.time, flown.thrust) / impulse(motor.time, motor.thrust)).toBeCloseTo(0.95, 5);
-  expect([flown.burn, flown.core_diameter, flown.propellant_mass, flown.total_mass]).toEqual(["end", 0, 0.06, 0.102]);
-  expect(motorAsFlown({ ...motor, impulse: 120 }, [found("propellant_mass_scale", 1.02, 0)])).toMatchObject({ burn: "core", propellant_mass: 0.0612, total_mass: 0.1032 });
+test("what stands in the vehicle does not count in its flights as well", () => {
+  const usual = { distribution: "uniform" as const, low: 0.9, high: 1.1 };
+  const mission = { flights: 1, dispersions: { enabled: true, parameters: { ...corrections(estimates, parameters), ca_scale: usual } } } as unknown as Mission;
+  const without = withoutCorrections(mission, [corrections([estimates[0]!], parameters), remainders([estimates[0]!], parameters)]);
+  expect(Object.keys(without.dispersions!.parameters)).toEqual(["gimbal_gain", "ca_scale"]);
+  expect(withoutCorrections(without, [corrections([estimates[0]!], parameters)])).toBe(without);
+});
+
+test("a vehicle takes over what was found, once", () => {
+  const vehicle = { aero: { drag_factor: 1.1 }, stages: [{ motors: [{ motor: "Estes F15", gimbal: { travel: [1, 1] } }] }] } as unknown as VehicleSpec;
+  const changes: VehicleChange[] = [
+    { path: "aero.drag_factor", value: 1.32, parameters: ["ca_scale"] },
+    { path: "stages.0.motors.0.motor", value: { kind: "curve", thrust: [0, 9, 0] }, parameters: ["thrust_scale", "burn_time_scale"] },
+    { path: "stages.0.motors.0.gimbal.travel", value: [1, 1.2], parameters: ["gimbal_gain"] },
+  ];
+  const drag = found("ca_scale", 1.2, 0.06);
+  drag.usual = 1;
+  drag.unit = "x";
+  const next = withChanges(vehicle, changes.slice(0, 2))!;
+  expect(next).toEqual({ aero: { drag_factor: 1.32 }, stages: [{ motors: [{ motor: { kind: "curve", thrust: [0, 9, 0] }, gimbal: { travel: [1, 1] } }] }] });
+  expect(missingIn(next, changes)).toEqual([changes[2]]);
+  expect(relativeTo(vehicle, changes, drag)).toBe(drag);
+  expect(relativeTo(next, changes, drag)).toMatchObject({ value: 1, deviation: expect.closeTo(0.05, 9) as number });
+  expect(relativeTo(next, changes, estimates[1]!)).toBe(estimates[1]);
+  expect(withChanges({ ...vehicle, stages: [] }, changes)).toBeNull();
 });

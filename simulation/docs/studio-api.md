@@ -304,7 +304,9 @@ reading = {
 ```
 
 Signals are thinned out for a plot, the way down more than the climb. A job `calibrate` takes `path` as its `log`, and leaves
-`artifacts/calibration.json`; `Calibration.report` in `ember_sim/sysid/calibrate.py` describes it.
+`artifacts/calibration.json`; `Calibration.report` in `ember_sim/sysid/calibrate.py` describes it. What it has found stands
+in `artifacts/vehicle.yaml`, as far as a vehicle file has a place for it, and in full in `artifacts/dispersions.yaml` as corrections for
+flights of the vehicle as it was. Use one or the other, not both.
 
 ## Design studies
 

@@ -6,7 +6,8 @@ import numpy as np
 import pytest
 
 from ember_sim.core.constants import P_SL
-from ember_sim.propulsion.data import GrainEnvelope, clean_curve, motor_from_curve, motor_from_spec, nozzle_fill
+from ember_sim.propulsion import MotorLibrary
+from ember_sim.propulsion.data import GrainEnvelope, clean_curve, curve_of, motor_from_curve, motor_from_spec, nozzle_fill
 from ember_sim.propulsion.naming import common_name, impulse_class, manufacturer_name
 from ember_sim.spec.vehicle import ThrustCurve
 
@@ -61,6 +62,21 @@ def test_thrust_curve_spec_uses_its_documented_defaults():
     axial = 0.5 * 0.04 * (0.5 * 0.85 * 0.029) ** 2  # solid grain, 0.85 of the case diameter
     np.testing.assert_allclose(m.prop_inertia[0], [0.5 * axial + 0.04 * 0.12**2 / 12, axial], rtol=1e-12)
     assert m.prop_cg[0] == pytest.approx(0.06)
+
+
+@pytest.mark.parametrize("motor", ["Estes F15", "Cesaroni M1670-BS", "own"])
+def test_a_motor_can_be_written_into_a_vehicle_file(motor):
+    """As a thrust curve from which the same motor comes back, grain and nozzle included, without the samples in between."""
+    known = make(port=0.008, case_cg=0.05, case_inertia=(1e-5, 2e-6)) if motor == "own" else MotorLibrary.default().find(motor)
+    curve = curve_of(known)
+    again = motor_from_spec(ThrustCurve.model_validate(curve.model_dump(mode="json")))
+    assert len(curve.time) < len(known.time)
+    for name in ("thrust", "mass_flow", "prop_mass", "prop_cg", "prop_inertia"):
+        before, after = getattr(known, name), getattr(again, name)
+        at = [np.column_stack([np.interp(known.time, m.time, column) for column in np.atleast_2d(value.T)]) for m, value in ((known, before), (again, after))]
+        np.testing.assert_allclose(at[1], at[0], atol=1e-4 * np.abs(before).max(), err_msg=name)
+    assert (again.case_cg, again.case_mass, again.exit_diameter) == pytest.approx((known.case_cg, known.case_mass, known.exit_diameter))
+    np.testing.assert_allclose(again.case_inertia, known.case_inertia)
 
 
 @pytest.mark.parametrize("propellant, impulse, burns_from_the_end", [

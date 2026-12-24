@@ -1,20 +1,19 @@
 import { useState, type ReactNode } from "react";
-import { api } from "../../../api/client";
 import type { VehicleSpec } from "../../../api/specs";
 import type { RunInfo } from "../../../api/types";
 import { href, navigate } from "../../../app/router";
 import { useVehicleParameters } from "../../../domain/parameters";
-import { setIn } from "../../../lib/path";
+import { sentence } from "../../../lib/format";
 import { useRun } from "../../../state/runs";
 import { useVehicle, vehicle } from "../../../state/vehicle";
-import { Button, CheckIcon, Dialog, tip, toast, useCommands } from "../../../ui";
-import { startFrom, useSetup as useFlight } from "../../fly/page";
+import { Button, Checkbox, CheckIcon, Dialog, tip, toast, useCommands } from "../../../ui";
+import { setMission, startFrom, useSetup as useFlight } from "../../fly/page";
 import styles from "../calibrate.module.css";
 import { useCalibration, type Calibration, type CalibrationConfig, type ParameterEstimate } from "../calibration";
-import { unknownLabel } from "../unknowns";
-import { differenceText, listed } from "../words";
-import { motorAsFlown, OF_THE_MOTOR } from "./motor";
-import { corrections, lasting, missionWith, remainders } from "./takeover";
+import { groupsOf, isIn, unknownLabel } from "../unknowns";
+import { listed, namedDifference } from "../words";
+import { corrections, lasting, missionWith, remainders, withoutCorrections } from "./takeover";
+import { missingIn, relativeTo, withChanges } from "./vehicle";
 
 /** Takes what was found over into flights, or into the vehicle. */
 export function UseResult({ run }: { run: RunInfo }) {
@@ -38,74 +37,101 @@ export function UseResult({ run }: { run: RunInfo }) {
   );
 }
 
-/** "thrust -4.7 % and drag +16 %" */
-const inShort = (estimates: readonly ParameterEstimate[]): string => listed(estimates.map((e) => `${unknownLabel(e.name).toLowerCase()} ${differenceText(e, e.value)}`));
+/** "thrust -4.7 %, gimbal zero +0.5° and -0.3°" */
+function inShort(estimates: readonly ParameterEstimate[]): string {
+  const parts = [...new Set(estimates.map((e) => e.parameter))].map((name) => estimates.filter((e) => e.parameter === name));
+  return parts.map((own) => namedDifference(own.length > 1 ? own[0]!.parameter : own[0]!.name, own[0]!, own.map((e) => e.value))).join(", ");
+}
 
 function Ways({ run, result, onClose }: { run: RunInfo; result: Calibration; onClose: () => void }) {
   const draft = useVehicle((s) => s.draft)!;
   const parameters = useVehicleParameters();
   const flight = useFlight();
-  const kept = lasting(result.parameters);
-  const left = result.parameters.length - kept.length;
-  const motor = kept.filter((e) => OF_THE_MOTOR.includes(e.parameter));
+  const changes = result.vehicle ?? []; // older results do not say
+  const found = lasting(result.parameters);
+  const kept = found.map((e) => relativeTo(draft, changes, e));
+  const open = kept.filter((e) => e.value !== e.usual);
+  const homeless = [...new Set(open.map((e) => e.parameter).filter((name) => !changes.some((change) => change.parameters.includes(name))))];
   const ready = flight !== null && parameters !== null;
   const fly = (batch: boolean) => {
-    const found = (batch ? remainders : corrections)(kept, parameters!);
-    startFrom({ preset: null, name: `${run.name}, ${batch ? "what it leaves open" : "calibrated"}`, mission: missionWith(flight!.mission, draft, found, parameters!, batch) });
+    const values = (batch ? remainders : corrections)(kept, parameters!);
+    startFrom({ preset: null, name: `${run.name}, ${batch ? "what it leaves open" : "calibrated"}`, mission: missionWith(flight!.mission, draft, values, parameters!, batch) });
     navigate("fly");
   };
   return (
     <Dialog title="Use what was found" width={560} onClose={onClose} footer={<Button variant="quiet" onClick={onClose}>Close</Button>}>
       <div className={styles.ways}>
-        <Way title="Fly the calibrated rocket" action={<Button data-autofocus disabled={!ready} onClick={() => fly(false)}>Fly with these values</Button>}>
-          Every flight is corrected by {inShort(kept)}. Launch and weather stay as they are on the Fly page.
+        <Way title="Fly the calibrated rocket" action={<Button data-autofocus disabled={!ready} onClick={() => fly(false)}>{open.length > 0 ? "Fly with these values" : "Fly it"}</Button>}>
+          {open.length > 0 ? `Every flight is corrected by ${inShort(open)}.` : "All of it stands in the vehicle already, so there is nothing to correct."} Launch and weather stay as they are on the Fly page.
         </Way>
         <Way title="See what is still uncertain" action={<Button disabled={!ready} onClick={() => fly(true)}>Vary around them</Button>}>
           A batch of flights that vary around these values by as much as this log leaves open, and by the usual spreads in everything else.
         </Way>
-        {motor.length > 0 && (
-          <Way title="Change the motor in the vehicle" action={<ChangeMotor draft={draft} estimates={motor} onDone={onClose} />}>
-            The motor of {draft.name} becomes a thrust curve with {inShort(motor)}. That is true of this one motor; the next one may be different. Do not correct the thrust of flights as well, or it counts twice.
-          </Way>
-        )}
+        {missingIn(draft, changes).length > 0 && <IntoVehicle draft={draft} result={result} found={found} onDone={onClose} />}
       </div>
-      {left > 0 && <p className={styles.hint}>What says something about that day only, such as the wind, is left out.</p>}
+      {homeless.length > 0 && (
+        <p className={styles.hint}>
+          {sentence(listed(homeless.map((name) => unknownLabel(name).toLowerCase())))} {homeless.length > 1 ? "have" : "has"} no place in a vehicle file. That is for scales or a better drawing to settle.
+        </p>
+      )}
+      {found.length < result.parameters.length && <p className={styles.hint}>What says something about that day only, such as the wind, is left out.</p>}
     </Dialog>
   );
 }
 
-function Way({ title, action, children }: { title: string; action: ReactNode; children: ReactNode }) {
+function Way({ title, action, choice, children }: { title: string; action: ReactNode; choice?: ReactNode; children: ReactNode }) {
   return (
     <section>
       <h3>{title}</h3>
       <p>{children}</p>
       {action}
+      {choice && <div className={styles.choice}>{choice}</div>}
     </section>
   );
 }
 
-/** Puts what the flight says about the motor into every mount, as one step to undo. */
-function ChangeMotor({ draft, estimates, onDone }: { draft: VehicleSpec; estimates: readonly ParameterEstimate[]; onDone: () => void }) {
-  const [busy, setBusy] = useState(false);
-  const change = async () => {
-    setBusy(true);
-    try {
-      let next = draft;
-      for (const [s, stage] of draft.stages.entries()) {
-        for (const [m, mount] of stage.motors.entries()) next = setIn(next, ["stages", s, "motors", m, "motor"], motorAsFlown(await api.motors.resolve(mount.motor), estimates));
-      }
-      vehicle.edit(next);
-      onDone();
-      toast.success(`${draft.name} has the motor of this flight now`, { detail: "The file on disk stays as it is until you save.", action: { label: "Undo", run: () => vehicle.undo() } });
-      location.hash = href("design");
-    } catch (error) {
-      toast.error("The motor was not changed", error);
-      setBusy(false);
-    }
+/** Puts what the flight says about the rocket into its file, as one step to undo. */
+function IntoVehicle({ draft, result, found, onDone }: { draft: VehicleSpec; result: Calibration; found: readonly ParameterEstimate[]; onDone: () => void }) {
+  const flight = useFlight();
+  const parameters = useVehicleParameters();
+  const missing = missingIn(draft, result.vehicle!);
+  const names = missing.flatMap((change) => change.parameters);
+  const groups = groupsOf(names);
+  const [left, setLeft] = useState<readonly string[]>([]);
+  const chosen = missing.filter((change) => !groupsOf(change.parameters).some(({ id }) => left.includes(id)));
+  const next = withChanges(draft, chosen);
+  const change = () => {
+    vehicle.edit(next!);
+    const moved = found.filter((e) => chosen.some((c) => c.parameters.includes(e.parameter)));
+    const mission = withoutCorrections(flight!.mission, [corrections(moved, parameters!), remainders(moved, parameters!)]);
+    if (mission !== flight!.mission) setMission(flight!, mission);
+    onDone();
+    toast.success(`${draft.name} is as this flight has shown it now`, {
+      detail: `${mission === flight!.mission ? "" : "Flights are no longer corrected by it on the Fly page. "}The file on disk stays as it is until you save.`,
+      action: { label: "Undo", run: () => (vehicle.undo(), setMission(flight!, flight!.mission)) },
+    });
+    location.hash = href("design");
   };
+  const obstacle = next === null ? `${draft.name} has other motors or parts than the rocket of the calibration` : undefined;
   return (
-    <Button busy={busy} onClick={() => void change()}>
-      Change the motor
-    </Button>
+    <Way
+      title="Put them into the vehicle"
+      action={
+        <span {...tip(obstacle)}>
+          <Button disabled={!flight || !parameters || !next || chosen.length === 0} onClick={change}>Change the vehicle</Button>
+        </span>
+      }
+      choice={groups.map((group) => (
+        <Checkbox
+          key={group.id}
+          label={`${group.title}: ${inShort(found.filter(({ parameter }) => isIn(group, parameter) && names.includes(parameter)))}`}
+          checked={!left.includes(group.id)}
+          onChange={(on) => setLeft(on ? left.filter((id) => id !== group.id) : [...left, group.id])}
+        />
+      ))}
+    >
+      Everything finds them there, without corrections: flights, searches and trainings, and the next calibration.
+      {groups.some(({ id }) => id === "motor") && " The motor becomes a thrust curve. That is true of this one motor; the next one may be different."}
+    </Way>
   );
 }

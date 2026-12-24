@@ -1,7 +1,8 @@
-import type { CalibrationSpec, VehicleSpec } from "../src/api/specs";
-import type { HowToRead, LogFile, LogReading, LogSignal, MetricsRow, ParameterInfo } from "../src/api/types";
-import type { Calibration, CalibratedChannel, ParameterEstimate } from "../src/pages/calibrate/calibration";
+import type { CalibrationSpec, ThrustCurve, VehicleSpec } from "../src/api/specs";
+import type { HowToRead, LogFile, LogReading, LogSignal, MetricsRow, MotorCurve, ParameterInfo } from "../src/api/types";
+import type { Calibration, CalibratedChannel, ParameterEstimate, VehicleChange } from "../src/pages/calibrate/calibration";
 import parameters from "./fixtures/parameters.json";
+import { findMotor } from "./motors";
 import { random } from "./random";
 
 /** Flight logs, and what a calibration finds in them. Every flight goes up for two seconds of thrust, and coasts without air. */
@@ -86,7 +87,30 @@ const componentsOf = (names: readonly string[]): string[] =>
     return size === 1 ? [name] : ["x", "y", "z"].slice(0, size).map((axis) => `${name}.${axis}`);
   });
 
-export function calibrationOf(config: Pick<CalibrationSpec, "parameters" | "log">): Calibration {
+/** What has to stand in the vehicle file: thrust, drag, and the linkage of the nozzle. */
+function changesOf({ aero, stages }: VehicleSpec, estimates: readonly ParameterEstimate[]): VehicleChange[] {
+  const found = (parameter: string, i = 0) => estimates.find((e) => e.parameter === parameter && e.component === i)?.value;
+  const change = (parameters: string[], path: string, value: unknown): VehicleChange[] => {
+    const known = parameters.filter((name) => estimates.some((e) => e.parameter === name));
+    return known.length === 0 ? [] : [{ path, value, parameters: known }];
+  };
+  const mounts = stages.flatMap(({ motors }, s) => motors.map((mount, m) => ({ ...mount, path: `stages.${s}.motors.${m}` })));
+  return [
+    ...change(["ca_scale"], "aero.drag_factor", aero.drag_factor * (found("ca_scale") ?? 1)),
+    ...mounts.flatMap(({ motor, gimbal, path }) => [
+      ...change(["thrust_scale", "burn_time_scale"], `${path}.motor`, asFlown(findMotor(motor)!, found("thrust_scale") ?? 1, found("burn_time_scale") ?? 1)),
+      ...(gimbal ? change(["gimbal_bias"], `${path}.gimbal.zero_deg`, gimbal.zero_deg.map((old, i) => old + ((found("gimbal_bias", i) ?? 0) * 180) / Math.PI)) : []),
+      ...(gimbal ? change(["gimbal_gain"], `${path}.gimbal.travel`, gimbal.travel.map((old, i) => old * (found("gimbal_gain", i) ?? 1))) : []),
+    ]),
+  ];
+}
+
+const asFlown = ({ name, manufacturer, time, thrust, propellant_mass, total_mass, diameter, length }: MotorCurve, scale: number, burn: number): ThrustCurve => ({
+  kind: "curve", name: `${name}, as flown`, manufacturer, time: time.map((t) => t * burn), thrust: thrust.map((f) => (f * scale) / burn), propellant_mass, total_mass, diameter, length,
+  propellant_diameter: null, propellant_length: null, propellant_offset: null, core_diameter: 0, burn: "end", exit_diameter: null, case_cg: null, case_inertia: null,
+});
+
+export function calibrationOf(config: Pick<CalibrationSpec, "parameters" | "log" | "vehicle">): Calibration {
   const estimates = estimatesOf(componentsOf(config.parameters));
   const time = Array.from({ length: 90 }, (_, i) => 0.1 * (i + 1));
   const channel = (name: string, unit: string, read: (scale: number) => number[], width: number): CalibratedChannel => {
@@ -98,7 +122,7 @@ export function calibrationOf(config: Pick<CalibrationSpec, "parameters" | "log"
   const [recorded, before, after] = [0.95, 1, 0.952].map((scale) => Math.max(...heights(scale))) as [number, number, number];
   return {
     parameters: estimates, instruments: [{ name: "barometer lag", unit: "s", usual: 0.1, spread: 0.25, value: 0.14, deviation: 0.03, interval: [0.08, 0.2], learned: 0.98 }],
-    given: [{ name: "dry_mass_scale", unit: "x", usual: 1, spread: 0.03 }], correlations: estimates.map((_, i) => estimates.map((__, k) => (i === k ? 1 : 0.4))), inseparable: [],
+    given: [{ name: "dry_mass_scale", unit: "x", usual: 1, spread: 0.03 }], vehicle: typeof config.vehicle === "string" ? [] : changesOf(config.vehicle, estimates), correlations: estimates.map((_, i) => estimates.map((__, k) => (i === k ? 1 : 0.4))), inseparable: [],
     channels: [channel("altitude", "m", heights, 3), channel("specific_force.z", "m/s^2", (scale) => time.map((t) => climb(t, scale).force), 0.6)],
     errors: { force: { strength: 0.03, time: 1 } }, apogee: { recorded, before, after, low: after - 3, expected: after, high: after + 3 },
     log: { name: config.log.split("/").at(-1)!, liftoff: { time: PAD, uncertainty: 0.03, method: "first push of the accelerometer" }, states: [] },

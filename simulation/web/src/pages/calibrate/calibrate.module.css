@@ -638,6 +638,13 @@
   grid-column: 2;
 }
 
+.choice {
+  display: grid;
+  grid-column: 1;
+  gap: 4px;
+  margin-top: 4px;
+}
+
 .ways + .hint {
   margin-top: var(--s4);
 }

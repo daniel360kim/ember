@@ -59,6 +59,10 @@ export function differenceText(e: Pick<Estimate, "unit" | "usual">, value: numbe
   return withUnit(`${difference < 0 ? "-" : "+"}${formatNumber(Math.abs(difference), 2)}`, readUnit(e));
 }
 
+/** "gimbal zero +0.5° and -0.3°": the same with the name of the parameter, and with all of its components. */
+export const namedDifference = (name: string, kind: Pick<Estimate, "unit" | "usual">, values: readonly number[]): string =>
+  `${unknownLabel(name).toLowerCase()} ${values.map((value) => differenceText(kind, value)).join(" and ")}`;
+
 /** "With 95 percent probability between -6.2 and -3.2 %. Usually within 5 %.": the numbers behind the picture of an estimate. */
 export function intervalText(e: Estimate): string {
   const { deviation, unit } = readingOf(e);

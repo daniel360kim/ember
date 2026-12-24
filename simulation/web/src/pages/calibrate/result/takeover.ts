@@ -1,6 +1,7 @@
 import type { Dispersion, VehicleSpec } from "../../../api/specs";
 import type { ParameterInfo } from "../../../api/types";
 import { usualDispersions } from "../../../domain/parameters";
+import { same } from "../../../lib/diff";
 import { FLIGHTS, variableGroups, varies, type Mission } from "../../fly/setup/mission";
 import type { ParameterEstimate } from "../calibration";
 
@@ -37,4 +38,11 @@ export function remainders(estimates: readonly ParameterEstimate[], parameters: 
 export function missionWith(mission: Mission, vehicle: VehicleSpec, found: Record<string, Dispersion>, parameters: readonly ParameterInfo[], batch: boolean): Mission {
   const others = mission.flights > 1 && varies(mission) ? mission.dispersions : usualDispersions(parameters, variableGroups(mission, vehicle));
   return { ...mission, name: "", flights: batch ? Math.max(mission.flights, FLIGHTS) : 1, dispersions: { enabled: true, parameters: { ...others!.parameters, ...found } } };
+}
+
+/** The same mission without what this page has put into it, for a vehicle that has it already. Nothing counts twice then. */
+export function withoutCorrections(mission: Mission, found: readonly Record<string, Dispersion>[]): Mission {
+  const given = Object.entries(mission.dispersions?.parameters ?? {});
+  const left = given.filter(([name, dispersion]) => !found.some((values) => name in values && same(values[name], dispersion)));
+  return left.length === given.length ? mission : { ...mission, dispersions: { ...mission.dispersions!, parameters: Object.fromEntries(left) } };
 }

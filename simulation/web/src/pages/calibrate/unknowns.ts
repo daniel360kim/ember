@@ -143,6 +143,12 @@ export function kindOf(name: string, parameters: readonly ParameterInfo[] | null
 
 const LABELS = new Map(ALL.flatMap((g) => g.unknowns).map((u) => [u.parameter, u.label]));
 
+/** Whether an episode parameter belongs to a group. */
+export const isIn = ({ unknowns }: UnknownGroup, parameter: string): boolean => unknowns.some((u) => u.parameter === parameter);
+
+/** What some episode parameters are about, in the order of the form. */
+export const groupsOf = (parameters: readonly string[]): UnknownGroup[] => ALL.filter((group) => parameters.some((name) => isIn(group, name)));
+
 /** Name of an episode parameter on this page, with that of its component: "Gimbal zero, x". */
 export function unknownLabel(name: string): string {
   const [parameter = "", component] = name.split(".");

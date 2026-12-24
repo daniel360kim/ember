@@ -33,6 +33,14 @@ export interface ParameterEstimate extends Estimate {
   of_the_day: boolean;
 }
 
+/** What has to stand somewhere in the vehicle file for a simulation to need no correction by these parameters. */
+export interface VehicleChange {
+  /** "stages.0.motors.0.gimbal.travel" */
+  path: string;
+  value: unknown;
+  parameters: string[];
+}
+
 export type Misfit = Partial<Record<"fitted" | "held_out", { before: number; after: number }>>;
 
 /** One recorded quantity next to what the simulation says. SI, seconds since liftoff. */
@@ -61,6 +69,8 @@ export interface Calibration {
   instruments: Estimate[];
   /** Taken as the vehicle and the weather say, but in doubt by one `spread`. */
   given: Pick<Estimate, "name" | "unit" | "usual" | "spread">[];
+  /** Everything that was found and has a place in a vehicle file. Not in results of older versions. */
+  vehicle?: VehicleChange[];
   /** Between the parameters, given the record. */
   correlations: number[][];
   inseparable: { names: string[]; text: string }[];
