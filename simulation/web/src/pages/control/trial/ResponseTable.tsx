@@ -4,7 +4,7 @@ import { Button, StatusDot, tip } from "../../../ui";
 import styles from "../control.module.css";
 import { canSteer, type Trial } from "../data";
 import type { Kick } from "./kick";
-import { CALM, type Response } from "./response";
+import { CALM, LOST, type Response } from "./response";
 import type { Judged } from "./TrialView";
 
 interface ResponseTableProps {
@@ -49,7 +49,7 @@ export function ResponseTable({ trials, judged, kick, limit }: ResponseTableProp
         <thead>
           <tr>
             <th scope="col">Controller</th>
-            <th scope="col">Until burnout</th>
+            <th scope="col" {...tip(`Held: it stays within ${LOST}° of vertical until burnout`)}>Until burnout</th>
             {columns.map(({ header, hint }) => (
               <th key={header} scope="col" className={styles.right} {...tip(hint)}>
                 {header}

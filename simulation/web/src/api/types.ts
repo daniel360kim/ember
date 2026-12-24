@@ -559,7 +559,7 @@ export interface LandingPattern {
   radii: Record<"p50" | "p90" | "p95" | "p99", number>;
 }
 
-/** An episode parameter that goes together with a headline number, or with "success". */
+/** An episode parameter that goes together with a headline number, or with how often it "went_well". */
 export interface Influence {
   parameter: string;
   /** Index of a component, "magnitude" for the length of its deviation, null for a scalar. */
@@ -572,9 +572,9 @@ export interface Influence {
 export interface BatchStatistics {
   count: number;
   outcomes: Partial<Record<Outcome, number>>;
-  success_rate: number;
-  /** 95 % confidence interval of the success rate. */
-  success_interval: [number, number];
+  /** Share of the flights that landed safely, and its 95 % confidence interval. Missing if the settings let them end before. */
+  landed_rate?: number;
+  landed_interval?: [number, number];
   numbers: Record<string, Spread>;
   altitude: Record<"time" | "nominal" | "p5" | "p25" | "p50" | "p75" | "p95", (number | null)[]>;
   /** Strongest first. A number without an entry depends on nothing that could be told from chance. */

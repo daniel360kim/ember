@@ -37,8 +37,10 @@ test("rings have round distances and are few", () => {
   expect(ringsFor(743)).toEqual([200, 400, 600]);
 });
 
-test("the question about success comes first when flights failed", () => {
-  expect(questionsOf({ apogee: [], success: [], max_tilt: [], odd: [] }).map((q) => q.value)).toEqual(["success", "max_tilt", "apogee", "odd"]);
+test("the question what makes flights go wrong comes first, by the name of what they are flown for", () => {
+  const influences = { apogee: [], went_well: [], max_tilt: [], odd: [] };
+  expect(questionsOf(influences, true).map((q) => q.value)).toEqual(["went_well", "max_tilt", "apogee", "odd"]);
+  expect([questionsOf(influences, true)[0]!.label, questionsOf(influences, false)[0]!.label]).toEqual(["Landing safely", "Going well"]);
 });
 
 test("parameters and their components have names", () => {

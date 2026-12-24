@@ -191,7 +191,8 @@ def test_batch_statistics_from_flights():
     clock = band_clock(flights[:64])
     altitudes = np.array([altitude_history(f, clock) for f in flights])
     out = batch_statistics([summary_row(f) for f in flights], dispersed(400, thrust_scale=(0.9, 1.1)), clock, altitudes)
-    assert out["count"] == 400 and out["outcomes"] == {"landed": 399, "failed": 1} and out["success_rate"] == pytest.approx(399 / 400)
+    assert out["count"] == 400 and out["outcomes"] == {"landed": 399, "failed": 1} and out["landed_rate"] == pytest.approx(399 / 400)
+    assert out["landed_interval"] == wilson_interval(399, 400)
     known = np.delete(heights, 7)
     apogee = out["numbers"]["apogee"]
     np.testing.assert_allclose([apogee[k] for k in ("nominal", "mean", "std", "p5", "max", "count")],
@@ -203,6 +204,19 @@ def test_batch_statistics_from_flights():
     np.testing.assert_allclose(np.interp(5.0, bands["time"], bands["nominal"]), 100.0, atol=0.1)
     step = bands["time"][1]
     assert 13.99 <= bands["time"][-1] < 13.99 + step and bands["p95"][-1] == pytest.approx(0.0, abs=1e-9), "until the last one is down"
+
+
+def test_nobody_lands_safely_in_flights_that_end_before():
+    """They may still go wrong until then, and something may be to blame."""
+    p = dispersed(40, thrust_scale=(0.9, 1.1))
+    weak = p[:, param_slice("thrust_scale")][:, 0] < 0.93
+    flights = [flight(n) for n in range(40)]
+    for f, lost in zip(flights, weak):
+        f.events = [event("apogee"), *([event("lost_control")] if lost else [])]
+    clock = band_clock(flights)
+    out = batch_statistics([summary_row(f) for f in flights], p, clock, np.array([altitude_history(f, clock) for f in flights]))
+    assert out["outcomes"] == {"ended": 40 - weak.sum(), "lost_control": weak.sum()} and not {"landed_rate", "landed_interval"} & out.keys()
+    assert out["influences"]["went_well"][0]["parameter"] == "thrust_scale" and out["influences"]["went_well"][0]["correlation"] > 0.5
 
 
 def test_altitude_after_the_end_of_a_flight():

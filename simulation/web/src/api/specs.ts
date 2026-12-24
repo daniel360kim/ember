@@ -372,7 +372,7 @@ export interface EvaluationSpec {
   flights: number;
   /** Largest initial tilt [deg] */
   initial_tilt_deg: number;
-  /** Tilt that counts as loss of control [deg] */
+  /** Angle between the nose and where it should point beyond which a rocket is not held any more [deg] */
   max_tilt_deg: number;
   /** Random seed */
   seed: number;

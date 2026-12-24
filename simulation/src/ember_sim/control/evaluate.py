@@ -3,7 +3,7 @@
 ::
 
     comparison = compare(EvaluationSpec.from_yaml(path), base_dir=path.parent)
-    comparison.summary()["contenders"]["LQR"]["success_rate"]
+    comparison.summary()["contenders"]["LQR"]["held_rate"]
 
 Flight n has the same episode parameters, gusts and starting tilt for every contender, and its sensors
 draw their noise from the same seed. So the contenders can be compared flight by flight, which tells
@@ -329,22 +329,22 @@ class Comparison:
     def summary(self) -> dict[str, Any]:
         """The table people look at first. Medians, because a lost rocket would dominate every mean.
 
-        ``at_least`` is the lower end of the confidence interval of the success rate. ``best`` held the most flights, and
-        among equals had the smallest RMS tilt, or attitude error.
+        ``held_rate`` is the share of the flights in which the angle stayed within ``held_within_deg``, and ``at_least`` the lower end
+        of its confidence interval. ``best`` held the most flights, and among equals had the smallest RMS tilt, or attitude error.
         """
         if not self.flights:
             return {}
         report = self.report()
         table = {
             c["name"]: {
-                "success_rate": c["held"]["rate"], "at_least": c["held"]["interval"][0],
+                "held_rate": c["held"]["rate"], "at_least": c["held"]["interval"][0],
                 **{name: c["numbers"][name].get("p50") for name in self.measures},
                 f"{self.angle}_rms_p95_deg": c["numbers"][self.decisive].get("p95"),
             }
             for c in report["contenders"]
         }
-        best = max(table, key=lambda name: (table[name]["success_rate"], -(table[name][self.decisive] or math.inf)))
-        return {"flights": report["flights"], "best": best, "contenders": table}
+        best = max(table, key=lambda name: (table[name]["held_rate"], -(table[name][self.decisive] or math.inf)))
+        return {"flights": report["flights"], "best": best, "held_within_deg": self.spec.max_tilt_deg, "contenders": table}
 
     def snapshot(self, k: int) -> Snapshot:
         """The first flights of contender ``k`` on a common clock."""
@@ -359,7 +359,7 @@ class Comparison:
             time=clock, position=channel("position"), quaternion=channel("quaternion"), gimbal=channel("gimbal"), thrust=channel("thrust"),
             alive=np.stack([clock <= f.time[-1] for f in flights], axis=1), outcome=held, channels={"tilt": channel("tilt")},
             meta={"task": "evaluation", "contender": entrant.name, "vehicle": self.vehicle.spec.name, "length": geometry.length,
-                  "gimbal_limit": self.gimbal_limit, "success_rate": float(entrant.held().mean())},
+                  "gimbal_limit": self.gimbal_limit, "held_rate": float(entrant.held().mean())},
         )
 
 

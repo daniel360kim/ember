@@ -4,7 +4,8 @@ import { figureOf, figuresIn, formatFigure, resultsOf } from "./figures";
 test("known figures have units, others are guessed from their name", () => {
   expect(formatFigure("apogee", 412.53)).toBe("412.5 m");
   expect(formatFigure("max_tilt", Math.PI / 18)).toBe("10°");
-  expect(formatFigure("success_rate", 0.972)).toBe("97.2 %");
+  expect([figureOf("landed_rate").label, formatFigure("landed_rate", 0.972)]).toEqual(["Lands safely", "97.2 %"]);
+  expect([figureOf("held_within_deg").label, formatFigure("held_within_deg", 45)]).toEqual(["Held within", "45°"]);
   expect(formatFigure("tilt_rms_deg", 1.25)).toBe("1.25°");
   expect(figureOf("tilt_rms_deg").label).toBe("Tilt RMS");
   expect(formatFigure("eval_tilt_p95", 12.45)).toBe("12.45°");
@@ -23,7 +24,7 @@ test("the numbers of a batch are medians with their range, and never those of it
   ];
   expect(resultsOf({ flights: 200, spread, nominal: { outcome: "landed", apogee: 95.76 } })).toEqual(shown);
   // Older batches hold the numbers of their nominal flight next to the others.
-  expect(resultsOf({ flights: 200, outcome: "landed", apogee: 95.76, max_tilt: 0.03, spread })).toEqual(shown);
+  expect(resultsOf({ flights: 200, success_rate: 1, outcome: "landed", apogee: 95.76, max_tilt: 0.03, spread })).toEqual(shown);
   expect(resultsOf({ outcome: "landed", apogee: 95.76 })).toEqual([{ key: "outcome", label: "Outcome", text: "Landed" }, { key: "apogee", label: "Apogee", text: "95.76 m" }]);
 });
 

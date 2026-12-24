@@ -1,7 +1,7 @@
 """Missions: one flight or a Monte Carlo batch, from the specification to the results.
 
     result = run_mission(MissionSpec.from_yaml(path), base_dir=path.parent)
-    result.flights[0].summary["apogee"], result.statistics["success_rate"]
+    result.flights[0].summary["apogee"], result.statistics["landed_rate"]
 
 The command line and the Studio go through :func:`run_job`, which leaves in the run directory
 
@@ -33,12 +33,12 @@ from .dispersion import sample_dispersions, usual_dispersions
 from .flight import FlightSimulator, FlightStopped, Progress, Rhs
 from .loop import ClosedLoop
 from .result import Flight
-from .statistics import GENTLE, HEADLINES, SUCCESSFUL, altitude_history, band_clock, batch_statistics, summary_row
+from .statistics import GENTLE, HEADLINES, WENT_WELL, altitude_history, band_clock, batch_statistics, summary_row
 from .vehicle import Vehicle, compile_vehicle, find_vehicle
 
 _BATCH = (16, 256)              # fewest flights integrated together, also at first, and most; more hardly raises the throughput
 _SAMPLES_AT_ONCE = 500_000      # recorded instants of one batch held in memory, about 1 kB each
-_KEPT_FLIGHTS = 200             # time histories kept besides those of unsuccessful flights
+_KEPT_FLIGHTS = 200             # time histories kept besides those of flights in which something went wrong
 _KEPT_FAILURES = 100
 _KEPT_SAMPLES = 1_000_000       # over all of them, about 100 bytes each on disk
 
@@ -107,7 +107,7 @@ def run_summary(rows: list[dict[str, Any]], statistics: dict[str, Any]) -> dict[
     if len(rows) == 1:
         return nominal
     shown = ("p50", "p5", "p95", "mean", "std")
-    return {"flights": len(rows), "success_rate": statistics["success_rate"], "outcomes": statistics["outcomes"],
+    return {"flights": len(rows), **{k: statistics[k] for k in ("landed_rate", "outcomes") if k in statistics},
             "spread": {name: {k: spread[k] for k in shown} for name, spread in statistics["numbers"].items()}, "nominal": nominal}
 
 
@@ -232,7 +232,7 @@ class _Tally:
         for n, flight in enumerate(flights, start=len(self.rows)):
             self.rows.append(summary_row(flight))
             self.altitudes.append(altitude_history(flight, self.clock))
-            failed = self.rows[-1]["outcome"] not in SUCCESSFUL
+            failed = self.rows[-1]["outcome"] not in WENT_WELL
             self.failures += failed
             if n == 0 or (self.samples < _KEPT_SAMPLES and (n < _KEPT_FLIGHTS or (failed and self.failures <= _KEPT_FAILURES))):
                 self.samples += len(flight.time)

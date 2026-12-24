@@ -70,6 +70,10 @@ export function judged(versus: Against): "better" | "worse" | "equal" {
 /** The angle in the middle of a sentence. */
 export const ANGLES: Record<Angle, string> = { tilt: "tilt", error: "attitude error" };
 
+/** What it means that a rocket was held; mirrors judge in ember_sim/control/evaluate.py. `within`: deg. */
+export const heldText = (angle: Angle, within: number): string =>
+  `Share of the flights in which the nose stays within ${formatNumber(within, 3)}° of ${angle === "tilt" ? "the vertical" : "where the guidance wants it"}, from leaving the pad, rail or rod to burnout`;
+
 export const percent = (share: number): string => `${formatNumber(100 * share, 3)} %`;
 const degrees = (value: number): string => `${formatNumber(Math.abs(value), 2)}°`;
 

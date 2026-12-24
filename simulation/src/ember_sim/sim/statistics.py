@@ -18,7 +18,8 @@ from .result import Flight, FlightEvent
 # --- one flight -----------------------------------------------------------------------------------
 
 Outcome = Literal["landed", "ballistic", "lost_control", "no_liftoff", "timeout", "ended", "failed"]
-SUCCESSFUL = ("landed", "ended")
+#: Those of flights in which nothing went wrong for as long as they were followed.
+WENT_WELL = ("landed", "ended")
 
 #: Speed, m/s, up to which even the thin canopy of a model rocket opens without harm.
 GENTLE = 15.0
@@ -185,9 +186,9 @@ def batch_statistics(rows: Sequence[Mapping[str, Any]], parameters: np.ndarray, 
     Returns:
         ``count``, ``outcomes``
             Number of flights, in total and for each :func:`outcome` that occurred.
-        ``success_rate``, ``success_interval``
-            Fraction with a successful outcome, and the 95 % confidence interval (Wilson) of its
-            true value given so many flights.
+        ``landed_rate``, ``landed_interval``
+            Fraction with the outcome ``landed``, and the 95 % confidence interval (Wilson) of its true value
+            given so many flights. Missing if the settings let the flights end before the landing.
         ``numbers``
             For every headline number that any flight has: ``nominal``, ``mean``, ``std``, ``min``,
             ``p5`` ... ``p95``, ``max`` and the ``count`` of flights that have it.
@@ -197,17 +198,19 @@ def batch_statistics(rows: Sequence[Mapping[str, Any]], parameters: np.ndarray, 
             ``time`` and the altitudes ``nominal``, ``p5`` ... ``p95``, until the last one is down.
             A rocket stays where it has landed.
         ``influences``
-            See :func:`influences`.
+            See :func:`influences`. Besides the headline numbers it has ``went_well``, whether a flight has one of
+            the outcomes ``WENT_WELL``.
     """
-    good = np.array([r["outcome"] in SUCCESSFUL for r in rows])
     kinds = [r["outcome"] for r in rows]
     table = {name: np.array([r[name] for r in rows], float) for name in HEADLINES}
     out: dict[str, Any] = {
         "count": len(rows), "outcomes": {k: kinds.count(k) for k in dict.fromkeys(sorted(kinds, key=kinds.count, reverse=True))},
-        "success_rate": float(good.mean()), "success_interval": wilson_interval(int(good.sum()), len(rows)),
         "numbers": {name: _spread(values) for name, values in table.items() if np.isfinite(values).any()},
-        "altitude": altitude_bands(clock, altitudes), "influences": influences(parameters, {**table, "success": good.astype(float)}),
+        "altitude": altitude_bands(clock, altitudes), "influences": influences(parameters, {**table, "went_well": np.array([kind in WENT_WELL for kind in kinds], float)}),
     }
+    if "ended" not in kinds:
+        safe = kinds.count("landed")
+        out.update(landed_rate=safe / len(rows), landed_interval=wilson_interval(safe, len(rows)))
     landed = np.isfinite(table["landing_east"])
     if landed.sum() >= 3:
         out["landing"] = landing_pattern(np.column_stack([table["landing_east"], table["landing_north"]])[landed])

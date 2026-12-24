@@ -33,9 +33,9 @@ export function Path({ table, config, named }: PathProps) {
   }, [table, config]);
   const line = (key: string): LineSeries[] => {
     const { x, y } = table.points("iteration", key);
-    return x.length > 0 ? [{ id: key, label: key, x: x.map((k) => k + 1), y, ...(key === "success_rate" && { unit: PERCENT }) }] : [];
+    return x.length > 0 ? [{ id: key, label: key, x: x.map((k) => k + 1), y, ...(key !== "objective" && { unit: PERCENT }) }] : [];
   };
-  const [score, held] = useMemo(() => [line("objective"), line("success_rate")], [table]);
+  const [score, held] = useMemo(() => [line("objective"), line(table.keys.includes("held_rate") ? "held_rate" : "success_rate")], [table]); // the name in older searches
   return (
     <>
       <div className={`${styles.gainsPath} ${styles.chart}`}>

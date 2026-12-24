@@ -24,8 +24,8 @@ export interface Response {
 }
 
 const DEG = 180 / Math.PI;
-/** Beyond this tilt nobody expects it to come back, deg. */
-const LOST = 45;
+/** Beyond this tilt nobody expects it to come back, deg; the usual max_tilt_deg of a comparison. */
+export const LOST = 45;
 /** deg */
 export const CALM = 1;
 

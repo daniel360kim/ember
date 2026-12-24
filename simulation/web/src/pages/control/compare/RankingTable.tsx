@@ -6,11 +6,13 @@ import { unitLabel } from "../../../lib/units";
 import { tip } from "../../../ui";
 import styles from "../control.module.css";
 import { designText } from "../design/kinds";
-import type { Comparison, Contender } from "./comparison";
-import { bestIn, type Ranked } from "./ranking";
+import { angleOf, type Comparison, type Contender } from "./comparison";
+import { bestIn, heldText, type Ranked } from "./ranking";
 
 interface RankingTableProps {
   comparison: Comparison;
+  /** Angle beyond which a rocket was not held any more, deg. */
+  within: number;
   all: readonly Ranked[];
   picked: Ranked;
   onPick: (name: string) => void;
@@ -30,7 +32,7 @@ const COLUMNS: { measure: string; header: string; hint: string }[] = [
 ];
 
 /** Who is best, by the median of all flights. A click on a row looks at that controller below. */
-export function RankingTable({ comparison, all, picked, onPick }: RankingTableProps) {
+export function RankingTable({ comparison, within, all, picked, onPick }: RankingTableProps) {
   /** The usual flight, and one that only one in twenty is worse than. */
   const spreadOf = ({ numbers }: Contender, measure: string) => {
     const spread = numbers[measure] ?? {};
@@ -55,7 +57,7 @@ export function RankingTable({ comparison, all, picked, onPick }: RankingTablePr
         <thead>
           <tr>
             <th scope="col">Controller</th>
-            <th scope="col" {...tip("Share of the flights in which the rocket did not turn over")}>Held until burnout</th>
+            <th scope="col" {...tip(heldText(angleOf(comparison.measures), within))}>{angleOf(comparison.measures) === "tilt" ? "Held upright" : "Held on course"}</th>
             {columns.map(({ measure, header, hint }) => (
               <th key={measure} scope="col" className={styles.right} {...tip(hint)}>
                 {header}, {unitLabel(comparison.measures[measure]!.unit)}

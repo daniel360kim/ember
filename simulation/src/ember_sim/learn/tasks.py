@@ -80,6 +80,7 @@ class Task(nn.Module):
         longest: s, limit on the length of an episode.
         guided: whether some episodes start on the pad.
         ignition: (1, K) s, when each motor lights; the landing motor is lit by the policy interface.
+        goal: what a rocket is, in a word, when its episode was a success.
     """
 
     guidance: GuidanceSpec
@@ -87,6 +88,7 @@ class Task(nn.Module):
     longest: float
     guided = False
     lights_motor = False
+    goal = "held"
 
     def __init__(self, task: "spec.AscentTask | spec.LandingTask", schedule: list[float], steered: list[int]):
         super().__init__()
@@ -265,6 +267,7 @@ class Landing(Task):
     """
 
     lights_motor = True
+    goal = "landed"
 
     def __init__(self, task: spec.LandingTask, vehicle: "Vehicle", *, dt: float, randomization: DispersionSpec):
         steered = steered_motors(vehicle)

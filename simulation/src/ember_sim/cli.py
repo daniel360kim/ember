@@ -559,6 +559,7 @@ def _print_result(run: "Run", info: Mapping[str, Any]) -> None:
 _NAMES = {
     "spread": "all flights: the median, and the range from 5 % to 95 % that holds nine out of ten", "p50": "median", "p5": "5 %", "p95": "95 %",
     "nominal": "nominal flight", "contenders": "contenders, medians of their flights",
+    "landed_rate": "lands safely", "held_rate": "held", "held_within_deg": "held within", "success_rate": "reaches the goal",
 }
 #: The numbers of a flight whose names do not give their unit: the unit they are shown in, and its size in SI units.
 _UNITS = {
@@ -567,7 +568,8 @@ _UNITS = {
     **dict.fromkeys(["max_speed", "rail_exit_speed", "deployment_speed", "landing_speed", "wind_limit"], ("m/s", 1.0)),
     **dict.fromkeys(["max_tilt", "max_alpha"], ("deg", math.pi / 180)),
     **dict.fromkeys(["min_stability", "max_stability"], ("calibers", 1.0)),
-    "max_acceleration": ("m/s^2", 1.0), "max_dynamic_pressure": ("Pa", 1.0), "success_rate": ("%", 0.01), "at_least": ("%", 0.01),
+    "max_acceleration": ("m/s^2", 1.0), "max_dynamic_pressure": ("Pa", 1.0), "held_within_deg": ("deg", 1.0),
+    **dict.fromkeys(["landed_rate", "held_rate", "success_rate", "at_least"], ("%", 0.01)),
     **dict.fromkeys(["cp", "built-in cp", "length"], ("m", 1.0)), "mass": ("kg", 1.0), "nozzle_use": ("%", 0.01),
 }
 
@@ -581,7 +583,7 @@ def _shown(name: str, value: Any) -> str:
 
 
 def _print_numbers(numbers: Mapping[str, Any]) -> None:
-    _print_table(None, [[name, _shown(name, value), _unit(name)] for name, value in numbers.items()])
+    _print_table(None, [[_NAMES.get(name, name), _shown(name, value), _unit(name)] for name, value in numbers.items()])
 
 
 def _print_table(header: Sequence[str] | None, rows: Iterable[Sequence[str]]) -> None:

@@ -59,6 +59,7 @@ def test_a_run_leaves_its_results_behind(store):
     best = min(evaluated, key=lambda i: evaluated[i]["cost"])
     assert summary["best"] == {"iteration": best, **evaluated[best]} and run.info["summary"] == summary and run.info["status"] == "done"
     assert summary["cost"] == evaluated[best]["cost"] and summary["iterations"] == 3 and summary["env_steps"] == 108
+    assert summary["goal"] == "held", "what the rate of success counts"
     assert set(summary["reference"]) == {"unguided", "pid"} and all(set(r) == FIGURES for r in summary["reference"].values())
     for r in evaluated.values():
         assert 0 < r["tilt_mean"] < r["tilt_p95"] < 13.0 and r["tilt_final"] <= r["tilt_mean"]

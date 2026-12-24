@@ -239,7 +239,7 @@ export function searchOf(config: object): { summary: Record<string, unknown>; co
   const found = { ...controller, ...Object.fromEntries(names.map((name) => [name, Number((before[name]! * factor).toPrecision(4))])) } as ControllerSpec;
   const after = found as unknown as Record<string, number>;
   const comparison = comparisonOf([{ name: "before", controller }, { name: "after", controller: found }], 200);
-  const contenders = Object.fromEntries(comparison.contenders.map((c) => [c.name, { success_rate: c.held.rate, at_least: c.held.interval[0], ...Object.fromEntries(Object.entries(c.numbers).map(([id, v]) => [id, v.p50])), tilt_rms_p95_deg: c.numbers.tilt_rms_deg!.p95 }]));
+  const contenders = Object.fromEntries(comparison.contenders.map((c) => [c.name, { held_rate: c.held.rate, at_least: c.held.interval[0], ...Object.fromEntries(Object.entries(c.numbers).map(([id, v]) => [id, v.p50])), tilt_rms_p95_deg: c.numbers.tilt_rms_deg!.p95 }]));
   const smallest = (c: ControllerSpec) => {
     const sweep = sweepOf(c);
     const min = (values: (number | null)[]) => Math.min(...values.filter((v) => v !== null));
@@ -254,7 +254,7 @@ export function searchOf(config: object): { summary: Record<string, unknown>; co
     row: (i, total) => {
       const noise = random(i + 1);
       return {
-        iteration: i, wall_time: 3 * i, objective: (0.5 + 2 * Math.exp((-4 * i) / total)) * Math.exp(0.3 * noise.normal()), success_rate: Math.min(1, 1 - 0.2 * Math.exp((-5 * i) / total) * noise.uniform()),
+        iteration: i, wall_time: 3 * i, objective: (0.5 + 2 * Math.exp((-4 * i) / total)) * Math.exp(0.3 * noise.normal()), held_rate: Math.min(1, 1 - 0.2 * Math.exp((-5 * i) / total) * noise.uniform()),
         sigma: 0.15 * Math.exp((-2 * i) / total), ...Object.fromEntries(names.map((name) => [name, before[name]! * factor ** Math.min(1, (1.3 * (i + 1)) / total)])),
       };
     },

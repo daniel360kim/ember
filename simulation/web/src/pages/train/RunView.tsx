@@ -131,7 +131,7 @@ function TrainingRun({ info, training }: { info: RunInfo; training: Training }) 
   const main: Compared = useMemo(() => ({ id, name: info.name, color: MAIN_COLOR, table, info, training }), [id, info, table, training]);
   const period = 1 / training.vehicle.avionics.control_rate;
   const speed = table.rows.at(-1)?.steps_per_second;
-  const figures = headlineOf(info, { landing, period, iterations: training.iterations, speed: active && typeof speed === "number" ? speed : null });
+  const figures = headlineOf(info, { task: training.task, period, iterations: training.iterations, speed: active && typeof speed === "number" ? speed : null });
   const current: TabId = tab || (info.status === "failed" && evaluations.length === 0 ? "log" : "learning");
   const content: Record<TabId, () => ReactNode> = {
     learning: () => <Learning loaded={loaded} run={main} result={result} algorithm={training.algorithm.type} landing={landing} others={others} axis={axis} onAxis={setAxis} cursor={cursor} />,

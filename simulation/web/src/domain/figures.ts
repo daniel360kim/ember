@@ -24,7 +24,7 @@ export const MAX_TILT = "Largest angle between its long axis and the vertical, f
 
 /** Names that the key does not spell out. */
 const LABELS: Record<string, string> = {
-  ca: "Axial force", cn: "Normal force", cm: "Pitching moment", deployment_speed: "Opening speed", deployment_delay: "Opens after apogee", eval_tilt_mean: "Evaluation: mean of the largest tilts", eval_tilt_p95: "Evaluation: tilt of 19 in 20", eval_tilt_final: "Evaluation: tilt at the end",
+  ca: "Axial force", cn: "Normal force", cm: "Pitching moment", deployment_speed: "Opening speed", deployment_delay: "Opens after apogee", landed_rate: "Lands safely", success_rate: "Reaches the goal", eval_success_rate: "Evaluation: reaches the goal", eval_tilt_mean: "Evaluation: mean of the largest tilts", eval_tilt_p95: "Evaluation: tilt of 19 in 20", eval_tilt_final: "Evaluation: tilt at the end",
 };
 
 export function figureOf(key: string): Figure {
@@ -56,8 +56,8 @@ export interface Result {
 /** Everything in the summary of a run that can be shown as a single figure. */
 export function resultsOf(summary: Record<string, unknown>): Result[] {
   const spread = (summary.spread ?? {}) as Record<string, Record<"p5" | "p50" | "p95" | "std", number>>;
-  // What else has the name of one of these in older runs is about the nominal flight, like the outcome.
-  const single = figuresIn(summary).filter((key) => !(key in spread) && !(key === "outcome" && summary.spread));
+  // Older batches also have the numbers and the outcome of their nominal flight here, and count flights that never landed as a success.
+  const single = figuresIn(summary).filter((key) => !(key in spread) && !(summary.spread && ["outcome", "success_rate"].includes(key)));
   return [
     ...single.map((key) => ({ key, label: figureOf(key).label, text: formatFigure(key, summary[key]) })),
     ...Object.entries(spread).map(([key, { p5, p50, p95, std }]) => {

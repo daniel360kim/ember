@@ -195,7 +195,8 @@ def test_the_run_holds_report_and_pictures(flown):
     assert first["tilt"]["time"][-1] == pytest.approx(0.5, abs=0.03) and len(first["tilt"]["p95"]) == len(first["tilt"]["time"])
     assert [(p["first"], p["second"], p["only_first"]) for p in report["pairs"]] == [("pid", "none", 3)]
     summary = comparison.summary()
-    assert summary["best"] == "pid" and summary["contenders"]["pid"]["success_rate"] == 4 / 6 and summary["contenders"].keys() == {"pid", "none"}
+    assert summary["best"] == "pid" and summary["contenders"]["pid"]["held_rate"] == 4 / 6 and summary["contenders"].keys() == {"pid", "none"}
+    assert summary["held_within_deg"] == 15.0, "the limit stands next to what it decides"
 
     assert run.snapshots() == [0, 1]
     shown = Snapshot.load(run.path / "rollouts" / "0.npz")

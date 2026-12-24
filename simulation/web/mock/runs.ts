@@ -91,7 +91,7 @@ function populate(): void {
 
   const contest = completeJob<EvaluationSpec>("EvaluationSpec", VEHICLES.atlas!, { name: "PID against LQR and INDI", environment: breeze, estimator: { type: "mahony" }, contenders: [{ name: "PID", controller: pid }, { name: "LQR", controller: { type: "lqr" } }, { name: "INDI", controller: { type: "indi" } }] });
   const result = evaluationOf(contest);
-  const evaluate = addRun("evaluate", contest.name, { ...contest }, { summary: { flights: result.flights, best: "LQR", contenders: Object.fromEntries(result.contenders.map((c) => [c.name, { success_rate: c.held.rate }])) }, ended: iso(Date.now() - 26 * HOUR + 140_000) }, 26 * HOUR);
+  const evaluate = addRun("evaluate", contest.name, { ...contest }, { summary: { flights: result.flights, best: "LQR", contenders: Object.fromEntries(result.contenders.map((c) => [c.name, { held_rate: c.held.rate }])) }, ended: iso(Date.now() - 26 * HOUR + 140_000) }, 26 * HOUR);
   evaluate.artifacts = { "comparison.json": JSON.stringify(result) };
 
   addRun("train", "shac gusts", { ...trainedOn({ name: "shac gusts", vehicle: "atlas", algorithm: { type: "shac" }, iterations: 400 }) }, { status: "running", progress: 0, started: iso(Date.now() - 120_000) }, 125_000);
