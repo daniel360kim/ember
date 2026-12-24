@@ -10,7 +10,7 @@ export interface LogEntry {
   id: string;
   time: number;
   title: string;
-  /** m above ground at that moment, for the centre of gravity. Null while the rocket stands or lies there, where that says nothing. */
+  /** m above ground at that moment, null on it. */
   altitude: number | null;
   /** m/s */
   speed: number;
@@ -61,20 +61,18 @@ export function logOf(flown: Flown, facts: FlightFacts): LogEntry[] {
   const { flight } = flown;
   const several = new Set(flight.events.filter((e) => e.name === "ignition").map((e) => e.detail)).size > 1;
   const entries = beliefsOf(flown, facts).concat(joined(flight.happened).map(({ event, atTop }, i): LogEntry => ({
-    id: `${event.name} ${i}`, time: event.time, altitude: event.altitude, speed: event.speed, marked: MARKED.has(event.name),
+    id: `${event.name} ${i}`, time: event.time, altitude: flight.heightAt(event), speed: event.speed, marked: MARKED.has(event.name),
     title: titleOf(event, several) + (atTop ? " at top speed" : ""), ...remarkOn(event, flown, facts),
   })));
   const extra = (id: string, time: number, title: string, remark: Remark): LogEntry => ({
-    id, time, title, altitude: readAt(flight, "altitude", time), speed: readAt(flight, "speed", time), marked: false, ...remark,
+    id, time, title, altitude: flight.heightAt({ time, altitude: readAt(flight, "altitude", time) }), speed: readAt(flight, "speed", time), marked: false, ...remark,
   });
   if (facts.nozzle?.since != null) entries.push(extra("limit", facts.nozzle.since, "Nozzle at its limit", limitRemark(facts)));
   if (facts.tumbles !== null) {
     const stable = readAt(flight, "stability", facts.burnout!) > 0;
     entries.push(extra("tumbles", facts.tumbles, stable ? "Turns sideways" : "Tumbles", stable ? SIDEWAYS : TUMBLING));
   }
-  const at = (name: string) => flight.events.find((e) => e.name === name)?.time ?? Infinity;
-  const aloft = (time: number) => time > at("liftoff") && time < at("landing");
-  return entries.map((entry) => (aloft(entry.time) ? entry : { ...entry, altitude: null })).sort((a, b) => a.time - b.time);
+  return entries.sort((a, b) => a.time - b.time);
 }
 
 const MARKED = new Set(["rail_exit", "burnout", "max_speed", "separation", "apogee", "deploy", "landing", "lost_control", "timeout", "failed"]);
@@ -103,15 +101,15 @@ function beliefsOf({ flight }: Flown, { burnout, apogee }: FlightFacts): LogEntr
   const release = flight.events.find((e) => e.name === "release");
   const reason = release && beliefs.findLast((e) => e.time <= release.time && release.time - e.time < AT_ONCE);
   const entries = beliefs.map((belief): LogEntry => {
-    const { time, altitude, speed, detail } = belief;
+    const { time, speed, detail } = belief;
     const { event, right, wrong } = BELIEFS[detail]!;
     const behind = time - (truth[detail] ?? time);
-    const entry = { id: `belief ${detail}`, time, altitude, speed, marked: false };
+    const entry = { id: `belief ${detail}`, time, altitude: flight.heightAt(belief), speed, marked: false };
     const then = belief === reason ? " and releases the parachute" : "";
     if (behind < -AHEAD) return { ...entry, title: `Flight computer ${wrong}${then}`, short: `taken for ${event}`, remark: `${seconds(-behind)} too early, at ${formatNumber(speed, 2)} m/s.`, tone: then && speed > GENTLE ? "danger" : "warn" };
     return { ...entry, title: `Flight computer ${right}${then}`, ...(behind > BEHIND && { remark: `${seconds(behind)} late.`, tone: "warn" as const }) };
   });
-  if (release && !reason) entries.push({ id: "release", time: release.time, title: "Flight computer releases the parachute", altitude: release.altitude, speed: release.speed, marked: false });
+  if (release && !reason) entries.push({ id: "release", time: release.time, title: "Flight computer releases the parachute", altitude: flight.heightAt(release), speed: release.speed, marked: false });
   return entries;
 }
 
