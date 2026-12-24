@@ -1,15 +1,17 @@
 """Starting, watching, stopping, resuming and judging runs, against a stand-in for SU2 with known behaviour."""
 
+import dataclasses
 import json
 import sys
 from pathlib import Path
 
 import numpy as np
 import pytest
-from su2_shapes import cone_cylinder
+from su2_shapes import cone_cylinder, fin_set
 
 from ember_sim.aero.su2 import Su2Case, Su2Error, Su2Options, Su2Stopped, run_su2, su2_database
 from ember_sim.aero.su2 import run as run_module
+from ember_sim.aero.su2.problem import prepare
 
 G = cone_cylinder(15.0)
 QUICK = Su2Options(refine=0.4)
@@ -39,7 +41,7 @@ def test_a_converged_run(su2, tmp_path):
     assert len(s.history["ca"]) == len(s.history["residual"]) == s.info["iterations"]
     last = seen[-1]
     assert last.case == CASE and 0 < last.steps <= s.info["iterations"] and 0.0 < last.fraction < 1.0
-    assert last.residual == s.history["residual"][last.steps - 1] and last.ca == s.history["ca"][last.steps - 1] and last.cn == 0.0
+    assert last.residual == s.history["residual"][last.steps - 1] and last.ca == s.history["ca"][last.steps - 1] and last.cn is None
     # The stand-in returns cp = x, so the picture must show the distance from the nose.
     z = s.mesh.vertices[s.mesh.faces].mean(axis=1)[:, 2]
     np.testing.assert_allclose(s.cp, G.length - z, atol=5e-3)
@@ -56,6 +58,18 @@ def test_finished_runs_are_read_back(su2, tmp_path):
     # Another mesh means another solution, and this stand-in only manages it with care.
     run_su2(G, CASE, tmp_path / "work", options=Su2Options(refine=0.4, far=12.0))
     assert json.loads((tmp_path / "work" / CASE.label / "state.json").read_text())["careful"] is True
+
+
+def test_stored_meshes_belong_to_one_vehicle(tmp_path):
+    """A part under a new name is looked up by it for its roughness, and another fin section is another shape."""
+    rough = cone_cylinder(15.0, roughness=2e-5)
+    first = prepare(rough, [CASE], tmp_path, QUICK)
+    assert prepare(rough, [CASE], tmp_path, QUICK).key == first.key and len(list(tmp_path.glob("*.npz"))) == 1
+    renamed = dataclasses.replace(rough, segments=[dataclasses.replace(s, name=f"my {s.name}") for s in rough.segments])
+    again = prepare(renamed, [CASE], tmp_path, QUICK)
+    assert again.key != first.key and [w.roughness for w in again.walls] == [w.roughness for w in first.walls] == [2e-5, 2e-5, 0.0]
+    square, airfoil = (dataclasses.replace(G, fins=[fin_set(section=section)]) for section in ("square", "airfoil"))
+    assert prepare(square, [CASE], tmp_path, QUICK).key != prepare(airfoil, [CASE], tmp_path, QUICK).key
 
 
 def test_an_unsettled_run_is_never_called_converged(su2, tmp_path):

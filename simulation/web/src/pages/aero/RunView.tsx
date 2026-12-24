@@ -215,7 +215,7 @@ function Worth({ run }: { run: RunInfo }) {
   return (
     <section className={styles.part}>
       <h3 className="section">As a correction</h3>
-      {advice.worse ? <Notice tone="warn">{advice.text}</Notice> : <p className={styles.worth}>{advice.text}</p>}
+      {advice.worse ? <Notice tone="warn">{advice.text}</Notice> : <p className={styles.remark}>{advice.text}</p>}
     </section>
   );
 }

@@ -18,6 +18,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 from .meridian import Layers
+from .meshfile import MeshingError
 
 _WIDE = 10.0                    # largest height of the layers over the edge length
 _CORNER = 4.0                   # the same in a concave corner
@@ -37,12 +38,12 @@ def grid_lines(points: np.ndarray, triangles: np.ndarray, size: np.ndarray, laye
     """Directions and heights of the grid lines.
 
     ``size`` is the edge length around every point and ``rim`` marks the points that have to stay in
-    the plane y = 0. Raises ValueError if some triangles cannot carry layers.
+    the plane y = 0. Raises MeshingError if some triangles cannot carry layers.
     """
     normal = _normals(points, triangles)
     direction = _away_from(triangles, normal, rim)
     if (np.einsum("ij,ikj->ik", normal, direction[triangles]) < 0.02).any():
-        raise ValueError("a corner of the skin is too sharp for layers of cells; thicken the edge there or use turbulence='euler'")
+        raise MeshingError("a corner of the skin is too sharp for layers of cells; thicken the edge there or use turbulence='euler'")
     edges, sides = _edges(points, triangles, normal)
     corner = np.zeros(len(points))
     np.maximum.at(corner, edges.ravel(), np.repeat(sides, 2))        # largest concave angle at each point
@@ -57,7 +58,7 @@ def grid_lines(points: np.ndarray, triangles: np.ndarray, size: np.ndarray, laye
         shorter = np.ones(len(points))
         shorter[triangles[folded]] = 0.7
         height = _spread(height * shorter, edges, points)
-    raise ValueError("the layers of cells on the skin fold over each other; use a finer mesh or turbulence='euler'")
+    raise MeshingError("the layers of cells on the skin fold over each other; use a finer mesh or turbulence='euler'")
 
 
 def prisms(points: np.ndarray, triangles: np.ndarray, lines: GridLines, rim_edges: np.ndarray):

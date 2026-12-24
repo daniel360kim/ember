@@ -17,7 +17,7 @@ from ..geometry.model import VehicleGeometry
 from .database import AeroPoint
 
 #: Solvers by ``AeroPoint.source``. SU2 has not been compared.
-SOLVERS = {"panel": "panel method", "euler": "built-in CFD", "lbm": "built-in CFD"}
+SOLVERS = {"panel": "panel method", "euler": "Euler solver", "lbm": "lattice Boltzmann solver"}
 KINDS = {"tube": "with fins on a plain tube", "boattail": "with fins on or just ahead of a boat-tail", "bare": "without fins"}
 #: Change of the error in normal force from which a correction counts as better or worse.
 _MATTERS = 0.03
@@ -32,16 +32,18 @@ class Record:
     corrected: tuple[float, float]      # with samples of the solver at 2 degrees
 
 
-#: By solver, whether above Mach 1, and kind of rocket. The CFD had 20 cells across the body below Mach 1 and 12 above.
+#: By solver, whether above Mach 1, and kind of rocket. The Euler solver had 20 cells across the body below Mach 1, else it was 12.
 RECORD = {
     ("panel method", False, "tube"): Record(15, (0.056, 0.12), (0.054, 0.16)),
     ("panel method", False, "boattail"): Record(6, (0.139, 0.36), (0.237, 0.58)),
     ("panel method", False, "bare"): Record(5, (0.050, 0.32), (0.050, 0.37)),
-    ("built-in CFD", False, "tube"): Record(3, (0.054, 0.15), (0.146, 0.18)),
-    ("built-in CFD", False, "boattail"): Record(1, (0.085, 0.11), (0.286, 0.46)),
-    ("built-in CFD", False, "bare"): Record(2, (0.064, 0.29), (0.134, 0.43)),
-    ("built-in CFD", True, "tube"): Record(3, (0.086, 0.19), (0.032, 0.07)),
-    ("built-in CFD", True, "boattail"): Record(2, (0.013, 0.14), (0.021, 0.10)),
+    ("Euler solver", False, "tube"): Record(3, (0.055, 0.15), (0.149, 0.18)),
+    ("Euler solver", False, "boattail"): Record(1, (0.085, 0.11), (0.286, 0.46)),
+    ("Euler solver", False, "bare"): Record(2, (0.074, 0.33), (0.137, 0.45)),
+    ("Euler solver", True, "tube"): Record(3, (0.086, 0.19), (0.032, 0.07)),
+    ("Euler solver", True, "boattail"): Record(2, (0.013, 0.14), (0.021, 0.10)),
+    ("lattice Boltzmann solver", False, "tube"): Record(2, (0.068, 0.16), (0.179, 0.31)),
+    ("lattice Boltzmann solver", False, "bare"): Record(1, (0.099, 0.46), (0.090, 0.39)),
 }
 
 

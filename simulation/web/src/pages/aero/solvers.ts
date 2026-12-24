@@ -53,22 +53,24 @@ export const SOLVERS: readonly SolverInfo[] = [
     id: "su2_axisymmetric", name: "SU2, body alone",
     purpose: "Friction, pressure and base drag of the body without fins, flying straight, from an external solver that is validated for it.",
     time: "Minutes per Mach number",
-    needs: ["su2", "gmsh"], fields: ["machs", "altitude", "turbulence", "max_steps", "ranks", "save_database"], ...SU2, alphaDeg: [0, 0],
+    needs: ["su2", "gmsh"], fields: ["machs", "altitude", "turbulence", "refine", "max_steps", "ranks", "save_database"], ...SU2, alphaDeg: [0, 0],
   },
   {
     id: "su2_3d", name: "SU2, whole vehicle",
-    purpose: "Turbulent flow around body and fins at an angle of attack. The most complete of the four.",
+    purpose: "Turbulent flow around body and fins at an angle of attack. Its drag reads about 16 % too high; take that from the body alone.",
     time: "Hours per condition",
-    needs: ["su2", "gmsh"], fields: [...CONDITIONS, "altitude", "turbulence", "max_steps", "ranks", "save_database"], ...SU2, alphaDeg: [0, 90],
+    needs: ["su2", "gmsh"], fields: [...CONDITIONS, "altitude", "turbulence", "refine", "max_steps", "ranks", "save_database"], ...SU2, alphaDeg: [0, 90],
   },
 ];
 
 /** Methods of the built-in solver, and the Mach numbers they cover. */
 export const CFD_METHODS: readonly { value: SolverId; label: string; mach: readonly [number, number] }[] = [
-  { value: "auto", label: "By Mach number", mach: CFD.mach },
+  { value: "auto", label: "Euler", mach: CFD.mach },
   { value: "lbm", label: "Lattice Boltzmann", mach: [0.01, 0.3] },
-  { value: "euler", label: "Euler", mach: [0.1, 5] },
 ];
+
+/** "auto" is the Euler solver. */
+export const methodOf = (id: SolverId): SolverId => (id === "euler" ? "auto" : id);
 
 /** The entry of SOLVERS a run belongs to. */
 export const solverInfo = (id: SolverId): SolverInfo => SOLVERS.find((s) => s.id === id) ?? SOLVERS.find((s) => s.id === "auto")!;

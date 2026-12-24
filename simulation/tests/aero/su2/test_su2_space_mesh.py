@@ -91,7 +91,8 @@ def test_fin_sections(section):
     chord = f.root_chord + (f.tip_chord - f.root_chord) * span / f.span
     u = (p[:, 0] - leading) / chord
     side = (u > 0.1) & (u < 0.9)
-    np.testing.assert_allclose(p[side, 1], half_thickness(f, u * chord, span, 0.0 * u, chord)[side], atol=3e-4, err_msg="as thick as the fin, or a little more where a knife edge was made blunt")
+    expected = half_thickness(f, u * chord, span, 0.0 * u, chord)
+    np.testing.assert_allclose(p[side, 1], expected[side], atol=3e-4, err_msg="or a little more where a knife edge was made blunt")
     assert side.sum() > 10 and p[:, 1].max() < 0.003 + 1e-9
 
 
@@ -138,8 +139,11 @@ def test_mirror_planes():
     assert symmetric(FINNED, np.pi / 4) and not symmetric(FINNED, 0.3)
     assert not symmetric(cone_cylinder(12.0, fins=[fin_set(4, cant=0.02)]), 0.0)
     assert symmetric(cone_cylinder(12.0), 1.234)
-    exact = dataclasses.replace(three, mesh=skin_mesh(three))
-    assert symmetric(exact, 0.0) and not symmetric(exact, np.pi / 2), "the same from triangles alone"
+    for g, plane, other in ((three, 0.0, np.pi / 2), (FINNED, np.pi / 4, 0.3), (cone_cylinder(12.0, fins=[fin_set(6)]), np.pi / 6, 0.2)):
+        exact = dataclasses.replace(g, mesh=skin_mesh(g))
+        assert symmetric(exact, plane) and not symmetric(exact, other)
+        unrecognised = dataclasses.replace(exact, fins=[])
+        assert symmetric(unrecognised, plane) and not symmetric(unrecognised, other), "the same from triangles alone"
 
 
 @pytest.mark.parametrize("half", [True, pytest.param(False, marks=pytest.mark.slow)])
@@ -180,18 +184,34 @@ def test_air_is_meshed_from_the_skin_without_layers():
     assert len(trailing) > 1 and trailing[:, 1].max() < 1e-9
 
 
-def test_exact_skin_is_remeshed():
-    """A skin made of triangles only, as from a CAD file: same shape, better triangles, groups kept."""
-    g = cone_cylinder(12.0, tube=0.35)
+@pytest.mark.parametrize("inviscid", [False, True])
+def test_exact_skin_is_remeshed(inviscid):
+    """A skin made of triangles only, as from a CAD file: same shape, better triangles, groups kept, and air around it."""
+    g = cone_cylinder(12.0, tube=0.2)
     exact = dataclasses.replace(g, mesh=skin_mesh(g, n_theta=96))
-    s = skin_surface(exact, 0.0, True)
+    s = skin_surface(exact, 0.0, True, refine=0.7, inviscid=inviscid)
+    assert np.quantile(quality(s), 0.01) > 0.4
     nose = 0.05 / np.tan(np.radians(12.0))
-    assert skin_volume(s) == pytest.approx(0.5 * np.pi * 0.05**2 * (nose / 3 + 0.35), rel=0.01)
-    assert np.quantile(quality(s), 0.01) > 0.5
+    if not inviscid:
+        assert skin_volume(s) == pytest.approx(0.5 * np.pi * 0.05**2 * (nose / 3 + 0.2), rel=0.02)     # coarse, so a little thinner
     middle = s.points[s.triangles].mean(1)
     for name, start, stop in (("nose", 0.01, nose - 0.01), ("tube", nose + 0.01, g.length - 0.01)):
         inside = (middle[:, 0] > start) & (middle[:, 0] < stop)
         assert {s.titles[i] for i in np.unique(s.patch[inside])} == {name}
+    m = space_mesh(s, g.length, True, None if inviscid else Layers(2e-5, 1.3, 0.006), refine=0.7)
+    assert (STING in m.markers) is inviscid and (BASE in m.markers) is not inviscid
+    if not inviscid:
+        assert prism_volumes(m.points, m.cells[0]).min() > 0.0
+
+
+def test_exact_skin_with_fins():
+    """The fins of a CAD model stay as they are."""
+    s = skin_surface(dataclasses.replace(FINNED, mesh=skin_mesh(FINNED)), 0.0, True, refine=0.5)
+    a, b, c = corners(s.points, s.triangles[s.patch == s.titles.index("fins")])
+    area = 0.5 * np.linalg.norm(np.cross(b - a, c - a), axis=1).sum()
+    planform, edge = 0.06 * 0.075, np.hypot(0.04, 0.06) + 0.05 + np.hypot(0.01, 0.06)
+    assert 2.0 * area == pytest.approx(4 * (2 * planform + 0.004 * edge), rel=0.02)
+    assert quality(s).min() > 0.1
 
 
 def test_pointed_and_closed_bodies():

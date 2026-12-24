@@ -11,9 +11,9 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 
-from .gmsh_session import gmsh_session
+from .gmsh_session import gmsh_session, outside
 from .meridian import BASE, FAR, Layers
-from .meshfile import Mesh
+from .meshfile import Mesh, MeshingError
 from .prisms import grid_lines, prisms
 from .surface import Surface
 
@@ -173,12 +173,11 @@ def _set_spread(gmsh, spread: Spread) -> None:
         fields.append(grow)
     if spread.base is not None:
         x0, d, refine = spread.base
-        beyond = lambda v, lo, hi: f"0.5 * (Fabs({v} - {lo:.9g}) + Fabs({v} - {hi:.9g}) - {hi - lo:.9g})"  # noqa: E731  distance outside an interval
         r = "Sqrt(y^2 + z^2)"
         for size, growth, inner, outer, length in ((_WAKE, 0.0, 0.0, 0.65, 2.0), (_SHEAR, _SHEAR_GROWTH, 0.42, 0.58, 1.5)):
             region = field.add("MathEval")
-            field.setString(region, "F", f"({size * d:.6g} + {growth:.6g} * {beyond('x', x0, x0)}) / {refine:.6g}"
-                                         f" + 0.15 * {beyond('x', x0, x0 + length * d)} + 0.3 * {beyond(r, inner * d, outer * d)}")
+            field.setString(region, "F", f"({size * d:.6g} + {growth:.6g} * {outside('x', x0, x0)}) / {refine:.6g}"
+                                         f" + 0.15 * {outside('x', x0, x0 + length * d)} + 0.3 * {outside(r, inner * d, outer * d)}")
             fields.append(region)
     gmsh.model.geo.synchronize()
     smallest = field.add("Min")
@@ -218,9 +217,9 @@ def _fill(points: np.ndarray, shells: list[np.ndarray], spread: Spread) -> tuple
 
 
 def _check(tetrahedra: np.ndarray, boundary: np.ndarray) -> None:
-    """Raise ValueError unless the outer faces of the tetrahedra are exactly the triangles of the boundary."""
+    """Raise MeshingError unless the outer faces of the tetrahedra are exactly the triangles of the boundary."""
     faces = np.sort(np.concatenate([tetrahedra[:, k] for k in ([0, 1, 2], [0, 1, 3], [0, 2, 3], [1, 2, 3])]), axis=1)
     single, times = np.unique(faces, axis=0, return_counts=True)
     single = single[times == 1]
     if single.shape != boundary.shape or (single != np.unique(np.sort(boundary, axis=1), axis=0)).any():
-        raise ValueError("gmsh could not fill the space around the vehicle; its skin probably intersects or touches itself")
+        raise MeshingError("gmsh could not fill the space around the vehicle; its skin probably intersects or touches itself")
