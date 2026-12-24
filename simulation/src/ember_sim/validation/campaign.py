@@ -62,7 +62,7 @@ from ..sim.result import Flight
 from ..sim.vehicle import compile_vehicle
 from ..spec.control import EstimatorSpec, GuidanceSpec
 from ..spec.simulation import PhysicsOptions, SimulationSpec
-from ..spec.vehicle import VehicleSpec
+from ..spec.vehicle import AeroOptions, VehicleSpec
 from . import rocketpy_oracle
 from .dataset import BrakeSchedule, FlightCase, load_case, load_dataset
 from .openrocket import OpenRocket, OpenRocketError, OpenRocketNotFound, find_openrocket
@@ -517,6 +517,7 @@ class Tunnel:
     drag: tuple[float, ...] = ()    # axial force coefficient
     base: bool = True               # whether ``drag`` includes the base
     incidence: float = 4.0          # deg, up to which slope and centre were fitted
+    tripped: bool = False           # whether the boundary layer was made turbulent behind the tip
 
     @property
     def spec(self) -> VehicleSpec:
@@ -564,9 +565,9 @@ TUNNEL = (
     Tunnel("Arcas Robin", _arcas(39.14), 5.6e5, (0.6, 0.8, 0.9, 0.95, 1.0, 1.2, 1.5, 1.8, 2.3, 2.96),
            slope=(11.05, 9.92, 10.22, 11.88, 15.79, 15.42, 13.43, 11.99, 9.89, 8.77),
            centre=(13.60, 12.90, 13.03, 13.92, 15.22, 15.51, 14.23, 13.83, 13.14, 12.19),
-           drag=(0.299, 0.330, 0.420, 0.568, 0.686, 0.594, 0.493, 0.426, 0.333, 0.264), base=False),
+           drag=(0.299, 0.330, 0.420, 0.568, 0.686, 0.594, 0.493, 0.426, 0.333, 0.264), base=False, tripped=True),
     Tunnel("Arcas Robin, long", _arcas(51.69), 5.6e5, (0.6, 0.8, 0.9, 1.2, 1.8, 2.3, 2.96),
-           slope=(11.17, 10.64, 11.80, 15.15, 11.83, 10.04, 8.84), centre=(18.26, 17.98, 18.12, 19.50, 18.40, 17.12, 15.74)),
+           slope=(11.17, 10.64, 11.80, 15.15, 11.83, 10.04, 8.84), centre=(18.26, 17.98, 18.12, 19.50, 18.40, 17.12, 15.74), tripped=True),
     # Flown without a sting by R. G. Hart.
     Tunnel("Hart's flight model",
            _shape(5.0 * _INCH, 37.56 / 5.0, 17.5 / 5.0, count=4, root_chord=8.38 / 5.0, tip_chord=1.38 / 5.0, span=1.4, sweep=1.4, thickness=0.091 / 5.0,
@@ -619,7 +620,7 @@ def _fitted(alpha: np.ndarray, cn: np.ndarray, about_tip: np.ndarray) -> Coeffic
 
 def _ember_coefficients(t: Tunnel) -> Coefficients:
     g = build_geometry(t.spec.stages).geometry
-    model, mach = build_aero(g), np.array(t.mach)
+    model, mach = build_aero(g, AeroOptions(laminar_fraction=0.0 if t.tripped else None)), np.array(t.mach)
     c = static_coefficients(model, mach[:, None], _angles(t), reynolds=t.reynolds)
     drag = c["ca"][:, 0] - (0.0 if t.base else drag_breakdown(model, mach)["base"]["base"])
     return _fitted(_angles(t), c["cn"], c["cn"] * g.length / g.ref_diameter - c["cm"]) | {"drag": drag}

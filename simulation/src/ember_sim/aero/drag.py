@@ -58,6 +58,15 @@ _MOST_TAIL_SUCTION = 0.35
 #: Reynolds number per metre at 60 m/s and sea level, for effects too small to deserve a table.
 _TYPICAL_REYNOLDS = 4.1e6
 
+#: Reynolds number of the distance from the tip at which the boundary layer of a smooth nose turns turbulent. On a slender
+#: cone flown below Mach 0.8 it was 2.7 to 4.2 million (NASA TP-1971), on two bodies in a quiet tunnel 3.0 to 4.3 million
+#: (NACA RM A56G17); second-hand.
+_TRANSITION = 3e6
+#: Speed of flight times grain of the surface over viscosity: below the first, paint leaves a laminar layer alone; above the
+#: second it has tripped it at the tip. In between the air at the top of the grain, a few centimetres behind the tip, passes
+#: the 250 to 600 at which grains do so (NACA TN 4363, NACA TR 1349; second-hand).
+_TRIPPING_GRAIN = (400.0, 1000.0)
+
 
 @dataclass
 class DragPart:
@@ -71,20 +80,20 @@ class DragPart:
     spin_radius: float = 0.0  # m, lever arm of friction against a spin; 0 for fins, whose lift does far more
 
 
-def skin_friction(reynolds, mach, roughness: float = 0.0, laminar: float = 0.0) -> np.ndarray:
-    """Mean skin-friction coefficient of a flat plate with an insulated wall.
+def skin_friction(reynolds, mach, roughness: float = 0.0) -> np.ndarray:
+    """Mean skin-friction coefficient of a flat plate with an insulated wall, turbulent from its front edge.
 
     Args:
         reynolds: on the plate length.
         roughness: equivalent sand grain over the plate length.
-        laminar: laminar fraction of the length, with Blasius's 1.328 / sqrt(Re).
     """
     re, m = np.maximum(np.asarray(reynolds, float), 10.0), np.asarray(mach, float)
-    cf = _turbulent(re, m, roughness)
-    if laminar > 0:
-        f = min(laminar, 1.0)
-        cf = cf - f * (_turbulent(f * re, m, roughness / f) - 1.328 / np.sqrt(f * re))
-    return np.maximum(cf, 1.328 / np.sqrt(re))  # below Re of about 1e4 the flow is laminar anyway
+    return np.maximum(_turbulent(re, m, roughness), laminar_friction(re))  # below Re of about 1e4 the flow is laminar anyway
+
+
+def laminar_friction(reynolds) -> np.ndarray:
+    """The same for a laminar layer (Blasius)."""
+    return 1.328 / np.sqrt(np.maximum(np.asarray(reynolds, float), 10.0))
 
 
 def _turbulent(reynolds: np.ndarray, mach: np.ndarray, roughness: float) -> np.ndarray:
@@ -232,20 +241,44 @@ def boattail(p: Profile, i: int, j: int, solved, mach: np.ndarray) -> tuple[np.n
     return (1.0 - apart) * attached + apart * base * lost, (1.0 - apart) * relief + apart
 
 
-def body_friction(g: VehicleGeometry, p: Profile, mach: np.ndarray, reynolds: np.ndarray, laminar: float) -> list[DragPart]:
+def laminar_run(p: Profile, roughness: float, reynolds: np.ndarray) -> np.ndarray:
+    """Distance from the tip (m) over which the boundary layer stays laminar, by Reynolds number per metre.
+
+    It ends at a Reynolds number, or sooner because the paint is rough, and at the latest where the nose does: at
+    the joint with the tube. The usual step there, 0.1 to 0.3 mm, trips the layer above 45 to 130 m/s (limits of the
+    X-21 programme, second-hand), and tubes carry seams, buttons and lugs. A smooth and closed one could stay
+    laminar to its end below 30 m/s, with a quarter of the friction.
+
+    So the drag coefficient of a painted rocket rises with speed: slow, its nose is laminar, and fast, the paint trips
+    the layer. From the slow to the fast half of their coasts the drag of five recorded rockets rises 6 +- 2 percent more
+    than with a layer that is turbulent from the tip, and 2 +- 2 percent more than with this one. No constant here
+    was chosen for that.
+    """
+    kind, first, last = _regions(p)[0]
+    if kind != 1 or p.r[first] > 0.05 * p.r[last]:      # no nose, or a blunt one
+        return np.zeros_like(reynolds)
+    smooth = 1.0 - smoothstep(np.log(reynolds * max(roughness, 1e-9)), *np.log(_TRIPPING_GRAIN))
+    return np.minimum(_TRANSITION / reynolds, p.x[last]) * smooth
+
+
+def body_friction(g: VehicleGeometry, p: Profile, mach: np.ndarray, reynolds: np.ndarray, laminar: float | None) -> list[DragPart]:
     """Friction of every body segment, each with its own roughness.
 
-    Form factor: Hoerner's supervelocity term (p. 6-16) and DATCOM's transverse curvature.
+    Form factor: Hoerner's supervelocity term (p. 6-16) and DATCOM's transverse curvature. ``laminar`` is the share
+    of the length ahead of transition, None to estimate it.
     """
     fineness = p.length / p.diameter
     form = 1.0 + 1.5 / fineness**1.5 + 0.0025 * fineness
+    foremost = max(g.segments, key=lambda s: float(s.z[-1]))
+    run = np.maximum(laminar_run(p, foremost.roughness, reynolds) if laminar is None else np.full_like(reynolds, laminar * p.length), 1e-6)
     parts = []
     for seg in g.segments:
         z, r = np.asarray(seg.z, float), np.asarray(seg.r, float)
         middle = 0.5 * (r[1:] + r[:-1])
         wetted = 2.0 * np.pi * middle * np.diff(z)
-        cf = skin_friction(reynolds[None, :] * p.length, mach[:, None], seg.roughness / p.length, laminar)
-        area = form * wetted.sum() * cf
+        ahead = wetted.sum() - np.interp(p.length - run, z, np.concatenate([[0.0], np.cumsum(wetted)]))
+        saved = skin_friction(reynolds * run, mach[:, None], seg.roughness / run) - laminar_friction(reynolds * run)
+        area = form * (wetted.sum() * skin_friction(reynolds * p.length, mach[:, None], seg.roughness / p.length) - ahead * saved)
         parts.append(DragPart(seg.name, "friction", area, area, spin_radius=float(np.sqrt(wetted @ middle**2 / wetted.sum()))))
     return parts
 
@@ -382,8 +415,8 @@ def item_part(item: DragItem, mach: np.ndarray) -> DragPart:
     return DragPart(item.name, "pressure", area[:, None], area[:, None], tuple(item.lateral))
 
 
-def drag_parts(g: VehicleGeometry, p: Profile, solved, mach: np.ndarray, reynolds: np.ndarray, laminar: float = 0.0) -> tuple[list[DragPart], float]:
-    """All parts of the vehicle, and the base area (m^2). ``reynolds`` is per metre."""
+def drag_parts(g: VehicleGeometry, p: Profile, solved, mach: np.ndarray, reynolds: np.ndarray, laminar: float | None = None) -> tuple[list[DragPart], float]:
+    """All parts of the vehicle, and the base area (m^2). ``reynolds`` is per metre, ``laminar`` as in ``body_friction``."""
     pressure, relief = body_pressure(g, p, solved, mach)
     base, base_area = body_base(p, relief, mach, reynolds)
     parts = body_friction(g, p, mach, reynolds, laminar) + pressure + base

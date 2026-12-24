@@ -9,8 +9,8 @@ export interface AeroOptions {
   cp_override: number | null;
   /** Force the zero-lift drag coefficient (testing only) */
   cd_override: number | null;
-  /** Fraction of the body length with laminar flow */
-  laminar_fraction: number;
+  /** Fraction of the body length with laminar flow; blank estimates it from speed and finish, 0 is turbulent from the tip */
+  laminar_fraction: number | null;
 }
 
 /** Solve the flow around a vehicle at a grid of conditions. */

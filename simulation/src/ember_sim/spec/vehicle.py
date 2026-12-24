@@ -490,7 +490,7 @@ class AeroOptions(Spec):
     strips: int = F(24, "Axial strips for distributed body loads", ge=4, le=200, advanced=True)
     cp_override: Optional[float] = F(None, "Force the static centre of pressure to this station (testing only)", unit="m", advanced=True)
     cd_override: Optional[float] = F(None, "Force the zero-lift drag coefficient (testing only)", ge=0, advanced=True)
-    laminar_fraction: float = F(0.0, "Fraction of the body length with laminar flow", ge=0, le=1, advanced=True)
+    laminar_fraction: Optional[float] = F(None, "Fraction of the body length with laminar flow; blank estimates it from speed and finish, 0 is turbulent from the tip", ge=0, le=1, advanced=True)
 
 
 class VehicleSpec(Spec):

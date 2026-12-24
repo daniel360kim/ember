@@ -10,6 +10,7 @@ from test_model_shapes import ARCAS_REYNOLDS, INCH, arcas_robin, basic_finner, f
 from ember_sim.aero import build_aero, drag_breakdown, flow, stability_breakdown, static_coefficients
 from ember_sim.aero.panel import PanelSystem
 from ember_sim.geometry.model import DragItem
+from ember_sim.spec.vehicle import AeroOptions
 
 
 @pytest.fixture(scope="module")
@@ -71,8 +72,9 @@ def test_basic_finner_axial_force(finner):
     The model's square fins are taken out and the real ones put in by hand: single wedges, 8 percent
     thick at the blunt trailing edge, whose faces have Ackeret's drag (t/c)^2 / beta, and whose leading
     edge is a cylinder of radius 0.004 d under two thirds of the stagnation pressure. That edge is 4 to
-    13 percent of the total; without it the sum reads 6 to 16 percent low. What is still missing is of
-    the size of what cold walls add to friction in a range."""
+    13 percent of the total; without it the sum reads 6 to 16 percent low. A model in a range is also as cold as
+    the air, not as hot as the model of an insulated wall says, which raises its friction by Eckert's reference
+    temperature. Cones flown in such a range stayed laminar beyond the length of this nose (AEDC, second-hand)."""
     mach = np.array([1.077, 1.293, 1.832, 2.375, 2.718, 3.147])
     measured = np.array([0.863, 0.731, 0.585, 0.484, 0.435, 0.373])
     reynolds = np.array([7.15, 8.63, 12.2, 15.73, 17.8, 21.05]) * 1e6 / 10.0      # on the diameter
@@ -82,7 +84,9 @@ def test_basic_finner_axial_force(finner):
     trailing = 4 * 0.08 * calibres * np.interp(mach, [1.0, 1.1, 1.2, 1.4, 1.6, 2.0, 2.5, 3.0, 4.0], [0.50, 0.50, 0.45, 0.365, 0.30, 0.22, 0.16, 0.12, 0.07])
     faces = 4 * calibres * 0.08**2 / np.sqrt(mach**2 - 1.0 + 1.3 * 0.08 ** (2 / 3))
     leading = 4 * 0.008 * calibres * flow.stagnation_cp(mach) * 2.0 / 3.0
-    np.testing.assert_allclose(body + trailing + faces + leading, measured, rtol=0.06)
+    insulated, cold = (0.5 * (1.0 + wall) + 0.22 * 0.178 * mach**2 for wall in (1.0 + 0.178 * mach**2, 1.0))
+    walls = ((insulated / cold) ** 0.65 - 1.0) * sum(p["friction"] for p in parts.values())
+    np.testing.assert_allclose(body + trailing + faces + leading + walls, measured, rtol=0.06)
 
 
 def rate_derivative(model, mach, axis, cg):
@@ -162,8 +166,8 @@ def test_arcas_cant():
 
 
 def test_arcas_axial_force():
-    """Axial force less that of the base, which the tunnel's sting disturbs."""
-    model = build_aero(arcas_robin())
+    """Axial force less that of the base, which the tunnel's sting disturbs. Grit behind the tip tripped the boundary layer."""
+    model = build_aero(arcas_robin(), AeroOptions(laminar_fraction=0.0))
     measured = {0.6: 0.299, 0.8: 0.330, 0.9: 0.420, 0.95: 0.568, 1.0: 0.686, 1.2: 0.594, 1.5: 0.493, 1.8: 0.426, 2.3: 0.333, 2.96: 0.264,
                 3.96: 0.206, 4.63: 0.185}
     mach = np.array(list(measured))
