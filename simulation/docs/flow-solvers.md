@@ -17,7 +17,7 @@ Start one on the Aero page or with `ember aero configs/studies/sparrow-flow.yaml
 | SU2, whole vehicle (`su2_3d`) | Turbulent flow around body and fins at an angle | What its mesh is too coarse for | Hours, or 5 min without friction (`turbulence: euler`) |
 
 Begin with the panel method. Take Euler from Mach 0.8, for shapes that are not a body with fins, and for a second opinion. Give it
-20 cells or more for a body without fins: with 12, Atlas has 20 percent too much normal force. SU2 is the only one that computes
+20 cells or more for a body without fins: with 12, Atlas has 13 percent more normal force than with 24. SU2 is the only one that computes
 drag.
 
 ## How far to trust it
@@ -35,8 +35,8 @@ of pressure in diameters from the tip:
 | SU2 without friction, 230,000 cells | 15.4 | 8.33 | 10.2 | 7.70 |
 
 SU2 could not mesh the wedge-shaped fins and took plates with square edges instead, and at Mach 1.83 its forces still moved after
-1500 iterations. At Mach 0.12 the tunnel read 13.9 and 8.09, Euler with 12 cells 13.9 and 8.02 in 40 s, lattice Boltzmann 13.0 and
-7.68 in 5 min.
+1500 iterations. In slow air the tunnel read 13.9 and 8.09. Euler with 12 cells finds 13.9 and 8.02 in 40 s, lattice Boltzmann 13.0
+and 7.68 in 5 min.
 
 Fins thinner than a cell are the weak spot of the Euler solver. A rocket with such fins has 15 percent more normal force than SU2
 finds without friction with 12 cells, and 12 percent more with 20. A thin flat wing of aspect ratio 2 reads 11 percent above
