@@ -1500,7 +1500,7 @@ class _Library:
         with tempfile.TemporaryDirectory(dir=self.folder, prefix=f"{self.name}-", ignore_cleanup_errors=True) as scratch:
             with self._writing:
                 source, numbers = self.write()
-            built = Path(scratch) / "built.so"
+            built = Path(scratch) / f"{self.name}-built.so"
             _compile(f'{source}extern "C" const char name[] = "{self.name}";\n', built)
             # Somebody else may be building the same at this moment, and no two builds are alike everywhere. With the
             # contents in the name, neither library can end up with the note of the other.
