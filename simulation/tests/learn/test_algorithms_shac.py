@@ -11,7 +11,8 @@ from small_runs import F64, atlas, lively_actor, make_env, training
 from ember_sim.learn.algorithms import bptt, make_algorithm, shac
 from ember_sim.learn.algorithms.critic import Critic, Moments, lambda_returns, standardised
 from ember_sim.learn.policy import ActorNet
-from ember_sim.spec import AscentTask, DispersionSpec, PolicyNetSpec, ShacSpec
+from ember_sim.sim.dispersion import usual_dispersions
+from ember_sim.spec import AscentTask, PolicyNetSpec, ShacSpec
 
 
 def believed(learning) -> None:
@@ -23,7 +24,7 @@ def believed(learning) -> None:
 
 def test_gradient_of_a_window_with_its_value_matches_finite_differences_on_the_atlas(monkeypatch):
     monkeypatch.setattr(bptt, "_LOUDEST", math.inf)
-    varied = DispersionSpec.typical()
+    varied = usual_dispersions(atlas().configurations[0].built.geometry)
     del varied.parameters["gimbal_backlash"]        # like the resolution of sensors, a staircase without an exact gradient
     policy = PolicyNetSpec(hidden=[8], observations=["attitude_error", "body_rate", "previous_action"])
     env = make_env(training(AscentTask(start="flight"), envs=2, policy=policy, randomization=varied), atlas(free_play=False), dtype=F64)

@@ -10,10 +10,11 @@ environment:
   site: {name: home field, latitude_deg: 40.0, elevation: 200}
   wind: {model: power_law, speed: 2.5, from_deg: 270}
   turbulence: {model: dryden, intensity: 0.15}
+launch: {mode: rail, rail_length: 1.8}
 flights: 200
 contenders:
   - {name: PID as on the flight computer, controller: {type: pid}}
-  - {name: PID as tuned, controller: {type: pid, kp: 0.45, ki: 0.34, kd: 0.125}}      # by atlas-pid.yaml
+  - {name: PID as tuned, controller: {type: pid, kp: 0.51, ki: 0.33, kd: 0.12}}       # by atlas-pid.yaml
   - {name: LQR, controller: {type: lqr}}
   - {name: INDI, controller: {type: indi}}
   - {name: MPC, controller: {type: mpc}}

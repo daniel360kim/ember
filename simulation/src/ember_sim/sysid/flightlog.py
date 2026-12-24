@@ -36,6 +36,9 @@ _FIRMWARE_HEIGHT, _FIRMWARE_EXPONENT = 44330.0, 0.1902949    # bmp388::PressureT
 
 _REST = 5.0                                 # s before liftoff that show what an instrument reads at rest
 _PUSH = 5.0                                 # m/s^2 above the reading at rest that make a launch
+_LAST_OF_THE_CLIMB = 3.0                    # s before the top in which a parachute may already open
+_COASTING = 5.0                             # m/s^2 that a rocket feels then at most, by its drag. A motor that lifts it pushes twice as hard
+_SUDDEN, _PULL = 0.2, 2.0                   # s and m/s^2: so near the top, drag does not change by so much in so little time
 _EQUATORIAL_RADIUS, _FLATTENING2 = 6378137.0, 6.69438e-3        # m, square of the eccentricity (WGS84)
 
 #: What an altimeter calls altitude: the difference of two heights in the standard atmosphere, or its
@@ -295,6 +298,27 @@ def _top(height: Signal) -> int:
     return int(records[np.argmax(pause > patience)])
 
 
+def opening_time(signals: Mapping[str, Signal]) -> float:
+    """When something began to pull at the coasting rocket shortly before its highest point, infinite if nothing did.
+
+    A rocket that coasts feels only its drag, which fades as it slows down. What makes it feel more all of a sudden is the charge that throws
+    the parachute out, or the canopy. That may come early, because a delay burns as it likes, or because the barometer trails behind
+    and shows the top too late.
+    """
+    force, top = _force(signals), apogee_time(signals)
+    if force is None:
+        return math.inf
+    falling = -G0 if force is signals.get("acceleration.up") else 0.0       # what it shows of a rocket that feels nothing
+    felt = lambda t: np.abs(np.interp(t, force.time, force.value) - falling)  # noqa: E731
+    late = force.between(top - _LAST_OF_THE_CLIMB, top).time
+    pulled = late[(felt(late - _SUDDEN) < _COASTING) & (felt(late) - felt(late - _SUDDEN) > _PULL + 5.0 * noise_level(force))]
+    return float(pulled[0]) - _SUDDEN if len(pulled) else math.inf
+
+
+def _force(signals: Mapping[str, Signal]) -> Signal | None:
+    return next((signals[name] for name in ("specific_force.z", "load_factor", "acceleration.up") if name in signals), None)
+
+
 def find_liftoff(signals: Mapping[str, Signal]) -> Liftoff:
     """When the rocket left, from the accelerometer if there is one, else from the altitude.
 
@@ -303,7 +327,7 @@ def find_liftoff(signals: Mapping[str, Signal]) -> Liftoff:
     """
     height = _height(signals)
     climb = _from_height(height) if height is not None else None
-    thrust = next((signals[name] for name in ("specific_force.z", "load_factor", "acceleration.up") if name in signals), None)
+    thrust = _force(signals)
     if thrust is not None and (push := _from_acceleration(thrust, climb)) is not None:
         return push
     if climb is None:

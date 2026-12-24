@@ -105,6 +105,7 @@ class Design:
 
     def analysis(self) -> dict[str, Any]:
         from ..aero import centre_doubt, geometry_key, static_coefficients
+        from ..sim.dispersion import usual_spreads
 
         g, aero = self.geometry, self.aero()
         cp = float(static_coefficients(aero, QUOTED_MACH, 0.0)["z_cp"])
@@ -129,7 +130,7 @@ class Design:
             "items": [{"name": i.name, "kind": i.kind, "mass": i.mass, "cg": i.cg[2], "computed": computed.get(i.name)} for i in self.built.items]
             + [{"name": m.name, "kind": "motor", "mass": m.count * m.data.total_mass, "cg": m.loaded_cg, "computed": None} for m in self.motors],
             "stations": {**self.built.stations, **{m.name: (m.aft, m.aft + m.data.length) for m in self.motors}},
-            "steering": self._steering(aero),
+            "steering": self._steering(aero), "spreads": usual_spreads(g),
             "aero_database": {"file": self.spec.aero.database, "problem": self.database_problem} if self.spec.aero.database else None,
             "warnings": self.warnings,
         }

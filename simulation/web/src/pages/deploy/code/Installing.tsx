@@ -35,10 +35,10 @@ export function Installing({ policy: { run, checkpoint }, exported: { files, rep
       <ol>
         <Step title="Add both files">
           <p>They belong next to the controllers that are there:</p>
-          <Line text={install.folder} what="Path" />
+          <CopyLine text={install.folder} what="Path" />
           {there > 0 && <Notice tone="warn">{install.existing.join(" and ")} {there > 1 ? "are" : "is"} there already. This export takes the place of the earlier one, unless its class has another name.</Notice>}
           <p>Or let Ember copy them, from a terminal:</p>
-          <Line text={command} what="Command" />
+          <CopyLine text={command} what="Command" />
           <ClassName files={files.map((f) => f.name)} />
         </Step>
         <Step title="Let it steer">
@@ -75,7 +75,8 @@ const Step = ({ title, children }: { title: string; children: ReactNode }) => (
   </li>
 );
 
-const Line = ({ text, what }: { text: string; what: string }) => (
+/** Something to put elsewhere. */
+export const CopyLine = ({ text, what }: { text: string; what: string }) => (
   <div className={styles.copyLine}>
     <code>{text}</code>
     <IconButton icon={CopyIcon} size="sm" label={`Copy the ${what.toLowerCase()}`} onClick={() => copy(text, what)} />

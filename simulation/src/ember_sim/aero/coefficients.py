@@ -101,8 +101,8 @@ def drag_breakdown(aero: AeroForces, mach, *, altitude=0.0, exhaust_area=0.0) ->
     """Zero-incidence drag coefficient per component and mechanism.
 
     Returns ``{component: {"friction": (M,), "pressure": (M,), "base": (M,)}}`` on the reference
-    area. The sum over everything is ``ca`` at zero incidence of the model without ``cd_override``
-    or a database.
+    area, times the ``drag_factor`` of the vehicle. The sum over everything is ``ca`` at zero incidence of
+    the model without ``cd_override`` or a database.
     """
     t, m = aero.tables, np.atleast_1d(np.asarray(mach, float))
     air = standard_air(altitude)
@@ -111,7 +111,7 @@ def drag_breakdown(aero: AeroForces, mach, *, altitude=0.0, exhaust_area=0.0) ->
     for p in t.parts:
         grid = np.broadcast_to(p.forward, (len(t.mach), len(t.log_re)))
         columns = np.stack([np.interp(m, t.mach, grid[:, j]) for j in range(grid.shape[1])], axis=1)
-        value = np.array([np.interp(x, t.log_re, row) for x, row in zip(log_re, columns)]) / t.ref_area
+        value = aero.drag_factor * np.array([np.interp(x, t.log_re, row) for x, row in zip(log_re, columns)]) / t.ref_area
         if p.kind == "base":
             value = value * max(0.0, 1.0 - exhaust_area / t.base_area)
         entry = out.setdefault(p.name, {k: np.zeros_like(m) for k in ("friction", "pressure", "base")})
@@ -134,10 +134,12 @@ def stability_breakdown(aero: AeroForces, mach) -> dict[str, dict[str, np.ndarra
     return out
 
 
+# --- how far to trust them ------------------------------------------------------------------------------------------------
+# What wind tunnels say about rockets of the same kind; ``tests/aero/test_model_validation.py`` has the readings.
+
+
 def centre_doubt(g: VehicleGeometry) -> float:
     """How far off the model's centre of pressure may be at small incidence below Mach 1: one standard deviation, in calibres.
-
-    It is what wind tunnels say about rockets of the same kind (``tests/aero/test_model_validation.py`` has the readings):
 
     * 0.15 for fins on a tube;
     * 0.5 for fins that stand on a boat-tail or end less than a diameter ahead of one, and then nearly always to the
@@ -148,13 +150,27 @@ def centre_doubt(g: VehicleGeometry) -> float:
       (``build._attached_behind``);
     * 0.4 without fins, where the body has little lift and a small part of it far aft counts.
     """
-    if not g.fins:
-        return 0.4
+    return 0.4 if not g.fins else 0.5 if _fins_by_a_boattail(g) else 0.15
+
+
+def side_force_doubt(g: VehicleGeometry) -> float:
+    """How far off the model's normal force may be below Mach 1: one standard deviation, as a fraction.
+
+    * 0.06 for fins on a tube at small incidence, where such rockets fly;
+    * 0.12 for fins on or right ahead of a boat-tail;
+    * 0.12 without fins. At small incidence it is half of that, but a slow rocket that has to be steered meets 10 to 25 deg in every
+      gust. There the wake decides, and between Reynolds numbers of 1.5 and 3.5e5 on the diameter tunnels disagree by a factor of 1.5.
+    """
+    return 0.06 if g.fins and not _fins_by_a_boattail(g) else 0.12
+
+
+def _fins_by_a_boattail(g: VehicleGeometry) -> bool:
+    """Whether fins stand on a part of the body that tapers toward the tail, or end less than a diameter ahead of one."""
     p = body_profile(g)
 
-    def by_a_boattail(fin: FinGeometry) -> bool:
+    def tapers(fin: FinGeometry) -> bool:
         front = p.length - fin.z_root_le
         radius = np.interp(np.linspace(front, front + fin.root_chord + p.diameter, 100), p.x, p.r)
         return bool(radius.min() < 0.98 * radius[0])
 
-    return 0.5 if any(map(by_a_boattail, g.fins)) else 0.15
+    return any(map(tapers, g.fins))

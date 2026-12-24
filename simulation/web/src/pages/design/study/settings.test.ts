@@ -25,7 +25,7 @@ const vehicle = (gimbal: boolean) =>
 const passive = vehicle(false);
 const analysis = { mass: { total: 0.20689 }, length: 0.6, stability: { loaded: -5.7512 } } as Analysis;
 const rail = { mode: "rail" } as LaunchSpec;
-const limits = (set: StudySettings["limits"], spec = passive, launch = rail, objective: StudySettings["objective"] = "maximize_apogee") => limitsOf(set, spec, analysis, launch, proposedChoice(spec, schema, objective));
+const limits = (set: StudySettings["limits"], spec = passive, launch = rail, objective: StudySettings["objective"] = "maximize_apogee") => limitsOf({ limits: set, objective }, spec, analysis, launch, proposedChoice(spec, schema, objective));
 const on = (list: ReturnType<typeof limits>) => list.filter((l) => l.on).map((l) => [l.kind.key, l.value]);
 
 test("limits that suit rocket, launch and goal are on at first", () => {
@@ -37,6 +37,10 @@ test("limits that suit rocket, launch and goal are on at first", () => {
   // A gimbal holds an unstable rocket, but not one that is ever so unstable.
   expect(steered.find((l) => l.kind.key === "min_stability.low")!.value).toBe(-5.75);
   expect(steered.map((l) => l.kind.key)).not.toContain("max_stability.high");
+  // Its reserve comes first, and what the study is about needs no limit.
+  expect(steered.slice(0, 2).map((l) => l.kind.key)).toEqual(["wind_limit.low", "nozzle_use.high"]);
+  expect(limits({}, vehicle(true), rail, "maximize_wind").slice(0, 2).map((l) => l.kind.key)).toEqual(["nozzle_use.high", "apogee.low"]);
+  expect(limits({}).map((l) => l.kind.key)).not.toContain("nozzle_use.high");
 });
 
 test("what somebody has set stays, the rest follows the proposal", () => {

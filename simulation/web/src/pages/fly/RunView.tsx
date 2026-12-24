@@ -68,7 +68,7 @@ function OneFlight({ flightRef, batch }: { flightRef: FlightRef; batch: boolean 
       <Head info={info} n={batch ? n : null} flown={flown} />
       {flown ? (
         <Replay id={refText(flightRef)} name={refName(info, n)} flown={flown} mesh={mesh} analysis={analysis} others={others} onRemove={(id) => lay(id, false)} autoplay={fresh}>
-          {batch && n > 0 && <FlightSpreads flown={flown} />}
+          {batch && n > 0 && <FlightSpreads flown={flown} analysis={analysis} />}
         </Replay>
       ) : isActive(info) ? (
         <UnderWay info={info} />

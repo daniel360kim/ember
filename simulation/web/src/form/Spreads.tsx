@@ -4,7 +4,7 @@ import type { FieldError, JsonSchema } from "../api/types";
 import { parameterGroup, parametersByGroup } from "../domain/parameters";
 import { plural } from "../lib/format";
 import { useParameters } from "../state/catalog";
-import { Button, Dialog } from "../ui";
+import { Button, Dialog, IconButton, ResetIcon } from "../ui";
 import type { WidgetProps, Widgets } from "./context";
 import { DispersionControl } from "./DispersionControl";
 import styles from "./form.module.css";
@@ -15,8 +15,11 @@ interface SpreadsProps {
   schema: JsonSchema;
   /** Path of the field in it. */
   at: string;
-  value: DispersionSpec;
-  onChange: (value: DispersionSpec) => void;
+  /** Null for the usual spreads of the open vehicle. */
+  value: DispersionSpec | null;
+  /** What these are. */
+  usual: DispersionSpec;
+  onChange: (value: DispersionSpec | null) => void;
   errors?: readonly FieldError[];
   /** Groups of parameters that make a difference here; all by default. */
   groups?: readonly string[];
@@ -28,9 +31,10 @@ const NONE: never[] = [];
 const ENABLED = ["enabled"];
 
 /** What varies between flights: a line that sums it up, and a button that opens the limits of every parameter. */
-export function Spreads({ schema, at, value, onChange, errors = NONE, groups, children }: SpreadsProps) {
+export function Spreads({ schema, at, value: own, usual, onChange, errors = NONE, groups, children }: SpreadsProps) {
   const { data: parameters } = useParameters();
   const [editing, setEditing] = useState(false);
+  const value = own ?? usual;
   const varied = Object.keys(value.parameters);
   const members = parametersByGroup((parameters ?? []).filter((p) => varied.includes(p.name)));
   const widgets = useMemo((): Widgets => {
@@ -40,12 +44,15 @@ export function Spreads({ schema, at, value, onChange, errors = NONE, groups, ch
   return (
     <div className={styles.spreads}>
       <div>
-        <p>{varied.length === 0 ? "Nothing varies" : `${plural(varied.length, "parameter")} vary`}</p>
+        <p>{varied.length === 0 ? "Nothing varies" : `${plural(varied.length, "parameter")} vary${own ? "" : " as usual"}`}</p>
         <p className={styles.spreadGroups}>{varied.length === 0 ? "All flights will be the same." : members.map(([group, list]) => `${parameterGroup(group)} ${list.length}`).join(", ")}</p>
       </div>
-      <Button size="sm" onClick={() => setEditing(true)}>
-        Edit
-      </Button>
+      <div className={styles.spreadActions}>
+        {own && <IconButton size="sm" icon={ResetIcon} label="Back to the usual spreads of this vehicle" onClick={() => onChange(null)} />}
+        <Button size="sm" onClick={() => setEditing(true)}>
+          Edit
+        </Button>
+      </div>
       {editing && (
         <Dialog title="What varies between the flights" width={600} onClose={() => setEditing(false)} footer={<Button onClick={() => setEditing(false)}>Done</Button>}>
           <p className={styles.spreadGroups}>{children} Factors multiply, the others add.</p>

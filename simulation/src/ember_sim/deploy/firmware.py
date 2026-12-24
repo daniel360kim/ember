@@ -35,6 +35,7 @@ from ..core.math3d import quat_exp
 from ..core.state import S
 from ..dynamics.interfaces import NEVER
 from ..spec.control import FirmwareSpec
+from ..spec.vehicle import Gimbal
 from .convention import ctrl_input, nozzle_command
 from .cpp import CppSource
 from .native import BuildError, Library, build_library, find_compiler
@@ -152,7 +153,7 @@ def _parts_of_main(main: str, policy: CppSource | None) -> dict[str, str]:
 
 @dataclass(frozen=True)
 class Edit:
-    """A change to main.cpp."""
+    """A change to a file of the firmware."""
 
     line: int               # in the file as it is now, counted from 1
     old: str | None         # what is there; None for a new line, which goes below it
@@ -237,7 +238,7 @@ class FirmwareController(Controller):
         self.layout: dict[str, list[int]] = {name: [] for name in names}
         for place, name in enumerate(names):
             self.layout[name].append(place)
-        self.memory_size = len(names)
+        self.memory_size, self.numeric_memory = len(names), "policy" not in self.layout
 
     @classmethod
     def from_spec(cls, spec: FirmwareSpec, vehicle: "Vehicle", *, dt: float) -> "FirmwareController":
@@ -315,6 +316,37 @@ def check_launch(vehicle: "Vehicle", library: Library) -> LaunchCheck:
     return LaunchCheck(nominal if nominal >= 0.0 else None, float(enough.min()) if len(enough) else None)
 
 
+# --- does the nozzle go where it is told? -----------------------------------------------------------------
+
+LINKAGE = Path("src", "actuators", "servos.h")
+_AXES = r"^ *AxisCal cal_x_\{(.*?)\}, cal_y_\{(.*?)\};$"
+_AXIS = r"^  float (?:center_deg|deg_per_deg|sign) = (-?[\d.]+)f;"     # in gimbal_math.h, what an axis has if nobody says otherwise
+
+
+def linkage(gimbal: Gimbal, folder: Path) -> Edit | None:
+    """What to change in :data:`LINKAGE` for the nozzle to go where it is told, None if the vehicle file says that it does.
+
+    The servo of an axis goes to ``center + sign * angle * ratio`` for the ``angle`` that is wanted. If that takes the nozzle to
+    ``zero + travel * angle``, it has to ask for ``(angle - zero) / travel``. After this change the vehicle file has to forget zero
+    and travel, or they count twice.
+
+    Raises:
+        BuildError: the file looks different from what this module knows.
+    """
+    if (*gimbal.zero_deg, *gimbal.travel) == (0.0, 0.0, 1.0, 1.0):
+        return None
+    text, usual = (folder / LINKAGE).read_text(encoding="utf-8"), re.findall(_AXIS, (folder / LINKAGE).with_name("gimbal_math.h").read_text(encoding="utf-8"), re.MULTILINE)
+    if (found := re.search(_AXES, text, re.MULTILINE)) is None or len(usual) != 3:
+        raise BuildError(f"{LINKAGE.name} of the firmware has been rearranged: nothing in it matches {_AXES!r} any more")
+    axes, zeros = [], (-gimbal.zero_deg[0], gimbal.zero_deg[1])     # a positive x_deg turns the thrust toward -x, see deploy/convention.py
+    for given, zero, travel in zip(found.groups(), zeros, gimbal.travel):
+        own = [value.strip().rstrip("f") for value in given.split(",") if value.strip()]
+        center, ratio, sign = map(float, [*own, *usual[len(own):]])
+        axes.append(f"{{{center - sign * zero * ratio / travel:.2f}f, {ratio / travel:.3f}f, {sign:.1f}f}}")
+    indent = found[0][: -len(found[0].lstrip())]
+    return Edit(text[: found.start()].count("\n") + 1, found[0], f"{indent}AxisCal cal_x_{axes[0]}, cal_y_{axes[1]};")
+
+
 # --- does it push back? --------------------------------------------------------------------------------
 
 _LEAN = 3.0                 # deg
@@ -339,7 +371,7 @@ def check_steering(vehicle: "Vehicle", computer: FirmwareController) -> list[Ans
     the equations of motion.
 
     The readings go through all of the firmware, from the launch on, because a policy may hold the attitude it had then
-    or look at the time. What the linkage of the real gimbal makes of the answer is not part of this.
+    or look at the time. Of the real linkage this knows what the vehicle file says about it.
     """
     dt, plant, middle = computer.dt, reference_plant(vehicle), float(np.mean(steered_window(vehicle)))
     flight = vertical_flight(vehicle, np.arange(0.0, middle, dt))

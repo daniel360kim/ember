@@ -10,6 +10,7 @@ out blames the motor for them.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Mapping
@@ -22,13 +23,14 @@ from ..core.constants import G0
 from ..core.notes import Note
 from ..core.params import EpisodeParams, param_slice
 from ..environment.gravity import normal_gravity
+from ..sim.dispersion import usual_spreads
 from ..sim.result import Flight
 from ..spec.control import EstimatorSpec, GuidanceSpec, LqrSpec
 from ..spec.environment import EnvironmentSpec, Turbulence
 from ..spec.jobs import CalibrationSpec
 from ..spec.simulation import SimulationSpec
 from .errors import Channel, Process, motion
-from .flightlog import FlightLog, Signal, apogee_time, noise_level, standard_altitude, thin
+from .flightlog import FlightLog, Signal, apogee_time, noise_level, opening_time, standard_altitude, thin
 from .quantities import ACCELEROMETER, BAROMETER, COMPUTER, QUANTITIES, RECEIVER
 from .replay import NEEDED, FollowRecord
 from .unknowns import Unknown, episode_unknowns, given_unknowns
@@ -173,6 +175,7 @@ class Experiment:
         unknowns: the episode parameters that are asked for, then the errors of the instruments, last what is ``given`` with some doubt.
         window: seconds after liftoff that are fitted.
         horizon: until when the record can be compared with a simulation, s after liftoff.
+        unseen: how much higher the rocket climbs after that, m; infinite if the record does not show the highest point.
         dt: interval of the clock on which record and simulation are compared, s.
         sampled: the recorded quantities, and ``record`` (N,) the values of all of them in a row.
         fitted: (N,) whether a value lies in the window. The others serve to judge the result.
@@ -184,9 +187,10 @@ class Experiment:
 
     def __init__(self, spec: CalibrationSpec, log: FlightLog, *, base_dir: str | Path | None = None):
         self.spec, self.log, self.notes = spec, log, list(log.notes)
-        self.episode = episode_unknowns(spec.parameters)
         environment = self._still_air(spec.environment)
         self.vehicle, self.simulator = self._build(environment, base_dir)
+        spreads = usual_spreads(self.vehicle.configurations[0].built.geometry)
+        self.episode = episode_unknowns(spec.parameters, spreads)
         names = self._quantities()
         self.gravity = G0 if environment.gravity == "constant" else float(normal_gravity(environment.site.latitude_deg, environment.site.elevation))
         station = self.vehicle.spec.avionics.station
@@ -199,7 +203,7 @@ class Experiment:
         self.record = np.concatenate([s.value for s in self.sampled])
         self.fitted = np.concatenate([self._in_window(s) for s in self.sampled])
         self.instruments = self._instrument_errors(environment)
-        self.given = given_unknowns(self.episode, weighed=all(stage.measured is not None for stage in self.vehicle.spec.stages),
+        self.given = given_unknowns(self.episode, spreads, weighed=all(stage.measured is not None for stage in self.vehicle.spec.stages),
                                     weather_known=environment.atmosphere.model == "profile")
         self.unknowns = [*self.episode, *self.instruments.values(), *self.given]
         self.nominal = self.fly(np.zeros((1, len(self.unknowns))))[0]
@@ -270,14 +274,19 @@ class Experiment:
         """The part that is fitted and how far the record can be used at all, s since liftoff."""
         begin = self.log.liftoff.time
         last = max(float(s.time[-1]) for s in self.log.signals.values()) - begin
-        top = apogee_time(self.log.signals) - begin
+        top, opening = apogee_time(self.log.signals) - begin, opening_time(self.log.signals) - begin
         if self.vehicle.gimbal is not None:
             from ..control.linearize import steered_window
 
             thrust_begins, thrust_ends = steered_window(self.vehicle)
             horizon = min(last, thrust_ends - thrust_begins)        # after that nothing steers it
-        else:
-            horizon = last if self._descends else min(last, top)
+        elif self._descends:
+            horizon = last
+        else:       # no simulated parachute opens at the same instant as a real one
+            horizon = min(last, top, opening)
+            if opening < top:
+                self.notes.append(Note("parachute", f"something pulls at the rocket {top - opening:.1f} s before its highest point, most likely its parachute, so the comparison ends there"))
+        self.unseen = 0.5 * G0 * max(top - horizon, 0.0) ** 2 if top < last else math.inf
         start, end = max(self.spec.window[0], 0.0), min(self.spec.window[1], horizon)
         if end - start < 0.5:       # half a second of a flight says nothing
             raise ValueError(f"the record can be compared from liftoff to {horizon:.1f} s after it, of which the window {self.spec.window} leaves {max(end - start, 0.0):.2f} s; "

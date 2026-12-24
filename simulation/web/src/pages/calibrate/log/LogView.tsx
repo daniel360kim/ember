@@ -10,8 +10,8 @@ import { Badge, IconButton, Menu, MoreIcon, Notice, PlusIcon, Readout, ReadoutRo
 import styles from "../calibrate.module.css";
 import { deleteLog } from "../data";
 import { changeSettings, chooseLog, type LogSettings } from "../page";
-import { differenceText, liftoffText } from "../words";
-import { kindOf, unknownLabel } from "../unknowns";
+import { liftoffText, namedDifference } from "../words";
+import { kindOf } from "../unknowns";
 import { ColumnTable } from "./ColumnTable";
 import { extentOf, peaksOf, signalCharts } from "./signals";
 
@@ -77,7 +77,7 @@ function WhatWasPutIn({ log }: { log: LogReading }) {
   const { data: known } = useParameters();
   if (!known) return null;
   const { vehicle, parameters } = log.simulated!;
-  const said = Object.entries(parameters).map(([name, value]) => `${unknownLabel(name).toLowerCase()} ${[value].flat().filter((v) => v !== 0).map((v) => differenceText(kindOf(name, known), v)).join(" and ")}`);
+  const said = Object.entries(parameters).map(([name, value]) => namedDifference(name, kindOf(name, known), [value].flat().filter((v) => v !== 0)));
   return (
     <p className={styles.putIn}>
       Not a real flight, but one of a simulated {vehicle} that is not quite like its file: {said.join(", ")}. A calibration should find that.

@@ -1,1 +1,0 @@
-var e=e=>e.map(e=>typeof e==`string`?{key:``,text:e}:e);export{e as t};

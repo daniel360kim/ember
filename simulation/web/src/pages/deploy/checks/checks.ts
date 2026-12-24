@@ -29,6 +29,8 @@ export interface Check {
   text: string;
   /** Numbers for those who want to know. */
   detail?: string;
+  /** A line of code that mends it. */
+  code?: string;
   /** To be looked at because the rocket would be lost, and not just because it could do better. */
   grave?: boolean;
   view?: CheckView;
@@ -75,6 +77,7 @@ export function checksOf(evidence: Evidence): CheckGroup[] {
       checks: [
         ...(board.policy ? [line("rocket", "Rocket", rocket(evidence)), line("filter", "Attitude filter", filter(evidence), board.policy.training.estimator.type === "mahony" ? undefined : "flight")] : []),
         line("direction", "Direction of the nozzle", known(firmware, direction)),
+        ...(firmware && "linkage" in firmware && firmware.linkage ? [line("linkage", "Linkage", linkage(firmware.linkage, board))] : []),
         line("stability", "Stability", known(loop, (value) => stability(value, board))),
         line("launch", "Launch detection", known(firmware, launch)),
       ],
@@ -201,6 +204,20 @@ function direction({ answers }: FirmwareCheck): Finding {
   const [least, most] = [formatNumber(weak.back, 2), formatNumber(strong.back, 2)];
   if (strong.back > UNEVEN * weak.back) return { state: "look", detail, text: `A lean of ${lean} is turned back on every side, but not alike: with ${least} °/s² from ${weak.toward} and ${most} °/s² from ${strong.toward}.` };
   return { state: "fine", detail, text: `In the middle of the burn a lean of ${lean} to any side is turned back, with ${least === most ? least : `${least} to ${most}`} °/s² by the equations of motion.` };
+}
+
+const AXES = ["x", "y"];
+
+/** The vehicle file knows better than the board where the nozzle stands. Only one of them should. */
+function linkage({ file, line, new: code }: NonNullable<FirmwareCheck["linkage"]>, { rocket: { spec } }: Board): Finding {
+  const { zero_deg: zero, travel } = spec.stages.flatMap((stage) => stage.motors).find((mount) => mount.gimbal)!.gimbal!;
+  const leans = AXES.flatMap((axis, i) => (zero[i] === 0 ? [] : [`${formatNumber(Math.abs(zero[i]!), 2)}° towards ${zero[i]! < 0 ? "−" : "+"}${axis}`]));
+  const turns = AXES.flatMap((axis, i) => (travel[i] === 1 ? [] : [`${formatNumber(100 * Math.abs(travel[i]! - 1), 2)} % ${travel[i]! < 1 ? "less far" : "further"} in ${axis}`]));
+  const off = [...(leans.length > 0 ? [`leans ${list(leans)} when it is told to stand in the middle`] : []), ...(turns.length > 0 ? [`turns ${list(turns)} than it is told to`] : [])];
+  return {
+    state: "look", code: code.trim(),
+    text: `By the design, the thrust ${list(off)}. The board can make up for that, with this as line ${line} of ${file}. Once it does, set the linkage in the design back to a straight one, or it counts twice.`,
+  };
 }
 
 const signed = (deg: number): string => `${deg < -0.05 ? "−" : deg > 0.05 ? "+" : ""}${formatFixed(Math.abs(deg), 1)}`;

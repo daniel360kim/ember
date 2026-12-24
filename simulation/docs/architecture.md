@@ -72,7 +72,12 @@ just slowly. What this asks of physics code:
 
 `EpisodeParams` (`core/params.py`) holds every quantity that may differ between two flights of
 the same design as columns of one tensor. Domain randomization samples it, Monte Carlo
-disperses it, system identification differentiates with respect to it.
+disperses it, system identification differentiates with respect to it. How far off each usually is
+stands in one place, `sim.dispersion.usual_spreads`. It is what varies when nobody says more, and what a
+calibration expects before it has seen the log. How well the side force is known depends on the shape of the rocket.
+
+What a flight has shown to be true of a rocket belongs into its file: `aero.drag_factor`, and `zero_deg` and `travel`
+of a gimbal. The parameters of a flight come on top of them. Factors are multiplied, everything else is added.
 
 ## From a click to a picture
 
@@ -124,6 +129,7 @@ cad_geometry(model: CadModel, *, base_dir: Path | None = None) -> CadResult
 build_aero(g: VehicleGeometry, options: AeroOptions = ..., database: AeroDatabase | None = None) -> AeroModel
 static_coefficients(aero, mach, alpha, *, phi=0.0, altitude=0.0, exhaust_area=0.0) -> dict[str, ndarray]
 centre_doubt(g: VehicleGeometry) -> float     # calibres by which the centre of pressure, and so the static margin, may be off
+side_force_doubt(g: VehicleGeometry) -> float # the same for the force at right angles to the body, as a fraction
 panel_database(g, machs, alphas, ...) -> AeroDatabase                   # each solver also returns FlowSolutions
 cfd.run_cfd(g: VehicleGeometry | TriMesh, case: CfdCase, ...) -> FlowSolution
 cfd.cfd_database(g, cases, ...) -> AeroDatabase                         # leaves out what diverged or did not settle, and says so
@@ -132,6 +138,7 @@ su2_database(g, cases, ...) -> AeroDatabase
 # sim
 compile_vehicle(spec, environment=None, launch=None, ...) -> Vehicle    # one Configuration per set of attached stages
 relocate(vehicle, environment=None, launch=None, ...) -> Vehicle        # the same in other air or on another rail, sharing all else
+usual_spreads(geometry) -> dict[str, tuple[float, float]]               # limits of every episode parameter for a rocket of this shape
 adaptive.integrate(f, t0, x0, ctx, *, t_end, events, stops, ...)        # every row has its own clock and events
 build_loop(vehicle, *, estimator, guidance, controller, dt=None) -> ClosedLoop
 

@@ -1,20 +1,17 @@
-import type { Dispersion } from "../../../api/specs";
+import type { Dispersion, VehicleSpec } from "../../../api/specs";
 import type { ParameterInfo, RunInfo } from "../../../api/types";
 import { isOfTheDay } from "../../../domain/parameters";
+import type { Calibration } from "../../calibrate/calibration";
+import { corrections } from "../../calibrate/result/takeover";
+import { asSeenFrom, isLeft } from "../../calibrate/result/vehicle";
 
-/** The vehicle on screen as a calibration has found it. */
-export interface Calibrated {
-  /** Of the calibration, and its name. */
-  id: string;
-  name: string;
-  /** What differs from the file, in every flight. */
-  corrections: Record<string, Dispersion>;
-}
-
-/** What `runs` have found about the rocket itself and not only about the day of a flight; see _summary in ember_sim/sysid/calibrate.py. */
-export const calibrationsOf = (vehicle: string, runs: readonly RunInfo[], parameters: readonly ParameterInfo[]): Calibrated[] =>
-  runs.flatMap(({ id, name, kind, vehicle: about, summary }) => {
+/** Those `runs` that have found something about the rocket itself and not only about the day of a flight; see _summary in ember_sim/sysid/calibrate.py. */
+export const calibrationsOf = (vehicle: string, runs: readonly RunInfo[], parameters: readonly ParameterInfo[]): RunInfo[] =>
+  runs.filter(({ kind, vehicle: about, summary }) => {
     const { dispersions = {} } = summary as { dispersions?: Record<string, Dispersion> };
-    const corrections = Object.fromEntries(parameters.flatMap((p) => (dispersions[p.name] && !isOfTheDay(p) ? [[p.name, dispersions[p.name]!]] : [])));
-    return kind === "calibrate" && about === vehicle && Object.keys(corrections).length > 0 ? [{ id, name, corrections }] : [];
+    return kind === "calibrate" && about === vehicle && parameters.some((p) => dispersions[p.name] && !isOfTheDay(p));
   });
+
+/** What differs from the vehicle in every flight: all that a calibration has found and that does not stand in the vehicle yet. */
+export const correctionsFor = (vehicle: VehicleSpec, result: Pick<Calibration, "parameters" | "vehicle">, parameters: readonly ParameterInfo[]): Record<string, Dispersion> =>
+  corrections(asSeenFrom(vehicle, result).filter(isLeft), parameters);

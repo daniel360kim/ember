@@ -15,17 +15,18 @@ from point_mass import PointMass
 from synthetic import altimeter_csv
 
 from ember_sim import jobs
-from ember_sim.core.params import EpisodeParams
+from ember_sim.core.params import PARAMS, EpisodeParams
 from ember_sim.runs import RunStore
 from ember_sim.sim.dispersion import sample_dispersions
 from ember_sim.sim.result import Flight
 from ember_sim.sim.vehicle import compile_vehicle
 from ember_sim.spec import CalibrationSpec, MissionSpec, VehicleSpec
+from ember_sim.spec.vehicle import ThrustCurve
 from ember_sim.sysid.calibrate import _chance, _remarks, calibrate
 from ember_sim.sysid.experiment import Experiment
 from ember_sim.sysid.unknowns import episode_unknowns, given_unknowns
 
-
+USUAL = {p.name: p.spread for p in PARAMS}
 #: A measured temperature, which makes heights by barometer good to one percent instead of four.
 WEATHER = {"atmosphere": {"model": "offset", "ground_temperature": 288.15, "ground_pressure": 101325.0}}
 
@@ -73,6 +74,28 @@ def test_a_flight_with_known_parameters(rocket, tmp_path):
     assert before["altitude"] > 20.0 and after["altitude"] < 1.0 and after["specific_force.z"] < 0.5 * before["specific_force.z"]
     top = result.apogee()
     assert abs(top["after"] - top["recorded"]) < 1.5 < 20.0 < abs(top["before"] - top["recorded"]) and top["low"] <= top["high"]
+    short = calibrate(rocket(tmp_path, truth)(["thrust_scale", "ca_scale"], window=(0.0, 3.0)))
+    assert short.apogee()["recorded"] == pytest.approx(top["recorded"], abs=2.0), "the window says what is fitted, not what is compared"
+
+
+def test_a_parachute_that_opens_early_ends_the_comparison(rocket, tmp_path):
+    """It stops the rocket 1.2 s before the top, which neither drag nor thrust would do. Until then the simulation follows the record."""
+    truth = {"thrust_scale": 1.07, "ca_scale": 0.85}
+
+    class Early(PointMass):
+        def fly(self, ep):
+            flight, = super().fly(ep)
+            data, opens = flight.data, flight.summary["apogee_time"] - 1.2
+            after, pulling = flight.time > opens, (flight.time > opens) & (flight.time < opens + 0.25)
+            data["pressure"][after] = np.interp(opens, flight.time, data["pressure"])
+            data["acceleration"][pulling, 2] -= 40.0
+            self.opens = opens
+            return [flight]
+
+    real = Early()
+    result = calibrate(rocket(tmp_path, truth, real=real, accelerometer=0.05)(["thrust_scale", "ca_scale"]))
+    assert real.opens - 0.5 < result.experiment.horizon < real.opens and all(off(by_name(result)[name], value) < 3.0 for name, value in truth.items())
+    assert "parachute" in [note.key for note in result.notes] and result.misfit(result.after, fitted=True)["altitude"] < 1.0
 
 
 def test_what_is_given_is_in_doubt_unless_it_was_measured(rocket, tmp_path, sparrow, monkeypatch):
@@ -82,7 +105,7 @@ def test_what_is_given_is_in_doubt_unless_it_was_measured(rocket, tmp_path, spar
     guessed = calibrate(ask(["thrust_scale", "ca_scale"]))
     assert given(guessed) == {"dry_mass_scale": pytest.approx(0.0305, abs=1e-3), "wind_offset.east": 3.0, "wind_offset.north": 3.0, "launch_tilt.x": 0.0175, "launch_tilt.y": 0.0175}
     assert [g["name"] for g in guessed.report()["given"]] == list(given(guessed)) and (guessed.fit.z[-5:] == 0.0).all()
-    assert "launch_tilt.y" not in [u.name for u in given_unknowns(episode_unknowns(["launch_tilt"]), weighed=False, weather_known=True)]
+    assert "launch_tilt.y" not in [u.name for u in given_unknowns(episode_unknowns(["launch_tilt"], USUAL), USUAL, weighed=False, weather_known=True)]
 
     document = sparrow[0].model_dump(mode="json", by_alias=True)
     document["stages"][0]["measured"] = {"mass": 0.1, "cg": [0, 0, 0.3]}
@@ -184,6 +207,12 @@ def test_the_job_leaves_its_results_in_the_run(rocket, tmp_path):
     ep = sample_dispersions(mission.dispersions, 3)
     assert (ep.thrust_scale == pytest.approx(summary["parameters"]["thrust_scale"]["value"], rel=1e-5)) and (ep.wind_offset[:, 1:] == 0.0).all()
 
+    before, after = (VehicleSpec.model_validate(v) for v in (run.config["vehicle"], yaml.safe_load((run.path / "artifacts" / "vehicle.yaml").read_text())))
+    change, = report["vehicle"]
+    assert (change["path"], change["parameters"]) == ("stages.0.motors.0.motor", ["thrust_scale"]), "there is no place for the wind"
+    assert after.name == f"{before.name} (calibration)" and after.stages[0].motors[0].motor == ThrustCurve.model_validate(change["value"])
+    assert after.stages[0].parts == before.stages[0].parts
+
     metrics = run.metrics()
     assert metrics[-1]["rms_altitude"] < metrics[0]["rms_altitude"] and metrics[0].keys() >= {"iteration", "cost", "thrust_scale", "wind_offset.east"}
     flights = json.loads((run.path / "artifacts" / "flights.json").read_text())
@@ -214,8 +243,8 @@ def test_refusals_say_what_to_do(rocket, tmp_path, change, message):
 
 def test_scales_of_parameters():
     """The spread for randomization counts as one standard deviation; factors are as often halved as doubled."""
-    thrust, lag, delay, east = (episode_unknowns([name])[0] for name in ("thrust_scale", "gimbal_tau_scale", "ignition_delay", "wind_offset.east"))
+    thrust, lag, delay, east = (episode_unknowns([name], USUAL)[0] for name in ("thrust_scale", "gimbal_tau_scale", "ignition_delay", "wind_offset.east"))
     assert thrust.value(1.0) == pytest.approx(1 / 0.95, rel=1e-3) and thrust.value(-1.0) == pytest.approx(0.95, rel=1e-3)
     assert lag.value(1.0) * lag.value(-1.0) == pytest.approx(1.0) and east.value(2.0) == 6.0 and east.component == 0
     assert delay.bounds[0] == 0.0 and delay.value(1.0) == pytest.approx(0.1), "a delay cannot be negative"
-    assert [u.name for u in episode_unknowns(["gimbal_bias", "gimbal_bias.y"])] == ["gimbal_bias.x", "gimbal_bias.y"]
+    assert [u.name for u in episode_unknowns(["gimbal_bias", "gimbal_bias.y"], USUAL)] == ["gimbal_bias.x", "gimbal_bias.y"]

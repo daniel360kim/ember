@@ -41,6 +41,7 @@ export function StudyForm({ spec, schema }: { spec: VehicleSpec; schema: JsonSch
           {objective === "target_apogee" && (
             <Field label="Apogee to aim for">{(id) => <NumberField id={id} nullable value={target} meta={METRICS.apogee.meta} min={0} minExclusive placeholder="for example 300" onChange={(next) => changeStudy({ target: next })} />}</Field>
           )}
+          <p className={styles.hint}>{METRICS[OBJECTIVES[objective].metric].hint}.</p>
         </div>
       </Part>
       <Part id="limits" title="Limits" summary={on.map((l) => `${l.kind.label} ${metricText(l.kind.metric, l.value, 3)}`).join(", ") || "none"}>

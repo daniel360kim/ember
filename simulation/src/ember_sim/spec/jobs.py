@@ -48,7 +48,7 @@ class EvaluationSpec(Spec):
     estimator: EstimatorSpec = F(doc="Navigation filter", default_factory=lambda: EstimatorSpec(type="mahony"))
     guidance: GuidanceSpec = F(doc="Attitude reference", default_factory=GuidanceSpec)
     contenders: list[Contender] = F(..., "Controllers to compare", min_length=1)
-    dispersions: DispersionSpec = F(doc="Variation between flights, the same for every controller", default_factory=lambda: DispersionSpec.typical())
+    dispersions: Optional[DispersionSpec] = F(None, "Variation between flights, the same for every controller; blank varies everything over the spread that is usual for this vehicle")
     flights: int = F(200, "Flights per controller", ge=1, le=100000)
     initial_tilt_deg: float = F(3.0, "Largest initial tilt", unit="deg", ge=0)
     max_tilt_deg: float = F(45.0, "Tilt that counts as loss of control", unit="deg", gt=0)
@@ -61,13 +61,14 @@ class TuneSpec(Spec):
     name: str = F("tuning", "Name shown in the run list")
     vehicle: Union[str, VehicleSpec] = F(..., "Vehicle file or an inline definition")
     environment: EnvironmentSpec = F(doc="Site and weather", default_factory=EnvironmentSpec)
+    launch: LaunchSpec = F(doc="Rail or pad", default_factory=lambda: LaunchSpec(mode="pad"))
     controller: ControllerSpec = F(doc="Starting point; its type fixes what is tuned", default_factory=PidSpec)
     estimator: EstimatorSpec = F(doc="Navigation filter", default_factory=lambda: EstimatorSpec(type="mahony"))
     guidance: GuidanceSpec = F(doc="Attitude reference", default_factory=GuidanceSpec)
     bounds: dict[str, tuple[float, float]] = F(doc="Controller field to search range; empty tunes its main gains", default_factory=dict)
     method: Literal["cma", "gradient"] = F("cma", "Evolution strategy, or gradients through the simulator (PID only)")
     robustness: float = F(0.5, "0 minimises the average cost, 1 the worst flights", ge=0, le=1)
-    dispersions: DispersionSpec = F(doc="Variation between flights", default_factory=lambda: DispersionSpec.typical())
+    dispersions: Optional[DispersionSpec] = F(None, "Variation between flights; blank varies everything over the spread that is usual for this vehicle")
     flights: int = F(64, "Flights per candidate", ge=1)
     iterations: int = F(30, "Search iterations", ge=1)
     seed: int = F(0, "Random seed")
@@ -97,7 +98,8 @@ class DesignVariable(Spec):
 
 
 class DesignConstraint(Spec):
-    metric: Literal["min_stability", "max_stability", "rail_exit_speed", "max_mach", "max_acceleration", "landing_speed", "thrust_to_weight", "mass", "length"] = F(..., "Quantity")
+    metric: Literal["min_stability", "max_stability", "rail_exit_speed", "max_mach", "max_acceleration", "landing_speed", "thrust_to_weight", "mass", "length",
+                    "apogee", "wind_limit", "max_tilt", "nozzle_use"] = F(..., "Quantity; optimize/design.py says what each one is")
     low: Optional[float] = F(None, "Smallest allowed value")
     high: Optional[float] = F(None, "Largest allowed value")
 
@@ -110,7 +112,8 @@ class OptimizationSpec(Spec):
     environment: EnvironmentSpec = F(doc="Site and weather", default_factory=EnvironmentSpec)
     launch: LaunchSpec = F(doc="Rail or pad", default_factory=LaunchSpec)
     variables: list[DesignVariable] = F(..., "What may change", min_length=1)
-    objective: Literal["maximize_apogee", "target_apogee", "minimize_mass", "minimize_drift"] = F("maximize_apogee", "Goal")
+    objective: Literal["maximize_apogee", "target_apogee", "minimize_mass", "minimize_drift", "maximize_wind"] = F(
+        "maximize_apogee", "Goal; 'maximize_wind' is the strongest wind in which the rocket still flies upright")
     target: Optional[float] = F(None, "Apogee for 'target_apogee'", unit="m", display=METRES)
     constraints: list[DesignConstraint] = F(doc="Limits every design must respect", default_factory=list)
     population: int = F(16, "Designs per iteration", ge=4)

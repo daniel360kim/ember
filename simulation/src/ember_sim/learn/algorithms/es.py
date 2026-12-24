@@ -160,7 +160,7 @@ class AntitheticEs:
 def share_episodes(env: RocketVecEnv, candidates: int) -> None:
     """Let every candidate, one of so many equal parts of the batch, fly the episodes that the first part has just begun."""
     part = torch.arange(env.num_envs // candidates, device=env.device)
-    vars(env.state).update(vars(env.state.rows(part.repeat(candidates))))
+    env.state = env.state.rows(part.repeat(candidates))
 
 
 class EvolutionStrategy(Algorithm):

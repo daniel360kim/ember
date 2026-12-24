@@ -2,14 +2,40 @@
 
 from __future__ import annotations
 
+import math
 import zlib
 
 import numpy as np
 import torch
 
-from ..core.param_defs import PARAM_INDEX, ParamDef
+from ..aero.coefficients import centre_doubt, side_force_doubt
+from ..core.param_defs import PARAM_INDEX, PARAMS, ParamDef
 from ..core.params import EpisodeParams
+from ..geometry.model import VehicleGeometry
 from ..spec.mission import Dispersion, DispersionSpec
+
+
+def usual_spreads(geometry: VehicleGeometry) -> dict[str, tuple[float, float]]:
+    """Limits (low, high) between which every episode parameter usually lies for a rocket of this shape.
+
+    How well motor, masses and sensors are known does not depend on it. How well the forces across the rocket are known does, and
+    ``aero`` gives standard deviations for that. A uniform distribution between these limits has the same.
+    """
+    force, centre = (float(f"{math.sqrt(3.0) * doubt:.2g}") for doubt in (side_force_doubt(geometry), centre_doubt(geometry) * geometry.ref_diameter))
+    own = {"cn_scale": (1.0 - force, 1.0 + force), "cp_shift": (-centre, centre)}
+    return {p.name: own.get(p.name, p.spread) for p in PARAMS}
+
+
+def usual_dispersions(geometry: VehicleGeometry, *idle: str) -> DispersionSpec:
+    """Every parameter varied over its usual spread, for flights that nobody has said more about.
+
+    ``idle`` are groups of parameters that make no difference to these flights. The air as a whole moves sideways but does not rise
+    or sink.
+    """
+    parameters = {name: Dispersion(low=low, high=high) for name, (low, high) in usual_spreads(geometry).items() if PARAM_INDEX[name].group not in idle}
+    wind = parameters["wind_offset"]
+    parameters["wind_offset"] = Dispersion(low=[wind.low, wind.low, 0.0], high=[wind.high, wind.high, 0.0])
+    return DispersionSpec(parameters=parameters)
 
 
 def sample_dispersions(spec: DispersionSpec, flights: int, seed: int = 0, *, dtype=torch.float64, device=None) -> EpisodeParams:

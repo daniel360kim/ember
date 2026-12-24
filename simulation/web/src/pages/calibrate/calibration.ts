@@ -34,6 +34,14 @@ export interface ParameterEstimate extends Estimate {
   of_the_day: boolean;
 }
 
+/** What has to stand somewhere in the vehicle file for a simulation to need no correction by these parameters. */
+export interface VehicleChange {
+  /** "stages.0.motors.0.gimbal.travel" */
+  path: string;
+  value: unknown;
+  parameters: string[];
+}
+
 export type Misfit = Partial<Record<"fitted" | "held_out", { before: number; after: number }>>;
 
 /** One recorded quantity next to what the simulation says. SI, seconds since liftoff. */
@@ -62,6 +70,8 @@ export interface Calibration {
   instruments: Estimate[];
   /** Taken as the vehicle and the weather say, but in doubt by one `spread`. */
   given: Pick<Estimate, "name" | "unit" | "usual" | "spread">[];
+  /** Everything that was found and has a place in a vehicle file. Not in results of older versions. */
+  vehicle?: VehicleChange[];
   /** Between the parameters, given the record. */
   correlations: number[][];
   inseparable: { names: string[]; text: string }[];
@@ -114,8 +124,8 @@ const load = async (run: string): Promise<Calibration | null> => {
 /** The result of a calibration; null as long as there is none. */
 export const useCalibration = (run: RunInfo): Query<Calibration | null> => useGrowing(`calibration:${run.id}`, run, () => load(run.id));
 
-/** That of another one, to compare it with. */
-export const useOtherCalibration = (run: string | null): Calibration | null => useQuery(run && `calibration:${run}`, () => load(run!)).data;
+/** That of a finished one, by its id. */
+export const useOtherCalibration = (run: string | null): Query<Calibration | null> => useQuery(run && `calibration:${run}`, () => load(run!));
 
 /** What is said about a finished calibration in the list of runs; see _summary in ember_sim/sysid/calibrate.py. */
 export interface CalibrationSummary {

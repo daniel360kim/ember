@@ -8,7 +8,7 @@ from studio_support import HOSTILE
 from ember_sim.deploy import export, firmware, rehearsal
 from ember_sim.deploy.cpp import NotExportable
 from ember_sim.deploy.export import Export, ExportError
-from ember_sim.deploy.firmware import Answer, FirmwareStatus, LaunchCheck
+from ember_sim.deploy.firmware import Answer, Edit, FirmwareStatus, LaunchCheck
 from ember_sim.deploy.rehearsal import Moment, Rehearsal
 from ember_sim.sim.result import Flight, FlightEvent
 from ember_sim.studio import container
@@ -136,8 +136,10 @@ def test_a_policy_goes_on_board_by_the_id_of_its_run(client, vehicle, run, rehea
 def test_what_the_flight_computer_does_on_the_nominal_climb(client, vehicle, monkeypatch):
     monkeypatch.setattr(firmware, "check_launch", lambda vehicle, library: LaunchCheck(None, 1.04))
     monkeypatch.setattr(firmware, "check_steering", lambda vehicle, computer: [Answer("+x", 3.0, -2.4, 0.0, -4.0)])
+    monkeypatch.setattr(firmware, "linkage", lambda gimbal, folder: Edit(52, "as it is", "as it should be"))
     monkeypatch.setattr(firmware.FirmwareController, "from_spec", classmethod(lambda cls, spec, vehicle, dt: SimpleNamespace(library=None)))
     answer = client.post("/api/deploy/check", json={"vehicle": vehicle}).json()
+    assert answer["linkage"] == {"file": "servos.h", "line": 52, "old": "as it is", "new": "as it should be"}
     assert answer["answers"] == [{"toward": "+x", "lean_deg": 3.0, "x_deg": -2.4, "y_deg": 0.0, "turn": -4.0}]
     assert answer["launch"]["weakest_thrust"] == 1.04 and answer["launch"]["time"] is None and "does not notice the launch" in answer["launch"]["problem"]
     monkeypatch.undo()

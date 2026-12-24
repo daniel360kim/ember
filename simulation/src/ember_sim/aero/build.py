@@ -46,7 +46,7 @@ def build_aero(
 
     Args:
         g: external shape.
-        options: strips, laminar fraction and the testing overrides. The file named by
+        options: strips, laminar fraction, the factor on the drag and the testing overrides. The file named by
             ``options.database`` is not opened here; load it and pass it as ``database``.
         database: samples from a higher-fidelity source, blended in as a correction.
         brake_area: drag area (cd times exposed area, m^2) of airbrakes at full deployment; the
@@ -75,6 +75,7 @@ def build_aero(
                                           g.ref_area, g.ref_diameter)
         if model.correction is not None:
             model.by_mach.values[:, -1] = torch.as_tensor(_centre(model.tables, g.ref_area * model.correction.slopes(MACH)))
+    model.drag_factor = options.drag_factor     # last, because a database corrects the drag as computed
     return model
 
 

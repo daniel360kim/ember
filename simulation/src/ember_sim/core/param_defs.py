@@ -16,7 +16,8 @@ class ParamDef:
     unit: str
     group: str
     doc: str
-    spread: tuple[float, float] | None = None  # sensible (low, high) for randomization
+    #: usual limits (low, high); of what depends on the shape, those of a rocket of 76 mm with fins on a tube (see ``sim.dispersion.usual_spreads``)
+    spread: tuple[float, float]
 
 
 PARAMS: tuple[ParamDef, ...] = (

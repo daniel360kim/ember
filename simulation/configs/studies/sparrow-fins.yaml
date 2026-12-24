@@ -10,7 +10,7 @@ environment:
   site: {name: sod farm, latitude_deg: 40.0, elevation: 50}
   wind: {model: power_law, speed: 3.0, from_deg: 270}
 launch: {mode: rail, rail_length: 1.8, elevation_deg: 85, azimuth_deg: 270}
-objective: maximize_apogee          # or target_apogee with a `target`, minimize_mass, minimize_drift
+objective: maximize_apogee          # or target_apogee with a `target`, minimize_mass, minimize_drift, maximize_wind
 variables:
   - {path: stages.0.parts.0.span, low: 0.03, high: 0.09}
   - {path: stages.0.parts.0.root_chord, low: 0.045, high: 0.13}

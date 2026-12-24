@@ -744,6 +744,10 @@
   color: var(--text);
 }
 
+.checks .copyLine {
+  grid-column: -2 / -1;
+}
+
 @container checks (max-width: 780px) {
   .checks li {
     grid-template-columns: 104px minmax(0, 1fr);

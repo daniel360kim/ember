@@ -6,7 +6,8 @@
 The command line and the Studio go through :func:`run_job`, which leaves in the run directory
 
     artifacts/calibration.json      everything there is to show, see :meth:`Calibration.report`
-    artifacts/dispersions.yaml      the calibrated values as ``dispersions`` of a mission, fixed for every flight
+    artifacts/vehicle.yaml          the vehicle file with everything that has a place in it, see ``vehicle_file``
+    artifacts/dispersions.yaml      all calibrated values as ``dispersions`` of a mission, fixed for every flight of the vehicle as it was
     artifacts/flights/<n>.npz       sim.result.Flight: 0 with nominal, 1 with calibrated parameters
     artifacts/flights.json          their headline numbers, as for a mission
 
@@ -29,11 +30,13 @@ from ..sim.result import Flight
 from ..sim.statistics import summary_row
 from ..spec.jobs import CalibrationSpec
 from ..spec.mission import DispersionSpec
+from ..spec.vehicle import VehicleSpec
 from .experiment import Experiment
 from .fit import Fit, fit
 from .flightlog import read_log
 from .quantities import ACCELEROMETER, QUANTITIES
 from .unknowns import Unknown
+from .vehicle_file import Change, vehicle_changes
 
 _DRAWS = 100                # flights that show what is still possible after the fit
 _DAYS = 50                  # flights of the rocket as its file says, with all else as uncertain as it is
@@ -43,6 +46,7 @@ _SURPRISING = 3.0           # times the usual spread
 _CONTRADICTION = 0.3        # of the force on the rocket; thrust and drag of a rocket that is as described are known better than that
 _CROOKED = 3.0              # departure from a straight line; at 2, intervals still held the truth in simulated flights of Sparrow
 _FAR = 1.96                 # standard deviations that hold 95 percent of a normal distribution
+_NEXT_TO = 0.005            # of the height, less than an altimeter knows it
 _OF_THE_DAY = ("air", "launch")     # groups of parameters that say something about that launch, not about the rocket
 
 
@@ -73,13 +77,29 @@ class Calibration:
     notes: list[Note] = field(default_factory=list)
 
     @property
-    def dispersions(self) -> DispersionSpec:
-        """The calibrated values in the form in which a mission takes them."""
+    def values(self) -> dict[str, list[float]]:
+        """The calibrated episode parameters, each with all of its components."""
         values: dict[str, list[float]] = {}
         for e in self.estimates:
             p = PARAM_INDEX[e.unknown.parameter]
             values.setdefault(p.name, [p.nominal] * p.size)[e.unknown.component] = float(f"{e.value:.6g}")
-        return DispersionSpec(parameters={name: {"distribution": "fixed", "low": v if len(v) > 1 else v[0]} for name, v in values.items()})
+        return values
+
+    @property
+    def dispersions(self) -> DispersionSpec:
+        """The calibrated values in the form in which a mission takes them."""
+        return DispersionSpec(parameters={name: {"distribution": "fixed", "low": v if len(v) > 1 else v[0]} for name, v in self.values.items()})
+
+    @property
+    def changes(self) -> list[Change]:
+        """The calibrated values in the form in which the vehicle file takes them, as far as it has a place for them."""
+        return list(vehicle_changes(self.experiment.vehicle, self.values))
+
+    @property
+    def vehicle(self) -> VehicleSpec:
+        """The vehicle with these changes, renamed so that the two can be told apart in a list."""
+        before, suffix = self.experiment.vehicle.spec, f" ({self.experiment.spec.name})"
+        return before.with_values({c.path: c.value for c in self.changes} | {"name": before.name.removesuffix(suffix) + suffix})
 
     def misfit(self, simulated: np.ndarray, *, fitted: bool) -> dict[str, float]:
         """Root mean square of record minus simulation by channel, within the window or after it."""
@@ -103,6 +123,9 @@ class Calibration:
         ``given``
             What nobody has asked for and is taken as the vehicle and the weather say, but with a doubt of one ``spread``, which is
             part of the uncertainties above.
+        ``vehicle``
+            ``[{path, value, parameters}]``: what has to stand where in the vehicle file for a simulation to need no correction by these
+            parameters. Those that are named nowhere here have no place in it.
         ``correlations``
             Matrix over the parameters, given the record. Near 1 or -1 two of them can hardly be told apart.
         ``inseparable``
@@ -119,7 +142,7 @@ class Calibration:
             (``time``, s). ``force`` is a fraction of the force on the rocket, ``vents`` one of the dynamic pressure, the others are in SI units.
         ``apogee``
             As the instrument shows it: ``recorded``, ``before``, ``after``; and what is possible given the window, the median
-            ``expected`` and the band ``low`` to ``high`` that holds 90 percent. Null if the record ends before.
+            ``expected`` and the band ``low`` to ``high`` that holds 90 percent. Null if the record or the comparison ends before.
         ``notes``
             ``[{key, text}]``, what the user should know.
         ``log``, ``window``, ``horizon``, ``iterations``, ``converged``
@@ -134,6 +157,7 @@ class Calibration:
                                       "of_the_day": PARAM_INDEX[v.unknown.parameter].group in _OF_THE_DAY} for v in self.estimates],
             "instruments": [_row(v) for v in self.instruments],
             "given": [{"name": u.name, "unit": u.unit, "usual": u.usual, "spread": u.spread} for u in e.given],
+            "vehicle": [asdict(change) for change in self.changes],
             "correlations": fit.spread[:n, :n] / np.outer(width, width),
             "inseparable": self.inseparable, "chance": self.chance,
             "channels": self._channels(),
@@ -163,12 +187,12 @@ class Calibration:
         return out
 
     def apogee(self) -> dict[str, float] | None:
-        """Highest value of the channel that shows the height, if the record goes on until then."""
-        rows = _height(self.experiment)
-        if rows is None or self.experiment.vehicle.gimbal is not None:
+        """Highest value of the channel that shows the height, if the comparison goes on until the rocket is next to there."""
+        e, rows = self.experiment, _height(self.experiment)
+        if rows is None or e.unseen >= _NEXT_TO * (recorded := float(e.record[rows].max())):
             return None
         low, expected, high = np.percentile(self.possible[:, rows].max(axis=1), [5, 50, 95])
-        return {"recorded": float(self.experiment.record[rows].max()), "before": float(self.before[rows].max()), "after": float(self.after[rows].max()),
+        return {"recorded": recorded, "before": float(self.before[rows].max()), "after": float(self.after[rows].max()),
                 "low": float(low), "expected": float(expected), "high": float(high)}
 
 
@@ -356,6 +380,7 @@ def run_job(run: Run) -> dict[str, Any]:
         run.message(note.text, "warning")
     for group in result.inseparable:
         run.message(group["text"], "warning")
+    result.vehicle.to_yaml(run.file("artifacts", "vehicle.yaml"))
     result.dispersions.to_yaml(run.file("artifacts", "dispersions.yaml"))
     _save_flights(run, result.experiment.whole_flights(np.vstack([np.zeros_like(result.fit.z), result.fit.z])))
     run.save_json("calibration.json", result.report())      # last, because the Studio takes it for the sign that all is there

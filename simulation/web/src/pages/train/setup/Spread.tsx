@@ -1,4 +1,5 @@
 import type { EnvironmentSpec } from "../../../api/specs";
+import { usualDispersions, useVehicleParameters } from "../../../domain/parameters";
 import { SchemaForm, Spreads, type WidgetProps, type Widgets } from "../../../form";
 import { NumberField } from "../../../ui";
 import styles from "../train.module.css";
@@ -39,14 +40,15 @@ export function Spread(setup: PartOfSetup) {
   const { schema, training, usual, errors, onChange } = setup;
   const { randomization, environment, estimator } = training;
   const { wind, turbulence } = environment;
-  const varied = randomization.enabled ? randomization : { ...randomization, parameters: {} };
+  const usualSpreads = usualDispersions(useVehicleParameters() ?? [], GROUPS);
+  const varied = randomization && !randomization.enabled ? { ...randomization, parameters: {} } : randomization;
   const change = (next: Partial<EnvironmentSpec>) => onChange({ ...training, environment: { ...environment, ...next } });
   return (
     <div className={styles.fields}>
-      <Spreads schema={schema} at="randomization" value={varied} errors={errors} groups={GROUPS} onChange={(next) => onChange({ ...training, randomization: { ...next, enabled: true } })}>
+      <Spreads schema={schema} at="randomization" value={varied} usual={usualSpreads} errors={errors} groups={GROUPS} onChange={(next) => onChange({ ...training, randomization: next && { ...next, enabled: true } })}>
         Every flight draws each ticked parameter at random between its limits, on its own. A policy copes only with what it has met here.
       </Spreads>
-      {Object.keys(varied.parameters).length > 0 && <Fields {...setup} names={RAMP} labels={LABELS} widgets={WIDGETS} />}
+      {Object.keys((varied ?? usualSpreads).parameters).length > 0 && <Fields {...setup} names={RAMP} labels={LABELS} widgets={WIDGETS} />}
       {wind.model !== "profile" && (
         <SchemaForm schema={schema} model="Wind" at="environment.wind" value={wind} defaults={usual.environment.wind} errors={errors} lead={WIND_LEAD} omit={wind.model === "none" ? [...WIND_OMIT, "speed"] : WIND_OMIT} labels={LABELS} choices={CHOICES} onChange={(next) => change({ wind: next })} />
       )}

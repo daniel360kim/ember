@@ -48,7 +48,7 @@ test("parameters and their components have names", () => {
 });
 
 test("the most unusual parameters of a flight come first, by how close to its limit each was", () => {
-  const info = (name: string, unit = ""): ParameterInfo => ({ name, unit, size: 1, doc: "", nominal: 1, group: "", spread: null });
+  const info = (name: string, unit = ""): ParameterInfo => ({ name, unit, size: 1, doc: "", nominal: 1, group: "", spread: [0, 0] });
   const spread: Record<string, Dispersion> = {
     thrust_scale: { distribution: "uniform", low: 0.9, high: 1.1 },
     wind_offset: { distribution: "uniform", low: [-2, -2, 0], high: [2, 2, 0] },

@@ -2,7 +2,6 @@ import { useMemo, useState } from "react";
 import { api } from "../../../api/client";
 import type { Schemas } from "../../../api/types";
 import { equal } from "../../../lib/equal";
-import { useParameters } from "../../../state/catalog";
 import { useQuery } from "../../../state/query";
 import { isActive, useRun, useRunsStore } from "../../../state/runs";
 import { toast } from "../../../ui";
@@ -28,13 +27,12 @@ export function useStartBatch(board: Board, schemas: Schemas) {
   const [busy, setBusy] = useState(false);
   const usual = useUsual(board, schemas);
   const flights = usePage((s) => s.flights);
-  const { data: parameters } = useParameters();
   const { data: firmware } = useFirmware();
   const { info } = useRun(useLastBatch(board).run);
   const start = async () => {
     setBusy(true);
     const { vehicle, ...settings } = missionFor(board, usual.mission) as typeof usual.mission;
-    const config = { ...withFlights({ ...settings, name: `${vehicle.name}, ${flights} flights with ${board.name} on board` }, flights, vehicle, parameters ?? []), vehicle };
+    const config = { ...withFlights({ ...settings, name: `${vehicle.name}, ${flights} flights with ${board.name} on board` }, flights), vehicle };
     try {
       const run = await api.runs.create("flight", config);
       usePage.setState((s) => ({ batches: { ...s.batches, [board.origin]: { run: run.id, board: board.id } } }));
@@ -43,7 +41,7 @@ export function useStartBatch(board: Board, schemas: Schemas) {
     }
     setBusy(false);
   };
-  return { flights, busy: busy || (info !== null && isActive(info)), obstacle: firmware?.problem ?? null, ready: parameters !== null, start: () => void start() };
+  return { flights, busy: busy || (info !== null && isActive(info)), obstacle: firmware?.problem ?? null, start: () => void start() };
 }
 
 /** Why an outdated batch says nothing about the board as it is. */

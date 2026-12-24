@@ -133,6 +133,14 @@ def test_a_database_is_only_written_when_asked_for(new_run):
 # --- solvers that iterate, and what can go wrong ---------------------------------------------------------------
 
 
+def test_what_flights_have_shown_stays_out_of_the_comparison(new_run, monkeypatch, geometry):
+    """A solver knows nothing of the factor that a calibration has found for the drag."""
+    solver(monkeypatch)
+    summary = jobs.execute(new_run(solver="lbm", machs=[0.1], alphas_deg=[0], vehicle=VEHICLE | {"aero": {"drag_factor": 1.5}}))
+    row, = summary["solutions"].values()
+    assert row["built-in ca"] == pytest.approx(float(static_coefficients(build_aero(geometry), 0.1, 0.0)["ca"]), rel=1e-3)
+
+
 def test_settings_reach_the_solver(new_run, monkeypatch):
     cases = solver(monkeypatch)
     jobs.execute(new_run(solver="euler", machs=[0.8], alphas_deg=[4], phis_deg=[45], altitude=500.0, cells_per_diameter=32, max_steps=90, device="cpu"))

@@ -2,6 +2,7 @@
 
 import copy
 import os
+import re
 
 import numpy as np
 import pytest
@@ -18,11 +19,11 @@ from ember_sim.core.math3d import quat_conj, quat_exp, quat_from_euler, quat_log
 from ember_sim.deploy import firmware, native
 from ember_sim.deploy.cpp import Surroundings, write_cpp
 from ember_sim.deploy.firmware import (
-    STATES, FirmwareController, LaunchCheck, activation, check_launch, check_steering, find_firmware, firmware_status, load_flight_computer,
+    STATES, FirmwareController, LaunchCheck, activation, check_launch, check_steering, find_firmware, firmware_status, linkage, load_flight_computer,
 )
 from ember_sim.dynamics.interfaces import NEVER
 from ember_sim.sim.vehicle import compile_vehicle
-from ember_sim.spec import FirmwareSpec, LaunchSpec, PidSpec
+from ember_sim.spec import FirmwareSpec, Gimbal, LaunchSpec, PidSpec
 
 G = 9.80665
 
@@ -147,6 +148,10 @@ def test_its_loop_has_the_margins_of_the_pid_and_a_faster_derivative():
     assert ours["stable"] and theirs["stable"]
     assert theirs["gain_reduction_db"] == pytest.approx(ours["gain_reduction_db"], abs=0.2)
     assert 0.0 < theirs["delay_margin"] - ours["delay_margin"] < 0.0045
+    policy = write_cpp(steady_hand(), Surroundings(guidance("launch_attitude")), class_name="Pushing")
+    board = FirmwareController(load_flight_computer(FIRMWARE, policy), gains=(0.0, 0.0, 0.0), dt=DT, imu_rate=1660.0, baro_rate=50.0)
+    with pytest.raises(ValueError, match="analyse the policy itself"):      # the bytes that it remembers have no slope
+        loop_analysis(smooth, board, time=2.0, sweep=2)
 
 
 def test_its_pid_corrects_a_tilt_at_any_roll_angle_as_that_of_the_simulator_does():
@@ -218,6 +223,34 @@ def test_a_lean_to_any_side_is_pushed_back():
     pushed = np.array([a.turn for a in pid]) * np.tanh(2.4 / 5.0) / (2.4 / 5.0)     # less for the tanh at the end of a network
     np.testing.assert_allclose(policy(0.8), pushed, rtol=0.01, err_msg="also if it holds the attitude it had at the launch")
     np.testing.assert_allclose(policy(-0.8), -pushed, rtol=0.01, err_msg="a policy that pushes the rocket over is found out")
+
+
+# --- the linkage --------------------------------------------------------------------------------------------------------
+
+
+def test_the_flight_computer_can_make_up_for_a_linkage_that_is_off(tmp_path):
+    """With the new settings the nozzle, which is as the vehicle file says, goes where the firmware wants it."""
+    assert linkage(atlas().gimbal, FIRMWARE) is None
+    gimbal = Gimbal(pivot=0.07, zero_deg=(0.5, -0.3), travel=(1.12, 0.94))
+    folder = altered_firmware(tmp_path / "firmware")
+    change = linkage(gimbal, folder)
+    header = folder / firmware.LINKAGE
+    lines = header.read_text().splitlines()
+    assert lines[change.line - 1] == change.old == "  AxisCal cal_x_{}, cal_y_{};"
+
+    settings = [[float(v.rstrip("f")) for v in axis.split(", ")] for axis in re.findall(r"\{(.*?)\}", change.new)]
+    wanted = np.array([[0.0, 0.0], [2.0, -1.0], [-4.0, 3.0]])                   # x_deg and y_deg
+    servo = np.column_stack([center + sign * wanted[:, k] * ratio for k, (center, ratio, sign) in enumerate(settings)])
+    told = (servo - 90.0) / 6.0                                                 # what the settings so far would have been asked for
+    thrust = np.array(gimbal.zero_deg) + np.array(gimbal.travel) * told * [-1.0, 1.0]
+    np.testing.assert_allclose(thrust * [-1.0, 1.0], wanted, atol=0.005)
+
+    header.write_text(header.read_text().replace(change.old, change.new))
+    again = linkage(Gimbal(pivot=0.07, zero_deg=(0.0, 0.1), travel=(1.0, 1.0)), folder)
+    assert again.old == change.new and again.new.startswith(change.new.split(", cal_y_")[0]), "what is there already counts, and x stays"
+    header.write_text(header.read_text().replace("cal_x_", "calibration_x_"))
+    with pytest.raises(native.BuildError, match="has been rearranged"):
+        linkage(gimbal, folder)
 
 
 # --- finding and building -------------------------------------------------------------------------------------------

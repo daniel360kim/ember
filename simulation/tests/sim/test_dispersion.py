@@ -4,30 +4,79 @@ import numpy as np
 import pytest
 import torch
 
-from ember_sim.core.params import EpisodeParams
-from ember_sim.sim.dispersion import sample_dispersions
-from ember_sim.spec import Dispersion, DispersionSpec
+from ember_sim.core.params import PARAMS, EpisodeParams
+from ember_sim.geometry import build_geometry
+from ember_sim.io.v1_yaml import load_vehicle
+from ember_sim.sim.dispersion import sample_dispersions, usual_dispersions, usual_spreads
+from ember_sim.spec import Dispersion, DispersionSpec, MissionSpec
 
 
 def spec(**parameters) -> DispersionSpec:
     return DispersionSpec(parameters={k: Dispersion(**v) for k, v in parameters.items()})
 
 
+EVERYTHING = spec(**{p.name: dict(low=p.spread[0], high=p.spread[1]) for p in PARAMS})
+
+
+@pytest.fixture
+def shape(root):
+    """External shape of an example vehicle."""
+    return lambda name: build_geometry(load_vehicle(root / "configs" / "vehicles" / f"{name}.yaml").stages).geometry
+
+
+@pytest.mark.parametrize("vehicle, centre, force", [
+    ("atlas", 0.053, 0.21),         # no fins, 76 mm: 0.4 calibres and 12 percent, one standard deviation each
+    ("sparrow", 0.011, 0.10),       # fins on a tube of 42 mm: 0.15 calibres and 6 percent
+    ("calisto", 0.11, 0.21),        # fins ahead of a boat-tail, 127 mm: 0.5 calibres and 12 percent
+])
+def test_how_well_the_side_force_is_known_depends_on_the_rocket(shape, vehicle, centre, force):
+    """The limits of a uniform distribution are the square root of three standard deviations from its middle."""
+    spreads = usual_spreads(shape(vehicle))
+    assert spreads["cp_shift"] == pytest.approx((-centre, centre)) and spreads["cn_scale"] == pytest.approx((1.0 - force, 1.0 + force))
+    assert list(spreads) == [p.name for p in PARAMS]
+    assert all(spreads[p.name] == p.spread for p in PARAMS if p.name not in ("cp_shift", "cn_scale"))
+
+
+def test_the_registry_holds_the_spreads_of_a_usual_rocket(shape):
+    """Of what depends on the shape: fins on a tube, but 76 mm across."""
+    rocket = shape("sparrow")
+    wider = (value * 0.076 / rocket.ref_diameter for value in usual_spreads(rocket)["cp_shift"])
+    registry = {p.name: p.spread for p in PARAMS}
+    assert registry["cp_shift"] == pytest.approx(tuple(wider), rel=0.05) and registry["cn_scale"] == pytest.approx(usual_spreads(rocket)["cn_scale"])
+
+
+def test_usual_dispersions_vary_what_matters(shape):
+    assert usual_dispersions(shape("atlas")).parameters.keys() == {p.name for p in PARAMS}
+    usual = usual_dispersions(shape("atlas"), "recovery")
+    assert {p.name for p in PARAMS} - usual.parameters.keys() == {"chute_cd_scale", "deploy_delay"}
+    ep = sample_dispersions(usual, 500, 0)
+    assert ep.cp_shift.abs().max() > 0.05 and ep.wind_offset[:, :2].abs().max() > 2.9 and not ep.wind_offset[:, 2].any(), "the air does not rise"
+
+
+def test_the_monte_carlo_mission_of_atlas_varies_it_as_usual(root, shape):
+    """In round numbers. The wind is given and the rail stands on level ground, so these vary less."""
+    given = MissionSpec.from_yaml(root / "configs" / "missions" / "atlas-monte-carlo.yaml").dispersions.parameters
+    for name, (low, high) in usual_spreads(shape("atlas")).items():
+        if name in given and name != "wind_offset":
+            tolerance = 0.06 * (high - low)
+            assert given[name].low == pytest.approx(low, abs=tolerance) and given[name].high == pytest.approx(high, abs=tolerance), name
+
+
 def test_the_first_flight_is_nominal_and_the_others_are_not():
-    ep = sample_dispersions(DispersionSpec.typical(), 5, 1)
+    ep = sample_dispersions(EVERYTHING, 5, 1)
     nominal = EpisodeParams.nominal(1, dtype=torch.float64).data[0]
     torch.testing.assert_close(ep.data[0], nominal, rtol=0, atol=0)
     assert ((ep.data[1:] != nominal).sum(1) > 40).all()
 
 
 def test_a_flight_depends_on_the_seed_and_its_number_only():
-    few, many = (sample_dispersions(DispersionSpec.typical(), n, 7).data for n in (10, 1000))
+    few, many = (sample_dispersions(EVERYTHING, n, 7).data for n in (10, 1000))
     torch.testing.assert_close(few, many[:10], rtol=0, atol=0)
-    other = sample_dispersions(DispersionSpec.typical(), 10, 8).data
+    other = sample_dispersions(EVERYTHING, 10, 8).data
     assert (other[1:] != few[1:]).any(1).all()
     alone = sample_dispersions(spec(ca_scale=dict(low=0.9, high=1.1)), 10, 7)
     torch.testing.assert_close(alone.ca_scale, EpisodeParams(few).ca_scale, rtol=0, atol=0)
-    assert sample_dispersions(DispersionSpec.typical(), 3, -5).batch == 3
+    assert sample_dispersions(EVERYTHING, 3, -5).batch == 3
 
 
 def test_uniform_and_normal_distributions():
@@ -54,12 +103,12 @@ def test_a_fixed_parameter_is_a_correction_for_every_flight():
 
 
 def test_disabled_dispersions_change_nothing():
-    off = DispersionSpec(enabled=False, parameters=DispersionSpec.typical().parameters)
+    off = DispersionSpec(enabled=False, parameters=EVERYTHING.parameters)
     torch.testing.assert_close(sample_dispersions(off, 4).data, EpisodeParams.nominal(4, dtype=torch.float64).data)
 
 
 def test_precision_of_the_vehicle():
-    single, double = (sample_dispersions(DispersionSpec.typical(), 6, 2, dtype=d).data for d in (torch.float32, torch.float64))
+    single, double = (sample_dispersions(EVERYTHING, 6, 2, dtype=d).data for d in (torch.float32, torch.float64))
     assert single.dtype == torch.float32
     torch.testing.assert_close(single.double(), double, rtol=1e-6, atol=1e-9)
 

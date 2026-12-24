@@ -59,6 +59,10 @@ export function differenceText(e: Pick<Estimate, "unit" | "usual">, value: numbe
   return withUnit(`${difference < 0 ? "-" : "+"}${formatNumber(Math.abs(difference), 2)}`, readUnit(e));
 }
 
+/** "gimbal zero +0.5° and -0.3°": the same with the name of the parameter, and with all of its components. */
+export const namedDifference = (name: string, kind: Pick<Estimate, "unit" | "usual">, values: readonly number[]): string =>
+  `${unknownLabel(name).toLowerCase()} ${values.map((value) => differenceText(kind, value)).join(" and ")}`;
+
 /** "With 95 percent probability between -6.2 and -3.2 %. Usually within 5 %.": the numbers behind the picture of an estimate. */
 export function intervalText(e: Estimate): string {
   const { deviation, unit } = readingOf(e);
@@ -103,8 +107,8 @@ const SAID: Record<string, Said> = {
   "thrust_offset.y": ["the thrust passed * beside the axis, towards +y", "the thrust passed * beside the axis, towards -y", "the thrust passed along the axis in y"],
   "gimbal_bias.x": ["the zero of the nozzle is off by *, which turns the thrust towards +x", "the zero of the nozzle is off by *, which turns the thrust towards -x", "the zero of the nozzle is right in x"],
   "gimbal_bias.y": ["the zero of the nozzle is off by *, which turns the thrust towards +y", "the zero of the nozzle is off by *, which turns the thrust towards -y", "the zero of the nozzle is right in y"],
-  "gimbal_gain.x": ["in x the nozzle turns * further than it is told to", "in x the nozzle turns * less far than it is told to", "in x the nozzle turns as far as it is told to"],
-  "gimbal_gain.y": ["in y the nozzle turns * further than it is told to", "in y the nozzle turns * less far than it is told to", "in y the nozzle turns as far as it is told to"],
+  "gimbal_gain.x": ["in x the nozzle turns * further than the vehicle file says", "in x the nozzle turns * less far than the vehicle file says", "in x the nozzle turns as far as the vehicle file says"],
+  "gimbal_gain.y": ["in y the nozzle turns * further than the vehicle file says", "in y the nozzle turns * less far than the vehicle file says", "in y the nozzle turns as far as the vehicle file says"],
   gimbal_tau_scale: ["the servo lags * more than assumed", "the servo lags * less than assumed", "the servo lags as much as assumed"],
   gimbal_rate_scale: ["the nozzle turned * faster than assumed at most", "the nozzle turned * slower than assumed at most", "the nozzle turned as fast as assumed"],
   gimbal_backlash: ["the linkage has * more play than the vehicle file says", "the linkage has * less play than the vehicle file says", "the linkage has the play of the vehicle file"],
@@ -116,7 +120,7 @@ const SAID: Record<string, Said> = {
   "inertia_scale.x": ["the airframe is * harder to turn about x than computed", "the airframe is * easier to turn about x than computed", "the inertia about x is as computed"],
   "inertia_scale.y": ["the airframe is * harder to turn about y than computed", "the airframe is * easier to turn about y than computed", "the inertia about y is as computed"],
   "inertia_scale.z": ["the airframe is * harder to roll than computed", "the airframe is * easier to roll than computed", "the inertia about the long axis is as computed"],
-  ca_scale: ["the drag is * higher than computed", "the drag is * lower than computed", "the drag is as computed"],
+  ca_scale: ["the drag is * higher than in the vehicle file", "the drag is * lower than in the vehicle file", "the drag is as in the vehicle file"],
   cn_scale: ["the air pushes sideways * harder than computed", "the air pushes sideways * less than computed", "the air pushes sideways as computed"],
   cp_shift: ["the centre of pressure lies * closer to the nose than computed", "the centre of pressure lies * closer to the tail than computed", "the centre of pressure lies where it was computed"],
   damping_scale: ["the air slows turns * more than computed", "the air slows turns * less than computed", "the air slows turns as computed"],

@@ -7,8 +7,9 @@ import numpy as np
 import pytest
 from test_model_shapes import ARCAS_REYNOLDS, INCH, arcas_robin, basic_finner, fin_set, loads, rocket
 
-from ember_sim.aero import build_aero, centre_doubt, drag_breakdown, flow, stability_breakdown, static_coefficients
+from ember_sim.aero import build_aero, centre_doubt, drag_breakdown, flow, side_force_doubt, stability_breakdown, static_coefficients
 from ember_sim.aero.panel import PanelSystem
+from ember_sim.geometry import build_geometry
 from ember_sim.geometry.model import DragItem, VehicleGeometry
 from ember_sim.spec.vehicle import AeroOptions
 from ember_sim.validation import campaign
@@ -227,6 +228,17 @@ def test_doubt_of_the_centre_of_pressure(rockets, most):
     every = np.concatenate(list(off.values()))
     assert len(doubts) == 1 and np.sqrt(np.mean(every**2)) == pytest.approx(doubts.pop(), rel=0.25)
     assert np.abs(every).max() < most
+
+
+def test_doubt_of_the_side_force():
+    """The same for ``side_force_doubt``: slopes of rockets with fins, which fly nearly straight, and the force on bodies without
+    fins at 9 to 26 deg, which a slow one meets in every gust."""
+    bodies = [t for t in campaign.STEEP if not build_geometry(t.spec.stages).geometry.fins]
+    found = [([g for g, *_ in rockets.values()], [e[0] for e in off_the_tunnel(rockets).values()]) for rockets in (FINS_ON_A_TUBE, FINS_ON_A_BOATTAIL)]
+    found.append(([build_geometry(t.spec.stages).geometry for t in bodies], [campaign._ember_at_an_angle(t)["force"] / t.force - 1.0 for t in bodies]))
+    for shapes, errors in found:
+        doubts, every = {side_force_doubt(g) for g in shapes}, np.concatenate(errors)
+        assert len(doubts) == 1 and np.sqrt(np.nanmean(every**2)) == pytest.approx(doubts.pop(), rel=0.25)
 
 
 @pytest.mark.parametrize("mach", [0.0, 0.6])

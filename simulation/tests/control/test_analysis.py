@@ -18,7 +18,7 @@ from ember_sim.control.linearize import ATTITUDE, DRIFT, RATE, SERVO, displaced,
 from ember_sim.control.lqr import LqrController
 from ember_sim.control.pid import PidController, nozzle_for
 from ember_sim.core.integrate import rk4_step
-from ember_sim.core.math3d import quat_conj, quat_exp, quat_mul
+from ember_sim.core.math3d import quat_conj, quat_error, quat_exp, quat_mul
 from ember_sim.core.state import S
 from ember_sim.estimation.base import TruthEstimator
 from ember_sim.runs import json_safe
@@ -292,6 +292,36 @@ def test_every_estimator_can_be_analysed(estimator):
     assert real["stable"] and real["sweep_stable"].all()
     # A gyro that is 1 ms late costs about that much, and nothing else in the filters touches the loop.
     assert 0.0 < ideal["delay_margin"] - real["delay_margin"] < 0.0015
+
+
+class Remembering(Controller):
+    """PD control that also minds its last observations, each so little that together they change next to nothing."""
+
+    dt = DT
+
+    def __init__(self, observations: int, gain: float = 1.0):
+        super().__init__()
+        self.memory_size = 4 * observations
+        weights = 1e-3 * torch.randn(self.memory_size, 2, generator=torch.Generator().manual_seed(0), dtype=F64) / math.sqrt(self.memory_size)
+        weights[:4] += torch.cat([-0.8 * torch.eye(2, dtype=F64), -0.15 * torch.eye(2, dtype=F64)])
+        self.weights = gain * weights
+
+    def forward(self, nav, ref, memory):
+        tilt = -quat_error(nav.quat, ref.quat)[:, :2]
+        memory = torch.cat([2.0 * tilt, nav.omega[:, :2], memory[:, :-4]], dim=-1)
+        return nozzle_for(memory @ self.weights, 2), memory
+
+
+@pytest.mark.parametrize("estimator", ["mahony", "ekf"])
+@pytest.mark.parametrize("observations", [16, 40])
+def test_much_memory_does_not_make_a_stable_loop_unstable(smooth, estimator, observations):
+    """Behind a filter that keeps the error it started with. Without memory it is the same loop as with it."""
+    found = [linearize_loop(smooth, loop_of(smooth, Remembering(n), estimator), [2.0]).round_trip(0).scalars() for n in (1, observations)]
+    for name in ("gain_margin_db", "gain_reduction_db", "phase_margin_deg", "disc_margin"):
+        assert found[1][name] == pytest.approx(found[0][name], rel=0.01), name
+    most = 10 ** (found[1]["gain_margin_db"] / 20)
+    verdicts = [linearize_loop(smooth, loop_of(smooth, Remembering(observations, k * most), estimator), [2.0]).round_trip(0).scalars()["stable"] for k in (0.99, 1.01)]
+    assert verdicts == [True, False]
 
 
 @pytest.mark.skipif(COMPILER is None or not FIRMWARE.is_dir(), reason="needs g++ and the firmware sources")
