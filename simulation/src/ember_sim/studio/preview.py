@@ -48,7 +48,8 @@ class Previews:
         def load() -> None:
             from ..sim.mission import prepare
 
-            prepare()
+            if not self._closed.is_set():  # a server that has just been started may be ended again at once
+                prepare()
 
         self._thread.submit(load)
 

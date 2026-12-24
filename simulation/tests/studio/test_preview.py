@@ -4,8 +4,10 @@ import contextlib
 import copy
 import http.client
 import json
+import sys
 import threading
 import time
+import types
 
 import httpx
 import numpy as np
@@ -13,6 +15,7 @@ import pytest
 from studio_support import serving, until
 
 from ember_sim.dynamics import compiled
+from ember_sim.runs import RunStore
 from ember_sim.sim import vehicle as vehicle_module
 from ember_sim.sim.mission import run_mission
 from ember_sim.spec import MissionSpec, VehicleSpec
@@ -248,3 +251,21 @@ def test_the_server_stops_with_a_preview_under_way(app, mission, endless):
     assert endless.flying == 0
     flying.close()
     waiting.close()
+
+
+def test_a_server_that_is_ended_while_it_loads_does_without_the_rehearsal(tmp_path, monkeypatch):
+    loading, rehearsals = threading.Event(), []
+    server = preview.Previews(RunStore(tmp_path))
+
+    class Physics(types.ModuleType):
+        @property
+        def prepare(self):  # as if this were what takes so long
+            loading.set()
+            until(server._closed.is_set)
+            return lambda: rehearsals.append("flown")
+
+    monkeypatch.setitem(sys.modules, "ember_sim.sim.mission", Physics("mission"))
+    server.get_ready()
+    until(loading.is_set)
+    server.close()
+    assert rehearsals == []
