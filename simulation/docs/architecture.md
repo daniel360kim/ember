@@ -108,6 +108,7 @@ build_loop(vehicle, *, estimator, guidance, controller, dt=None) -> ClosedLoop
 
 # control
 build_controller(spec: ControllerSpec, vehicle, *, dt, base_dir=None) -> Controller
+Controller.orders(memory) -> Orders                                     # what it decides besides steering; see below
 build_guidance(spec: GuidanceSpec) -> Guidance
 loop_analysis(vehicle, controller, estimator=None, time=None, ...) -> dict[str, ndarray]
 
@@ -118,7 +119,7 @@ save_policy(path, controller, ...) / load_policy(path or run id)        # checkp
 # deploy
 export_policy(source, target, *, vehicle, store, ...) -> Export         # C++ for the firmware, ONNX, TorchScript; checked against torch
 FirmwareController.from_spec(FirmwareSpec, vehicle, dt=...)             # controller type "firmware"
-rehearse(mission, number=0, ...) -> Rehearsal                           # the flight computer decides everything
+rehearse(mission, number=0, ...) -> Rehearsal                           # one flight, a policy on board if wanted, and what went wrong
 
 # validation
 load_dataset() -> list[FlightCase]                                      # 16 real flights, true heights
@@ -129,6 +130,21 @@ In `RocketVecEnv.step`, `reward + cost = alive * dt`, and reaching burnout is a 
 `success`, not a termination: bootstrap from `final_obs`. The environment and `PolicyController`
 share one `PolicyInterface`, so a policy gives the same commands in training and in flight
 analysis.
+
+A controller may give orders: to open the recovery devices, which the firmware does, and to light the
+motors with the ignition event `command`, which a landing policy does. An order names the instant from
+which it counts. The flight simulator hears of it at the control tick at which it is given, and from
+then on treats it as an event like liftoff or apogee (`sim.flight.Timeline`). With the controller
+`firmware` the state machine takes the place of the apogee as a trigger, so an ordinary mission or
+Monte Carlo batch shows what it does to the parachute; `opens_parachute: false` keeps the triggers of
+the vehicle file. A flight computer is followed for as long as it may give orders: the firmware down to
+the ground, which takes about three times the computing time of a flight that is steered until burnout.
+What it believed is in the events `flight_computer` and `release` and in the channel `computer_state`,
+next to what happened.
+
+A landing policy flies in a mission as in training if the mission starts in mid-air (`launch: {mode: free,
+height: 12, velocity: [0, 0, -9]}`), the mount of the landing motor has the ignition event `command` and
+the parachute the trigger `never`.
 
 The firmware in the loop is compiled from the repository's own sources, including the sensor and
 control blocks cut out of `main.cpp`, so an edit there flies in the simulator without any copying.

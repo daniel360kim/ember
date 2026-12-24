@@ -98,6 +98,16 @@ def test_identical_flights_are_pointed_out(tmp_path):
     assert any("same parameters" in m["text"] for m in run.messages())
 
 
+def test_canopies_that_open_too_fast_are_counted(tmp_path):
+    """These open at burnout, while the rocket still climbs at more than 20 m/s."""
+    early = vehicle(stage(motors=[motor(burn=1.0)], parts=[chute("burnout", name="charge")]))
+    run = jobs.create_job(RunStore(tmp_path), "flight", mission(flights=3, vehicle=early))
+    jobs.execute(run)
+    nominal, batch = (next(m["text"] for m in run.messages() if start in m["text"]) for start in ("nominal flight", "3 of 3"))
+    assert "'charge' opens at 2" in nominal and "s before the apogee; a thin canopy may tear from 15 m/s on" in nominal
+    assert batch.startswith("3 of 3 flights open their first recovery device at more than 15 m/s") and batch.endswith("3 of them before the apogee")
+
+
 def test_the_flight_computer_runs_only_when_there_is_something_to_do(root):
     folder = root / "configs" / "missions"
     free = MissionSpec(vehicle="atlas", launch=LaunchSpec(mode="pad"))

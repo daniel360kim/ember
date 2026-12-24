@@ -144,6 +144,12 @@ Every long computation is a run (see `runs.py`).
 | `GET /api/runs/{id}/flow`, `/flow/{n}` | flow solutions: list, then *binary* `FlowSolution` |
 | `GET /api/runs/{id}/artifacts/{path}` | file |
 
+`events` are `{name, time, altitude, speed, detail}`, in order of time. Most say what happened to the rocket: `ignition`,
+`liftoff`, `rail_exit`, `burnout`, `max_speed`, `max_q`, `separation`, `apogee`, `deploy`, `landing`, `lost_control`, `no_liftoff`,
+`timeout`, `failed`. With the controller `firmware` there are two more, which say what the flight computer believed and did:
+`flight_computer`, with the state it enters as the `detail`, and `release`, its order to open the recovery devices. Of the
+numbers in `summary`, `deployment_delay` counts from the apogee to the first `deploy` and is negative if that came first.
+
 ## Control and deployment
 
 | Method, path | Returns |
@@ -152,7 +158,7 @@ Every long computation is a run (see `runs.py`).
 | `POST /api/control/gains` | gain schedule over the burn for LQR and scheduled PID |
 | `POST /api/deploy/export` | body `{run?, checkpoint?, target: "cpp"\|"onnx"\|"torchscript", class_name?}`; `{files: [{name, text or base64}], report}` |
 | `GET /api/deploy/firmware` | whether the flight computer's own code can fly here: `{source, compiler, problem}`; `problem` is null if it can |
-| `POST /api/deploy/rehearsal` | body `{run, flight?}`; that flight once more with the flight computer in charge, parachute included: `{moments: [{state, time, altitude, speed}], problems, events, summary}` |
+| `POST /api/deploy/rehearsal` | body `{run, flight?}`; that flight once more with the flight computer in charge, and what a flier should know about it: `{moments: [{state, time, altitude, speed}], problems, events, summary}` |
 | `POST /api/logs` | multipart flight log; `{path, columns, preview, guesses}` |
 
 `checkpoint` is a file name among the checkpoints of `run`, by default the best one, or without a run a `.pt` file in the

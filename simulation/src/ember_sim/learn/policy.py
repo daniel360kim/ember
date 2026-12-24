@@ -22,7 +22,7 @@ import torch
 import yaml
 from torch import Tensor, nn
 
-from ..control.base import Controller, NavState, Reference
+from ..control.base import Controller, NavState, Orders, Reference
 from ..control.linearize import reference_plant, require_gimbal
 from ..core.interp import Table1D
 from ..core.params import EpisodeParams
@@ -420,6 +420,10 @@ class PolicyController(Controller):
         action, network = self.actor(obs, network)
         command, flight = self.interface.command(action, nav, ref, flight)
         return command, torch.cat([flight, network], dim=-1)
+
+    def orders(self, memory: Tensor) -> Orders:
+        """A policy that lands lights the motor itself; see :class:`IgnitionRule`."""
+        return Orders(ignition=self.interface.lit_at(memory)) if self.interface.rule is not None else Orders()
 
 
 # --- files ---------------------------------------------------------------------------------------
