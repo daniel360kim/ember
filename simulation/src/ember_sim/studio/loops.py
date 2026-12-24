@@ -21,6 +21,7 @@ from ..spec import ControllerSpec, EnvironmentSpec, EstimatorSpec, GuidanceSpec,
 from ..spec.base import F, Spec
 from .configs import ConfigError
 from .memo import Memo
+from .simulators import simulator
 
 if TYPE_CHECKING:
     from ..control.analysis import LoopModel, RoundTrip, Surroundings
@@ -193,11 +194,10 @@ def gains(spec: LoopSpec, store: RunStore) -> dict[str, Any]:
 def fly(mission: MissionSpec, store: RunStore) -> "Flight":
     """The nominal flight of a mission, at once and without a run."""
     from ..core.params import EpisodeParams
-    from ..sim.mission import build_simulator
 
-    simulator = build_simulator(mission.model_copy(update={"controller": located(mission.controller, store)}))
-    like = simulator.vehicle.plant.mass.air_mass
-    return simulator.fly(EpisodeParams.nominal(1, device=like.device, dtype=like.dtype), seed=mission.seed)[0]
+    with simulator(mission.model_copy(update={"controller": located(mission.controller, store)})) as sim:
+        like = sim.vehicle.plant.mass.air_mass
+        return sim.fly(EpisodeParams.nominal(1, device=like.device, dtype=like.dtype), seed=mission.seed)[0]
 
 
 def compact(value: Any) -> Any:

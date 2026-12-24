@@ -1,5 +1,6 @@
 """Flights in passing: the same as those of a run, without one, and never in anybody's way."""
 
+import contextlib
 import copy
 import http.client
 import json
@@ -162,6 +163,7 @@ class Endless:
         self.flying, self.most, self.stopped = 0, 0, 0
         self.winds = []
 
+    @contextlib.contextmanager
     def __call__(self, mission):
         from ember_sim.sim.mission import build_simulator
 
@@ -185,7 +187,7 @@ class Endless:
                 self.flying -= 1
 
         real.fly = endless
-        return real
+        yield real
 
 
 @pytest.fixture

@@ -20,6 +20,7 @@ from ..runs import RunStore
 from ..spec import DispersionSpec, MissionSpec
 from . import container
 from .configs import ConfigError, buildable
+from .loops import located
 from .memo import Memo
 from .simulators import simulator, vehicle_key
 
@@ -72,7 +73,11 @@ class Previews:
         dropped = lambda: hung_up() or self._closed.is_set()  # noqa: E731
         if dropped():
             return None
-        nominal = mission.model_copy(update={"name": "", "flights": 1, "dispersions": DispersionSpec(enabled=False), "controller": self._located(mission)})
+        try:
+            controller = located(mission.controller, self._store)
+        except FileNotFoundError as e:
+            raise ConfigError.at("controller.checkpoint", str(e)) from None
+        nominal = mission.model_copy(update={"name": "", "flights": 1, "dispersions": DispersionSpec(enabled=False), "controller": controller})
         with buildable():
             key = f"{vehicle_key(mission.vehicle)} {nominal.model_dump_json(exclude={'vehicle'})}"
             compute = lambda: container.flight_message(_outline(self._fly(nominal, dropped)))  # noqa: E731
@@ -81,30 +86,19 @@ class Previews:
             except FlightStopped:
                 return None
 
-    def _located(self, mission: MissionSpec):
-        """The controller. A policy named by its run gets the path of its checkpoint, because only the server knows its folder of runs."""
-        if mission.controller.type != "policy":
-            return mission.controller
-        from ..learn.policy import checkpoint_path
-
-        try:
-            return mission.controller.model_copy(update={"checkpoint": str(checkpoint_path(mission.controller.checkpoint, self._store))})
-        except FileNotFoundError as e:
-            raise ConfigError.at("controller.checkpoint", str(e)) from None
-
     @staticmethod
     def _fly(mission: MissionSpec, dropped: Callable[[], bool]) -> "Flight":
         from ..core.params import EpisodeParams
         from ..sim.flight import FlightStopped
 
-        sim = simulator(mission)
-        like, end = sim.vehicle.plant.mass.air_mass, time.thread_time() + PATIENCE
-        try:
-            return sim.fly(EpisodeParams.nominal(1, device=like.device, dtype=like.dtype), seed=mission.seed, should_stop=lambda: dropped() or time.thread_time() > end)[0]
-        except FlightStopped:
-            if dropped():
-                raise
-            raise TooSlow(f"this flight takes more than {PATIENCE:.0f} s to compute, too long for a preview") from None
+        with simulator(mission) as sim:
+            like, end = sim.vehicle.plant.mass.air_mass, time.thread_time() + PATIENCE
+            try:
+                return sim.fly(EpisodeParams.nominal(1, device=like.device, dtype=like.dtype), seed=mission.seed, should_stop=lambda: dropped() or time.thread_time() > end)[0]
+            except FlightStopped:
+                if dropped():
+                    raise
+                raise TooSlow(f"this flight takes more than {PATIENCE:.0f} s to compute, too long for a preview") from None
 
 
 def _is_all_said(mission: MissionSpec) -> bool:

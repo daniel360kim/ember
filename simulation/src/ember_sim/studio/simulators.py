@@ -6,17 +6,19 @@ So these are kept and used again:
     geometry, motors, masses, aerodynamics   as long as the vehicle and the files it refers to stay the same
     the plant and its native code            and the air, the launch and the physics do, too
 
-Simulators of the same mission share their parts, so only one of them may fly at a time.
+Whoever flies in the server does it with one of these, and they take turns. For one thing, simulators
+share their parts. For another, this keeps flights in passing to one core.
 """
 
 from __future__ import annotations
 
 import hashlib
 import pickle
-from contextlib import suppress
+import threading
+from contextlib import contextmanager, suppress
 from functools import lru_cache, partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable
+from typing import TYPE_CHECKING, Callable, Iterator
 
 from ..spec import MissionSpec, MotorFile, VehicleSpec
 from .memo import Memo
@@ -29,14 +31,21 @@ if TYPE_CHECKING:
 
 _vehicles: Memo["Vehicle"] = Memo(4)
 _plants: Memo[tuple["Vehicle", Callable[["Plant"], "CompiledPlant"]]] = Memo(8)
+_turn = threading.Lock()
 
 
-def simulator(mission: MissionSpec) -> "FlightSimulator":
-    """What ``sim.mission.build_simulator`` returns for a mission with its vehicle inline.
+@contextmanager
+def simulator(mission: MissionSpec) -> Iterator["FlightSimulator"]:
+    """What ``sim.mission.build_simulator`` returns for a mission with its vehicle inline. Nobody else gets one in the meantime.
 
     Native code is waited for, if it has to be built, instead of flying without it meanwhile. That
     keeps to one core, and the result is the same every time.
     """
+    with _turn:
+        yield _build(mission)
+
+
+def _build(mission: MissionSpec) -> "FlightSimulator":
     import torch
 
     from ..dynamics.compiled import CompiledPlant
