@@ -123,12 +123,12 @@ def _tables(g: VehicleGeometry, options: AeroOptions, body: BodyAero, fins: list
     log_d = np.log10(body.profile.diameter)
     step = 0.05
     crossflow_mach = np.arange(0.0, body.crossflow_mach[-1] + step, step)
-    laminar, turbulent = (np.interp(crossflow_mach, body.crossflow_mach, body.crossflow[:, k]) for k in (0, 1))
     t = AeroTables(
         mach=MACH, channels=np.zeros((len(MACH), 0)), channel_sizes=[], log_re=LOG_RE, ref_area=g.ref_area, ref_diameter=g.ref_diameter,
         base_area=base_area, separation=(float(np.log10(CROSSFLOW_TRANSITION[0]) - log_d), float(np.log10(CROSSFLOW_TRANSITION[1]) - log_d)),
         strip_z=body.strip_z, strip_area=body.strip_area, strip_tilt=body.strip_tilt,
-        crossflow_step=step, crossflow=np.stack([turbulent, laminar - turbulent], axis=1),
+        strip_reach=np.stack([body.strip_z, body.profile.length - body.strip_z]) / body.onset,
+        crossflow_step=step, crossflow=np.stack([np.interp(crossflow_mach, body.crossflow_mach, c) for c in body.crossflow.T], axis=1),
         brake_area=brake_area, cp_override=options.cp_override, body=body, fin_sets=fins, parts=parts,
     )
     alike = np.zeros((0, 0))

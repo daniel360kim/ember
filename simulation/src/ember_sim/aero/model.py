@@ -99,6 +99,8 @@ class AeroForces(nn.Module):
         buffer("stations", torch.stack([torch.ones(len(t.strip_z), dtype=torch.float64), torch.as_tensor(t.strip_z)]))
         buffer("strip_area", t.strip_area.reshape(1, -1))
         buffer("strip_tilt", (t.strip_area * t.strip_tilt).reshape(1, -1))
+        buffer("from_tail", t.strip_reach[:1] ** 2)
+        buffer("from_nose", t.strip_reach[1:] ** 2)
         self.off_axis = bool(abs(t.channels[:, sum(self._cuts[:3]) - 2 : sum(self._cuts[:3])]).max() > 0)
         self.brake_area = t.brake_area
         self.fins, self.controls = t.fin_count, t.control_count
@@ -214,14 +216,19 @@ class AeroForces(nn.Module):
         attached = (body[:, :4] * size + body[:, 4:] * u).unflatten(-1, (2, 2))
         out = y @ attached * torch.sqrt(0.5 + 0.5 * size / flow.speed).unsqueeze(-1)
 
-        # Separated cross-flow on strips.
+        # Separated cross-flow on strips. With laminar separation its drag is there where the air has moved far enough
+        # across the body: the distance from the upstream end times the lateral over the axial velocity.
         side = y @ self.stations                                                 # (B, 2, N)
         side2 = (side * side).sum(1)
-        drag = self.by_crossflow_mach(torch.sqrt(side2.mean(1, keepdim=True) + _EPS) / flow.sound_speed)
-        laminar = ((self.separation_end - flow.log_re) * self.separation_inverse).clamp(0.0, 1.0)
-        level = drag[:, :1] + laminar * drag[:, 1:]
-        weight = level * (self.strip_area + flow.cosine * self.strip_tilt) * torch.sqrt(side2 + _EPS)
-        out = out + (side * weight.unsqueeze(1)) @ self.stations.T
+        turbulent, broadside, fresh, slow = self.by_crossflow_mach(
+            torch.sqrt(side2.mean(1, keepdim=True) + _EPS) / flow.sound_speed).split(1, dim=-1)
+        laminar = ((self.separation_end - flow.log_re) * self.separation_inverse).clamp(0.0, 1.0) * slow
+        moved, passed = side2 * torch.where(u > 0.0, self.from_nose, self.from_tail), u * u
+        moved = moved * moved
+        built_up = moved / (moved + passed * passed + _EPS**2)
+        weight = (1.0 - laminar) * turbulent * (self.strip_area + flow.cosine * self.strip_tilt)
+        weight = weight + laminar * (broadside + fresh * (flow.cosine * flow.cosine)) * self.strip_area * built_up
+        out = out + (side * (weight * torch.sqrt(side2 + _EPS)).unsqueeze(1)) @ self.stations.T
         if not self.fins:
             return out, None, None
         loads, roll, induced = self._fins(flow, fins, wash, y, growth, spin, deflection)

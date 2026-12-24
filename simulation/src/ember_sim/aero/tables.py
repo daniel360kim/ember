@@ -45,8 +45,9 @@ class AeroTables:
     strip_z: np.ndarray           # (N,)
     strip_area: np.ndarray        # (N,)
     strip_tilt: np.ndarray        # (N,)
+    strip_reach: np.ndarray       # (2, N) distance of the strips from the tail and from the nose, over ``BodyAero.onset``
     crossflow_step: float         # cross-flow Mach number per row of ``crossflow``
-    crossflow: np.ndarray         # (C, 2) drag with turbulent separation, and what laminar separation adds
+    crossflow: np.ndarray         # (C, 4), the columns of ``body.crossflow_table``
     fin_count: int = 0
     control_count: int = 0
     fin_normal: np.ndarray | None = None      # (2, F)

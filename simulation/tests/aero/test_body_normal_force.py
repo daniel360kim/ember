@@ -133,6 +133,47 @@ def test_body_at_large_incidence():
     assert np.abs(error).max() < 0.25 and abs(error.mean()) < 0.05
 
 
+#: Bodies alone below Mach 1: nose (diameters, shape, parameter), fineness, Mach number, diameter Reynolds number, and by
+#: incidence in degrees the coefficient K in C_N = 2 sin(a) + K (planform / reference area) sin(a)^2.
+AT_INCIDENCE = {
+    "AEDC-TR-75-125, laminar": ((2.0, "parabolic", 0.67), 10.0, 0.59, 1.0e5, {9.4: 0.19, 11.4: 0.50, 13.4: 0.67, 15.4: 0.75, 17.5: 0.85, 19.5: 0.84}),
+    "AEDC-TR-75-125, laminar again": ((2.0, "parabolic", 0.67), 10.0, 0.59, 1.33e5, {9.4: 0.47, 11.4: 0.48, 13.4: 0.58, 15.4: 0.62, 17.5: 0.75, 19.5: 0.85}),
+    "AEDC-TR-75-125, turbulent": ((2.0, "parabolic", 0.67), 10.0, 0.59, 1.4e6, {9.4: 0.51, 11.4: 0.50, 13.4: 0.53, 15.4: 0.54, 17.5: 0.545, 19.5: 0.555}),
+    "TM X-3128, laminar": ((5.0, "ogive", 0.0), 12.0, 0.6, 2.2e5, {10.0: 0.74, 12.1: 0.50, 14.1: 0.56, 16.1: 0.88, 20.1: 1.03, 24.0: 1.00, 26.2: 1.04}),
+    "TM X-3128, turbulent": ((5.0, "ogive", 0.0), 12.0, 0.6, 6.5e5, {12.1: 0.52, 14.1: 0.52, 16.1: 0.50, 20.1: 0.57, 24.0: 0.58, 26.2: 0.58}),
+    "TN D-1297, turbulent": ((3.0, "ogive", 0.0), 10.7, 0.3, 3.0e6, {10.0: 0.57, 12.0: 0.56, 15.0: 0.53, 17.5: 0.53, 20.0: 0.52, 24.0: 0.58}),
+}
+
+
+@pytest.mark.parametrize("name, tolerance", [("AEDC-TR-75-125, laminar", 0.08), ("AEDC-TR-75-125, laminar again", 0.06), ("AEDC-TR-75-125, turbulent", 0.06),
+                                             ("TM X-3128, laminar", 0.14), ("TM X-3128, turbulent", 0.06), ("TN D-1297, turbulent", 0.06)])
+def test_bodies_at_10_to_26_degrees_below_mach_one(name, tolerance):
+    """Normal force within ``tolerance`` root mean square; all readings second-hand. A laminar wake has to build up along
+    the body: with the drag of a long cylinder from the nose on, the three laminar runs were off by 18 to 27 percent.
+    Only the first two were used to choose the onset. Between Reynolds numbers of 1.6 and 4.5e5, where separation
+    turns turbulent, tunnels disagree by a factor of two in K and the model reads up to 40 percent high."""
+    (nose, shape, parameter), fineness, mach, reynolds, readings = AT_INCIDENCE[name]
+    g = rocket(nose, 1.0, fineness - nose, shape=shape, parameter=parameter)
+    alpha, k = np.radians(list(readings)), np.array(list(readings.values()))
+    planform = sum(np.trapezoid(2.0 * s.r, s.z) for s in g.segments) / DISC
+    measured = 2.0 * np.sin(alpha) + k * planform * np.sin(alpha) ** 2
+    error = static_coefficients(build_aero(g), mach, alpha, reynolds=reynolds)["cn"] / measured - 1.0
+    assert np.sqrt(np.mean(error**2)) < tolerance
+
+
+def test_a_laminar_wake_builds_up_from_the_upstream_end():
+    """At small incidence it adds next to nothing, at large incidence most of the body is behind its onset. In tail-first
+    flight the nose is the downstream end."""
+    model = build_aero(plain_tube(0.1, 1.0))
+    attached = stability_breakdown(model, 0.1)["body"]["cn_alpha"][0]
+    alpha = np.radians([4.0, 25.0])
+    c = static_coefficients(model, 0.1, alpha, reynolds=1e5)
+    extra = c["cn"] - attached * np.sin(alpha) * np.cos(0.5 * alpha)
+    assert extra[0] < 0.03 * c["cn"][0] and extra[1] > 0.4 * c["cn"][1]
+    back = static_coefficients(model, 0.1, np.pi - alpha, reynolds=1e5)
+    assert float(c["z_cp"][1]) < 0.6 and float(back["z_cp"][1]) > 0.4
+
+
 @pytest.mark.parametrize("fineness, measured", [(5, 0.74), (10, 0.82), (20, 0.91), (40, 0.98)])
 def test_cylinder_across_the_wind(fineness, measured):
     """Finite circular cylinders below the critical Reynolds number (table in White, *Fluid
