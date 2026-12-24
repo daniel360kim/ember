@@ -69,7 +69,7 @@ export interface AscentTask {
   initial_rate_deg_s: number;
   /** Start at ignition, at a random time in the burn, or both */
   start: "pad" | "flight" | "mixed";
-  /** Tilt that ends the episode as a failure [deg] */
+  /** Angle between the nose and where it should point that ends the episode as a failure [deg] */
   max_tilt_deg: number;
   /** Attitude reference */
   guidance: GuidanceSpec;
@@ -298,6 +298,8 @@ export interface Dispersion {
   low: number | number[];
   /** Upper bound; ignored for 'fixed' */
   high: number | number[] | null;
+  /** Value in the nominal flight, ignored for 'fixed'; blank leaves that as the vehicle and the weather say */
+  nominal: number | number[] | null;
 }
 
 /** What varies between flights. Keys are the names in ``core.param_defs.PARAMS``. */
@@ -370,7 +372,7 @@ export interface EvaluationSpec {
   flights: number;
   /** Largest initial tilt [deg] */
   initial_tilt_deg: number;
-  /** Tilt that counts as loss of control [deg] */
+  /** Angle between the nose and where it should point beyond which a rocket is not held any more [deg] */
   max_tilt_deg: number;
   /** Random seed */
   seed: number;

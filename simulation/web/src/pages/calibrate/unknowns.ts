@@ -4,6 +4,7 @@ import { isSteered } from "../../domain/controllers";
 import { parameterUnit } from "../../domain/parameters";
 import { formatNumber } from "../../lib/format";
 import { displayUnit, unitLabel } from "../../lib/units";
+import { AVERAGE_THRUST } from "./calibration";
 
 /** What a calibration can find out, what this log says something about, and what to look for first. */
 
@@ -29,8 +30,8 @@ const one = (parameter: string, label: string, about: string, asks: string[] = [
 const ALL: UnknownGroup[] = [
   {
     id: "motor", title: "Motor", unknowns: [
-      one("thrust_scale", "Thrust", "How hard the motor pushes, all along its burn. Two motors of one type differ by some percent."),
-      one("burn_time_scale", "Burn time", "How long it burns, for the same total impulse."),
+      one("thrust_scale", "Total impulse", "All of its push, thrust times time. Two motors of one type differ by some percent."),
+      one("burn_time_scale", "Burn time", "How long it burns. With the same total impulse, a motor that burns longer pushes less."),
       one("propellant_mass_scale", "Propellant mass", "What the motor loses while it burns. Scales tell it better, before and after the flight."),
       one("thrust_misalign", "Thrust misalignment", "The motor points askew. A nozzle whose zero is off does the same."),
       one("thrust_offset", "Thrust off the axis", "The motor sits beside the axis of the rocket."),
@@ -141,7 +142,7 @@ export function kindOf(name: string, parameters: readonly ParameterInfo[] | null
   return { unit: known?.unit ?? "", usual: known?.nominal ?? 0 };
 }
 
-const LABELS = new Map(ALL.flatMap((g) => g.unknowns).map((u) => [u.parameter, u.label]));
+const LABELS = new Map([...ALL.flatMap((g) => g.unknowns).map((u) => [u.parameter, u.label] as const), [AVERAGE_THRUST, "Average thrust"]]);
 
 /** Whether an episode parameter belongs to a group. */
 export const isIn = ({ unknowns }: UnknownGroup, parameter: string): boolean => unknowns.some((u) => u.parameter === parameter);

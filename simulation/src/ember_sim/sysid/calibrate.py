@@ -72,6 +72,7 @@ class Calibration:
     before: np.ndarray                  # (N,) what the instruments would have shown with nominal parameters
     after: np.ndarray                   # with calibrated ones
     possible: np.ndarray                # (S, N) what they may have shown, given all that is still uncertain
+    flown: float                        # m, how high the calibrated rocket itself gets
     bend: float                         # how far the simulation departs from a straight line within the uncertainty, as a fraction of the change
     chance: float | None                # see :func:`_chance`
     notes: list[Note] = field(default_factory=list)
@@ -141,8 +142,9 @@ class Calibration:
             What the parameters cannot explain, as far as the record shows it: ``strength`` of every process and how long it lasts
             (``time``, s). ``force`` is a fraction of the force on the rocket, ``vents`` one of the dynamic pressure, the others are in SI units.
         ``apogee``
-            As the instrument shows it: ``recorded``, ``before``, ``after``; and what is possible given the window, the median
-            ``expected`` and the band ``low`` to ``high`` that holds 90 percent. Null if the record or the comparison ends before.
+            As the instrument shows it: ``recorded``, ``before``, ``after``. ``flown`` is how high the calibrated rocket itself gets, which
+            differs from the last by the errors of the instrument. If the window ends before the top, also what it foretells for the instrument:
+            the median ``expected`` and the band ``low`` to ``high`` that holds 90 percent. Null if the record or the comparison ends before.
         ``notes``
             ``[{key, text}]``, what the user should know.
         ``log``, ``window``, ``horizon``, ``iterations``, ``converged``
@@ -191,9 +193,11 @@ class Calibration:
         e, rows = self.experiment, _height(self.experiment)
         if rows is None or e.unseen >= _NEXT_TO * (recorded := float(e.record[rows].max())):
             return None
-        low, expected, high = np.percentile(self.possible[:, rows].max(axis=1), [5, 50, 95])
-        return {"recorded": recorded, "before": float(self.before[rows].max()), "after": float(self.after[rows].max()),
-                "low": float(low), "expected": float(expected), "high": float(high)}
+        out = {"recorded": recorded, "before": float(self.before[rows].max()), "after": float(self.after[rows].max()), "flown": self.flown}
+        if not e.fitted[rows][e.record[rows].argmax()]:     # otherwise the record leaves no question of what the instrument has shown
+            low, expected, high = np.percentile(self.possible[:, rows].max(axis=1), [5, 50, 95])
+            out.update(low=float(low), expected=float(expected), high=float(high))
+        return out
 
 
 def _height(e: Experiment) -> slice | None:
@@ -237,9 +241,10 @@ def _judge(e: Experiment, result: Fit, low: np.ndarray, high: np.ndarray) -> Cal
     mirrored[np.diag_indices(n)] *= -1.0
     days = np.clip(rng.standard_normal((_DAYS, len(low))), low, high)
     days[:, :n] = 0.0
-    shown = e.show(np.vstack([np.zeros_like(result.z), result.z, np.clip(mirrored, low, high), days, draws]))
-    before, after, reflections, usual, possible = np.split(shown, np.cumsum([1, 1, n, _DAYS]))
-    before, after = before[0], after[0]
+    rows = np.vstack([np.zeros_like(result.z), result.z, np.clip(mirrored, low, high), days, draws])
+    flights = e.fly(rows)
+    before, after, reflections, usual, possible = np.split(e.show(rows, flights), np.cumsum([1, 1, n, _DAYS]))
+    before, after, calibrated = before[0], after[0], flights[1]
 
     record, inside = e.record[e.fitted], e.fitted
     good = np.isfinite(possible).all(axis=1)
@@ -253,7 +258,8 @@ def _judge(e: Experiment, result: Fit, low: np.ndarray, high: np.ndarray) -> Cal
         possible[:, a:b] += sum(path @ courses[name] for name, path in paths.items()).T
 
     estimates = [_estimate(u, result, k) for k, u in enumerate(e.unknowns)]
-    out = Calibration(e, result, estimates[:n], estimates[n:n + len(e.instruments)], _inseparable(e, result), before, after, possible, bend, _chance(e, usual), list(e.notes))
+    flown = float(calibrated.data["altitude"].max()) if calibrated is not None else math.nan
+    out = Calibration(e, result, estimates[:n], estimates[n:n + len(e.instruments)], _inseparable(e, result), before, after, possible, flown, bend, _chance(e, usual), list(e.notes))
     best, mirrored_costs = float(result.costs(result.z, record - after[inside])), result.costs(mirrored, record - reflections[:, inside])
     ambiguous = [u.name for k, u in enumerate(e.episode) if abs(result.z[k]) > 1.0 and mirrored_costs[k] < best + 2.0]
     if ambiguous:
@@ -395,14 +401,16 @@ def _save_flights(run: Run, flights: list[Flight]) -> None:
 
 
 def _summary(c: Calibration) -> dict[str, Any]:
-    held_out = c.misfit(c.after, fitted=False)
+    def misfits(fitted: bool) -> dict[str, Any]:
+        before = c.misfit(c.before, fitted=fitted)
+        return {name: {"before": before[name], "after": rms, "unit": QUANTITIES[name].unit} for name, rms in c.misfit(c.after, fitted=fitted).items()}
+
     out = {
-        "parameters": {e.unknown.name: {"value": e.value, "deviation": e.deviation} for e in c.estimates},
-        "misfit": {name: {"before": c.misfit(c.before, fitted=True)[name], "after": rms} for name, rms in c.misfit(c.after, fitted=True).items()},
-        "converged": c.fit.converged, "dispersions": c.dispersions.model_dump(mode="json")["parameters"],
+        "parameters": {e.unknown.name: {"value": e.value, "deviation": e.deviation, "unit": e.unknown.unit} for e in c.estimates},
+        "misfit": misfits(True), "converged": c.fit.converged, "dispersions": c.dispersions.model_dump(mode="json")["parameters"],
     }
-    if held_out:
-        out["held_out"] = {name: {"before": c.misfit(c.before, fitted=False)[name], "after": rms} for name, rms in held_out.items()}
+    if held_out := misfits(False):
+        out["held_out"] = held_out
     if (apogee := c.apogee()) is not None:
         out["apogee"] = apogee
     return out

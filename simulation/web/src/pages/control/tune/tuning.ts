@@ -4,7 +4,8 @@ import { modelShape } from "../../../form/schema";
 import { formatNumber } from "../../../lib/format";
 import type { UnitMeta } from "../../../lib/units";
 import type { Range } from "../../../ui/number";
-import { judged, percent, SURE, type Against } from "../compare/ranking";
+import { angleOf } from "../compare/comparison";
+import { ANGLES, heldText, judged, percent, SURE, type Against } from "../compare/ranking";
 import { environmentOf, launchOf, type Conditions } from "../conditions";
 import { designText } from "../design/kinds";
 import type { Design } from "../page";
@@ -101,11 +102,19 @@ export interface TuneSummary {
   controller: ControllerSpec;
   gains: Record<string, { before: number; after: number; low: number; high: number }>;
   objective: Partial<Record<When, number>>;
+  /** Angle beyond which a rocket was not held any more. */
+  held_within_deg: number;
   contenders: Partial<Record<When, Record<string, number | null>>>;
   margins: Record<When, Record<string, number | null>>;
 }
 
-export const tuneSummary = (summary: Record<string, unknown>): TuneSummary | null => (summary.controller && summary.gains ? (summary as unknown as TuneSummary) : null);
+/** The summary of a run of this kind; null while it is not over. Older ones do not say the angle, which was the usual one, and have another name for the share of flights held. */
+export function tuneSummary(summary: Record<string, unknown>): TuneSummary | null {
+  if (!summary.controller || !summary.gains) return null;
+  const found = { held_within_deg: 45, ...summary } as unknown as TuneSummary;
+  const contenders = Object.entries(found.contenders).map(([when, { success_rate, ...numbers }]) => [when, success_rate === undefined ? numbers : { held_rate: success_rate, ...numbers }]);
+  return { ...found, contenders: Object.fromEntries(contenders) as TuneSummary["contenders"] };
+}
 
 /** "Kp 0.47, Ki 0.15, Kd 0.12" */
 export const gainsText = (gains: TuneSummary["gains"], label: (field: string) => string): string => Object.entries(gains).map(([field, { after }]) => `${label(field)} ${formatNumber(after, 2)}`).join(", ");
@@ -135,9 +144,11 @@ const DEGREES: UnitMeta = { unit: "deg" };
 const PERCENT: UnitMeta = { unit: "", display_unit: "%", display_scale: 100 };
 
 const FLOWN: Kind[] = [
-  { id: "success_rate", label: "Held until burnout", unit: PERCENT, better: 1, hint: "Share of the flights of the final test in which the rocket did not turn over" },
+  { id: "held_rate", label: "Held", unit: PERCENT, better: 1, hint: "" },
   { id: "tilt_rms_deg", label: "RMS tilt, usual flight", unit: DEGREES, better: -1, hint: "Half of the flights had less" },
   { id: "tilt_rms_p95_deg", label: "RMS tilt, bad flight", unit: DEGREES, better: -1, hint: "One flight in twenty had more" },
+  { id: "error_rms_deg", label: "RMS attitude error, usual flight", unit: DEGREES, better: -1, hint: "Of the angle between the nose and where the guidance wants it. Half of the flights had less" },
+  { id: "error_rms_p95_deg", label: "RMS attitude error, bad flight", unit: DEGREES, better: -1, hint: "One flight in twenty had more" },
   { id: "gimbal_speed_deg_s", label: "Work of the servos", unit: { unit: "deg/s" }, better: -1, hint: "Mean speed of the nozzle in the usual flight. Less saves battery and gears." },
 ];
 
@@ -152,20 +163,24 @@ const MARGINS: Kind[] = [
 const SLIGHT = 0.02;
 
 /** The numbers of a search side by side. `versus`: the new gains against the old ones in the final test, once that is known. */
-export function comparisonRows({ contenders, margins }: TuneSummary, versus: Against | null): { flown: Row[]; margins: Row[] } {
+export function comparisonRows({ contenders, margins, held_within_deg: within }: TuneSummary, versus: Against | null): { flown: Row[]; margins: Row[] } {
   const rows = (kinds: Kind[], from: Partial<Record<When, Record<string, number | null>>>, isChance: (id: string) => boolean) =>
     kinds.map(({ better, ...kind }): Row => {
       const [before, after] = [from.before?.[kind.id] ?? null, from.after?.[kind.id] ?? null];
       const change = before === null || after === null ? 0 : (after - before) * better;
-      const verdict = Math.abs(change) <= (kind.id === "success_rate" ? 0 : SLIGHT * Math.abs(before ?? 0)) ? null : isChance(kind.id) ? "chance" : change > 0 ? "better" : "worse";
+      const verdict = Math.abs(change) <= (kind.id === "held_rate" ? 0 : SLIGHT * Math.abs(before ?? 0)) ? null : isChance(kind.id) ? "chance" : change > 0 ? "better" : "worse";
       return { ...kind, before, after, verdict };
     });
-  return { flown: contenders.before ? rows(FLOWN, contenders, (id) => versus !== null && byChance(versus, id)) : [], margins: rows(MARGINS, margins, () => false) };
+  const { before } = contenders;
+  const angle = angleOf(before ?? {});
+  const held = { label: angle === "tilt" ? "Held upright" : "Held on course", hint: heldText(angle, within) };
+  const flown = FLOWN.filter(({ id }) => before && id in before).map((kind) => (kind.id === "held_rate" ? { ...kind, ...held } : kind));
+  return { flown: before ? rows(flown, contenders, (id) => versus !== null && byChance(versus, id)) : [], margins: rows(MARGINS, margins, () => false) };
 }
 
 /** Whether luck would do as an explanation: a test on the flights that only one held, or on those in which one was better than the other. */
 function byChance(versus: Against, id: string): boolean {
-  if (id === "success_rate") return versus.chance >= SURE;
+  if (id === "held_rate") return versus.chance >= SURE;
   const difference = versus.difference(id);
   return difference !== null && Math.abs(difference.betterShare - 0.5) < 0.98 / Math.sqrt(versus.both);
 }
@@ -174,10 +189,10 @@ function byChance(versus: Against, id: string): boolean {
 export function outcomeText({ gains, contenders: { before, after }, margins }: TuneSummary, versus: Against | null): { tone: "ok" | "warn" | "neutral"; title: string; text: string } {
   if (Object.values(gains).every((g) => g.before === g.after)) return { tone: "neutral", title: "The old gains stay", text: "The search found nothing better than the gains it started from." };
   if (!before || !after || !versus) return { tone: "neutral", title: "New gains, not tested", text: "The search was stopped before it could compare its result with the old gains." };
-  const [holds, held] = [after.success_rate ?? 0, before.success_rate ?? 0];
+  const [holds, held] = [after.held_rate ?? 0, before.held_rate ?? 0];
   const flights = holds === held ? `Both hold ${percent(holds)} of the flights.` : `The new gains hold ${percent(holds)} of the flights, the old ones ${percent(held)}${versus.chance < SURE ? "" : ", which could be chance"}.`;
-  const tilt = versus.difference("tilt_rms_deg");
-  const calm = !tilt ? "" : tilt.low <= 0 && tilt.high >= 0 ? " Where both hold, the tilt is about the same." : ` Where both hold, the new ones tilt ${formatNumber(Math.abs(tilt.mean), 2)}° ${tilt.mean < 0 ? "less" : "more"} on average.`;
+  const angle = versus.difference(`${versus.angle}_rms_deg`);
+  const calm = !angle ? "" : ` Where both hold, the ${ANGLES[versus.angle]} is ${angle.low <= 0 && angle.high >= 0 ? "about the same" : `${formatNumber(Math.abs(angle.mean), 2)}° ${angle.mean < 0 ? "less" : "more"} on average with the new ones`}.`;
   // The search looks at flights only. A loop that is unstable for a moment may well hold them all, but people should know.
   const [now, then] = [margins.after, margins.before].map((m) => 1 - (m.stable_share ?? 1)) as [number, number];
   const loop = now > then ? ` The loop of the nominal rocket is unstable for longer, though: ${percent(now)} of the burn instead of ${percent(then)}.` : "";

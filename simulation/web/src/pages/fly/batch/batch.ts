@@ -14,8 +14,8 @@ export const OUTCOMES: Record<Outcome, { label: string; tone: Tone }> = {
   timeout: { label: "Still in the air", tone: "warn" }, ended: { label: "Ended early", tone: "neutral" }, failed: { label: "Not computed", tone: "danger" },
 };
 
-/** Mirrors SUCCESSFUL in ember_sim.sim.statistics. */
-export const isSuccess = (outcome: Outcome): boolean => outcome === "landed" || outcome === "ended";
+/** Nothing went wrong for as long as the flight was followed; mirrors WENT_WELL in ember_sim.sim.statistics. */
+export const wentWell = (outcome: Outcome): boolean => outcome === "landed" || outcome === "ended";
 
 export interface BatchFlight {
   /** 0 is the nominal one. */
@@ -32,7 +32,7 @@ export const numberOf = ({ row }: BatchFlight, name: string): number => (typeof 
 export function failuresFirst(rows: readonly FlightRow[], saved: readonly number[]): BatchFlight[] {
   const kept = new Set(saved);
   const flights = rows.map((row, n): BatchFlight => ({ n, row, saved: kept.has(n) }));
-  return [...flights.filter((f) => !isSuccess(f.row.outcome)), ...flights.filter((f) => isSuccess(f.row.outcome))];
+  return [...flights.filter((f) => !wentWell(f.row.outcome)), ...flights.filter((f) => wentWell(f.row.outcome))];
 }
 
 // --- bands over time ----------------------------------------------------------------------------------
@@ -96,11 +96,11 @@ export function parameterName(parameter: string, component: Influence["component
   return `${name}, ${component === "magnitude" ? "size" : ((AXES[parameter] ?? ["x", "y", "z"])[component] ?? component + 1)}`;
 }
 
-/** What influences can be asked about, the most telling first. */
-export function questionsOf(influences: Record<string, Influence[]>): { value: string; label: string }[] {
-  const order = ["success", "max_tilt", "apogee", "landing_speed", "drift", "max_speed", "rail_exit_speed"];
+/** What influences can be asked about, the most telling first. `land`: the flights were followed down to the ground. */
+export function questionsOf(influences: Record<string, Influence[]>, land: boolean): { value: string; label: string }[] {
+  const order = ["went_well", "max_tilt", "apogee", "landing_speed", "drift", "max_speed", "rail_exit_speed"];
   const rank = (name: string) => (order.indexOf(name) + order.length + 1) % (order.length + 1);
-  return Object.keys(influences).sort((a, b) => rank(a) - rank(b)).map((value) => ({ value, label: value === "success" ? "Landing safely" : figureOf(value).label }));
+  return Object.keys(influences).sort((a, b) => rank(a) - rank(b)).map((value) => ({ value, label: value !== "went_well" ? figureOf(value).label : land ? "Landing safely" : "Going well" }));
 }
 
 /** A parameter of one flight, and where in the range of the batch it lies. */

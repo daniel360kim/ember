@@ -37,7 +37,7 @@ export function Comparison({ runs, schema, onRemove }: ComparisonProps) {
           <tr>
             <th scope="col">Training</th>
             <th scope="col" className={styles.right} {...tip("Of the best policy. The PID on the same flights in brackets.")}>Cost</th>
-            <th scope="col" className={styles.right}>Held</th>
+            <th scope="col" className={styles.right}>{main.training?.task.type === "landing" ? "Landed" : "Held"}</th>
             <th scope="col" className={styles.right} {...tip("Largest tilt that 19 of 20 flights stay below")}>Tilt</th>
             <th scope="col" className={styles.right} {...tip("Control steps of all rockets until it was as good as the PID")}>Beats the PID after</th>
             <th scope="col" className={styles.right}>Trained for</th>

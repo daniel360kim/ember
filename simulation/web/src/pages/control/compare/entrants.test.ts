@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 import schemas from "../../../../mock/fixtures/schemas.json";
 import type { EvaluationSpec } from "../../../api/specs";
 import type { ControllerSpec, JsonSchema, RunInfo } from "../../../api/types";
+import { between } from "../../../domain/parameters";
 import { emptyValue, fits, modelShape } from "../../../form/schema";
 import { conditionsOf, FIRST_CONDITIONS } from "../conditions";
 import type { Design } from "../page";
@@ -50,7 +51,7 @@ test("names a comparison after who takes part", () => {
 
 test("an earlier comparison can be set up again as it was, whatever is on the page now", () => {
   const settings = { ...FIRST_COMPARISON, flights: 320, tiltDeg: 5, lostDeg: 30 };
-  const conditions = { ...FIRST_CONDITIONS, wind: 6, turbulence: 0, rod: 2.4, dispersions: { enabled: true, parameters: { thrust_scale: { distribution: "uniform" as const, low: 0.9, high: 1.1 } } } };
+  const conditions = { ...FIRST_CONDITIONS, wind: 6, turbulence: 0, rod: 2.4, dispersions: { enabled: true, parameters: { thrust_scale: between(0.9, 1.1) } } };
   const chosen = entrantsFor(mission!, design, [saved("soft", { ...pid, kp: 0.5 } as ControllerSpec)], []).flatMap((g) => g.entrants).slice(0, 3);
   const first = compareConfig(settings, chosen, design, conditions, evaluate!) as EvaluationSpec;
   const again = repeated(first);

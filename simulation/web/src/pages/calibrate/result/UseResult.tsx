@@ -11,8 +11,8 @@ import { Button, Checkbox, CheckIcon, Dialog, tip, toast, useCommands } from "..
 import { usePage as useControl } from "../../control/page";
 import { setMission, startFrom, useSetup as useFlight } from "../../fly/page";
 import styles from "../calibrate.module.css";
-import { useCalibration, type Calibration, type CalibrationConfig, type ParameterEstimate } from "../calibration";
-import { groupsOf, isIn, unknownLabel } from "../unknowns";
+import { AVERAGE_THRUST, estimatesOf, useCalibration, type Calibration, type CalibrationConfig, type ParameterEstimate } from "../calibration";
+import { groupsOf, isIn, unknownLabel, type UnknownGroup } from "../unknowns";
 import { listed, namedDifference } from "../words";
 import { corrections, isLeft, lasting, missionWith, remainders, withoutCorrections } from "./takeover";
 import { asSeenFrom, isOutdated, missingIn, withChanges } from "./vehicle";
@@ -39,7 +39,7 @@ export function UseResult({ run }: { run: RunInfo }) {
   );
 }
 
-/** "thrust -4.7 %, gimbal zero +0.5° and -0.3°" */
+/** "total impulse -4.7 %, gimbal zero +0.5° and -0.3°" */
 function inShort(estimates: readonly ParameterEstimate[]): string {
   const parts = [...new Set(estimates.map((e) => e.parameter))].map((name) => estimates.filter((e) => e.parameter === name));
   return parts.map((own) => namedDifference(own.length > 1 ? own[0]!.parameter : own[0]!.name, own[0]!, own.map((e) => e.value))).join(", ");
@@ -116,6 +116,8 @@ function IntoVehicle({ draft, result, found, onDone }: { draft: VehicleSpec; res
   const [left, setLeft] = useState<readonly string[]>([]);
   const chosen = missing.filter((change) => !groupsOf(change.parameters).some(({ id }) => left.includes(id)));
   const next = withChanges(draft, chosen);
+  // Of the motor also what comes of it: the thrust, which is what the design page shows.
+  const about = (group: UnknownGroup) => estimatesOf(result).filter(({ parameter }) => (isIn(group, parameter) && names.includes(parameter)) || (group.id === "motor" && parameter === AVERAGE_THRUST));
   const change = () => {
     vehicle.edit(next!);
     const moved = found.filter((e) => chosen.some((c) => c.parameters.includes(e.parameter)));
@@ -140,7 +142,7 @@ function IntoVehicle({ draft, result, found, onDone }: { draft: VehicleSpec; res
       choice={groups.map((group) => (
         <Checkbox
           key={group.id}
-          label={`${group.title}: ${inShort(found.filter(({ parameter }) => isIn(group, parameter) && names.includes(parameter)))}`}
+          label={`${group.title}: ${inShort(about(group))}`}
           checked={!left.includes(group.id)}
           onChange={(on) => setLeft(on ? left.filter((id) => id !== group.id) : [...left, group.id])}
         />

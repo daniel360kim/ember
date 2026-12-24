@@ -26,6 +26,8 @@ export interface Figures {
 
 /** What a training says about itself so far. Everything is missing until its first evaluation. */
 export interface TrainingResult {
+  /** What a flight has to be to count as a success; older trainings do not say. */
+  goal?: "held" | "landed";
   best?: Figures & { iteration: number };
   /** Others on the same flights. */
   reference?: { unguided: Figures; pid: Figures };
@@ -35,6 +37,9 @@ export interface TrainingResult {
 }
 
 export const resultOf = (info: Pick<RunInfo, "summary">): TrainingResult => info.summary as TrainingResult;
+
+/** How many flights of its evaluation the best policy brings through: "97.2 % held". */
+export const successText = ({ best, goal }: TrainingResult): string => (best ? `${percentText(best.success_rate)} % ${goal ?? "reach the goal"}` : "");
 
 export interface Evaluation extends Figures {
   iteration: number;

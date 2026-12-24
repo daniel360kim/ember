@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, Any, Union
 import numpy as np
 
 from ..core.constants import G0
-from ..spec import DispersionSpec, EnvironmentSpec, EstimatorSpec, LaunchSpec, LqrSpec, MissionSpec, NoController, PidSpec, SimulationSpec, Turbulence, VehicleSpec
+from ..spec import CalibrationSpec, DispersionSpec, EnvironmentSpec, EstimatorSpec, LaunchSpec, LqrSpec, MissionSpec, NoController, PidSpec, SimulationSpec, Turbulence, VehicleSpec
 from ..spec.base import F, Spec
 
 if TYPE_CHECKING:
@@ -73,6 +73,11 @@ def example_log(spec: ExampleSpec, *, base_dir: str | Path | None = None) -> Exa
     readings, label = _Readings(flight, vehicle), _LABEL + json.dumps({"vehicle": vehicle.name, "parameters": different})
     name = re.sub(r"[^\w .()+-]", "_", vehicle.name).strip(". ")[:80] or "vehicle"
     return ExampleLog(f"{name} simulated.bin", _flight_computer(readings, label)) if steered else ExampleLog(f"{name} simulated.csv", _altimeter(readings, label))
+
+
+def example_for(study: CalibrationSpec) -> ExampleLog:
+    """The log that a calibration of an example asks for: of its vehicle, from its guide, on its day. ``tools/example_logs.py`` keeps those that are shipped."""
+    return example_log(ExampleSpec(vehicle=study.vehicle, environment=study.environment, launch=study.launch))
 
 
 def _fly(spec: ExampleSpec, different: dict[str, Any], steered: bool, folder: Path) -> "Flight":

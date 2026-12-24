@@ -134,7 +134,7 @@ function dropFile(event: DragEvent): void {
   void openLog(file);
 }
 
-/** "thrust -4.7 %, drag +16 %" */
+/** "total impulse -4.7 %, drag +16 %" */
 function resultText({ summary }: RunInfo, known: ParameterInfo[] | null): string {
   const found = calibrationSummary(summary);
   return found && known ? Object.entries(found.parameters).slice(0, 3).map(([name, { value }]) => `${unknownLabel(name).toLowerCase()} ${differenceText(kindOf(name, known), value)}`).join(", ") : "";

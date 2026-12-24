@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 import schemas from "../../../../mock/fixtures/schemas.json";
 import type { VehicleSpec } from "../../../api/specs";
 import type { JsonSchema } from "../../../api/types";
+import { between } from "../../../domain/parameters";
 import { compassPoint } from "../../../domain/weather";
 import { defaultMission, forVehicle, launchText, problemsOf, suggestedName, variableGroups, withFlights, type Mission } from "./mission";
 
@@ -41,7 +42,7 @@ test("a batch varies as usual, and keeps what somebody has chosen", () => {
   expect(variableGroups(batch, sparrow)).toEqual(["motor", "mass", "aero", "air", "launch", "recovery"]);
   // Nothing was chosen in the settings of an older Studio.
   expect(withFlights({ ...batch, flights: 1, dispersions: { enabled: true, parameters: {} } }, 100).dispersions).toBeNull();
-  const own: Mission = { ...batch, flights: 1, dispersions: { enabled: true, parameters: { thrust_scale: { distribution: "uniform", low: 0.9, high: 1.1 } } } };
+  const own: Mission = { ...batch, flights: 1, dispersions: { enabled: true, parameters: { thrust_scale: between(0.9, 1.1) } } };
   expect(withFlights(own, 50).dispersions).toBe(own.dispersions);
   expect(variableGroups(defaultMission(schema, atlas, 1), atlas)).toContain("sensor");
   expect(variableGroups(defaultMission(schema, vehicle("Bare", true, false), 1), vehicle("Bare", true, false))).not.toContain("recovery");
@@ -59,7 +60,7 @@ test("says beforehand what the job would refuse", () => {
   // An entry that has just been added to a table has blank fields.
   const gust = { altitude: null as unknown as number, thickness: 30, speed: 5, from_deg: 270 };
   expect(paths({ environment: { ...mission.environment, gusts: [{ ...gust, altitude: 20 }, gust] } })).toEqual(["environment.gusts.1.altitude"]);
-  const crossed = { enabled: true, parameters: { wind_offset: { distribution: "uniform" as const, low: [-1, 2, 0], high: [1, 1, 0] } } };
+  const crossed = { enabled: true, parameters: { wind_offset: between([-1, 2, 0], [1, 1, 0]) } };
   expect(paths({ dispersions: crossed, flights: 20 })).toEqual(["dispersions.parameters.wind_offset.high"]);
   expect(paths({ dispersions: crossed })).toEqual([]); // one flight is the nominal one
   // None of this concerns a vehicle that cannot be steered.

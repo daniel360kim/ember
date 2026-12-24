@@ -92,7 +92,7 @@ export function summaryOf(rows: readonly MetricsRow[]): RunInfo["summary"] {
   const best = rows.filter((r) => typeof r.eval_cost === "number").reduce((a, b) => ((b.eval_cost as number) < (a.eval_cost as number) ? b : a));
   const of = (name: string) => best[`eval_${name}`] as number;
   return {
-    success_rate: of("success_rate"), cost: of("cost"), tilt_mean_deg: of("tilt_mean"), tilt_p95_deg: of("tilt_p95"), iterations: last.iteration, env_steps: last.env_steps, minutes: (last.wall_time as number) / 60,
+    goal: "held", success_rate: of("success_rate"), cost: of("cost"), tilt_mean_deg: of("tilt_mean"), tilt_p95_deg: of("tilt_p95"), iterations: last.iteration, env_steps: last.env_steps, minutes: (last.wall_time as number) / 60,
     best: { iteration: best.iteration, cost: of("cost"), success_rate: of("success_rate"), tilt_mean: of("tilt_mean"), tilt_p95: of("tilt_p95"), tilt_final: of("tilt_final") }, reference: REFERENCE,
   };
 }

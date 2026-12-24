@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import type { VehicleSpec } from "../../../api/specs";
 import type { ParameterInfo } from "../../../api/types";
+import { between, correctionsIn, fixed } from "../../../domain/parameters";
 import type { Mission } from "../../fly/setup/mission";
 import type { ParameterEstimate, VehicleChange } from "../calibration";
 import { corrections, missionWith, remainders, withoutCorrections } from "./takeover";
@@ -16,13 +17,16 @@ const found = (name: string, value: number, deviation: number, component = 0, of
 const estimates = [found("thrust_scale", 0.95, 0.01), found("gimbal_gain.y", 1.2, 0.05, 1), found("wind_offset.east", 2, 0.5, 0, true)];
 
 test("corrections hold for the rocket, and leave the day out", () => {
-  expect(corrections(estimates, parameters)).toEqual({ thrust_scale: { distribution: "fixed", low: 0.95, high: null }, gimbal_gain: { distribution: "fixed", low: [1, 1.2], high: null } });
+  expect(corrections(estimates, parameters)).toEqual({ thrust_scale: fixed(0.95), gimbal_gain: fixed([1, 1.2]) });
 });
 
-test("a batch varies by what is left open, and as usual where nothing was found", () => {
+test("a batch varies by what is left open around what was found, and as usual where nothing was", () => {
   const { thrust_scale: thrust, gimbal_gain: gain } = remainders(estimates, parameters);
-  expect(thrust).toEqual({ distribution: "normal", low: 0.93, high: 0.97 });
-  expect(gain).toEqual({ distribution: "normal", low: [0.9, 1.1], high: [1.1, 1.3] });
+  expect(thrust).toEqual({ distribution: "normal", low: 0.93, high: 0.97, nominal: 0.95 });
+  expect(gain).toEqual({ distribution: "normal", low: [0.9, 1.1], high: [1.1, 1.3], nominal: [1, 1.2] });
+  expect(correctionsIn({ enabled: true, parameters: remainders(estimates, parameters) }).parameters).toEqual(corrections(estimates, parameters)); // its nominal flight
+  const standing = { ...estimates[0]!, value: 1, usual: 1 }; // in the vehicle, which the nominal flight has as it is
+  expect(remainders([standing], parameters)).toEqual({ thrust_scale: { distribution: "normal", low: 0.98, high: 1.02, nominal: null } });
 });
 
 test("the mission goes on from the one that is set", () => {
@@ -31,12 +35,12 @@ test("the mission goes on from the one that is set", () => {
   const one = missionWith(mission, vehicle, corrections(estimates, parameters), parameters, false);
   expect(one).toMatchObject({ flights: 1, dispersions: { parameters: { thrust_scale: { distribution: "fixed" }, ca_scale: { distribution: "uniform" } } } });
   expect(missionWith(mission, vehicle, {}, parameters, true).flights).toBe(200);
-  const own = { ...mission, flights: 500, dispersions: { enabled: true, parameters: { ca_scale: { distribution: "uniform" as const, low: 0.8, high: 1.2 } } } };
+  const own = { ...mission, flights: 500, dispersions: { enabled: true, parameters: { ca_scale: between(0.8, 1.2) } } };
   expect(missionWith(own, vehicle, remainders(estimates, parameters), parameters, true)).toMatchObject({ flights: 500, dispersions: { parameters: { ca_scale: { low: 0.8 }, thrust_scale: { distribution: "normal" } } } });
 });
 
 test("what stands in the vehicle does not count in its flights as well", () => {
-  const usual = { distribution: "uniform" as const, low: 0.9, high: 1.1 };
+  const usual = between(0.9, 1.1);
   const mission = { flights: 1, dispersions: { enabled: true, parameters: { ...corrections(estimates, parameters), ca_scale: usual } } } as unknown as Mission;
   const without = withoutCorrections(mission, [corrections([estimates[0]!], parameters), remainders([estimates[0]!], parameters)]);
   expect(Object.keys(without.dispersions!.parameters)).toEqual(["gimbal_gain", "ca_scale"]);

@@ -56,13 +56,28 @@ def test_headline_numbers_look_at_the_right_part_of_the_flight():
         burnout_time=3.0, burnout_altitude=40 * math.sin(0.3 * math.pi) + 1,
         max_acceleration=20.0,      # the 92 m/s^2 come with the parachute
         max_tilt=0.3,               # only under thrust
-        max_alpha=0.15,             # the 1.5 rad come off the rail, with no dynamic pressure to speak of
-        max_stability=1.3, rail_exit_speed=12.0, deployment_speed=26.0, deployment_delay=1.0, landing_speed=22.0, flight_time=10.0, landing_east=3.0,
-        landing_north=4.0, drift=5.0)
+        max_alpha=1.5,              # as it leaves the rail, slowly in the wind
+        min_stability=1.05, max_stability=1.3, rail_exit_speed=12.0, deployment_speed=26.0, deployment_delay=1.0, landing_speed=22.0, flight_time=10.0,
+        landing_east=3.0, landing_north=4.0, drift=5.0)
     for name, value in expected.items():
         assert out[name] == pytest.approx(value, abs=1e-9), name
-    felt = 2.5 - math.sqrt(math.log(10))    # where dynamic pressure reaches a tenth of its maximum
-    assert out["min_stability"] == pytest.approx(1.0 + 0.1 * felt, abs=1e-3)
+
+
+def test_what_counts_begins_as_the_rocket_leaves_its_guide_and_ends_with_the_burnout():
+    """Both instants included, also when the sample that was kept there is a rounding error late."""
+    t, data, events = hop()
+    t[300] += 1e-9
+    data["stability"] = np.select([np.isclose(t, 0.5), np.isclose(t, 3.0), np.isclose(t, 0.49) | np.isclose(t, 3.01)], [1.1, 1.9, 0.0], 1.5)
+    out = headline_numbers(t, data, events)
+    assert (out["min_stability"], out["max_stability"]) == (1.1, 1.9)
+
+
+def test_air_from_the_side_of_a_rocket_that_still_stands_is_no_angle_of_attack():
+    """From a pad it leaves at no speed, and any wind comes from the side at first. That says nothing, but its margin counts."""
+    t, data, events = hop()
+    out = headline_numbers(t, data, [e for e in events if e.name != "rail_exit"])
+    assert out["max_alpha"] == pytest.approx(0.15), "with a tenth of the highest dynamic pressure and more"
+    assert out["min_stability"] == pytest.approx(1.01) and out["max_tilt"] == pytest.approx(0.3)
 
 
 def test_what_did_not_happen_is_nan():
@@ -155,6 +170,19 @@ def flight(n, landing=10.0, height=100.0):
     return f
 
 
+def test_rounding_errors_are_no_spread():
+    """The burnout of a motor that nobody varies comes after sums of the same steps in another order."""
+    p = dispersed(60, thrust_scale=(0.9, 1.1))
+    burnouts = 3.4 + 1e-15 * np.argsort(p[:, param_slice("thrust_scale")][:, 0])
+    assert len(set(burnouts)) > 1 and influences(p, {"burnout_time": burnouts}) == {}
+    flights = [flight(n) for n in range(60)]
+    for f, burnout in zip(flights, burnouts):
+        f.summary["burnout_time"] = burnout
+    clock = band_clock(flights)
+    out = batch_statistics([summary_row(f) for f in flights], p, clock, np.array([altitude_history(f, clock) for f in flights]))
+    assert out["numbers"]["burnout_time"]["std"] == 0.0 and out["numbers"]["landing_east"]["std"] > 0.0
+
+
 def test_batch_statistics_from_flights():
     rng = np.random.default_rng(2)
     heights = np.concatenate([[100.0], rng.normal(100.0, 5.0, 399)])
@@ -163,7 +191,8 @@ def test_batch_statistics_from_flights():
     clock = band_clock(flights[:64])
     altitudes = np.array([altitude_history(f, clock) for f in flights])
     out = batch_statistics([summary_row(f) for f in flights], dispersed(400, thrust_scale=(0.9, 1.1)), clock, altitudes)
-    assert out["count"] == 400 and out["outcomes"] == {"landed": 399, "failed": 1} and out["success_rate"] == pytest.approx(399 / 400)
+    assert out["count"] == 400 and out["outcomes"] == {"landed": 399, "failed": 1} and out["landed_rate"] == pytest.approx(399 / 400)
+    assert out["landed_interval"] == wilson_interval(399, 400)
     known = np.delete(heights, 7)
     apogee = out["numbers"]["apogee"]
     np.testing.assert_allclose([apogee[k] for k in ("nominal", "mean", "std", "p5", "max", "count")],
@@ -175,6 +204,19 @@ def test_batch_statistics_from_flights():
     np.testing.assert_allclose(np.interp(5.0, bands["time"], bands["nominal"]), 100.0, atol=0.1)
     step = bands["time"][1]
     assert 13.99 <= bands["time"][-1] < 13.99 + step and bands["p95"][-1] == pytest.approx(0.0, abs=1e-9), "until the last one is down"
+
+
+def test_nobody_lands_safely_in_flights_that_end_before():
+    """They may still go wrong until then, and something may be to blame."""
+    p = dispersed(40, thrust_scale=(0.9, 1.1))
+    weak = p[:, param_slice("thrust_scale")][:, 0] < 0.93
+    flights = [flight(n) for n in range(40)]
+    for f, lost in zip(flights, weak):
+        f.events = [event("apogee"), *([event("lost_control")] if lost else [])]
+    clock = band_clock(flights)
+    out = batch_statistics([summary_row(f) for f in flights], p, clock, np.array([altitude_history(f, clock) for f in flights]))
+    assert out["outcomes"] == {"ended": 40 - weak.sum(), "lost_control": weak.sum()} and not {"landed_rate", "landed_interval"} & out.keys()
+    assert out["influences"]["went_well"][0]["parameter"] == "thrust_scale" and out["influences"]["went_well"][0]["correlation"] > 0.5
 
 
 def test_bands_leave_out_flights_that_are_over():

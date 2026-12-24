@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 import schemas from "../../../../mock/fixtures/schemas.json";
 import type { VehicleSpec } from "../../../api/specs";
 import type { JsonSchema } from "../../../api/types";
+import { between } from "../../../domain/parameters";
 import { ALGORITHM_TYPES } from "./algorithms";
 import { adviceOn, problemsOf, stepsPerIteration, suggestedName, totalSteps, usualTraining, withAlgorithm, withTask, type TrainingSetup } from "./training";
 
@@ -49,7 +50,7 @@ test("says what does not go together, by the place in the form", () => {
   expect(paths({ ...usual, policy: { ...usual.policy, observations: [], action: "residual" } })).toEqual(["policy.observations", "policy.residual_base"]);
   const search = withAlgorithm(schema, usual, usual, "es");
   expect(paths({ ...search, num_envs: 100 })).toEqual(["num_envs"]);
-  const spread = { enabled: true, parameters: { thrust_scale: { distribution: "uniform" as const, low: 1.1, high: 0.9 } } };
+  const spread = { enabled: true, parameters: { thrust_scale: between(1.1, 0.9) } };
   expect(paths({ ...usual, randomization: spread })).toEqual(["randomization.parameters.thrust_scale.high"]);
   expect(paths({ ...usual, randomization: { ...spread, enabled: false } })).toEqual([]);
 });

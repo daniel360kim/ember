@@ -28,7 +28,7 @@ export function EventLog({ log, playback, onGo, warnings, children }: EventLogPr
             <button type="button" className={styles.entry} aria-current={i === current ? "step" : undefined} onClick={() => onGo(entry.time)}>
               <span className="num">{formatFixed(entry.time, entry.time < 100 ? 2 : 1)} s</span>
               <span className={styles.entryTitle}>{entry.title}</span>
-              <span className="num dim">{entry.altitude > 1 ? `${formatNumber(entry.altitude, 3)} m` : ""}</span>
+              <span className="num dim">{entry.altitude === null ? "" : `${formatNumber(entry.altitude, 3)} m`}</span>
               <span className="num dim">{entry.speed > 0.05 ? `${formatNumber(entry.speed, 3)} m/s` : ""}</span>
               {entry.remark && (
                 <span className={cx(styles.remark, entry.tone && styles[entry.tone])}>

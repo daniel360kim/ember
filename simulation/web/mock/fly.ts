@@ -1,6 +1,6 @@
 import type { EmberArray } from "../src/api/emb1";
 import type { EnvironmentSpec, MissionSpec, VehicleSpec } from "../src/api/specs";
-import type { AtmosphereProfile, BatchStatistics, FlightBatch, FlightRow, Influence, JsonSchema, MissionSummary, Spread } from "../src/api/types";
+import type { AtmosphereProfile, BatchStatistics, FlightBatch, FlightRow, Influence, JsonSchema, MissionSummary, RunInfo, Spread } from "../src/api/types";
 import { complete, shapeOf } from "../src/form/schema";
 import schemas from "./fixtures/schemas.json";
 import { simulateFlight, type MockFlight } from "./flight";
@@ -120,13 +120,21 @@ export function batchOf(flights: MockFlight[]): FlightBatch {
   const altitude = time.map((t) => spreadOf(flights.map((f) => f.data.altitude![0][Math.round(t / 0.02)] ?? 0)));
   const statistics: BatchStatistics = {
     count: rows.length, outcomes: good < rows.length ? { landed: good, lost_control: rows.length - good } : { landed: good },
-    success_rate: share, success_interval: [Math.max(0, share - 2 / rows.length - 0.02), Math.min(1, share + 0.01)],
+    landed_rate: share, landed_interval: [Math.max(0, share - 2 / rows.length - 0.02), Math.min(1, share + 0.01)],
     numbers: Object.fromEntries(names.map((name) => [name, spreadOf(column(name))])),
     altitude: { time, nominal: altitude.map((s) => s.nominal), p5: altitude.map((s) => s.p5), p25: altitude.map((s) => s.p25), p50: altitude.map((s) => s.p50), p75: altitude.map((s) => s.p75), p95: altitude.map((s) => s.p95) },
     influences: Object.fromEntries(["apogee", "max_tilt", "landing_speed", "drift"].map((name) => [name, influence(column(name))] as const).filter(([, found]) => found.length > 0)),
     landing: rows.length > 2 ? landing(column("landing_east"), column("landing_north")) : undefined,
   };
   return { flights: rows, statistics, saved: rows.map((_, n) => n) };
+}
+
+/** What a run says about its flights; mirrors run_summary in ember_sim/sim/mission.py. */
+export function flightSummary(flights: MockFlight[]): RunInfo["summary"] {
+  const { flights: rows, statistics } = batchOf(flights);
+  const { parameters: _, ...nominal } = rows[0]!;
+  const { count, landed_rate, outcomes, numbers } = statistics as BatchStatistics;
+  return count === 1 ? nominal : { flights: count, landed_rate, outcomes, spread: numbers, nominal };
 }
 
 /** Channels of all flights on a common clock, as [flight][time][component], NaN after the end of each. */

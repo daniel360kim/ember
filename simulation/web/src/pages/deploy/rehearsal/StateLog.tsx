@@ -9,7 +9,8 @@ interface Entry {
   state: string;
   /** s; null for a state that was not entered. */
   time: number | null;
-  altitude: number;
+  /** m above ground, null on it. */
+  altitude: number | null;
   speed: number;
   /** How far from what really happened. */
   lag: string;
@@ -25,7 +26,7 @@ function entriesOf(flight: Flight, findings: readonly Finding[]): Entry[] {
   const at = (state: string) => flight.events.find((e) => e.name === "flight_computer" && e.detail === state);
   const plain = (state: string, remark: string): Entry => {
     const event = at(state);
-    return { state, time: event?.time ?? null, altitude: event?.altitude ?? NaN, speed: event?.speed ?? NaN, lag: "", tone: "neutral", remark };
+    return { state, time: event?.time ?? null, altitude: event ? flight.heightAt(event) : null, speed: event?.speed ?? NaN, lag: "", tone: "neutral", remark };
   };
   const judged = findings.map((f): Entry => ({ ...plain(f.state, f.remark), tone: f.tone, lag: f.lag && (f.lag.endsWith("later") ? `${f.lag.replace(/later$/, "after")} ${EVENTS[f.event]}` : f.lag) }));
   const opened = flight.events.find((e) => e.name === "deploy");
@@ -41,7 +42,7 @@ export function StateLog({ flight, findings }: { flight: Flight; findings: reado
         <li key={state} data-missing={(time === null && state !== "IDLE") || undefined}>
           <span className="num">{time === null ? "" : `${formatFixed(time, 2)} s`}</span>
           <strong className="num">{state}</strong>
-          <span className="num dim">{altitude > 1 ? `${formatNumber(altitude, 3)} m` : ""}</span>
+          <span className="num dim">{altitude === null ? "" : `${formatNumber(altitude, 3)} m`}</span>
           <span className="num dim">{speed > 0.05 ? `${formatNumber(speed, 2)} m/s` : ""}</span>
           {lag && <span className={cx(styles.lag, styles[tone])}>{lag}</span>}
           {remark && <p>{remark}</p>}

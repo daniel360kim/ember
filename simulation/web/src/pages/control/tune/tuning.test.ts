@@ -6,7 +6,7 @@ import { emptyValue, fits, modelShape } from "../../../form/schema";
 import type { Against } from "../compare/ranking";
 import { FIRST_CONDITIONS } from "../conditions";
 import type { Design } from "../page";
-import { atTheEdge, comparisonRows, FIRST_TUNING, outcomeText, TUNED, tuneConfig, tunedFields, tuningProblem, type TuneSummary } from "./tuning";
+import { atTheEdge, comparisonRows, FIRST_TUNING, outcomeText, TUNED, tuneConfig, tunedFields, tuneSummary, tuningProblem, type TuneSummary } from "./tuning";
 
 const schema = (schemas as unknown as Record<string, JsonSchema>).tune!;
 const controllerOf = (type: ControllerSpec["type"], changes: object = {}) => ({ ...(emptyValue(modelShape(schema, CONTROLLERS[type].model)) as object), ...changes }) as ControllerSpec;
@@ -50,25 +50,31 @@ test("the job has every field of its specification, and only the ticked gains", 
 // --- results --------------------------------------------------------------------------------------------------
 
 const summary = (after: Record<string, number>, stable = [0.96, 0.96]): TuneSummary => ({
-  controller: controllerOf("pid"), gains: { kp: { before: 0.8, after: 0.5, low: 0.1, high: 6.4 } }, objective: { before: 4, after: 1 },
-  contenders: { before: { success_rate: 0.965, tilt_rms_deg: 2.8, tilt_rms_p95_deg: 16, gimbal_speed_deg_s: 42 }, after: { tilt_rms_deg: 3, tilt_rms_p95_deg: 7, gimbal_speed_deg_s: 7, ...after } },
+  controller: controllerOf("pid"), gains: { kp: { before: 0.8, after: 0.5, low: 0.1, high: 6.4 } }, objective: { before: 4, after: 1 }, held_within_deg: 45,
+  contenders: { before: { held_rate: 0.965, tilt_rms_deg: 2.8, tilt_rms_p95_deg: 16, gimbal_speed_deg_s: 42 }, after: { tilt_rms_deg: 3, tilt_rms_p95_deg: 7, gimbal_speed_deg_s: 7, ...after } },
   margins: { before: { stable_share: stable[0]!, gain_margin_db: 1.3 }, after: { stable_share: stable[1]!, gain_margin_db: 3.6 } },
 });
 const versus = (chance: number, tilt: [number, number, number], betterShare = 0.5): Against => ({
-  other: "before", onlyThis: 6, onlyOther: 3, both: 190, chance, difference: () => ({ mean: tilt[0], low: tilt[1], high: tilt[2], betterShare }),
+  other: "before", onlyThis: 6, onlyOther: 3, both: 190, chance, angle: "tilt", difference: () => ({ mean: tilt[0], low: tilt[1], high: tilt[2], betterShare }),
 });
 
 test("a few more flights held may be luck", () => {
-  const luck = outcomeText(summary({ success_rate: 0.98 }), versus(0.5, [0.1, -0.2, 0.4]));
+  const luck = outcomeText(summary({ held_rate: 0.98 }), versus(0.5, [0.1, -0.2, 0.4]));
   expect(luck).toMatchObject({ tone: "neutral", title: "New gains, about as good as the old ones" });
   expect(luck.text).toBe("The new gains hold 98 % of the flights, the old ones 96.5 %, which could be chance. Where both hold, the tilt is about the same.");
-  expect(outcomeText(summary({ success_rate: 0.98 }), versus(0.5, [-0.9, -1.2, -0.6]))).toMatchObject({ tone: "ok", title: "Better gains found" });
-  expect(outcomeText(summary({ success_rate: 0.9 }), versus(0.5, [0.9, 0.6, 1.2]))).toMatchObject({ tone: "warn", title: "The old gains are better" });
-  expect(outcomeText(summary({ success_rate: 1 }), versus(0.01, [0.9, 0.6, 1.2])).title).toBe("Better gains found");
+  expect(outcomeText(summary({ held_rate: 0.98 }), versus(0.5, [-0.9, -1.2, -0.6]))).toMatchObject({ tone: "ok", title: "Better gains found" });
+  expect(outcomeText(summary({ held_rate: 0.9 }), versus(0.5, [0.9, 0.6, 1.2]))).toMatchObject({ tone: "warn", title: "The old gains are better" });
+  expect(outcomeText(summary({ held_rate: 1 }), versus(0.01, [0.9, 0.6, 1.2])).title).toBe("Better gains found");
 });
 
 test("a loop that got weaker is mentioned, whatever the flights say", () => {
-  expect(outcomeText(summary({ success_rate: 0.98 }, [0.96, 0.92]), versus(0.5, [-0.9, -1.2, -0.6])).text).toContain("unstable for longer, though: 8 % of the burn instead of 4 %");
+  expect(outcomeText(summary({ held_rate: 0.98 }, [0.96, 0.92]), versus(0.5, [-0.9, -1.2, -0.6])).text).toContain("unstable for longer, though: 8 % of the burn instead of 4 %");
+});
+
+test("older searches called the share of flights held a rate of success", () => {
+  const { controller, gains, objective, margins } = summary({});
+  const old = tuneSummary({ controller, gains, objective, margins, contenders: { before: { success_rate: 0.9 }, after: { success_rate: 0.95 } } })!;
+  expect([old.held_within_deg, old.contenders.before!.held_rate, old.contenders.after!.held_rate]).toEqual([45, 0.9, 0.95]);
 });
 
 test("a search that was stopped or found nothing says so", () => {
@@ -77,9 +83,9 @@ test("a search that was stopped or found nothing says so", () => {
 });
 
 test("each number is judged by what the flights say about it", () => {
-  const { flown, margins } = comparisonRows(summary({ success_rate: 0.98 }), versus(0.5, [0.1, 0, 0.2], 0.52));
-  expect(Object.fromEntries(flown.map((r) => [r.id, r.verdict]))).toEqual({ success_rate: "chance", tilt_rms_deg: "chance", tilt_rms_p95_deg: "chance", gimbal_speed_deg_s: "chance" });
-  expect(comparisonRows(summary({ success_rate: 0.98 }), versus(0.01, [0.1, 0, 0.2], 0.9)).flown.map((r) => r.verdict)).toEqual(["better", "worse", "better", "better"]);
+  const { flown, margins } = comparisonRows(summary({ held_rate: 0.98 }), versus(0.5, [0.1, 0, 0.2], 0.52));
+  expect(Object.fromEntries(flown.map((r) => [r.id, r.verdict]))).toEqual({ held_rate: "chance", tilt_rms_deg: "chance", tilt_rms_p95_deg: "chance", gimbal_speed_deg_s: "chance" });
+  expect(comparisonRows(summary({ held_rate: 0.98 }), versus(0.01, [0.1, 0, 0.2], 0.9)).flown.map((r) => r.verdict)).toEqual(["better", "worse", "better", "better"]);
   expect(margins.map((r) => r.verdict)).toEqual([null, "better", null, null]);
 });
 

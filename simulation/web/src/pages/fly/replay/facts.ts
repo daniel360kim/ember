@@ -15,7 +15,7 @@ export interface Flown {
 export interface NozzleUse {
   /** Limit of each axis. */
   limit: number;
-  /** Largest deflection of one axis. */
+  /** Largest deflection of one axis that the controller asked for and that there is. */
   largest: number;
   /** How long the controller asked for as much as there is, and from when on. */
   atLimit: number;
@@ -35,8 +35,8 @@ export interface FlightFacts {
   burnout: number | null;
   apogee: number | null;
   nozzle: NozzleUse | null;
-  /** Largest angle between the attitude and the one asked for under power; from vertical without a controller. rad */
-  error: number;
+  /** Largest angle between the nose and where the guidance wants it under power, rad. Null if that is up: this is the tilt, which is in the summary. */
+  error: number | null;
   /** When the air first met it from the side after burnout. */
   tumbles: number | null;
 }
@@ -103,7 +103,7 @@ function nozzleUse({ flight, vehicle }: Flown, burnout: number): NozzleUse | nul
       side[k] = now;
     }
   }
-  return { limit, largest: peakBetween(flight, "gimbal", 0, burnout), atLimit, since, swings };
+  return { limit, largest: Math.min(limit, peakBetween(flight, "gimbal_command", 0, burnout)), atLimit, since, swings };
 }
 
 /** Beyond this angle of attack it no longer flies nose first, rad. */
@@ -132,7 +132,7 @@ export function factsOf(flown: Flown): FlightFacts {
   return {
     outcome: outcomeOf(flight.events),
     steered, released, burnout, apogee, nozzle,
-    error: released === null ? 0 : peakBetween(flight, steered ? "attitude_error" : "tilt", released, burnout ?? top),
+    error: steered && released !== null && mission.guidance.type !== "vertical" ? peakBetween(flight, "attitude_error", released, burnout ?? top) : null,
     tumbles: burnout === null ? null : firstSideways(flight, burnout, Math.min(top, opened)),
   };
 }

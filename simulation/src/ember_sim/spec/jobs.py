@@ -51,7 +51,7 @@ class EvaluationSpec(Spec):
     dispersions: Optional[DispersionSpec] = F(None, "Variation between flights, the same for every controller; blank varies everything over the spread that is usual for this vehicle")
     flights: int = F(200, "Flights per controller", ge=1, le=100000)
     initial_tilt_deg: float = F(3.0, "Largest initial tilt", unit="deg", ge=0)
-    max_tilt_deg: float = F(45.0, "Tilt that counts as loss of control", unit="deg", gt=0)
+    max_tilt_deg: float = F(45.0, "Angle between the nose and where it should point beyond which a rocket is not held any more", unit="deg", gt=0)
     seed: int = F(0, "Random seed")
 
 

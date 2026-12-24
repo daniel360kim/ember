@@ -16,5 +16,5 @@ variables:
   - {path: stages.0.parts.0.root_chord, low: 0.045, high: 0.13}
   - {path: stages.0.parts.0.sweep, low: 0.0, high: 0.09}
 constraints:
-  - {metric: min_stability, low: 1.5}         # diameters, at every instant from the rail or rod to the top
+  - {metric: min_stability, low: 1.5}         # diameters, at every instant from leaving the rod to burnout
   - {metric: rail_exit_speed, low: 14.0}      # so that the fins have something to work with

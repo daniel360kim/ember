@@ -7,7 +7,7 @@ import { SERIES, theme } from "../../../lib/theme";
 import { LaunchSite, SceneLabel, useSceneFrame, useSceneObject, useSceneView, Viewer, type Framing, type Vec3 } from "../../../scene";
 import { Segmented } from "../../../ui";
 import styles from "../fly.module.css";
-import { ellipseOutline, isSuccess, numberOf, OUTCOMES, ringsFor, type BatchFlight } from "./batch";
+import { ellipseOutline, numberOf, OUTCOMES, ringsFor, wentWell, type BatchFlight } from "./batch";
 
 interface LandingMapProps {
   flights: readonly BatchFlight[];
@@ -21,7 +21,7 @@ interface LandingMapProps {
 }
 
 const LANDED = SERIES[0];
-const colorOf = (outcome: Outcome): string => (isSuccess(outcome) ? LANDED : OUTCOMES[outcome].tone === "warn" ? theme.warn : theme.danger);
+const colorOf = (outcome: Outcome): string => (wentWell(outcome) ? LANDED : OUTCOMES[outcome].tone === "warn" ? theme.warn : theme.danger);
 
 type View = "map" | "side";
 
@@ -109,7 +109,7 @@ function Outline({ points, opacity }: { points: readonly [number, number][]; opa
 
 /** The saved flights as thin lines. */
 function Paths({ flights, positions, instants, outcomes }: { flights: readonly number[]; positions: ArrayLike<number>; instants: number; outcomes: readonly BatchFlight[] }) {
-  const failed = useMemo(() => new Set(outcomes.filter((f) => !isSuccess(f.row.outcome)).map((f) => f.n)), [outcomes]);
+  const failed = useMemo(() => new Set(outcomes.filter((f) => !wentWell(f.row.outcome)).map((f) => f.n)), [outcomes]);
   useSceneObject(() => {
     const [points, colors]: [number[], number[]] = [[], []];
     flights.forEach((n, k) => {

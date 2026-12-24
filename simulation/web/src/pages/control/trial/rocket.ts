@@ -21,7 +21,7 @@ export const correctionsFor = (vehicle: VehicleSpec, result: Found, parameters: 
 /** The same in a sentence or two, with what is left out. */
 export function differences(vehicle: VehicleSpec, result: Found, parameters: readonly ParameterInfo[]): string {
   const values = correctionsFor(vehicle, result, parameters);
-  const texts = parameters.filter((p) => values[p.name]).map((p) => correctionText(p, values[p.name]!));
+  const texts = parameters.filter((p) => values[p.name]).map((p) => correctionText(p, values[p.name]!.low));
   const outdated = [...new Set(lasting(result.parameters).filter((e) => isOutdated(vehicle, result.vehicle ?? [], e)).map((e) => parameterLabel(e.parameter).toLowerCase()))];
   return [
     ...(texts.length > 0 ? [`${texts.join("; ")}, as this calibration has found.`] : outdated.length === 0 ? ["The file has all that this calibration has found."] : []),

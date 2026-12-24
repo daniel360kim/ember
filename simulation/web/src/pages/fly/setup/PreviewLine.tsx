@@ -1,4 +1,4 @@
-import { figureOf } from "../../../domain/figures";
+import { figureOf, MAX_TILT } from "../../../domain/figures";
 import { useEnduring } from "../../../lib/dom";
 import { quantity } from "../../../lib/format";
 import { Readout, StatusDot, tip } from "../../../ui";
@@ -18,7 +18,7 @@ interface Shown {
 const APOGEE: Shown = { name: "apogee", label: "Apogee", digits: 3, hint: "Greatest height of the centre of gravity above the pad" };
 const OFF_THE_ROD: Shown = { name: "rail_exit_speed", label: "Off rod", digits: 2, hint: "Speed when it leaves the rail or rod" };
 const TOP_SPEED: Shown = { name: "max_speed", label: "Speed", digits: 3, hint: "Highest speed" };
-const TILT: Shown = { name: "max_tilt", label: "Max tilt", digits: 2, hint: "Largest angle to vertical between leaving the ground and burnout" };
+const TILT: Shown = { name: "max_tilt", label: "Max tilt", digits: 2, hint: MAX_TILT };
 const DRIFT: Shown = { name: "drift", label: "Drift", digits: 3, hint: "Distance of the landing point from the pad" };
 
 /** ms; what comes sooner replaces the old numbers without another word. */

@@ -1,6 +1,6 @@
 import type { Dispersion, VehicleSpec } from "../../../api/specs";
 import type { ParameterInfo } from "../../../api/types";
-import { usualDispersions } from "../../../domain/parameters";
+import { fixed, usualDispersions } from "../../../domain/parameters";
 import { same } from "../../../lib/diff";
 import { FLIGHTS, variableGroups, varies, type Mission } from "../../fly/setup/mission";
 import type { ParameterEstimate } from "../calibration";
@@ -25,15 +25,15 @@ export const isLeft = ({ value, usual }: Pick<ParameterEstimate, "value" | "usua
 /** Every flight is corrected by what was found, also the first one. */
 export function corrections(estimates: readonly ParameterEstimate[], parameters: readonly ParameterInfo[]): Record<string, Dispersion> {
   const kept = lasting(estimates).filter(isLeft);
-  return Object.fromEntries(parameters.filter((p) => kept.some((e) => e.parameter === p.name)).map((p): [string, Dispersion] => [p.name, { distribution: "fixed", low: components(kept, p, (e) => e.value, p.nominal), high: null }]));
+  return Object.fromEntries(parameters.filter((p) => kept.some((e) => e.parameter === p.name)).map((p) => [p.name, fixed(components(kept, p, (e) => e.value, p.nominal))]));
 }
 
-/** Every flight draws from what the log leaves open: around the value found, by the uncertainty left. Limits are two standard deviations away. */
+/** Every flight draws from what the log leaves open: around the value found, by the uncertainty left. Limits are two standard deviations away. The nominal flight is only corrected. */
 export function remainders(estimates: readonly ParameterEstimate[], parameters: readonly ParameterInfo[]): Record<string, Dispersion> {
-  const kept = lasting(estimates);
+  const [kept, corrected] = [lasting(estimates), corrections(estimates, parameters)];
   return Object.fromEntries(parameters.filter((p) => kept.some((e) => e.parameter === p.name)).map((p): [string, Dispersion] => {
     const [low, high] = p.spread;
-    return [p.name, { distribution: "normal", low: components(kept, p, (e) => e.value - 2 * e.deviation, low), high: components(kept, p, (e) => e.value + 2 * e.deviation, high) }];
+    return [p.name, { distribution: "normal", low: components(kept, p, (e) => e.value - 2 * e.deviation, low), high: components(kept, p, (e) => e.value + 2 * e.deviation, high), nominal: corrected[p.name]?.low ?? null }];
   }));
 }
 

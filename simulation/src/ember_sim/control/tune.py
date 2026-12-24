@@ -27,7 +27,7 @@ The job "tune" leaves in its run directory a row of metrics for each iteration, 
     rollouts/0.npz, 1.npz       their first flights
 
 and as its summary the ``controller``, its ``gains`` {name: {before, after, low, high}}, and by "before" and "after" the
-``objective`` in the run-off, the table of ``contenders`` as from the job "evaluate", and the ``margins``.
+``objective`` in the run-off, the table of ``contenders`` and ``held_within_deg`` as from the job "evaluate", and the ``margins``.
 """
 
 from __future__ import annotations
@@ -256,7 +256,7 @@ class Evolution:
         flown = self.trials.fly([self.trials.try_to_build(self.space.specification(p)) for p in places.numpy()])
         costs = objective(flown.cost, self.spec.robustness)
         self.search.tell(places, costs)
-        return {"objective": costs.min().item(), "success_rate": flown.held.double().mean().item(), "sigma": self.search.sigma}
+        return {"objective": costs.min().item(), "held_rate": flown.held.double().mean().item(), "sigma": self.search.sigma}
 
 
 class Descent:
@@ -295,7 +295,7 @@ class Descent:
         self.optimizer.param_groups[0]["lr"] = _STEP * (1.0 - 0.9 * i / self.spec.iterations)
         self.optimizer.step()
         self._place.data.clamp_(0.0, 1.0)
-        return {"objective": loss.item(), "success_rate": flown.held.double().mean().item(), "gradient_norm": self._place.grad.norm().item()}
+        return {"objective": loss.item(), "held_rate": flown.held.double().mean().item(), "gradient_norm": self._place.grad.norm().item()}
 
 
 def _tamed(gradients: Tensor) -> Tensor:
@@ -420,5 +420,5 @@ def run_job(run: Run) -> dict[str, Any]:
     record(run, comparison, lambda fraction, text: run.progress(0.8 + 0.2 * fraction, text))
     return {
         "controller": tuned.controller.model_dump(mode="json"), "gains": tuned.gains(), "objective": tuned.objective,
-        "contenders": comparison.summary().get("contenders", {}), "margins": tuned.margins,
+        "held_within_deg": comparison.spec.max_tilt_deg, "contenders": comparison.summary().get("contenders", {}), "margins": tuned.margins,
     }

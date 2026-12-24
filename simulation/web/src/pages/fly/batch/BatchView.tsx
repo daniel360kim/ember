@@ -4,7 +4,7 @@ import type { BatchStatistics, RunInfo, Spread } from "../../../api/types";
 import { navigate, useRoute } from "../../../app/router";
 import { Histogram, LineChart, type LineSeries, type Marker } from "../../../charts";
 import { isSteered } from "../../../domain/controllers";
-import { figureOf } from "../../../domain/figures";
+import { figureOf, MAX_TILT, MEDIAN } from "../../../domain/figures";
 import { RunProgress } from "../../../domain/RunProgress";
 import { formatNumber, plural, sentence } from "../../../lib/format";
 import { SERIES, theme } from "../../../lib/theme";
@@ -84,7 +84,7 @@ function Dashboard({ run, statistics, rows, saved, mission }: DashboardProps) {
           <Distribution flights={flights} statistics={statistics} first="apogee" />
           <Distribution flights={flights} statistics={statistics} first="landing_speed" />
           <FlightTable flights={flights} steered={steered} selected={selected} onSelect={select} onOpen={open} />
-          <Influences influences={statistics.influences} count={statistics.count} />
+          <Influences statistics={statistics} />
         </div>
       </div>
     </>
@@ -97,6 +97,8 @@ interface CellProps {
   label: string;
   value: string;
   unit: string;
+  /** What kind of number it is. */
+  delta?: string;
   /** What puts it into perspective, below it. */
   range: string;
   hint: string;
@@ -112,23 +114,23 @@ function Cell({ range, ...readout }: CellProps) {
   );
 }
 
-const MEDIAN = "Median of all flights. Nine out of ten lie in the range below.";
-
 function Summary({ statistics, steered }: { statistics: BatchStatistics; steered: boolean }) {
-  const { success_rate: rate, success_interval: [low, high], outcomes, numbers, count } = statistics;
+  const { landed_rate: safe, landed_interval: [low, high] = [NaN, NaN], outcomes, numbers, count } = statistics;
   const percent = (share: number) => formatNumber(100 * share, share > 0.99 && share < 1 ? 3 : 2);
   const middle = (name: string, label: string, hint = "", status?: Tone) => {
     const spread = numbers[name];
     const { unit, scale } = displayUnit(figureOf(name).meta);
-    return spread && <Cell label={label} value={formatNumber(spread.p50 * scale, 3)} unit={unitLabel(unit)} range={`${formatNumber(spread.p5 * scale, 3)} to ${formatNumber(spread.p95 * scale, 3)}`} hint={`${hint}${MEDIAN}`} status={status} />;
+    return spread && <Cell label={label} value={formatNumber(spread.p50 * scale, 3)} unit={unitLabel(unit)} delta="median" range={`${formatNumber(spread.p5 * scale, 3)} to ${formatNumber(spread.p95 * scale, 3)}`} hint={`${hint}${MEDIAN}`} status={status} />;
   };
   return (
     <div className={styles.batchFigures}>
       <ReadoutRow>
-        <Cell
-          label="Lands safely" value={percent(rate)} unit="%" range={`${percent(low)} to ${percent(high)} %`} status={rate >= 0.95 ? "ok" : rate >= 0.8 ? "warn" : "danger"}
-          hint={`Share of ${plural(count, "flight")} that landed under a canopy without losing control. Given so many flights, the true share lies in the range below with 95 % confidence.`}
-        />
+        {safe !== undefined && (
+          <Cell
+            label="Lands safely" value={percent(safe)} unit="%" range={`${percent(low)} to ${percent(high)} %`} status={safe >= 0.95 ? "ok" : safe >= 0.8 ? "warn" : "danger"}
+            hint={`Share of ${plural(count, "flight")} that came down under a canopy, or softly on a motor, and never had the nose below the horizon while a motor burned. Given so many flights, the true share lies in the range below with 95 % confidence.`}
+          />
+        )}
         <div className={styles.outcomes}>
           <h3 className="section">Outcomes</h3>
           <ul>
@@ -142,7 +144,7 @@ function Summary({ statistics, steered }: { statistics: BatchStatistics; steered
           </ul>
         </div>
         {middle("apogee", "Apogee")}
-        {steered && middle("max_tilt", "Max tilt", "Angle from vertical before burnout. ")}
+        {steered && middle("max_tilt", "Max tilt", `${MAX_TILT}. `)}
         {middle("deployment_speed", "Opens at", `Speed when the first recovery device opens. A thin canopy may tear from ${GENTLE} m/s on. `, (numbers.deployment_speed?.p95 ?? 0) > GENTLE ? "warn" : undefined)}
         {middle("landing_speed", "Lands at")}
         {numbers.drift && <Cell label="Field needed" value={formatNumber(numbers.drift.p95, 3)} unit="m" range="around the pad" hint="19 out of 20 flights come down within this distance of the pad." />}

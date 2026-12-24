@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { MAX_TILT } from "../../../domain/figures";
 import { formatNumber } from "../../../lib/format";
 import { DataTable, IconButton, PlayIcon, StatusDot, type Column } from "../../../ui";
 import styles from "../fly.module.css";
@@ -25,7 +26,7 @@ export function FlightTable({ flights, steered, selected, onSelect, onOpen }: Fl
       { id: "n", header: "Flight", numeric: true, width: "68px", value: (f) => f.n, cell: (f) => (f.n === 0 ? <span className={styles.nominal}>nominal</span> : f.n) },
       { id: "outcome", header: "Outcome", width: "116px", value: (f) => OUTCOMES[f.row.outcome].label, cell: (f) => <StatusDot tone={OUTCOMES[f.row.outcome].tone}>{OUTCOMES[f.row.outcome].label}</StatusDot> },
       figure("apogee", "Apogee", "m", "Greatest height above the pad"),
-      steered ? figure("max_tilt", "Max tilt", "°", "Largest angle from vertical before burnout", DEG, 2) : figure("rail_exit_speed", "Leaves at", "m/s", "Speed at which it leaves the rail or rod"),
+      steered ? figure("max_tilt", "Max tilt", "°", MAX_TILT, DEG, 2) : figure("rail_exit_speed", "Leaves at", "m/s", "Speed at which it leaves the rail or rod"),
       figure("deployment_speed", "Opens at", "m/s", "Speed when the first recovery device opens", 1, 2),
       figure("landing_speed", "Lands at", "m/s", "Speed at which it meets the ground", 1, 2),
       figure("drift", "From pad", "m", "Distance of the landing point from the pad"),

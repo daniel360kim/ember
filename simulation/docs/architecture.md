@@ -94,6 +94,8 @@ the same design as columns of one tensor. Domain randomization samples it, Monte
 disperses it, system identification differentiates with respect to it. How far off each usually is
 stands in one place, `sim.dispersion.usual_spreads`. It is what varies when nobody says more, and what a
 calibration expects before it has seen the log. How well the side force is known depends on the shape of the rocket.
+The first flight of a batch is the nominal one. It has the values that a mission fixes for all flights, and those
+around which it lets the others vary (`DispersionSpec.corrections`).
 
 What a flight has shown to be true of a rocket belongs into its file: `aero.drag_factor`, and `zero_deg` and `travel`
 of a gimbal. The parameters of a flight come on top of them. Factors are multiplied, everything else is added.
