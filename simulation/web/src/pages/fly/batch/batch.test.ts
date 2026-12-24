@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import type { Dispersion } from "../../../api/specs";
 import type { FlightRow, ParameterInfo } from "../../../api/types";
-import { bandsOf, deviationsOf, ellipseOutline, failuresFirst, parameterName, percentile, questionsOf, ringsFor } from "./batch";
+import { bandsOf, deviationsOf, ellipseOutline, failuresFirst, parameterName, questionsOf, ringsFor } from "./batch";
 
 const row = (outcome: FlightRow["outcome"]): FlightRow => ({ outcome, parameters: {} });
 
@@ -9,12 +9,6 @@ test("failures come first, each group as it was flown", () => {
   const flights = failuresFirst([row("landed"), row("lost_control"), row("landed"), row("ballistic")], [0, 1, 3]);
   expect(flights.map((f) => f.n)).toEqual([1, 3, 0, 2]);
   expect(flights.map((f) => f.saved)).toEqual([true, true, true, false]);
-});
-
-test("percentiles lie between the ranks", () => {
-  expect(percentile([1, 2, 3, 4], 50)).toBe(2.5);
-  expect(percentile([7], 95)).toBe(7);
-  expect(percentile([0, 10], 5)).toBeCloseTo(0.5);
 });
 
 test("bands leave out flights that were only saved because they failed", () => {

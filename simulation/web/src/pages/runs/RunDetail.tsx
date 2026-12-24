@@ -3,6 +3,7 @@ import { navigate, useQueryParam } from "../../app/router";
 import { api } from "../../api/client";
 import type { RunInfo } from "../../api/types";
 import { figureOf, figuresIn, formatFigure } from "../../domain/figures";
+import { LogView } from "../../domain/LogView";
 import { runDuration, runKind, RunStatusLabel } from "../../domain/run";
 import { RunProgress } from "../../domain/RunProgress";
 import { formatDateTime, formatDuration } from "../../lib/format";
@@ -14,7 +15,6 @@ import { hasPage } from "../registry";
 import { ConfigView } from "./ConfigView";
 import { FilesView } from "./FilesView";
 import { FlightCharts } from "./FlightCharts";
-import { LogView } from "./LogView";
 import { MetricsView } from "./MetricsView";
 import styles from "./runs.module.css";
 

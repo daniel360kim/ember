@@ -2,19 +2,20 @@ import { useEffect, useMemo, useState } from "react";
 import { api } from "../../api/client";
 import type { RunInfo } from "../../api/types";
 import { href, navigate } from "../../app/router";
+import { useOverlay } from "../../domain/overlay";
 import { RunProgress } from "../../domain/RunProgress";
 import { download, slug } from "../../lib/dom";
 import { sentence } from "../../lib/format";
 import { useChannels } from "../../state/catalog";
 import { isActive, useRun, useRunsStore } from "../../state/runs";
-import { useVehicle } from "../../state/vehicle";
+import { useRunVehicle, useVehicle } from "../../state/vehicle";
 import {
   Button, confirm, DownloadIcon, EmptyState, ErrorIcon, FlyIcon, IconButton, Menu, MoreIcon, RunsIcon, SlidersIcon, StatusDot, StopIcon, toast, TrashIcon,
 } from "../../ui";
 import { OUTCOMES } from "./batch/batch";
 import { BatchView } from "./batch/BatchView";
 import { FlightSpreads } from "./batch/FlightSpreads";
-import { flightCsv, missionOf, parseRef, refName, refText, useCompared, useFlown, useFlownVehicle, useOverlay, type FlightRef } from "./data";
+import { flightCsv, missionOf, parseRef, refName, refText, useCompared, useFlown, type FlightRef } from "./data";
 import styles from "./fly.module.css";
 import { startFrom, usePage, withoutVehicle } from "./page";
 import { factsOf, type Flown } from "./replay/facts";
@@ -52,7 +53,7 @@ export function RunView({ id, n }: { id: string; n: number | null }) {
 function OneFlight({ flightRef, batch }: { flightRef: FlightRef; batch: boolean }) {
   const { run, n } = flightRef;
   const { flown, info, error } = useFlown(flightRef);
-  const { mesh, analysis } = useFlownVehicle(flown?.vehicle ?? null);
+  const { mesh, analysis } = useRunVehicle(flown?.vehicle ?? null);
   const { slots, lay } = useOverlay();
   const others = useCompared(slots).filter((o) => o.id !== refText(flightRef));
   // Only the first time it can be seen, not whenever somebody comes back to it.
@@ -82,7 +83,7 @@ function OneFlight({ flightRef, batch }: { flightRef: FlightRef; batch: boolean 
 function UnderWay({ info }: { info: RunInfo }) {
   const { detail } = useRun(info.id);
   const mission = useMemo(() => missionOf(detail?.config), [detail === null]);
-  const { mesh, analysis } = useFlownVehicle(mission?.vehicle ?? null);
+  const { mesh, analysis } = useRunVehicle(mission?.vehicle ?? null);
   const progress = (
     <div className={styles.waiting}>
       <RunProgress run={info} />

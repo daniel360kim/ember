@@ -473,7 +473,8 @@ class RocketVecEnv:
 
         Returns:
             Means over all episodes (``success`` and ``failure`` as fractions, ``return``, ``cost``,
-            ``tilt_rms_deg``, ...) and the first ``spec.snapshot_envs`` flights for the gym view.
+            ``tilt_rms_deg``, ...), the 95th percentile ``tilt_max_p95_deg`` of ``tilt_max_deg``, and the
+            first ``spec.snapshot_envs`` flights for the gym view.
         """
         generator = torch.Generator(self.device).manual_seed(seed)
         size = self._fixed_batch or _TOGETHER
@@ -481,7 +482,9 @@ class RocketVecEnv:
             self._fly_out(policy, min(size, episodes - first), generator, record=self.spec.snapshot_envs if first == 0 else 0)
             for first in range(0, episodes, size)
         ]
-        metrics = {name: float(torch.cat([b[0][name] for b in batches]).mean()) for name in batches[0][0]}
+        flights = {name: torch.cat([b[0][name] for b in batches]) for name in batches[0][0]}
+        metrics = {name: float(v.mean()) for name, v in flights.items()}
+        metrics["tilt_max_p95_deg"] = float(flights["tilt_max_deg"].quantile(0.95))
         return metrics, batches[0][1].snapshot(success_rate=metrics["success"])
 
     def _fly_out(self, policy: ActorNet, wanted: int, generator: torch.Generator, *, record: int) -> tuple[dict[str, Tensor], "_Recorder"]:

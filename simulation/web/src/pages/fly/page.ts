@@ -2,17 +2,16 @@ import { useMemo } from "react";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import type { FieldError } from "../../api/types";
+import { isSteered } from "../../domain/controllers";
+import { USUAL_NAME, type Origin as FileOrigin } from "../../domain/Presets";
 import { complete, shapeOf } from "../../form/schema";
 import { useSchemas } from "../../state/catalog";
 import { useVehicle } from "../../state/vehicle";
 import { FIRST_CHARTS, type Span } from "./replay/charts";
-import { defaultMission, isSteered, type Mission } from "./setup/mission";
+import { defaultMission, type Mission } from "./setup/mission";
 
 /** What a setup started from: a mission file, an earlier flight, or the usual settings for the vehicle. */
-export interface Origin {
-  /** Id of the mission file; null for the others. */
-  preset: string | null;
-  name: string;
+export interface Origin extends FileOrigin {
   mission: Mission;
 }
 
@@ -88,7 +87,7 @@ export function useSetup(): Setup | null {
     // An older version of the Studio may have kept it, without the fields that are new since.
     if (kept) return { ...kept, mission: { ...kept.mission, ...withoutVehicle(complete(shapeOf(schemas.mission), kept.mission) as Mission & { vehicle?: unknown }) } };
     const mission = defaultMission(schemas.mission, vehicle, length);
-    return { mission, origin: { preset: null, name: "Usual settings", mission } };
+    return { mission, origin: { preset: null, name: USUAL_NAME, mission } };
   }, [schemas, kept, id, steered, vehicle === null, length]);
 }
 

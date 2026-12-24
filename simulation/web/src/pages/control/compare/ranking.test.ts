@@ -1,0 +1,44 @@
+import { expect, test } from "vitest";
+import type { Comparison, Contender, Pair } from "./comparison";
+import { against, bestIn, cumulative, headline, ranked } from "./ranking";
+
+const contender = (name: string, rate: number, tilt: number): Contender => ({
+  name, controller: { type: "none" }, estimator: "mahony", held: { count: 200 * rate, rate, interval: [rate - 0.03, Math.min(1, rate + 0.01)] }, outcomes: {},
+  numbers: { tilt_rms_deg: { p50: tilt } }, tilt: {}, influences: {}, causes: null,
+});
+const pair = (first: string, second: string, only_first: number, only_second: number, p_value: number, tilt: [number, number, number]): Pair => ({
+  first, second, both: 190, only_first, only_second, neither: 0, p_value, differences: { tilt_rms_deg: { mean: tilt[0], interval: [tilt[1], tilt[2]], first_better: 0.1 } },
+});
+const comparison = (contenders: Contender[], pairs: Pair[]): Comparison => ({ flights: 200, measures: {}, contenders, pairs, results: {}, parameters: [] });
+
+test("flights held come first, then the tilt, and colours stay with the order of entry", () => {
+  const all = ranked(comparison([contender("PID", 0.98, 2.7), contender("LQR", 1, 1.6), contender("slow", 1, 2.8)], []));
+  expect(all.map((r) => r.contender.name)).toEqual(["LQR", "slow", "PID"]);
+  expect(new Set(all.map((r) => r.color)).size).toBe(3);
+  expect(all[2]!.color).toBe(ranked(comparison([contender("PID", 0.98, 2.7)], []))[0]!.color);
+});
+
+test("a pair reads the same from both sides", () => {
+  const pairs = [pair("PID", "LQR", 1, 5, 0.2, [2, 1.5, 2.5])];
+  const [lqr] = against(pairs, "LQR");
+  expect(lqr).toMatchObject({ other: "PID", onlyThis: 5, onlyOther: 1 });
+  expect(lqr!.difference("tilt_rms_deg")).toEqual({ mean: -2, low: -2.5, high: -1.5, betterShare: 0.9 });
+  expect(lqr!.difference("apogee")).toBeNull();
+});
+
+test("the headline does not call chance a victory", () => {
+  const two = [contender("PID", 0.98, 2.7), contender("LQR", 1, 1.6)];
+  expect(headline(comparison(two, [pair("PID", "LQR", 0, 4, 0.125, [2.7, 2.1, 3.3])]))).toMatchObject({ sure: true, title: "LQR is the best" });
+  expect(headline(comparison(two, [pair("PID", "LQR", 0, 4, 0.125, [0.1, -0.2, 0.4])]))).toMatchObject({ sure: false, title: "LQR and PID are about equal" });
+  expect(headline(comparison(two, [pair("PID", "LQR", 0, 40, 1e-9, [0.1, -0.2, 0.4])])).text).toContain("40 more of 200 flights");
+});
+
+test("only a lead that can be seen is marked", () => {
+  const measure = { label: "", unit: "deg", better: -1 as const };
+  expect(bestIn(comparison([contender("a", 1, 2), contender("b", 1, 1.6)], []), "tilt_rms_deg", measure)).toEqual(new Set(["b"]));
+  expect(bestIn(comparison([contender("a", 1, 1.601), contender("b", 1, 1.6)], []), "tilt_rms_deg", measure).size).toBe(0);
+});
+
+test("lost flights keep a curve below one", () => {
+  expect(cumulative([3, null, 1, 2])).toEqual({ x: [1, 2, 3], y: [0.25, 0.5, 0.75] });
+});

@@ -1,11 +1,10 @@
-import { useEffect, useMemo } from "react";
+import { useMemo } from "react";
 import type { AeroResult, AeroSample, Analysis } from "../../api/types";
 import type { VehicleSpec } from "../../api/specs";
 import { LineChart, useChartSync, type ChartSync, type LineSeries } from "../../charts";
-import { useLatest } from "../../lib/dom";
 import { formatNumber, formatQuantity } from "../../lib/format";
 import type { UnitMeta } from "../../lib/units";
-import { usePlayback, type Playback } from "../../playback";
+import { useCursor, type Playback } from "../../playback";
 import type { Query } from "../../state/query";
 import { useVehicle } from "../../state/vehicle";
 import { Button, ChevronDownIcon, EmptyState, Field, IconButton, Menu, Notice, NumberField, Readout, ReadoutRow, Select } from "../../ui";
@@ -129,15 +128,6 @@ function Coefficients({ spec, analysis, sources }: { spec: VehicleSpec; analysis
 }
 
 // --- the condition ---------------------------------------------------------------------------------
-
-/** A position on the x axis that charts show as a line and move on a click. To them it is a playback that stands still. */
-function useCursor(value: number, end: number, onMove: (x: number) => void): Playback {
-  const cursor = usePlayback(0, Math.max(end, value));
-  const latest = useLatest({ value, onMove });
-  useEffect(() => cursor.seek(value), [cursor, value, end]);
-  useEffect(() => cursor.onTime((x) => Math.abs(x - latest.current.value) > 1e-9 && latest.current.onMove(x)), [cursor, latest]);
-  return cursor;
-}
 
 /** The main numbers at the chosen Mach number and angle, and what a database changes about them. */
 function Figures({ at, curves, burning, analysis, stale }: { at: ReadingPoint; curves: Curves; burning: AeroResult | null; analysis: Analysis; stale: boolean }) {

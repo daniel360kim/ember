@@ -1,0 +1,1018 @@
+/* --- page --------------------------------------------------------------------------------- */
+
+.main {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.tabs {
+  flex: none;
+  padding: 0 6px;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.view {
+  flex: 1;
+  min-height: 0;
+}
+
+.hint {
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+}
+
+/* --- the controller -------------------------------------------------------------------------- */
+
+.designPane {
+  height: 100%;
+  overflow-y: auto;
+}
+
+.fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+
+.kind {
+  justify-content: space-between;
+  width: 100%;
+  background: var(--bg);
+}
+
+.kinds {
+  width: 580px;
+  max-width: calc(100vw - 16px);
+  max-height: min(640px, calc(100vh - 16px));
+}
+
+.kindList {
+  padding: 4px;
+  overflow-y: auto;
+  outline: none;
+}
+
+.kindOption {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr);
+  gap: 1px 8px;
+  padding: 7px 10px 8px 8px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.kindOption[data-active] {
+  background: var(--accent-dim);
+}
+
+.kindOption strong {
+  font-weight: 500;
+}
+
+.kindOption p {
+  grid-column: 2;
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+}
+
+.kindOption p:last-child {
+  color: var(--text-dim);
+}
+
+.kindCheck {
+  color: var(--accent);
+}
+
+.gain {
+  display: grid;
+  gap: 1px;
+}
+
+.overlays {
+  display: grid;
+  justify-items: start;
+  gap: var(--s2);
+}
+
+.overlays ul {
+  width: 100%;
+}
+
+.overlays li {
+  display: grid;
+  grid-template-columns: auto 8px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  min-height: 26px;
+}
+
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.overlayKind {
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+}
+
+/* --- stability --------------------------------------------------------------------------------- */
+
+.stability {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.verdict {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s5);
+  flex: none;
+  min-height: 62px;
+  padding: 10px var(--s4);
+}
+
+.verdict strong {
+  font-size: var(--fs-lg);
+  font-weight: 600;
+}
+
+.verdict p {
+  margin-top: 2px;
+  color: var(--text-dim);
+  line-height: 1.45;
+}
+
+.margins {
+  display: flex;
+  gap: var(--s4);
+  flex: none;
+  padding: 9px var(--s4);
+  border-top: 1px solid var(--border-soft);
+}
+
+.instant {
+  flex: none;
+  width: 132px;
+}
+
+.instant > p {
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+}
+
+.marginRow {
+  flex: 1;
+  min-width: 0;
+}
+
+.scroll {
+  container: stability / inline-size;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  border-top: 1px solid var(--border-soft);
+}
+
+.stabilityCharts {
+  --least-plot: 60px;
+  grid-template: "burn bode bode" minmax(210px, 1.25fr) "burn step poles" minmax(150px, 1fr) "burn budget budget" auto / minmax(0, 1fr) minmax(0, 0.62fr) minmax(0, 0.62fr);
+  min-height: 100%;
+}
+
+.overBurn {
+  display: grid;
+  grid-area: burn;
+  grid-template-rows: minmax(min-content, 1fr) minmax(min-content, 1.6fr);
+  padding: 4px 2px 2px 0;
+}
+
+.bode {
+  grid-area: bode;
+  padding: 4px 2px 2px 0;
+}
+
+.step {
+  grid-area: step;
+  padding: 4px 2px 2px 0;
+}
+
+.poles {
+  grid-area: poles;
+  padding: 4px 2px 2px 0;
+}
+
+.budget {
+  grid-area: budget;
+}
+
+.phase {
+  padding: 8px var(--s3) 10px;
+  font-size: var(--fs-sm);
+}
+
+.phase header {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s2);
+  margin-bottom: 4px;
+}
+
+.phase dl > div {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr) 44px;
+  align-items: center;
+  gap: var(--s2);
+  min-height: 20px;
+}
+
+.phase dt {
+  color: var(--text-dim);
+}
+
+.phase dd:last-child {
+  text-align: right;
+}
+
+.phaseBar {
+  position: relative;
+  height: 8px;
+}
+
+.phaseBar > span {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(100% * var(--from));
+  width: max(1px, calc(100% * (var(--to) - var(--from))));
+  border-radius: 1px;
+  background: var(--series-1);
+}
+
+.phaseBar > [data-kind="loss"] {
+  background: var(--text-disabled);
+}
+
+.phaseBar > [data-kind="ok"] {
+  background: var(--ok);
+}
+
+.phaseBar > [data-kind="warn"] {
+  background: var(--warn);
+}
+
+.phaseBar > [data-kind="danger"] {
+  background: var(--danger);
+}
+
+.phase .phaseSum dt {
+  color: var(--text);
+}
+
+@container stability (max-width: 760px) {
+  .stabilityCharts {
+    grid-template: "burn burn" 420px "bode bode" 340px "step poles" 220px "budget budget" auto / minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+
+/* --- a quick flight ---------------------------------------------------------------------------------- */
+
+.trial {
+  container: trial / inline-size;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.kick {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(64px, 112px)) minmax(72px, 1fr);
+  align-items: end;
+  gap: var(--s2) var(--s3);
+  flex: none;
+  padding: 10px var(--s4);
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.kickState {
+  padding-bottom: 3px;
+  font-size: var(--fs-sm);
+  text-align: right;
+}
+
+/* There, only what is going on is worth the room. */
+@container trial (max-width: 800px) {
+  .kickState > :global(.dim) {
+    display: none;
+  }
+}
+
+.trialBody {
+  flex: 1;
+  min-height: 0;
+}
+
+.trialCharts {
+  display: grid;
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  height: 100%;
+  padding: 4px 2px 2px 0;
+}
+
+.transport {
+  flex: none;
+  border-top: 1px solid var(--border-soft);
+}
+
+.results {
+  flex: none;
+  max-height: 34%;
+  padding: 4px var(--s4) 8px;
+  overflow: auto;
+  border-top: 1px solid var(--border-soft);
+}
+
+.results tr[data-stale] td {
+  color: var(--text-dim);
+}
+
+.slow {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+}
+
+.wind {
+  position: absolute;
+  top: 10px;
+  left: 12px;
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+  pointer-events: none;
+}
+
+.results table {
+  width: 100%;
+  border-spacing: 0;
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+}
+
+.results th,
+.results td {
+  height: 26px;
+  padding: 0 var(--s4) 0 0;
+  font-weight: 400;
+  text-align: left;
+}
+
+.results thead th {
+  color: var(--text-dim);
+  font-size: var(--fs-xs);
+}
+
+.results tbody th {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 260px;
+}
+
+.results .right {
+  text-align: right;
+}
+
+.right {
+  text-align: right;
+}
+
+/* --- setting up a job ---------------------------------------------------------------------------------- */
+
+.job {
+  container: job / inline-size;
+  height: 100%;
+  overflow-y: auto;
+}
+
+.jobColumns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(250px, 320px);
+  min-height: 100%;
+}
+
+.jobForm {
+  display: grid;
+  align-content: start;
+  gap: 22px;
+  max-width: 700px;
+  padding: var(--s4) var(--s5) var(--s6) var(--s4);
+}
+
+.jobForm h2 {
+  margin-bottom: 4px;
+  font-size: var(--fs-lg);
+  font-weight: 600;
+}
+
+.jobForm h3 {
+  margin-bottom: 8px;
+}
+
+.jobAside {
+  border-left: 1px solid var(--border-soft);
+}
+
+.jobAside > h3 {
+  padding: 18px var(--s4) 6px;
+}
+
+.jobName {
+  max-width: 460px;
+  margin-top: 10px;
+}
+
+.bounds {
+  border-spacing: 0;
+}
+
+.bounds th {
+  padding: 0 var(--s4) 0 0;
+  font-weight: 400;
+  text-align: left;
+}
+
+.bounds thead th {
+  height: 20px;
+  color: var(--text-dim);
+  font-size: var(--fs-xs);
+}
+
+.bounds tbody th {
+  min-width: 150px;
+}
+
+.bounds td {
+  width: 104px;
+  height: 30px;
+  padding-right: var(--s3);
+}
+
+.bounds td.num {
+  width: 68px;
+}
+
+.robustness {
+  display: grid;
+  grid-template-columns: auto minmax(0, 260px) auto;
+  align-items: center;
+  justify-content: start;
+  gap: var(--s3);
+  margin-bottom: 4px;
+}
+
+.conditions {
+  display: grid;
+  grid-template-columns: 112px 112px minmax(220px, 1fr);
+  align-items: start;
+  gap: var(--s3) var(--s4);
+}
+
+.conditions > :last-child {
+  padding-top: 2px;
+}
+
+.effort {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--s3) var(--s4);
+  margin-bottom: 8px;
+}
+
+.effort > * {
+  min-width: 112px;
+}
+
+.entrants {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: var(--s3) var(--s5);
+}
+
+.entrants fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.entrants legend {
+  padding: 0 0 2px;
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+}
+
+.entrant {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--s2);
+  min-height: 26px;
+}
+
+.entrant > :last-child {
+  font-size: var(--fs-sm);
+}
+
+@container job (max-width: 800px) {
+  .jobColumns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .jobAside {
+    border-top: 1px solid var(--border-soft);
+    border-left: 0;
+  }
+}
+
+/* --- a job and its result ------------------------------------------------------------------------------ */
+
+.jobRun {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.jobHead {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  flex: none;
+  min-height: 44px;
+  padding: 0 var(--s3) 0 6px;
+}
+
+.jobHead h2 {
+  font-size: var(--fs-md);
+  font-weight: 600;
+}
+
+.jobActions {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  margin-left: auto;
+}
+
+.jobProgress {
+  flex: none;
+  padding: 0 var(--s4) var(--s3);
+}
+
+.outcome {
+  flex: none;
+  padding: 10px var(--s4) 12px;
+  border-top: 1px solid var(--border-soft);
+}
+
+.outcome strong {
+  font-size: var(--fs-lg);
+  font-weight: 600;
+}
+
+.outcome > p {
+  margin-top: 2px;
+  color: var(--text-dim);
+  line-height: 1.45;
+}
+
+.jobScroll {
+  container: result / inline-size;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  border-top: 1px solid var(--border-soft);
+}
+
+.chart {
+  padding: 4px 2px 2px 0;
+}
+
+/* The search as it goes: the gains on top, what they are worth below. */
+.path {
+  grid-template: "gains gains" minmax(220px, 1.3fr) "score held" minmax(180px, 1fr) / minmax(0, 1fr) minmax(0, 1fr);
+  height: 100%;
+}
+
+.path[data-done] {
+  grid-template: "found found found test test test" auto "gains gains score score held held" minmax(200px, 1fr) / minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr);
+  height: auto;
+  min-height: 100%;
+}
+
+.gainsPath {
+  grid-area: gains;
+}
+
+.scorePath {
+  grid-area: score;
+}
+
+.heldPath {
+  grid-area: held;
+}
+
+.found {
+  grid-area: found;
+  padding: 10px var(--s4) var(--s3);
+}
+
+.test {
+  grid-area: test;
+  min-height: 300px;
+}
+
+.found table {
+  width: 100%;
+  border-spacing: 0;
+}
+
+.found th,
+.found td {
+  height: 24px;
+  padding: 0 var(--s3) 0 0;
+  font-weight: 400;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.found th:first-child {
+  overflow: hidden;
+  max-width: 0;
+  width: 42%;
+  text-align: left;
+  text-overflow: ellipsis;
+}
+
+.found th > .dot {
+  display: inline-block;
+  margin-right: 5px;
+}
+
+.found tbody th.section,
+.found thead th.section {
+  max-width: none;
+  font-weight: 600;
+}
+
+.found tbody + tbody tr:first-child th {
+  height: 34px;
+  vertical-align: bottom;
+}
+
+.found thead th:not(.section) {
+  color: var(--text-dim);
+  font-size: var(--fs-xs);
+}
+
+.found td:nth-child(2) {
+  color: var(--text-dim);
+}
+
+.found .searched {
+  width: 28%;
+  padding: 0 0 0 var(--s2);
+  text-align: left;
+}
+
+/* Where a gain was and is now, in the range that was searched. */
+.track {
+  position: relative;
+  display: block;
+  height: 14px;
+}
+
+.track::before {
+  content: "";
+  position: absolute;
+  inset: 6px 0;
+  border-radius: 1px;
+  background: var(--border-strong);
+}
+
+.track > span {
+  position: absolute;
+  top: 2px;
+  left: clamp(0%, calc(100% * var(--at)), 100%);
+  width: 2px;
+  height: 10px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: var(--text-dim);
+}
+
+.track > span:last-child {
+  top: 0;
+  width: 4px;
+  height: 14px;
+  margin-left: -2px;
+  background: var(--series-1);
+}
+
+@container result (max-width: 820px) {
+  .path[data-done] {
+    grid-template: "found found" auto "test test" 280px "gains gains" 230px "score held" 200px / minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+
+/* --- a comparison ---------------------------------------------------------------------------------------- */
+
+.comparison {
+  grid-template: "ranking ranking" auto "tilt shares" minmax(230px, 1fr) "against failures" auto / minmax(0, 1fr) minmax(0, 1fr);
+  min-height: 100%;
+}
+
+.ranking {
+  grid-area: ranking;
+  overflow-x: auto;
+}
+
+.tilts {
+  grid-area: tilt;
+}
+
+.shares {
+  grid-area: shares;
+}
+
+.rankTable {
+  width: 100%;
+  border-spacing: 0;
+  white-space: nowrap;
+}
+
+.rankTable th,
+.rankTable td {
+  height: 38px;
+  padding: 0 var(--s3);
+  font-weight: 400;
+  text-align: left;
+}
+
+.rankTable .right {
+  text-align: right;
+}
+
+.rankTable thead th {
+  height: 30px;
+  color: var(--text-dim);
+  font-size: var(--fs-xs);
+}
+
+.rankTable th:first-child {
+  padding-left: var(--s4);
+}
+
+.rankTable tbody tr {
+  cursor: pointer;
+}
+
+.rankTable tbody tr:hover {
+  background: var(--surface);
+}
+
+.rankTable tbody tr[aria-selected="true"] {
+  background: var(--accent-dim);
+}
+
+.rankTable:focus-visible {
+  outline-offset: -2px;
+}
+
+.rankNote {
+  position: sticky;
+  left: 0;
+  padding: 6px var(--s4) 8px;
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+}
+
+.contender {
+  display: grid;
+  grid-template-columns: 8px minmax(0, 1fr);
+  align-items: center;
+  gap: 0 9px;
+  max-width: 250px;
+}
+
+.contender small {
+  grid-column: 2;
+}
+
+.rankTable small {
+  display: block;
+  color: var(--text-dim);
+  font-size: var(--fs-xs);
+  line-height: 1.2;
+}
+
+.best {
+  color: var(--ok);
+}
+
+.held {
+  display: grid;
+  grid-template-columns: 84px 72px;
+  align-items: center;
+  gap: var(--s3);
+}
+
+.held > :first-child {
+  text-align: right;
+}
+
+/* A share with the range in which the true one lies. */
+.interval {
+  position: relative;
+  height: 14px;
+}
+
+.interval::before,
+.interval::after {
+  content: "";
+  position: absolute;
+}
+
+.interval::before {
+  inset: 5px calc(100% * (1 - var(--high))) 5px calc(100% * var(--low));
+  border-radius: 2px;
+  background: var(--border-strong);
+}
+
+.interval::after {
+  top: 2px;
+  bottom: 2px;
+  left: calc(100% * var(--at));
+  width: 2px;
+  margin-left: -1px;
+  background: var(--text);
+}
+
+.rankTable tr[aria-selected="true"] .interval::before {
+  background: var(--text-disabled);
+}
+
+.differences {
+  grid-area: against;
+}
+
+.failures {
+  grid-area: failures;
+}
+
+.differences,
+.failures {
+  padding: 10px var(--s4) var(--s4);
+}
+
+.differences header,
+.failures header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  min-height: 26px;
+  margin-bottom: 6px;
+}
+
+.differences header > :last-child {
+  flex: none;
+  width: 170px;
+}
+
+.differences li {
+  display: grid;
+  grid-template-columns: minmax(80px, 1fr) minmax(90px, 1.2fr) 74px 112px;
+  align-items: center;
+  gap: 0 var(--s3);
+  padding: 6px 0;
+}
+
+.differences li > :nth-child(3) {
+  text-align: right;
+}
+
+.differences li > p {
+  grid-column: 1 / -1;
+  padding-left: 17px;
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+}
+
+.versus {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.versus > .dot {
+  flex: none;
+}
+
+.noPair {
+  grid-column: 2 / -1;
+  color: var(--text-dim);
+  text-align: left;
+}
+
+/* A difference with its confidence interval, around zero in the middle. */
+.forest {
+  position: relative;
+  height: 16px;
+  color: var(--text-dim);
+}
+
+.forest::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 50%;
+  width: 1px;
+  background: var(--border-strong);
+}
+
+.forest > span {
+  position: absolute;
+  top: 7px;
+  left: calc(50% + 50% * var(--low));
+  width: max(2px, calc(50% * (var(--high) - var(--low))));
+  height: 2px;
+  background: currentcolor;
+}
+
+.forest > span:last-child {
+  top: 4px;
+  left: calc(50% + 50% * var(--at));
+  width: 8px;
+  height: 8px;
+  margin-left: -4px;
+  border-radius: 50%;
+}
+
+.forest[data-tone="ok"] {
+  color: var(--ok);
+}
+
+.forest[data-tone="warn"] {
+  color: var(--warn);
+}
+
+.failures h4 {
+  margin: 10px 0 2px;
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+  font-weight: 400;
+}
+
+.failures li {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) 72px;
+  align-items: center;
+  gap: var(--s3);
+  min-height: 24px;
+}
+
+.failures li > :last-child {
+  text-align: right;
+}
+
+.shareBar {
+  height: 6px;
+  border-radius: 1px;
+  background: var(--border-soft);
+}
+
+.shareBar > span {
+  display: block;
+  height: 100%;
+  border-radius: 1px;
+  background: var(--series-1);
+}
+
+.useName {
+  overflow: hidden;
+  max-width: 180px;
+  text-overflow: ellipsis;
+}
+
+@container result (max-width: 820px) {
+  .comparison {
+    grid-template: "ranking" auto "tilt" 250px "shares" 250px "against" auto "failures" auto / minmax(0, 1fr);
+  }
+}

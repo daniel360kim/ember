@@ -108,6 +108,16 @@
   }
 }
 
+/* A part of the settings of a run. */
+.part {
+  padding: 0 var(--s4);
+}
+
+.wrong {
+  color: var(--danger);
+  font-size: var(--fs-sm);
+}
+
 /* --- nested objects and lists --------------------------------------------------- */
 
 .block {
@@ -362,6 +372,19 @@
   color: var(--text-dim);
   font-size: var(--fs-xs);
   text-align: right;
+}
+
+.spreads {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--s2);
+}
+
+.spreadGroups {
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+  line-height: 1.45;
 }
 
 .stack {
