@@ -4,6 +4,7 @@ import contextlib
 import copy
 import http.client
 import json
+import os
 import sys
 import threading
 import time
@@ -154,6 +155,15 @@ def test_whoever_looks_at_previews_finds_a_process_ready_to_fly(client, app, wor
     assert app.state.jobs.spare.pid is None
     fly(client, mission)
     assert until(lambda: app.state.jobs.spare.pid)
+
+
+def test_that_process_knows_motors_that_have_just_appeared(client, app, workspace, mission, monkeypatch):
+    """It would be of no use for the flight otherwise."""
+    paths = []
+    monkeypatch.setattr(app.state.jobs, "expect", lambda: paths.append(os.environ["EMBER_MOTOR_PATH"]))
+    workspace.folder("motors").mkdir(parents=True)
+    fly(client, mission)
+    assert paths == [str(workspace.folder("motors"))]
 
 
 # --- timing, with a flight that lasts as long as it is allowed to -----------------------------------------
