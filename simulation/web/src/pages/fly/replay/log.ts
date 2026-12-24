@@ -10,8 +10,9 @@ export interface LogEntry {
   id: string;
   time: number;
   title: string;
-  /** m above ground and m/s at that moment. */
-  altitude: number;
+  /** m above ground at that moment, for the centre of gravity. Null while the rocket stands or lies there, where that says nothing. */
+  altitude: number | null;
+  /** m/s */
   speed: number;
   remark?: string;
   /** Of the remark. */
@@ -71,7 +72,9 @@ export function logOf(flown: Flown, facts: FlightFacts): LogEntry[] {
     const stable = readAt(flight, "stability", facts.burnout!) > 0;
     entries.push(extra("tumbles", facts.tumbles, stable ? "Turns sideways" : "Tumbles", stable ? SIDEWAYS : TUMBLING));
   }
-  return entries.sort((a, b) => a.time - b.time);
+  const at = (name: string) => flight.events.find((e) => e.name === name)?.time ?? Infinity;
+  const aloft = (time: number) => time > at("liftoff") && time < at("landing");
+  return entries.map((entry) => (aloft(entry.time) ? entry : { ...entry, altitude: null })).sort((a, b) => a.time - b.time);
 }
 
 const MARKED = new Set(["rail_exit", "burnout", "max_speed", "separation", "apogee", "deploy", "landing", "lost_control", "timeout", "failed"]);
@@ -206,7 +209,7 @@ function landingRemark(event: FlightEvent, { flight, vehicle }: Flown): Remark {
     const soft = event.speed <= SOFT;
     return { remark: [soft ? "Softly, on its motor." : "No parachute is open.", place].filter(Boolean).join(" "), tone: soft ? "ok" : "danger" };
   }
-  const sinking = Math.abs(readAt(flight, "vertical_speed", event.time));
+  const sinking = Number(Math.abs(readAt(flight, "vertical_speed", event.time)).toPrecision(2)); // as it is shown
   if (sinking <= USUAL) return { remark: place };
   const canopy = vehicle.stages.flatMap((s) => s.parts).filter((p): p is Parachute => p.type === "parachute" && opened.has(p.name)).sort((a, b) => b.diameter - a.diameter)[0];
   const advice = canopy ? ` ${metres(Number(((canopy.diameter * sinking) / AIM).toPrecision(2)))} of canopy instead of ${metres(canopy.diameter)} would bring it to ${AIM}.` : "";

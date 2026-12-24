@@ -40,7 +40,7 @@ export function headlineOf({ flight, mission }: Flown, { nozzle, steered, error,
       ? [
           figure("max_tilt", "Max tilt", s.max_tilt, DEGREES, 2, { hint: MAX_TILT }),
           ...(error === null ? [] : [figure("attitude_error", "Attitude error", error, DEGREES, 2, { hint: "Largest angle between its nose and where the guidance wants it, from leaving the ground to burnout" })]),
-          ...(nozzle ? [figure("nozzle", "Gimbal used", nozzle.largest, DEGREES, 2, { beside: `of ${formatNumber((nozzle.limit * 180) / Math.PI, 2)}°`, hint: "Largest deflection of one axis while the motor burned", status: nozzle.atLimit > 0.05 ? "warn" : undefined })] : []),
+          ...(nozzle ? [figure("nozzle", "Gimbal used", nozzle.largest, DEGREES, 2, { beside: `of ${formatNumber((nozzle.limit * 180) / Math.PI, 2)}°`, hint: "Largest deflection of one axis that the controller asked for while the motor burned", status: nozzle.atLimit > 0.05 ? "warn" : undefined })] : []),
         ]
       : [
           figure("max_acceleration", "Acceleration", s.max_acceleration, GRAVITIES, 2, { hint: "Largest one on the way up" }),

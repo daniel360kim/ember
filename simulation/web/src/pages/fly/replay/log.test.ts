@@ -57,6 +57,12 @@ test("the largest tilt is the one that every other place shows, and what the nos
   expect(entry(leaning, "Burnout")!.remark).toBe("Never more than 0.57° off its reference until here.");
 });
 
+test("heights are those of a rocket in the air", () => {
+  const standing = flown();
+  for (const event of standing.flight.events) event.altitude = ["ignition", "liftoff", "landing"].includes(event.name) ? 1.25 : 60;
+  expect(read(standing).filter((e) => e.altitude === null).map((e) => e.title)).toEqual(["Ignition", "Liftoff", "Lands"]);
+});
+
 test("a filter that has lost the heading steers no worse", () => {
   expect(entry(flown(), "Burnout")!.remark).toBe("Never more than 1.1° off vertical until here."); // it is 2.9° off, but in roll
   expect(entry(flown({ astray: 0.03 }), "Burnout")!.remark).toBe("Never more than 1.1° off vertical until here. The attitude filter is 1.7° off by now, and the rocket follows the filter.");
@@ -98,7 +104,9 @@ test("a nozzle at its limit, for how long and since when", () => {
   const facts = factsOf(flown({ command: (t) => (t >= 1 && t < 1.4 ? 5 * DEG : 0.01) }));
   expect(facts.nozzle!.atLimit).toBeCloseTo(0.4);
   expect(facts.nozzle!.since).toBe(1);
-  expect(facts.nozzle!.largest).toBeCloseTo(4.5 * DEG);
+  expect(facts.nozzle!.largest).toBeCloseTo(5 * DEG);
+  // Controllers may ask for more than there is, and a nozzle whose zero is off turns further to one side. It is still the whole travel.
+  expect(factsOf(flown({ command: (t) => (t >= 1 && t < 1.4 ? 7 * DEG : 0.01) })).nozzle!.largest).toBeCloseTo(5 * DEG);
   const f = flown({ command: (t) => (t >= 1 && t < 1.4 ? 5 * DEG : 0.01) });
   expect(entry(f, "Nozzle at its limit")).toMatchObject({ time: 1, tone: "warn" });
   // What it does after burnout moves nothing.
@@ -126,6 +134,7 @@ test("tumbling after burnout is normal without fins and a fault with them", () =
 
 test("a hard landing comes with the canopy it takes", () => {
   expect(entry(flown({ sink: 6.5 }), "Lands")).toMatchObject({ tone: "warn", remark: "40 m E of the pad. Sinks at 6.5 m/s, where 4 to 5.5 are usual. 0.99 m of canopy instead of 0.76 m would bring it to 5." });
+  expect(entry(flown({ sink: 5.54 }), "Lands")!.remark).toBe("40 m E of the pad."); // 5.5 to everybody who reads it
   expect(entry(flown({ sink: 9 }), "Lands")).toMatchObject({ tone: "danger" });
   expect(entry(flown({ chute: false }), "Lands")).toMatchObject({ tone: "danger", remark: "No parachute is open. 40 m E of the pad." });
   expect(entry(flown({ chute: false, sink: 1.2 }), "Lands")).toMatchObject({ tone: "ok", remark: "Softly, on its motor. 40 m E of the pad." });

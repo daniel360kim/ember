@@ -15,7 +15,7 @@ export interface Flown {
 export interface NozzleUse {
   /** Limit of each axis. */
   limit: number;
-  /** Largest deflection of one axis. */
+  /** Largest deflection of one axis that the controller asked for and that there is. */
   largest: number;
   /** How long the controller asked for as much as there is, and from when on. */
   atLimit: number;
@@ -103,7 +103,7 @@ function nozzleUse({ flight, vehicle }: Flown, burnout: number): NozzleUse | nul
       side[k] = now;
     }
   }
-  return { limit, largest: peakBetween(flight, "gimbal", 0, burnout), atLimit, since, swings };
+  return { limit, largest: Math.min(limit, peakBetween(flight, "gimbal_command", 0, burnout)), atLimit, since, swings };
 }
 
 /** Beyond this angle of attack it no longer flies nose first, rad. */
