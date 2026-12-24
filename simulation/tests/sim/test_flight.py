@@ -9,10 +9,11 @@ import torch
 from flight_vehicles import G, chute, fly, motor, nominal, simulator, stage, vehicle
 
 import ember_sim.sim.flight as flight_module
-from ember_sim.control.base import Controller
+from ember_sim.control.base import Controller, Orders
 from ember_sim.control.guidance_base import HoldVertical
 from ember_sim.core.constants import G0
 from ember_sim.core.math3d import quat_error, quat_rotate
+from ember_sim.dynamics.interfaces import NEVER
 from ember_sim.dynamics.plant import Plant
 from ember_sim.estimation.base import TruthEstimator
 from ember_sim.estimation.mahony import MahonyEstimator
@@ -137,7 +138,7 @@ def test_start_in_mid_air():
 def test_channels_mean_what_they_say():
     rail = LaunchSpec(mode="rail", rail_length=1.0)
     f = fly(vehicle(stage(motors=[motor(burn=0.5)], parts=[chute()])), rho=1.2, physics=PhysicsOptions(), launch=rail, output_rate=25)
-    assert set(CHANNELS) - set(f.data) == {"gimbal", "gimbal_command", "attitude_error", "nav_attitude_error", "nav_altitude", "nav_vertical_speed"}
+    assert set(CHANNELS) - set(f.data) == {"gimbal", "gimbal_command", "attitude_error", "nav_attitude_error", "nav_altitude", "nav_vertical_speed", "computer_state"}
     for name, values in f.data.items():
         parts = len(CHANNELS[name].components)
         assert values.shape == ((len(f.time), parts) if parts else (len(f.time),)) and np.isfinite(values).all(), name
@@ -519,3 +520,133 @@ def test_a_separation_ends_the_control_loop():
     assert np.array(controller.ticks).max() <= f.event("separation").time and any("stops steering when 'booster' drops off" in w for w in f.warnings)
     with pytest.raises(ValueError, match="3 command channels but the vehicle 2"):
         simulator(spec, loop=ClosedLoop(sensors=IdealSensors(), estimator=TruthEstimator(), guidance=HoldVertical(), chain=ActuatorChain(gimbal, channels=3)))
+
+
+# --- orders of the flight computer ---------------------------------------------------------------------------
+
+
+class Officer(Controller):
+    """Steers nothing. At the first tick at which ``when(nav)`` holds, it gives its orders for ``lead`` seconds later."""
+
+    memory_size, states = 1, ("waits", "has spoken")
+
+    def __init__(self, when, lead, *, recovery=False, ignition=False):
+        super().__init__()
+        self.when, self.lead, self.gives, self.ticks = when, lead, (recovery, ignition), []
+
+    def initial_memory(self, batch, *, device=None, dtype=None):
+        return torch.full((batch, 1), NEVER, device=device, dtype=dtype)
+
+    def forward(self, nav, ref, memory):
+        self.ticks.append(nav.time[:, 0].tolist())
+        now = self.when(nav) & (memory >= NEVER)
+        return nav.omega.new_zeros(len(nav.time), 2), torch.where(now, nav.time + self.lead, memory)
+
+    def orders(self, memory):
+        return Orders(*(memory if gives else None for gives in self.gives))
+
+    def timeline(self, memory, row=0):
+        given = memory[row].item()
+        return [("waits", 0.0)] + ([("has spoken", given)] if given < NEVER else [])
+
+
+def under_orders(spec, officer, **kw):
+    """Ticks are 50 ms apart, which saves time and makes no difference to orders between them."""
+    loop = ClosedLoop(sensors=IdealSensors(), estimator=TruthEstimator(), guidance=HoldVertical(), chain=ActuatorChain(None, dt=0.05), controller=officer)
+    return simulator(spec, loop=loop, **kw)
+
+
+def happened(flight):
+    """Events of the rocket, without those of its flight computer."""
+    return [e for e in flight.events if e.name not in ("flight_computer", "release")]
+
+
+AT_HALF = lambda nav: nav.time > 0.495  # noqa: E731
+THROWN = LaunchSpec(mode="free", height=12.0, velocity=(0.0, 0.0, 5.0))
+
+
+@pytest.mark.parametrize("launch, lead", [(THROWN, 0.0033), (THROWN, -0.0042), (LaunchSpec(mode="pad"), 0.0033), (LaunchSpec(mode="rail"), 0.0033)])
+def test_a_motor_lights_at_the_instant_of_the_order(launch, lead):
+    """As if a clock had been set to that instant, on the pad as well. The mount's own delay counts from the order, and so
+    does that of the igniter."""
+    ep, instant = nominal(ignition_delay=0.02), 0.5 + lead
+    ordered, timed = (stage(motors=[motor(burn=0.4, ignition=Ignition(event=event, delay=delay))]) for event, delay in (("command", 0.1), ("time", instant + 0.1)))
+    officer = Officer(AT_HALF, lead, ignition=True)
+    f, g = under_orders(vehicle(ordered), officer, launch=launch).fly(ep)[0], simulator(vehicle(timed), launch=launch).fly(ep)[0]
+    assert f.event("ignition").time == pytest.approx(instant + 0.12, abs=1e-12) and f.warnings == g.warnings
+    assert [(e.name, e.detail) for e in happened(f)] == [(e.name, e.detail) for e in g.events]
+    np.testing.assert_allclose([e.time for e in happened(f)], [e.time for e in g.events], atol=1e-8)
+    assert f.summary["landing_speed"] == pytest.approx(g.summary["landing_speed"], rel=1e-7)
+    assert 0.0 < f.event("burnout").time - max(officer.ticks)[0] <= 0.05, "it steers until this motor is spent, too"
+
+
+def test_a_canopy_opens_at_the_instant_of_the_order_even_if_that_has_passed():
+    """The firmware runs ten times between two ticks, so its order may be older than the simulator's knowledge of it. At
+    15 m/s a canopy that only started to open at the tick would be 0.2 m/s off after 0.3 s."""
+    spec, timed = (vehicle(stage(parts=[trigger])) for trigger in (chute(delay=0.7), chute("time", time=0.4908)))
+    drop = dict(rho=1.2, launch=LaunchSpec(mode="free", height=16.0, velocity=(0.0, 0.0, -10.0)), physics=PhysicsOptions(aerodynamics=False), output_rate=100)
+    sim = under_orders(spec, officer := Officer(AT_HALF, -0.0092, recovery=True), **drop)
+    f, exact = sim.fly(nominal())[0], simulator(timed, **drop).fly(nominal())[0]
+    assert names(f) == ["flight_computer", "flight_computer", "release", "deploy", "landing"], "it does not wait for the delay after the apogee"
+    assert f.event("release").time == f.event("deploy").time == exact.event("deploy").time == pytest.approx(0.4908)
+    assert f.event("landing").time == pytest.approx(exact.event("landing").time, abs=1e-4)
+    at = lambda flight, t: flight.data["velocity"][np.searchsorted(flight.time, t - 1e-9), 2]  # noqa: E731
+    np.testing.assert_allclose([at(f, t) for t in (0.6, 0.8, 1.0)], [at(exact, t) for t in (0.6, 0.8, 1.0)], atol=1e-3)
+    late = sim.fly(nominal(deploy_delay=0.25))[0]
+    assert late.event("deploy").time == pytest.approx(0.4908 + 0.25, abs=1e-9), "the delay of the mechanism counts from the order"
+
+    ticks = np.unique(np.round(np.concatenate(officer.ticks), 6))
+    np.testing.assert_allclose(ticks, 0.05 * np.arange(len(ticks)), atol=1e-9)
+    assert ticks[-1] > max(f.time[-1], late.time[-1]) - 0.0501, "it goes on down to the ground"
+
+
+def test_who_never_orders_the_parachute_comes_down_without_it():
+    never = lambda nav: nav.time < -1.0  # noqa: E731
+    spec = vehicle(stage(motors=[motor(burn=0.5)], parts=[chute(name="main"), chute("altitude", name="backup", altitude=3.0)]))
+    f = under_orders(spec, Officer(never, 0.0, recovery=True)).fly(nominal())[0]
+    assert [e.detail for e in f.events if e.name == "deploy"] == ["backup"], "only what opens at the apogee is left to the flight computer"
+    f = under_orders(vehicle(stage(motors=[motor(ignition=Ignition(event="command"))])), Officer(never, 0.0, ignition=True), t_max=0.3).fly(nominal())[0]
+    assert names(f) == ["flight_computer", "timeout"], "a rocket that waits for the order stays on its pad"
+
+
+def test_every_rocket_of_a_batch_has_orders_of_its_own():
+    spec = vehicle(stage(motors=[motor(burn=0.5), motor(name="brake", burn=0.2, ignition=Ignition(event="command", delay=0.05))], parts=[chute()]))
+    falls = lambda nav: (nav.velocity[:, 2:] < 0.0) & (nav.altitude < 6.0)  # noqa: E731
+    sim = under_orders(spec, Officer(falls, 0.002, recovery=True, ignition=True), rho=1.2, physics=PhysicsOptions(aerodynamics=False), rtol=1e-4, atol=1e-5)
+    ep = nominal(3, thrust_scale=torch.tensor([[1.0], [0.8], [1.1]]), deploy_delay=torch.tensor([[0.0], [0.1], [0.3]]))
+    together = sim.fly(ep)
+    lit = [next(e.time for e in f.events if e.detail == "brake") for f in together]
+    assert max(lit) - min(lit) > 0.2
+    for i, mine in enumerate(together):
+        alone = sim.fly(ep.index([i]))[0]
+        assert [(e.name, e.detail) for e in mine.events] == [(e.name, e.detail) for e in alone.events]
+        np.testing.assert_allclose([e.time for e in mine.events], [e.time for e in alone.events], atol=1e-8)
+        np.testing.assert_allclose(mine.data["position"], alone.data["position"], atol=1e-6)
+
+
+def test_a_flight_shows_what_its_flight_computer_goes_through():
+    f = under_orders(vehicle(stage(parts=[chute()])), Officer(AT_HALF, 0.0, recovery=True), launch=THROWN).fly(nominal())[0]
+    said = [e for e in f.events if e.name == "flight_computer"]
+    assert [(e.detail, e.time) for e in said] == [("waits", 0.0), ("has spoken", pytest.approx(0.5))]
+    assert said[1].altitude == pytest.approx(f.data["altitude"][np.searchsorted(f.time, 0.5)], abs=1e-6) and said[1].speed == pytest.approx(5.0 - 0.5 * G)
+    np.testing.assert_array_equal(f.data["computer_state"], (f.time >= 0.5 - 1e-12).astype(float))
+    assert "computer_state" not in fly(vehicle(stage(motors=[motor(burn=0.5)]))).data
+
+
+def test_a_flight_computer_goes_on_in_the_uppermost_stage(monkeypatch):
+    """That is where it sits. When the booster drops off it has nothing to steer any more, but it still feels what the
+    rocket does, at the same place of the airframe, and opens the parachute."""
+    felt, sense = [], IdealSensors.forward
+    monkeypatch.setattr(IdealSensors, "forward", lambda self, t, out, *args: (felt.append((float(t[0]), float(out.mass.cg[0, 2]))), sense(self, t, out, *args))[1])
+    late = lambda nav: nav.time > 1.795  # noqa: E731
+    f = under_orders(two_stages(separation=Ignition(event="burnout", delay=0.2)), Officer(late, 0.0, recovery=True), rtol=1e-5, atol=1e-6).fly(nominal())[0]
+    drops, i = f.event("separation").time, int(np.searchsorted(f.time, 1.8))
+    assert drops < 1.8 < f.event("apogee").time and f.event("deploy").time == pytest.approx(1.8, abs=1e-9)
+    assert any("stops steering" in w for w in f.warnings) and f.data["computer_state"][-1] == 1.0
+    centre = dict(felt)[max(t for t, _ in felt if t < 1.81)]
+    assert centre == pytest.approx(f.data["cg"][i] + 0.4, abs=1e-6), "the station of the sensors counts from the tail of the booster, 0.4 m further down"
+
+
+def test_whoever_lights_a_motor_that_does_not_wait_for_it_is_told():
+    sim = under_orders(vehicle(stage(motors=[motor(burn=0.5)])), Officer(AT_HALF, 0.0, ignition=True))
+    assert any("no motor waits for its command" in w for w in sim.warnings)

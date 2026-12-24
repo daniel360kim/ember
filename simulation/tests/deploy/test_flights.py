@@ -1,6 +1,5 @@
 """Whole flights: the exported policy against the trained one, and the flight computer in charge of everything."""
 
-from collections import defaultdict
 from functools import partial
 
 import numpy as np
@@ -13,13 +12,14 @@ from ember_sim.control.factory import build_controller
 from ember_sim.control.pid import PidController
 from ember_sim.core.params import EpisodeParams
 from ember_sim.deploy.cpp import Surroundings, write_cpp
-from ember_sim.deploy.firmware import FirmwareController
+from ember_sim.deploy.firmware import STATES
 from ember_sim.deploy.parity import CompiledPolicy
 from ember_sim.deploy.rehearsal import rehearse
 from ember_sim.dynamics.compiled import CompiledPlant
 from ember_sim.learn.policy import save_policy
 from ember_sim.sim.assemble import build_loop
 from ember_sim.sim.flight import FlightSimulator
+from ember_sim.sim.mission import run_mission
 from ember_sim.sim.vehicle import compile_vehicle
 from ember_sim.spec import EnvironmentSpec, EstimatorSpec, FirmwareSpec, GuidanceSpec, LaunchSpec, LqrSpec, MissionSpec, PidSpec, PolicySpec, SimulationSpec, Wind
 
@@ -87,29 +87,18 @@ def test_the_pid_of_the_firmware_commands_what_that_of_the_simulator_does(boost,
 
 @pytest.mark.slow
 @pytest.mark.parametrize("steering", ["pid", "policy"])
-def test_flight_computer_takes_the_rocket_up_and_down(tmp_path, monkeypatch, steering):
+def test_flight_computer_takes_the_rocket_up_and_down(tmp_path, steering):
     if steering == "pid":
         controller = FirmwareSpec(source=str(altered_firmware(tmp_path / "firmware", kDefaultAccelThresholdMps2=20, kDefaultHoldS=0.1)))
     else:
         save_policy(tmp_path / "steady.pt", steady_hand())
         controller = PolicySpec(checkpoint=str(tmp_path / "steady.pt"))
-    given = defaultdict(list)       # commands by time: of the first flight, of whoever watches it, of the second flight
-
-    def spy(self, nav, ref, memory, forward=FirmwareController.forward):
-        command, memory = forward(self, nav, ref, memory)
-        if len(nav.time) == 1:
-            given[round(float(nav.time) / DT)].append(np.degrees(command[0].numpy()))
-        return command, memory
-
-    monkeypatch.setattr(FirmwareController, "forward", spy)
     r = rehearse(mission(controller))
     entered, flight = {m.state: m for m in r.moments}, r.flight
     if steering == "policy" and "BOOST" not in entered:
         pytest.skip("the firmware does not notice this launch at present")
     assert list(entered) == ["ARMED", "BOOST", "COAST", "APOGEE", "DESCENT", "LANDED"]
-    boost = np.array([given[k] for k in range(round(flight.event("burnout").time / DT) - 1)])
-    assert boost.shape[1:] == (3, 2) and np.abs(boost).max() > 0.5
-    np.testing.assert_allclose(boost, boost[:, :1].repeat(3, axis=1), atol=0.01, err_msg="who watches should see what flew")
+    assert np.abs(np.degrees(flight.data["gimbal_command"][flight.time < flight.event("burnout").time])).max() > 0.5
 
     assert entered["COAST"].time == pytest.approx(flight.event("burnout").time + 0.15, abs=0.05)
     assert flight.event("deploy").time == pytest.approx(entered["DESCENT"].time, abs=1e-3)
@@ -126,11 +115,64 @@ def test_problems_are_named(tmp_path):
     assert [m.state for m in r.moments] == ["ARMED"] and "did not notice the launch" in r.problems[0]
     assert r.flight.event("deploy") is None and r.flight.event("landing").speed > 15.0
 
-    hasty = altered_firmware(tmp_path / "hasty", kDefaultAccelThresholdMps2=20, kDefaultHoldS=0.1, kDefaultVzThresholdMps=500, kDefaultWindowS=60)
-    r = rehearse(mission(FirmwareSpec(source=str(hasty))))
+    sure = altered_firmware(tmp_path / "hasty", kDefaultAccelThresholdMps2=20, kDefaultHoldS=0.1, kDefaultVzThresholdMps=500, kDefaultWindowS=60)
+    r = rehearse(mission(FirmwareSpec(source=str(sure))))
     assert any("before the top" in p for p in r.problems) and r.flight.event("deploy").time < r.flight.event("apogee").time
     assert next(m for m in r.moments if m.state == "DESCENT").speed > 25.0
     assert any("did not notice the landing" in p for p in r.problems) and r.moments[-1].state == "DESCENT"
+
+
+def hasty(folder):
+    """A flight computer that takes the burnout for the apogee."""
+    return FirmwareSpec(source=str(altered_firmware(folder, kDefaultAccelThresholdMps2=20, kDefaultHoldS=0.1, kDefaultVzThresholdMps=500)))
+
+
+@pytest.mark.slow
+def test_a_mission_leaves_the_parachute_to_the_flight_computer(tmp_path):
+    """It is the flight of the rehearsal, sample for sample. After burnout main.cpp goes on moving the nozzle until it
+    believes to be at the top, and centres it there."""
+    job = mission(hasty(tmp_path / "hasty"))
+    job.simulation.output_rate = 100.0
+    f, r = run_mission(job).nominal, rehearse(job)
+    assert [m.state for m in r.moments] == ["ARMED", "BOOST", "COAST", "APOGEE", "DESCENT", "LANDED"]
+    np.testing.assert_array_equal(f.time, r.flight.time)
+    np.testing.assert_array_equal(f.data["position"], r.flight.data["position"])
+    assert f.events == [e for e in r.flight.events if e.detail != "LANDED"], "a mission ends with the touchdown"
+
+    entered = {e.detail: e.time for e in f.events if e.name == "flight_computer"}
+    assert f.event("deploy").time == f.event("release").time == entered["DESCENT"]
+    assert f.summary["deployment_delay"] == pytest.approx(entered["DESCENT"] - f.event("apogee").time, abs=1e-6) and f.summary["deployment_delay"] < -0.5
+    assert any(f"'main chute' opens at {f.summary['deployment_speed']:.0f} m/s" in w and "before the apogee" in w for w in f.warnings)
+    for state, at in entered.items():
+        later = f.time >= at
+        assert STATES[int(f.data["computer_state"][np.argmax(later)])] in (state, "DESCENT"), "APOGEE lasts a millisecond"
+    burnt, over = f.event("burnout").time, entered["APOGEE"]
+    command = np.degrees(np.abs(f.data["gimbal_command"]).max(axis=1))
+    assert command[(f.time > burnt + 0.02) & (f.time < over)].min() > 0.0 and not command[f.time > over + 0.01].any()
+
+
+def test_the_parachute_may_be_left_to_the_vehicle_file(tmp_path):
+    """The flight computer then only steers, until burnout like every other controller."""
+    spec = hasty(tmp_path / "hasty").model_copy(update={"opens_parachute": False})
+    f = run_mission(mission(spec)).nominal
+    assert f.event("deploy").time == pytest.approx(f.event("apogee").time + 0.5, abs=1e-6) and f.event("release") is None
+    assert [e.detail for e in f.events if e.name == "flight_computer"] == ["ARMED", "BOOST"] and not f.warnings
+    after = f.time > f.event("burnout").time
+    assert np.isnan(f.data["computer_state"][after]).all() and np.isnan(f.data["gimbal_command"][after]).all()
+
+
+@pytest.mark.slow
+def test_a_batch_shows_when_the_parachutes_open(tmp_path):
+    """Every rocket has a flight computer of its own, and a mechanism whose delay counts from the order of that."""
+    job = MissionSpec.from_yaml(CONFIGS / "missions" / "atlas-monte-carlo.yaml")
+    result = run_mission(job.model_copy(update={"vehicle": atlas_spec(), "controller": hasty(tmp_path / "hasty"), "flights": 4}))
+    flights, delay = result.flights.values(), np.array([row["deployment_delay"] for row in result.rows])
+    ordered = np.array([f.event("release").time - f.event("apogee").time for f in flights])
+    mechanism = np.array([f.parameters.get("deploy_delay", 0.0) for f in flights])
+    assert (ordered < -0.5).all() and np.ptp(mechanism) > 0.1 and len({f.event("release").time for f in flights}) == 4
+    np.testing.assert_allclose(delay, ordered + mechanism, atol=1e-3)
+    assert result.statistics["numbers"]["deployment_delay"]["max"] == delay.max() < 0.0
+    assert all(any("s before the apogee; a thin canopy may tear" in w for w in f.warnings) for f in flights)
 
 
 def test_a_flight_of_a_batch_is_rehearsed_with_its_own_sensor_noise(monkeypatch):

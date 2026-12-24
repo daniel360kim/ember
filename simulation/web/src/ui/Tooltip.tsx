@@ -1,4 +1,4 @@
-import { cloneElement, useEffect, useLayoutEffect, useRef, useState, type ReactElement } from "react";
+import { cloneElement, useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactElement } from "react";
 import { createPortal } from "react-dom";
 import { place, type Side } from "./floating";
 import { KeyHint } from "./KeyHint";
@@ -95,10 +95,18 @@ export function TooltipHost() {
 function Bubble({ anchor }: { anchor: HTMLElement }) {
   const ref = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState<{ left: number; top: number } | null>(null);
+  const [, refresh] = useReducer((changes: number) => changes + 1, 0);
   const { tip: text, tipKeys: keys, tipSide: side } = anchor.dataset;
 
+  // What there is to say may change, or be over, while the pointer rests.
+  useEffect(() => {
+    const observer = new MutationObserver(refresh);
+    observer.observe(anchor, { attributeFilter: ["data-tip", "data-tip-keys"] });
+    return () => observer.disconnect();
+  }, [anchor]);
   useLayoutEffect(() => {
-    const { width, height } = ref.current!.getBoundingClientRect();
+    if (!ref.current) return;
+    const { width, height } = ref.current.getBoundingClientRect();
     const view = { width: innerWidth, height: innerHeight };
     setPosition(place(anchor.getBoundingClientRect(), { width, height }, view, { side: (side as Side) ?? "bottom", align: "center", gap: 6 }));
     // A button that is only an icon already has this text as its name.
@@ -107,6 +115,7 @@ function Bubble({ anchor }: { anchor: HTMLElement }) {
     return () => anchor.removeAttribute("aria-describedby");
   }, [anchor, side, text]);
 
+  if (!text) return null;
   return createPortal(
     <div ref={ref} id="tooltip" role="tooltip" className={styles.tooltip} style={position ?? { visibility: "hidden", left: 0, top: 0 }}>
       {text}

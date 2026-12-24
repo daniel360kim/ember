@@ -52,6 +52,7 @@ def export(body: ExportRequest, workspace: WorkspaceDep, store: StoreDep) -> dic
 @router.post("/rehearsal")
 def rehearsal(body: RehearsalRequest, store: StoreDep) -> dict[str, Any]:
     from ...deploy.rehearsal import rehearse
+    from ...sim.result import COMPUTER_EVENTS
 
     run = _run(body.run, store)
     if run.info["kind"] != "flight":
@@ -63,7 +64,7 @@ def rehearsal(body: RehearsalRequest, store: StoreDep) -> dict[str, Any]:
         result = rehearse(mission, number=body.flight, store=store)
     return json_safe({
         "moments": [asdict(m) for m in result.moments], "problems": result.problems,
-        "events": [asdict(e) for e in result.flight.events], "summary": result.flight.summary,
+        "events": [asdict(e) for e in result.flight.events if e.name not in COMPUTER_EVENTS], "summary": result.flight.summary,
     })
 
 

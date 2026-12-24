@@ -1,0 +1,879 @@
+/* --- side pane ----------------------------------------------------------------------- */
+
+.pane {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.paneTabs,
+.sideTabs {
+  flex: none;
+  padding: 0 6px;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.paneBody {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.main {
+  height: 100%;
+}
+
+/* --- a run ----------------------------------------------------------------------------- */
+
+.run {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  flex: none;
+  min-height: 42px;
+  padding: 0 var(--s3) 0 var(--s4);
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.head h2 {
+  font-size: var(--fs-lg);
+  font-weight: 600;
+}
+
+.headActions {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.progress {
+  flex: none;
+  padding: var(--s3) var(--s4);
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.headline {
+  flex: none;
+  padding: 9px var(--s4);
+}
+
+.headline > div {
+  grid-template-columns: repeat(auto-fit, minmax(124px, 1fr));
+}
+
+.body {
+  flex: 1;
+  min-height: 0;
+  border-top: 1px solid var(--border-soft);
+}
+
+.side {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.sideBody {
+  container: side / inline-size;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/* --- learning curves --------------------------------------------------------------------- */
+
+.learning {
+  display: grid;
+  gap: 4px;
+  padding: 4px 0 var(--s4);
+}
+
+.axis {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  padding: 6px 10px 2px;
+}
+
+.inner {
+  display: grid;
+  gap: 4px;
+  margin-top: var(--s2);
+  padding-top: var(--s3);
+  border-top: 1px solid var(--border-soft);
+}
+
+.inner > h3 {
+  padding: 0 10px 2px;
+}
+
+.note {
+  padding: 0 12px 6px;
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+}
+
+/* --- log --------------------------------------------------------------------------------------- */
+
+.sideBody.filled {
+  overflow: hidden;
+}
+
+.record {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.record > :last-child {
+  flex: 1;
+  min-height: 0;
+}
+
+.messages {
+  flex: none;
+  max-height: 34%;
+  overflow-y: auto;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+/* --- flights of an evaluation ---------------------------------------------------------------- */
+
+.flights {
+  --least-plot: 64px;
+  display: grid;
+  grid-template-rows: minmax(min-content, 1.5fr) minmax(160px, 1fr);
+  min-height: 100%;
+}
+
+.flightCharts {
+  display: grid;
+  grid-template-rows: minmax(min-content, 0.75fr) minmax(min-content, 1.35fr) minmax(min-content, 1fr);
+  gap: 2px;
+  padding: 4px 0;
+}
+
+/* While it plays, values change their length all the time and must not push each other around. */
+.flightCharts figcaption :global(.num) {
+  min-width: 5ch;
+}
+
+.rockets {
+  contain: size;
+  border-top: 1px solid var(--border-soft);
+}
+
+/* --- policy ------------------------------------------------------------------------------------ */
+
+.policy {
+  display: grid;
+}
+
+.part,
+.checkpoints {
+  padding: var(--s3) 12px;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.part > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  min-height: 26px;
+  margin-bottom: 6px;
+}
+
+.checkpoints table,
+.slopes {
+  width: 100%;
+  border-spacing: 0;
+  font-size: var(--fs-sm);
+}
+
+.checkpoints th,
+.slopes th {
+  font-weight: 500;
+  text-align: left;
+}
+
+.checkpoints thead th,
+.slopes thead th {
+  height: 20px;
+  color: var(--text-dim);
+  font-size: var(--fs-xs);
+}
+
+.checkpoints :is(td, thead th:not(:first-child)),
+.slopes :is(td, thead th) {
+  text-align: right;
+}
+
+.checkpoints tbody tr {
+  height: 28px;
+}
+
+.checkpoints label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.checkpoints input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.checkpointActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.laws {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.law figcaption {
+  margin-bottom: 3px;
+  overflow: hidden;
+  font-size: var(--fs-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.law > div {
+  position: relative;
+  cursor: crosshair;
+}
+
+.law canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.cross {
+  position: absolute;
+  top: -4px;
+  left: -4px;
+  width: 9px;
+  height: 9px;
+  border: 1.5px solid var(--accent);
+  border-radius: 50%;
+  pointer-events: none;
+}
+
+.lawLegend {
+  display: grid;
+  grid-template-columns: 116px minmax(0, 1fr);
+  align-items: start;
+  gap: var(--s3);
+  margin-top: 6px;
+}
+
+.lawLegend > :first-child {
+  padding: 4px 0 0;
+  background: none;
+}
+
+.lawLegend > .note {
+  min-height: 52px;
+  padding: 0;
+}
+
+.slopes {
+  margin-top: 8px;
+}
+
+.slopes caption {
+  color: var(--text-dim);
+  text-align: left;
+}
+
+.slopes td,
+.slopes th {
+  height: 22px;
+}
+
+.remark {
+  margin-top: 8px;
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+}
+
+/* --- network -------------------------------------------------------------------------------------- */
+
+.network {
+  display: grid;
+  gap: var(--s3);
+}
+
+.flow {
+  display: grid;
+  grid-template-columns: minmax(96px, auto) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+}
+
+.features {
+  display: grid;
+  gap: 3px;
+  font-size: var(--fs-sm);
+}
+
+.features li {
+  width: max-content;
+  padding: 1px 7px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+}
+
+.features [data-missing] {
+  border-color: var(--warn);
+  color: var(--warn);
+}
+
+.features .history {
+  border-color: transparent;
+  color: var(--text-dim);
+}
+
+.output {
+  font-size: var(--fs-sm);
+}
+
+.layers svg {
+  display: block;
+  width: 100%;
+  height: 58px;
+}
+
+.layers figcaption {
+  display: flex;
+  justify-content: space-between;
+  font-size: var(--fs-xs);
+}
+
+.layers p {
+  font-size: var(--fs-xs);
+  text-align: center;
+}
+
+.weights {
+  fill: var(--series-1);
+  opacity: 0.22;
+}
+
+.layer {
+  fill: var(--series-1);
+}
+
+.costs {
+  grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
+}
+
+/* --- comparison ------------------------------------------------------------------------------------- */
+
+.comparison {
+  flex: none;
+  max-height: 40%;
+  padding: 4px var(--s4) 6px;
+  overflow: auto;
+}
+
+.comparison table {
+  width: 100%;
+  border-spacing: 0;
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+}
+
+.comparison th {
+  height: 24px;
+  padding: 0 var(--s3) 0 0;
+  font-weight: 500;
+  text-align: left;
+}
+
+.comparison thead th {
+  color: var(--text-dim);
+  font-size: var(--fs-xs);
+}
+
+.comparison tbody th {
+  display: flex;
+  align-items: center;
+  max-width: 240px;
+}
+
+.comparison td {
+  height: 24px;
+  padding: 0 var(--s3) 0 0;
+}
+
+.comparison td:last-child {
+  width: 1px;
+  padding: 0;
+}
+
+.comparison .right {
+  text-align: right;
+}
+
+.comparison .differs {
+  max-width: 260px;
+}
+
+.key {
+  flex: none;
+  width: 12px;
+  height: 3px;
+  margin-right: 7px;
+  border-radius: 1px;
+}
+
+/* --- gym ------------------------------------------------------------------------------ */
+
+.stage {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.view {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.transport {
+  flex: none;
+  border-top: 1px solid var(--border-soft);
+}
+
+.hud {
+  position: absolute;
+  top: var(--s2);
+  left: var(--s2);
+  display: grid;
+  gap: 1px;
+  padding: 7px 10px;
+  border-radius: var(--radius);
+  background: rgb(11 14 20 / 0.78);
+  pointer-events: none;
+}
+
+.hud > div {
+  display: grid;
+  grid-template-columns: 118px 60px;
+  align-items: baseline;
+}
+
+.hud dt {
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+}
+
+.hud dd {
+  font: 500 var(--fs-md) / 1.45 var(--mono);
+  text-align: right;
+}
+
+.colour {
+  position: absolute;
+  right: var(--s2);
+  bottom: var(--s2);
+  width: 214px;
+  padding: 5px;
+  border-radius: var(--radius);
+  background: rgb(11 14 20 / 0.78);
+}
+
+.colour label {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  padding-left: 4px;
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+}
+
+.colour > :nth-child(2) {
+  padding: 6px 2px 0;
+  background: none;
+}
+
+.followed {
+  position: absolute;
+  bottom: var(--s2);
+  left: var(--s2);
+  width: 172px;
+  padding: 4px 4px 8px 10px;
+  border-radius: var(--radius);
+  background: rgb(11 14 20 / 0.78);
+  font-size: var(--fs-sm);
+}
+
+.followed > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.followedPad > figure {
+  position: static;
+  width: 132px;
+  margin: 2px auto 0;
+  padding: 0;
+  background: none;
+}
+
+.chosen {
+  color: var(--accent);
+  font-family: var(--mono);
+}
+
+/* Laid over the picture by the viewer, which lets its children catch the pointer. */
+div.pointed {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: max-content;
+  max-width: 260px;
+  padding: 5px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+  pointer-events: none;
+}
+
+/* --- iterations ------------------------------------------------------------------------- */
+
+.strip {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--s3);
+  flex: none;
+  height: 58px;
+  padding: 0 var(--s3) 0 var(--s2);
+  border-top: 1px solid var(--border-soft);
+  background: var(--surface);
+}
+
+/* "Stop" is shorter than "Watch it learn". */
+.strip > button {
+  min-width: 122px;
+}
+
+.bars {
+  position: relative;
+  display: flex;
+  gap: 2px;
+  height: 36px;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.bar {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 1px;
+  border-radius: 2px;
+  background: var(--border-soft);
+}
+
+.bar > span {
+  position: absolute;
+  inset: auto 0 0;
+  border-radius: 2px;
+  background: var(--series-1);
+  opacity: 0.55;
+}
+
+.bar:hover > span {
+  opacity: 0.8;
+}
+
+.shown > span {
+  background: var(--accent);
+  opacity: 1;
+}
+
+.bar[data-best]::after {
+  content: "";
+  position: absolute;
+  top: -7px;
+  left: 50%;
+  width: 5px;
+  height: 5px;
+  margin-left: -2.5px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+
+.expected {
+  opacity: 0.5;
+}
+
+.referenceLine {
+  position: absolute;
+  right: 0;
+  left: 0;
+  height: 5px;
+  margin-bottom: -2px;
+  border-bottom: 1px dashed var(--text-dim);
+}
+
+.stripText {
+  display: grid;
+  min-width: 112px;
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+  text-align: right;
+}
+
+.bestMark {
+  margin-left: 6px;
+  color: var(--ok);
+}
+
+/* --- setup ------------------------------------------------------------------------------------------------ */
+
+.fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+
+.hint {
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+}
+
+.sees {
+  padding: 4px 0 6px;
+}
+
+.sees > p {
+  margin-bottom: 5px;
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+}
+
+.sees > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.signal {
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  background: none;
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+
+.signal:hover {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.signal[aria-pressed="true"] {
+  border-color: var(--accent-pressed);
+  background: var(--accent-dim);
+  color: var(--accent);
+}
+
+.unmeasured {
+  border-style: dashed;
+}
+
+.unmeasured[aria-pressed="true"] {
+  border-color: var(--warn);
+  background: var(--warn-dim);
+  color: var(--warn);
+}
+
+/* --- before a training --------------------------------------------------------------------------------------- */
+
+.preview {
+  container: preview / inline-size;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow-y: auto;
+}
+
+.preview > section,
+.price > section {
+  padding: var(--s3) var(--s4) var(--s4);
+}
+
+.preview h2 {
+  margin-bottom: var(--s2);
+}
+
+.field {
+  position: relative;
+  flex: 1 0 220px;
+  min-height: 0;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+/* Over the sky. */
+.sentence {
+  position: absolute;
+  top: var(--s3);
+  left: var(--s4);
+  max-width: min(640px, calc(100% - 120px));
+  font-size: var(--fs-lg);
+  line-height: 1.4;
+  text-shadow: 0 0 6px var(--bg);
+  pointer-events: none;
+}
+
+.algorithmHead,
+.algorithm {
+  display: grid;
+  grid-template-columns: 16px minmax(128px, 0.8fr) minmax(0, 1.5fr) minmax(0, 1.5fr) 92px 128px;
+  gap: 0 var(--s4);
+}
+
+.algorithmHead {
+  color: var(--text-dim);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+}
+
+.algorithm {
+  align-items: start;
+  padding: 8px 0;
+  border-top: 1px solid var(--border-soft);
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.algorithmHead + div > .algorithm:first-child {
+  margin-top: 5px;
+}
+
+.algorithm:hover {
+  background: var(--surface);
+}
+
+.radio {
+  width: 14px;
+  height: 14px;
+  margin: 2px 0 0;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+  background: none;
+  cursor: pointer;
+}
+
+.radio[aria-checked="true"] {
+  border: 4px solid var(--accent);
+}
+
+.algorithmName {
+  display: grid;
+}
+
+.algorithmName strong {
+  font-size: var(--fs-md);
+  font-weight: 600;
+}
+
+[data-chosen] > .algorithmName strong {
+  color: var(--accent);
+}
+
+.effort {
+  display: grid;
+  gap: 4px;
+}
+
+.effort > span {
+  display: flex;
+  gap: 3px;
+  padding-top: 5px;
+}
+
+.effort i {
+  width: 11px;
+  height: 5px;
+  border-radius: 1px;
+  background: var(--border);
+}
+
+.effort [data-on] {
+  background: var(--series-1);
+}
+
+.best a {
+  display: grid;
+  color: var(--text);
+}
+
+.price {
+  flex: none;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  border-top: 1px solid var(--border-soft);
+}
+
+.price .hint {
+  margin-top: var(--s2);
+}
+
+/* In a narrow window the troubles go below what an algorithm learns from. */
+@container preview (max-width: 860px) {
+  .algorithmHead,
+  .algorithm {
+    grid-template-columns: 16px minmax(118px, 0.7fr) minmax(0, 1.8fr) 84px 124px;
+  }
+
+  .algorithmHead > :nth-child(4) {
+    display: none;
+  }
+
+  .algorithm > :nth-child(4) {
+    grid-area: 2 / 3;
+    margin-top: 2px;
+  }
+
+  .algorithm > :nth-child(5) {
+    grid-column: 4;
+    grid-row: 1;
+  }
+
+  .algorithm > :nth-child(6) {
+    grid-column: 5;
+    grid-row: 1;
+  }
+}

@@ -22,7 +22,7 @@ export function displayUnit(meta: UnitMeta): DisplayUnit {
     : { unit: meta.unit ?? "", scale: 1 };
 }
 
-const LABELS: Record<string, string> = { "-": "", x: "×", deg: "°", "deg/s": "°/s", "deg/s^2": "°/s²" };
+const LABELS: Record<string, string> = { "-": "", x: "×", deg: "°", "deg/s": "°/s", "deg/s^2": "°/s²", "deg s": "° s" };
 const SUPERSCRIPT: Record<string, string> = { "2": "²", "3": "³", "4": "⁴" };
 
 /** "kg m^2" becomes "kg m²", "rad/s/rtHz" becomes "rad/s/√Hz". */

@@ -30,7 +30,7 @@ from .dispersion import sample_dispersions
 from .flight import FlightSimulator, FlightStopped, Progress
 from .loop import ClosedLoop
 from .result import Flight
-from .statistics import HEADLINES, SUCCESSFUL, altitude_history, band_clock, batch_statistics, summary_row
+from .statistics import GENTLE, HEADLINES, SUCCESSFUL, altitude_history, band_clock, batch_statistics, summary_row
 from .vehicle import Vehicle, compile_vehicle, find_vehicle
 
 _BATCH = (16, 256)              # fewest flights integrated together, also at first, and most; more hardly raises the throughput
@@ -86,6 +86,9 @@ def run_job(run: Run) -> dict[str, Any]:
             _write_results(run, tally, lines, saved)
     if len(lines) < len(tally.rows):
         _write_results(run, tally, lines, saved)
+    if len(tally.rows) > 1 and (hard := [row["deployment_delay"] for row in tally.rows if row["deployment_speed"] > GENTLE]):
+        run.message(f"{len(hard)} of {len(tally.rows)} flights open their first recovery device at more than {GENTLE:.0f} m/s, which may tear a thin canopy, "
+                    f"{sum(delay < 0 for delay in hard)} of them before the apogee", "warning")
     return run_summary(tally.rows, tally.statistics())
 
 

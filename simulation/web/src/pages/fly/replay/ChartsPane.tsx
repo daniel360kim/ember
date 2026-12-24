@@ -23,9 +23,6 @@ interface ChartsPaneProps {
   children?: ReactNode;
 }
 
-/** Events that divide a flight into its parts. */
-const DIVIDING = new Set(["rail_exit", "burnout", "separation", "apogee", "deploy"]);
-
 /** Time histories below each other, on the clock of the 3D view. */
 export function ChartsPane({ flown, facts, flights, channels, log, playback, range, children }: ChartsPaneProps) {
   const sync = useChartSync();
@@ -38,7 +35,10 @@ export function ChartsPane({ flown, facts, flights, channels, log, playback, ran
     const limit = gimbalLimit(flown.vehicle);
     return plans.map((plan) => ({ ...plan, series: seriesFor(plan, flights, channels), limits: limitsFor(plan.channels[0]!, { limit, largest: facts.nozzle?.largest ?? 0, steered: facts.steered }) }));
   }, [plans, flights, channels, flown, facts]);
-  const markers = useMemo((): Marker[] => log.filter((e) => DIVIDING.has(e.id.split(" ")[0]!)).map((e) => ({ x: e.time, label: SHORT[e.id.split(" ")[0]!]! })), [log]);
+  const markers = useMemo((): Marker[] => log.flatMap((e) => {
+    const label = e.short ?? SHORT[e.id.split(" ")[0]!];
+    return label ? [{ x: e.time, label }] : [];
+  }), [log]);
   const unnamed = useMemo(() => markers.map((m) => ({ ...m, label: "" })), [markers]);
   const setCharts = (names: string[]) => usePage.setState((s) => ({ charts: { ...s.charts, [kind]: names } }));
   return (
@@ -61,6 +61,7 @@ export function ChartsPane({ flown, facts, flights, channels, log, playback, ran
   );
 }
 
+/** Names of the events that divide a flight into its parts. */
 const SHORT: Record<string, string> = { rail_exit: "off rail or rod", burnout: "burnout", separation: "separation", apogee: "apogee", deploy: "chute" };
 
 interface ChannelPickerProps {

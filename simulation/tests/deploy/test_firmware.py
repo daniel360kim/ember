@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 import torch
 from deploy.altered import altered_firmware, change_main, firmware_with
-from deploy.firmware_main import ALTITUDE, CLIMB, NOZZLE, QUAT, SERVO, STATE, Board
+from deploy.firmware_main import ALTITUDE, CLIMB, NOZZLE, QUAT, RELEASED, SERVO, STATE, Board
 from deploy.policies import DT, F64, FIRMWARE, PAD, atlas, exported, needs_compiler
 
 from ember_sim.control.analysis import loop_analysis
@@ -15,6 +15,7 @@ from ember_sim.control.factory import build_controller
 from ember_sim.core.math3d import quat_conj, quat_exp, quat_from_euler, quat_log, quat_mul, quat_rotate_inv
 from ember_sim.deploy import firmware, native
 from ember_sim.deploy.firmware import STATES, FirmwareController, LaunchCheck, check_launch, find_firmware, firmware_status, load_flight_computer
+from ember_sim.dynamics.interfaces import NEVER
 from ember_sim.sim.vehicle import compile_vehicle
 from ember_sim.spec import FirmwareSpec, LaunchSpec, PidSpec
 
@@ -74,6 +75,10 @@ def test_it_does_what_main_cpp_does(tmp_path, steering):
     assert steers.sum() > 300 and np.abs(log[:, NOZZLE]).max() > 1.0
     servo = np.trunc(90.0 + 6.0 * log[:, NOZZLE])
     np.testing.assert_array_equal(log[:, SERVO], servo, err_msg="the servo library cuts off fractions of a degree")
+
+    ordered, first = computer.orders(torch.as_tensor(ours)).recovery[:, 0].numpy(), int(np.argmax(log[:, RELEASED]))
+    np.testing.assert_array_equal(ordered < NEVER, log[:, RELEASED] == 1.0, err_msg="the order is the servo that lets the parachute go")
+    assert float(t[first - 1]) < ordered[first] <= float(t[first]) and len(set(ordered[first:])) == 1
 
 
 @pytest.mark.slow

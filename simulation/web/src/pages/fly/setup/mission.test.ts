@@ -3,8 +3,8 @@ import parameters from "../../../../mock/fixtures/parameters.json";
 import schemas from "../../../../mock/fixtures/schemas.json";
 import type { VehicleSpec } from "../../../api/specs";
 import type { JsonSchema, ParameterInfo } from "../../../api/types";
+import { compassPoint } from "../../../domain/weather";
 import { defaultMission, forVehicle, launchText, problemsOf, suggestedName, variableGroups, withFlights, type Mission } from "./mission";
-import { compassPoint } from "./weather";
 
 const schema = (schemas as unknown as Record<string, JsonSchema>).mission!;
 const list = parameters as unknown as ParameterInfo[];
@@ -56,7 +56,7 @@ test("says beforehand what the job would refuse", () => {
   const mission = defaultMission(schema, atlas, 0.95);
   const paths = (changes: Partial<Mission>, tools = {}) => problemsOf({ ...mission, ...changes }, atlas, tools).map((p) => p.path);
   expect(paths({ controller: { type: "policy", checkpoint: "" } })).toEqual(["controller.checkpoint"]);
-  expect(paths({ controller: { type: "firmware", source: null, kp: 0.8, ki: 0.1, kd: 0.15 } }, { compiler: false })).toEqual(["controller"]);
+  expect(paths({ controller: { type: "firmware", source: null, kp: 0.8, ki: 0.1, kd: 0.15, opens_parachute: true } }, { compiler: false })).toEqual(["controller"]);
   expect(paths({ guidance: { ...mission.guidance, type: "return_to_pad" } })).toEqual(["guidance.type"]);
   const knot = (time: number) => ({ time, tilt_deg: 0, azimuth_deg: 0 });
   expect(paths({ guidance: { ...mission.guidance, type: "attitude_profile", profile: [knot(1), knot(1)] } })).toEqual(["guidance.profile"]);

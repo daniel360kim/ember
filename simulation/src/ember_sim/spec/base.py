@@ -10,11 +10,44 @@ Import-light on purpose: no torch, no geometry kernel.
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 from typing import Any, Literal, get_args, get_origin
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_serializer
+
+
+_LARGEST = 1_000_000        # values in a YAML document, counting what is repeated by reference each time
+
+
+class _Loader(yaml.SafeLoader):
+    """Refuses documents that would keep the program busy for ever.
+
+    A few lines can describe billions of values, by lists of references to lists of references. Vehicle and
+    mission files are passed around, so one of them may be a trap, or simply broken.
+    """
+
+    def get_single_node(self) -> Any:
+        try:
+            node = super().get_single_node()
+            if node is not None and self._size(node, {}) > _LARGEST:
+                raise yaml.constructor.ConstructorError(None, None, "it repeats its contents too often by reference", node.start_mark)
+            return node
+        except RecursionError:
+            raise yaml.composer.ComposerError(None, None, "it is nested too deeply") from None
+
+    def _size(self, node: yaml.Node, known: dict[int, float]) -> float:
+        if id(node) not in known:
+            known[id(node)] = math.inf      # stays so for a node that contains itself
+            parts = node.value if isinstance(node, yaml.CollectionNode) else ()
+            known[id(node)] = 1 + sum(self._size(p, known) for part in parts for p in (part if isinstance(part, tuple) else (part,)))
+        return known[id(node)]
+
+
+def read_yaml(text: str) -> Any:
+    """The contents of a YAML document. Raises ``yaml.YAMLError`` for a document that is wrong or a trap."""
+    return yaml.load(text, _Loader)     # noqa: S506  a SafeLoader
 
 
 class Spec(BaseModel):
@@ -43,7 +76,7 @@ class Spec(BaseModel):
 
     @classmethod
     def from_yaml(cls, path: str | Path):
-        return cls.model_validate(yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {})
+        return cls.model_validate(read_yaml(Path(path).read_text(encoding="utf-8")) or {})
 
 
 _DISPLAY = {"m": ("mm", 1e3), "kg": ("g", 1e3)}

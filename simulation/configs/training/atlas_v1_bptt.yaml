@@ -1,5 +1,7 @@
 # The training run of the v1 prototype in today's simulator: gradients through whole boosts that
 # start on the pad with a tilt, a policy that puts out body torque, attitude and rate costs only.
+# atlas_bptt.yaml needs less than half the flights for a harder version of this, because it updates the policy after
+# every third of a second instead of every flight.
 name: atlas v1 method
 vehicle: atlas
 task:
@@ -13,6 +15,7 @@ policy:
   hidden: [64, 64]
   activation: relu
   action: torque
-algorithm: {type: bptt, learning_rate: 5.0e-3}
+algorithm: {type: bptt, horizon: null}
 num_envs: 100
-iterations: 100
+iterations: 40
+eval_every: 5

@@ -159,9 +159,10 @@ class NativeLegs:
         self.ticks: CompiledFunctions | None = None
 
     def refresh(self) -> None:
-        """Take note of what has changed in the flight computer since the last flight, such as its gains."""
-        if self.ticks is not None:
-            self.ticks.refresh()
+        """Take note of what has been changed since the last flight, such as the gains of the controller."""
+        for functions in (self.functions, self.ticks):
+            if functions is not None:
+                functions.refresh()
 
     def ask(self, t: Tensor, x: Tensor, ctx: Any, draws: int) -> None:
         """Look the code up or start building it. The arguments are an instant of a flight, as an example, and the random numbers for a tick."""

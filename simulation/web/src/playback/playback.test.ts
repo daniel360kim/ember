@@ -45,6 +45,16 @@ test("does not jump after the tab was hidden", () => {
   expect(playback.time).toBeCloseTo(0.1);
 });
 
+test("does not run backwards when the first frame began before it was started", () => {
+  const playback = new Playback(0, 100);
+  now = 20;
+  playback.play();
+  advance(-0.008);
+  expect(playback.time).toBe(0);
+  advance(0.05);
+  expect(playback.time).toBeCloseTo(0.05);
+});
+
 test("loops when asked to, and stays inside the range", () => {
   const playback = new Playback(0, 1);
   playback.setLoop(true);

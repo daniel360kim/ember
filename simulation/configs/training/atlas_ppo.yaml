@@ -1,13 +1,19 @@
-# The same task with a method that knows nothing about the physics. It needs many more flights.
-# Two past observations let the policy see the lag of the servo and of the command.
+# The task of atlas_bptt.yaml with reinforcement learning that knows nothing about the physics.
+#
+# It learns by trial and error, needs several times as many flights and ends up with a policy that is good but not
+# quite as good. In return it would work the same if the simulator had no gradients.
 name: atlas ppo
 vehicle: atlas
+environment:
+  wind: {model: log, speed: 2.0, reference_height: 2.0}
+  turbulence: {model: dryden, intensity: 0.15}
 task: {type: ascent, start: mixed}
 estimator: {type: noisy}
 policy:
   hidden: [64, 64]
-  observations: [attitude_error, body_rate, previous_action]
-  history: 3
-algorithm: {type: ppo, horizon: 64}
-num_envs: 1024
-iterations: 400
+  observations: [attitude_error, body_rate, attitude_integral, previous_action]
+algorithm: {type: ppo}
+num_envs: 256
+iterations: 250
+eval_every: 25
+eval_episodes: 256

@@ -10,7 +10,8 @@ const GLOW = 5;
 /** One picture for the glow of every plume. */
 let halo: CanvasTexture | null = null;
 
-function haloTexture(): CanvasTexture {
+/** The light of a flame seen from far away, for a sprite or a point. */
+export function haloTexture(): CanvasTexture {
   if (halo) return halo;
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = 64;
@@ -36,6 +37,55 @@ function glow(): Sprite {
   return sprite;
 }
 
+/** Shape of a flame that points towards -z from the origin, with unit length and radius: it widens behind the nozzle, then closes to a point. */
+export function flameGeometry(rings = 24, corners = 28): LatheGeometry {
+  const profile = Array.from({ length: rings + 1 }, (_, i) => {
+    const s = i / rings;
+    return new Vector2((0.75 + 1.1 * Math.sqrt(s)) * (1 - s) ** 0.6, -s);
+  });
+  return new LatheGeometry(profile, corners).rotateX(Math.PI / 2); // three.js turns profiles around y
+}
+
+/** Glowing gas, for a single flame or for the instances of many. */
+export const flameMaterial = (): ShaderMaterial =>
+  new ShaderMaterial({
+    uniforms: { core: { value: new Color("#FFF1D0") }, edge: { value: new Color(theme.ember) } },
+    transparent: true,
+    depthWrite: false,
+    side: DoubleSide,
+    blending: AdditiveBlending,
+    vertexShader: /* glsl */ `
+      varying float along;
+      varying vec3 toEye, facing;
+      void main() {
+        along = -position.z;
+        vec4 p = vec4(position, 1.0);
+        vec3 n = normal;
+        #ifdef USE_INSTANCING
+          p = instanceMatrix * p;
+          vec3 x = instanceMatrix[0].xyz, y = instanceMatrix[1].xyz, z = instanceMatrix[2].xyz;
+          n = n.x * x / dot(x, x) + n.y * y / dot(y, y) + n.z * z / dot(z, z); // it is stretched
+        #endif
+        p = modelViewMatrix * p;
+        toEye = -p.xyz;
+        facing = normalMatrix * n;
+        gl_Position = projectionMatrix * p;
+      }`,
+    fragmentShader: /* glsl */ `
+      uniform vec3 core, edge;
+      varying float along;
+      varying vec3 toEye, facing;
+      void main() {
+        float depth = abs(dot(normalize(facing), normalize(toEye)));  // thick in the middle, thin at the rim
+        float heat = pow(depth, 1.6) * pow(1.0 - along, 1.3);
+        gl_FragColor = vec4(mix(edge, core, smoothstep(0.35, 0.95, heat)), min(1.0, 1.25 * heat));
+        #include <colorspace_fragment>
+      }`,
+  });
+
+/** Width of a flame over that of its nozzle: a dying motor also burns narrower. */
+export const flameWidth = (thrust: number): number => Math.min(1, 0.4 + 0.1 * thrust);
+
 /**
  * Exhaust flame pointing towards -z from the origin. Its length follows the thrust, its
  * width the nozzle.
@@ -44,43 +94,7 @@ export class Plume extends Mesh<LatheGeometry, ShaderMaterial> {
   private readonly nozzleRadius: number;
 
   constructor(nozzleRadius: number) {
-    // Unit length and radius: widens behind the nozzle, then closes to a point.
-    const profile = Array.from({ length: 25 }, (_, i) => {
-      const s = i / 24;
-      return new Vector2((0.75 + 1.1 * Math.sqrt(s)) * (1 - s) ** 0.6, -s);
-    });
-    const geometry = new LatheGeometry(profile, 28);
-    geometry.rotateX(Math.PI / 2); // three.js turns profiles around y
-    super(
-      geometry,
-      new ShaderMaterial({
-        uniforms: { core: { value: new Color("#FFF1D0") }, edge: { value: new Color(theme.ember) } },
-        transparent: true,
-        depthWrite: false,
-        side: DoubleSide,
-        blending: AdditiveBlending,
-        vertexShader: /* glsl */ `
-          varying float along;
-          varying vec3 toEye, facing;
-          void main() {
-            along = -position.z;
-            vec4 p = modelViewMatrix * vec4(position, 1.0);
-            toEye = -p.xyz;
-            facing = normalMatrix * normal;
-            gl_Position = projectionMatrix * p;
-          }`,
-        fragmentShader: /* glsl */ `
-          uniform vec3 core, edge;
-          varying float along;
-          varying vec3 toEye, facing;
-          void main() {
-            float depth = abs(dot(normalize(facing), normalize(toEye)));  // thick in the middle, thin at the rim
-            float heat = pow(depth, 1.6) * pow(1.0 - along, 1.3);
-            gl_FragColor = vec4(mix(edge, core, smoothstep(0.35, 0.95, heat)), min(1.0, 1.25 * heat));
-            #include <colorspace_fragment>
-          }`,
-      }),
-    );
+    super(flameGeometry(), flameMaterial());
     this.nozzleRadius = nozzleRadius;
     this.renderOrder = 5;
     this.add(glow());
@@ -89,8 +103,7 @@ export class Plume extends Mesh<LatheGeometry, ShaderMaterial> {
 
   setThrust(thrust: number): void {
     this.visible = thrust > 0.01;
-    // A dying motor also burns narrower.
-    const width = this.nozzleRadius * Math.min(1, 0.4 + 0.1 * thrust);
+    const width = this.nozzleRadius * flameWidth(thrust);
     this.scale.set(width, width, Math.max(plumeLength(thrust), 1e-3));
   }
 }

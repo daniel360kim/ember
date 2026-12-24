@@ -1,9 +1,9 @@
 import type { Parachute } from "../../../api/specs";
 import type { FlightEvent } from "../../../api/types";
+import { azimuthOf, compassPoint } from "../../../domain/weather";
 import { formatNumber, formatQuantity, sentence } from "../../../lib/format";
 import type { Tone } from "../../../ui";
-import { azimuthOf, compassPoint } from "../setup/weather";
-import { peakBetween, readAt, type FlightFacts, type Flown } from "./facts";
+import { GENTLE, peakBetween, readAt, SOFT, type FlightFacts, type Flown } from "./facts";
 
 /** One line of the flight log: something that happened, and what to think of it where that is not obvious. */
 export interface LogEntry {
@@ -18,6 +18,8 @@ export interface LogEntry {
   tone?: Tone;
   /** Worth a label on the path. */
   marked: boolean;
+  /** Its name in the charts, for what the flight computer mistook. What happened has names there anyway. */
+  short?: string;
 }
 
 type Remark = Pick<LogEntry, "remark" | "tone">;
@@ -29,8 +31,8 @@ const G = 9.80665;
 const STEEP = 15 * RAD;
 /** m/s; below this fins hardly hold a rocket straight. */
 const FINS_WORK = 13;
-/** m/s downwards under a canopy: gentle, and too hard for most airframes. */
-const GENTLE = 5.5;
+/** m/s downwards under a canopy: as it should be, and too hard for most airframes. */
+const USUAL = 5.5;
 const HARD = 8;
 /** The speed a canopy is suggested for, m/s. */
 const AIM = 5;
@@ -43,6 +45,11 @@ const LEANING = 15 * RAD;
 const SWINGS = 3;
 /** The attitude filter is worth mentioning from this error on. */
 const ASTRAY = 1 * RAD;
+/** s by which the flight computer may be ahead of an event, and behind it, and still be right. */
+const AHEAD = 0.25;
+const BEHIND = 1;
+/** s from what makes the flight computer release the parachute until it does. */
+const AT_ONCE = 0.05;
 
 const degrees = (angle: number): string => `${formatNumber(angle / RAD, 2)}°`;
 const seconds = (time: number): string => `${formatNumber(time, 2)} s`;
@@ -52,10 +59,10 @@ const metres = (length: number): string => formatQuantity(length, { unit: "m" },
 export function logOf(flown: Flown, facts: FlightFacts): LogEntry[] {
   const { flight } = flown;
   const several = new Set(flight.events.filter((e) => e.name === "ignition").map((e) => e.detail)).size > 1;
-  const entries = joined(flight.events).map(({ event, atTop }, i): LogEntry => ({
+  const entries = beliefsOf(flown, facts).concat(joined(flight.happened).map(({ event, atTop }, i): LogEntry => ({
     id: `${event.name} ${i}`, time: event.time, altitude: event.altitude, speed: event.speed, marked: MARKED.has(event.name),
     title: titleOf(event, several) + (atTop ? " at top speed" : ""), ...remarkOn(event, flown, facts),
-  }));
+  })));
   const extra = (id: string, time: number, title: string, remark: Remark): LogEntry => ({
     id, time, title, altitude: readAt(flight, "altitude", time), speed: readAt(flight, "speed", time), marked: false, ...remark,
   });
@@ -75,6 +82,34 @@ function joined(events: readonly FlightEvent[]): { event: FlightEvent; atTop: bo
   const near = (a: FlightEvent | undefined, b: FlightEvent) => a !== undefined && Math.abs(a.time - b.time) < 0.15;
   const host = events.find((e) => e.name === "burnout" && near(fastest, e));
   return events.filter((e) => e !== (host ? fastest : undefined) && !(e.name === "max_q" && near(fastest, e))).map((event) => ({ event, atTop: event === host }));
+}
+
+/** What the flight computer believes when it enters a state, in case it is right and in case it is ahead of the event. */
+const BELIEFS: Record<string, { event: string; right: string; wrong: string }> = {
+  BOOST: { event: "launch", right: "notices the launch", wrong: "takes this for the launch" },
+  COAST: { event: "burnout", right: "notices the burnout", wrong: "takes the motor for burnt out" },
+  APOGEE: { event: "apogee", right: "notices the apogee", wrong: "takes this for the apogee" },
+  LANDED: { event: "landing", right: "notices the landing", wrong: "takes this for the landing" },
+};
+
+/** The log of the flight computer, measured by what really happened. Its other states are of no interest or go with the release. */
+function beliefsOf({ flight }: Flown, { burnout, apogee }: FlightFacts): LogEntry[] {
+  const at = (name: string) => flight.events.find((e) => e.name === name)?.time ?? null;
+  const truth: Record<string, number | null> = { BOOST: at("liftoff"), COAST: burnout, APOGEE: apogee, LANDED: at("landing") };
+  const beliefs = flight.events.filter((e) => e.name === "flight_computer" && BELIEFS[e.detail]);
+  const release = flight.events.find((e) => e.name === "release");
+  const reason = release && beliefs.findLast((e) => e.time <= release.time && release.time - e.time < AT_ONCE);
+  const entries = beliefs.map((belief): LogEntry => {
+    const { time, altitude, speed, detail } = belief;
+    const { event, right, wrong } = BELIEFS[detail]!;
+    const behind = time - (truth[detail] ?? time);
+    const entry = { id: `belief ${detail}`, time, altitude, speed, marked: false };
+    const then = belief === reason ? " and releases the parachute" : "";
+    if (behind < -AHEAD) return { ...entry, title: `Flight computer ${wrong}${then}`, short: `taken for ${event}`, remark: `${seconds(-behind)} too early, at ${formatNumber(speed, 2)} m/s.`, tone: then && speed > GENTLE ? "danger" : "warn" };
+    return { ...entry, title: `Flight computer ${right}${then}`, ...(behind > BEHIND && { remark: `${seconds(behind)} late.`, tone: "warn" as const }) };
+  });
+  if (release && !reason) entries.push({ id: "release", time: release.time, title: "Flight computer releases the parachute", altitude: release.altitude, speed: release.speed, marked: false });
+  return entries;
 }
 
 function titleOf({ name, detail }: FlightEvent, several: boolean): string {
@@ -102,7 +137,7 @@ function remarkOn(event: FlightEvent, flown: Flown, facts: FlightFacts): Remark 
   switch (event.name) {
     case "rail_exit": return guideRemark(event, flown, facts);
     case "burnout": return event.time === facts.burnout ? burnRemark(event, flown, facts) : {};
-    case "deploy": return openingRemark(event, flown);
+    case "deploy": return openingRemark(event, flown, facts);
     case "landing": return landingRemark(event, flown);
     case "lost_control": return lossRemark(facts);
     case "no_liftoff": return { remark: `${sentence(event.detail)}.`, tone: "danger" };
@@ -154,19 +189,25 @@ function whyLost(steered: boolean, nozzle: FlightFacts["nozzle"]): string {
   return `The nozzle was at its limit for ${seconds(nozzle.atLimit)}: the air pushed harder than the gimbal can.`;
 }
 
-function openingRemark({ time, speed }: FlightEvent, { flight }: Flown): Remark {
+function openingRemark({ time, speed }: FlightEvent, { flight }: Flown, { apogee }: FlightFacts): Remark {
   const jerk = peakBetween(flight, "load_factor", time, time + 2) / G;
-  return jerk > JERK ? { remark: `Opens hard: ${formatNumber(jerk, 2)} g at ${formatNumber(speed, 2)} m/s.`, tone: "warn" } : {};
+  if (jerk <= JERK && speed <= GENTLE) return {};
+  const at = `${formatNumber(speed, 2)} m/s${apogee !== null && time < apogee ? `, ${seconds(apogee - time)} before the apogee` : ""}`;
+  const how = jerk > JERK ? `Opens hard: ${formatNumber(jerk, 2)} g at ${at}.` : `Opens at ${at}.`;
+  return { remark: how + (speed > GENTLE ? ` A thin canopy may tear from ${GENTLE} m/s on.` : ""), tone: "warn" };
 }
 
 function landingRemark(event: FlightEvent, { flight, vehicle }: Flown): Remark {
   const { landing_east: east, landing_north: north, drift } = flight.summary;
   const place = east != null && north != null && drift != null && drift > 1 ? `${metres(drift)} ${compassPoint(azimuthOf(east, north))} of the pad.` : "";
   const opened = new Set(flight.events.filter((e) => e.name === "deploy").map((e) => e.detail));
-  if (opened.size === 0) return { remark: ["No parachute is open.", place].filter(Boolean).join(" "), tone: "danger" };
+  if (opened.size === 0) {
+    const soft = event.speed <= SOFT;
+    return { remark: [soft ? "Softly, on its motor." : "No parachute is open.", place].filter(Boolean).join(" "), tone: soft ? "ok" : "danger" };
+  }
   const sinking = Math.abs(readAt(flight, "vertical_speed", event.time));
-  if (sinking <= GENTLE) return { remark: place };
+  if (sinking <= USUAL) return { remark: place };
   const canopy = vehicle.stages.flatMap((s) => s.parts).filter((p): p is Parachute => p.type === "parachute" && opened.has(p.name)).sort((a, b) => b.diameter - a.diameter)[0];
   const advice = canopy ? ` ${metres(Number(((canopy.diameter * sinking) / AIM).toPrecision(2)))} of canopy instead of ${metres(canopy.diameter)} would bring it to ${AIM}.` : "";
-  return { remark: `${place} Sinks at ${formatNumber(sinking, 2)} m/s, where 4 to ${GENTLE} are usual.${advice}`.trim(), tone: sinking > HARD ? "danger" : "warn" };
+  return { remark: `${place} Sinks at ${formatNumber(sinking, 2)} m/s, where 4 to ${USUAL} are usual.${advice}`.trim(), tone: sinking > HARD ? "danger" : "warn" };
 }

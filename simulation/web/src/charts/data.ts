@@ -22,7 +22,7 @@ export interface LineSeries {
   kind?: "line" | "bars" | "points";
   /** Id of the series this one accompanies, like the raw data behind a smoothed curve. It is hidden with it and not in the legend. */
   behind?: string;
-  /** Shaded range around the line, e.g. the 5th to 95th percentile. */
+  /** Shaded range around the line, e.g. the 5th to 95th percentile. The label follows that of the line; it is empty where that says it all. */
   band?: { low: Values; high: Values; label: string };
   /** Only colour and value in the legend, for a series that the page names elsewhere. Its name is still in the tooltip, the table and exports. */
   unnamed?: boolean;

@@ -15,7 +15,7 @@ from pydantic import BaseModel, ValidationError
 
 from ..jobs import JOBS
 from ..spec import AeroOptions, CadModel, CalibrationSpec, FirmwareSpec, MotorFile, PolicySpec, TrainingSpec, VehicleSpec
-from ..spec.base import Spec
+from ..spec.base import Spec, read_yaml
 
 SUFFIXES = (".yaml", ".yml")
 
@@ -113,7 +113,7 @@ def document_path(document: Any, loc: Sequence[str | int], *, missing: bool = Fa
 
 def read_document(path: Path) -> dict[str, Any]:
     try:
-        document = yaml.safe_load(path.read_text(encoding="utf-8"))
+        document = read_yaml(path.read_text(encoding="utf-8"))
     except OSError as e:
         raise ConfigError(f"cannot read {path}: {e.strerror}") from None
     except (yaml.YAMLError, UnicodeDecodeError) as e:
@@ -179,7 +179,7 @@ def load_job(kind: str, path: Path, overrides: Sequence[str] = ()) -> Spec:
 
 def _parse_value(override: str, text: str) -> Any:
     try:
-        return yaml.safe_load(text)
+        return read_yaml(text)
     except yaml.YAMLError as e:
         raise ConfigError(f"--set {override}: {getattr(e, 'problem', None) or e}") from None
 

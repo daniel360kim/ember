@@ -25,7 +25,12 @@ def event(name, time=0.0, altitude=0.0, speed=0.0):
     (["liftoff", "lost_control", "deploy", "landing"], "lost_control"), (["liftoff", "deploy", "timeout"], "timeout"), (["liftoff", "failed"], "failed"),
 ])
 def test_outcome(names, expected):
-    assert outcome([event(n) for n in names]) == expected
+    assert outcome([event(n, speed=20.0) for n in names]) == expected
+
+
+def test_a_landing_on_a_motor_is_told_from_a_crash_by_its_speed():
+    ends = [outcome([event("ignition"), event("burnout"), event("landing", speed=speed)]) for speed in (1.0, 2.0, 2.1)]
+    assert ends == ["landed", "landed", "ballistic"]
 
 
 def hop() -> tuple[np.ndarray, dict, list[FlightEvent]]:
@@ -52,7 +57,8 @@ def test_headline_numbers_look_at_the_right_part_of_the_flight():
         max_acceleration=20.0,      # the 92 m/s^2 come with the parachute
         max_tilt=0.3,               # only under thrust
         max_alpha=0.15,             # the 1.5 rad come off the rail, with no dynamic pressure to speak of
-        max_stability=1.3, rail_exit_speed=12.0, deployment_speed=26.0, landing_speed=22.0, flight_time=10.0, landing_east=3.0, landing_north=4.0, drift=5.0)
+        max_stability=1.3, rail_exit_speed=12.0, deployment_speed=26.0, deployment_delay=1.0, landing_speed=22.0, flight_time=10.0, landing_east=3.0,
+        landing_north=4.0, drift=5.0)
     for name, value in expected.items():
         assert out[name] == pytest.approx(value, abs=1e-9), name
     felt = 2.5 - math.sqrt(math.log(10))    # where dynamic pressure reaches a tenth of its maximum
@@ -62,7 +68,7 @@ def test_headline_numbers_look_at_the_right_part_of_the_flight():
 def test_what_did_not_happen_is_nan():
     t, data, _ = hop()
     out = headline_numbers(t, data, [event("no_liftoff")])
-    assert all(math.isnan(out[k]) for k in ("max_tilt", "burnout_time", "rail_exit_speed", "landing_speed", "flight_time", "drift"))
+    assert all(math.isnan(out[k]) for k in ("max_tilt", "burnout_time", "rail_exit_speed", "deployment_delay", "landing_speed", "flight_time", "drift"))
     assert all(math.isnan(v) for v in headline_numbers(np.zeros(0), {}, []).values())
 
 

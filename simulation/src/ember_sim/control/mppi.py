@@ -25,8 +25,7 @@ controller, from where the regulator takes over.
 and each comes with its negative. So the average does not move a plan that cannot be improved, commands do
 not jitter, and a flight does not depend on what else is in the batch.
 
-*Cost.* That of ``control.mpc`` with its default weights, including the regulator's cost of what comes
-after the horizon.
+*Cost.* That of ``control.mpc``, including the regulator's cost of what comes after the horizon.
 
 *What is not known on board.* The copies are nominal rockets in calm air. How fast it passes sideways is not
 known, even if navigation knows the velocity over ground, so at the moment of the tick it does not, as in the
@@ -59,7 +58,7 @@ from ..core.params import EpisodeParams
 from ..core.state import S
 from ..dynamics.compiled import CompiledPlant
 from ..dynamics.interfaces import EpisodeContext
-from ..spec.control import MpcSpec, MppiSpec
+from ..spec.control import MppiSpec
 from .base import Controller, NavState, Reference
 from .linearize import burn_model, delay_taps, nozzle_delay, rows, vertical_flight
 from .lqr import riccati
@@ -151,10 +150,10 @@ class Rollouts(nn.Module):
         """
         super().__init__()
         self.dt, self.step, self.steps = dt, dt * max(1, round(spec.dt / dt)), spec.horizon
-        delay, cost = nozzle_delay(vehicle), MpcSpec()
+        delay = nozzle_delay(vehicle)
         self.taps = tuple(delay_taps(delay, self.step).tolist())
         model = tick_model(burn_model(vehicle, BURN_KNOTS), delay, self.step)
-        q, r = attitude_cost(model, tilt_max_deg=cost.tilt_max_deg, rate_max_deg_s=cost.rate_max_deg_s, gimbal_max_deg=cost.gimbal_max_deg)
+        q, r = attitude_cost(model, tilt_max_deg=spec.tilt_max_deg, rate_max_deg_s=spec.rate_max_deg_s, gimbal_max_deg=spec.gimbal_max_deg)
         self.gain = Table1D(model.time, riccati(model.a, model.b, q, r).reshape(len(model.time), -1))
         self.after = Table1D(model.time, cost_to_go(model, q, r)[:-1].reshape(len(model.time), -1))
         self.register_buffer("numbers", torch.tensor([[math.radians(vehicle.gimbal.limit_deg), q[0, 0], q[2, 2], r[0, 0]]], dtype=torch.float64))
@@ -278,7 +277,7 @@ class MppiController(Controller):
 
     @classmethod
     def from_spec(cls, spec: MppiSpec, vehicle: "Vehicle", *, dt: float, baseline: Controller | None = None) -> "MppiController":
-        observer = StateObserver.of(vehicle, burn_model(vehicle, BURN_KNOTS), dt)
+        observer = StateObserver.of(vehicle, burn_model(vehicle, BURN_KNOTS), dt, bandwidth=spec.disturbance_bandwidth)
         return cls(Rollouts(vehicle, spec, dt=dt), observer, spec, dt=dt, channels=vehicle.plant.controls.dim, baseline=baseline)
 
     def forward(self, nav: NavState, ref: Reference, memory: Tensor) -> tuple[Tensor, Tensor]:

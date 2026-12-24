@@ -1,11 +1,12 @@
 /** Typed calls for every endpoint in docs/studio-api.md. Failures throw an ApiError. */
 
 import { decodeEmb1, type Container } from "./emb1";
-import type { Atmosphere, EnvironmentSpec, GrainMotor, MissionSpec, VehicleSpec } from "./specs";
+import type { Atmosphere, EnvironmentSpec, GrainMotor, MissionSpec, TrainingSpec, VehicleSpec } from "./specs";
 import type {
-  AeroDatabaseFile, AeroRequest, AeroResult, AeroRun, Analysis, AtmosphereProfile, CadReport, ChannelInfo, ControlRequest, DeployTarget, FieldError, FlightBatch, FlightHeader, FlowHeader,
-  GrainMotorResult, ImportedWeather, LogRow, Materials, MeshComponent, Meta, MetricsRow, MissionDocument, MissionSummary, MotorCurve, MotorRef, MotorSummary, ParameterInfo, Rows, RunDetail,
-  RunInfo, RunKind, Schemas, VehicleDocument, VehicleImport, VehicleSummary,
+  AeroDatabaseFile, AeroRequest, AeroResult, AeroRun, Analysis, AtmosphereProfile, CadReport, ChannelInfo, ControllerSummary, DeployTarget, FieldError, FlightBatch, FlightHeader,
+  FlowHeader, GainSchedule, GrainMotorResult, ImportedWeather, LogRow, LoopAnalysis, LoopRequest, Materials, MeshComponent, Meta, MetricsRow, MissionSummary, MotorCurve,
+  MotorRef, MotorSummary, ParameterInfo, PolicyExport, Rows, RunDetail, RunInfo, RunKind, SavedController, Schemas, TrainingCheck, TrainingSummary, VehicleDocument,
+  VehicleImport, VehicleSummary,
 } from "./types";
 
 export class ApiError extends Error {
@@ -92,6 +93,25 @@ async function importedWeather(path: string, options: RequestOptions): Promise<I
 }
 
 const id = encodeURIComponent;
+
+/** Files of the workspace with settings for runs of one kind. */
+export interface DocumentFiles<Summary, Spec> {
+  list: () => Promise<Summary[]>;
+  get: (file: string) => Promise<{ id: string; spec: Spec }>;
+  save: (file: string, spec: Spec) => Promise<{ id: string; spec: Spec }>;
+  /** Under a free id made from its name. */
+  create: (spec: Spec) => Promise<{ id: string; spec: Spec }>;
+  remove: (file: string) => Promise<void>;
+}
+
+const files = <Summary, Spec>(path: string): DocumentFiles<Summary, Spec> => ({
+  list: () => json(path),
+  get: (file) => json(`${path}/${id(file)}`),
+  save: (file, spec) => json(`${path}/${id(file)}`, { method: "PUT", body: { spec } }),
+  create: (spec) => json(path, { method: "POST", body: { spec } }),
+  remove: async (file) => void (await request(`${path}/${id(file)}`, { method: "DELETE" })),
+});
+
 const artifact = (run: string, path: string): string => `runs/${id(run)}/artifacts/${path.split("/").map(id).join("/")}`;
 
 export const api = {
@@ -122,12 +142,13 @@ export const api = {
     aero: (body: AeroRequest, signal?: AbortSignal) => json<AeroResult>("vehicles/aero", { method: "POST", body, signal }),
   },
 
-  missions: {
-    list: () => json<MissionSummary[]>("missions"),
-    get: (mission: string) => json<MissionDocument>(`missions/${id(mission)}`),
-    save: (mission: string, spec: MissionSpec) => json<MissionDocument>(`missions/${id(mission)}`, { method: "PUT", body: { spec } }),
-    create: (spec: MissionSpec) => json<MissionDocument>("missions", { method: "POST", body: { spec } }),
-    remove: async (mission: string) => void (await request(`missions/${id(mission)}`, { method: "DELETE" })),
+  missions: files<MissionSummary, MissionSpec>("missions"),
+  trainings: {
+    ...files<TrainingSummary, TrainingSpec>("trainings"),
+    /** Builds everything it needs without flying. Settings that do not go together fail like invalid values. */
+    check: (spec: TrainingSpec, signal?: AbortSignal) => json<TrainingCheck>("trainings/check", { method: "POST", body: { spec }, signal }),
+    /** The training runs of this workspace by the algorithm they used, newest first. */
+    algorithms: () => json<Record<string, { id: string; vehicle: string; task: string }[]>>("algorithms"),
   },
 
   aero: {
@@ -176,6 +197,10 @@ export const api = {
     ensemble: (run: string, channels: string[], end?: number) =>
       binary<{ flights: number[] }>(`runs/${id(run)}/ensemble${query({ channels: channels.join(","), end })}`),
     snapshot: (run: string, iteration: number) => binary<Record<string, unknown>>(`runs/${id(run)}/snapshots/${iteration}`),
+    /** A checkpoint of a training: its size, and what it does about a tilt. */
+    policy: <Header>(run: string, checkpoint: string) => binary<Header>(`runs/${id(run)}/policy${query({ checkpoint })}`),
+    /** Goes on with a training that was stopped or has failed, from its last checkpoint. */
+    resume: (run: string) => json<RunInfo>(`runs/${id(run)}/resume`, { method: "POST" }),
     flows: (run: string) => json<unknown[]>(`runs/${id(run)}/flow`),
     flow: (run: string, n: number) => binary<FlowHeader>(`runs/${id(run)}/flow/${n}`),
     /** Address of a file of the run, for a link or an image. */
@@ -183,14 +208,17 @@ export const api = {
     artifactText: async (run: string, path: string) => (await request(artifact(run, path))).text(),
   },
 
+  controllers: files<ControllerSummary, SavedController>("controllers"),
   control: {
-    analyze: (body: ControlRequest, signal?: AbortSignal) => json<Record<string, unknown>>("control/analyze", { method: "POST", body, signal }),
-    gains: (body: ControlRequest, signal?: AbortSignal) => json<Record<string, unknown>>("control/gains", { method: "POST", body, signal }),
+    analyze: (body: LoopRequest) => json<LoopAnalysis>("control/analyze", { method: "POST", body }),
+    gains: (body: LoopRequest) => json<GainSchedule>("control/gains", { method: "POST", body }),
+    /** One flight, computed at once and not kept. */
+    tryOut: (mission: MissionSpec) => binary<FlightHeader>("control/try", { method: "POST", body: mission }),
   },
 
   deploy: {
-    export: (body: { run?: string; checkpoint?: string; target: DeployTarget; quantize?: boolean }) =>
-      json<Record<string, unknown>>("deploy/export", { method: "POST", body }),
+    /** Takes some seconds, because the result flies next to the original first. */
+    export: (body: { run?: string; checkpoint?: string; target: DeployTarget; class_name?: string }) => json<PolicyExport>("deploy/export", { method: "POST", body }),
   },
 
   logs: {

@@ -77,8 +77,12 @@ export function seriesFor(plan: ChartPlan, flights: readonly Drawn[], channels: 
   });
 }
 
-/** Lines worth knowing about: how far the nozzle can go, and where a margin gets thin. */
+/** The states a flight computer goes through until touchdown: values 1 to 5 of "computer_state" (ember_sim.deploy.firmware.STATES). */
+const STATES = ["armed", "boost", "coast", "apogee", "descent"];
+
+/** Lines worth knowing about: how far the nozzle can go, where a margin gets thin, and what the numbers of states mean. */
 export function limitsFor(channel: string, { limit, largest, steered }: { limit: number | null; largest: number; steered: boolean }): Limit[] {
+  if (channel === "computer_state") return STATES.map((label, i) => ({ y: i + 1, label }));
   // Far from the limit it would only press the curve flat.
   if ((channel === "gimbal" || channel === "gimbal_command") && limit !== null && largest > limit / 2) return [{ y: limit, label: "limit" }, { y: -limit, label: "limit" }];
   if (channel === "stability" && !steered) return [{ y: 1, label: "1 cal" }];

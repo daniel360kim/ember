@@ -69,7 +69,8 @@ Imports go down this list or sideways. The one exception is `app/router.ts`, whi
 A page gets everything after its name in the address from `useRoute().args`, keeps small choices such as the
 open tab in the address with `useQueryParam`, and moves on with `navigate("runs", [id])` or a plain link to
 `href("runs", [id])`. The Runs page opens `#/fly/<run id>` for the kinds of run that `src/domain/run.tsx`
-assigns to a page, so take a run id as the first argument. While it is mounted, a page can offer actions with
+assigns to a page, so take a run id as the first argument and add the page to `SHOWS_RUNS` in the registry, for
+finished jobs to lead there. While it is mounted, a page can offer actions with
 shortcuts to the command palette:
 
 ```tsx
@@ -78,7 +79,10 @@ useCommands([{ id: "fly.start", section: "Fly", title: "Fly now", keys: "mod+ent
 
 Keep page styles in a CSS module inside the folder. Something two pages need goes to `src/domain` or lower. There
 are `NoVehicle` for a page without a vehicle, `SideView`, a drawing with CG, CP and gimbal pivot, `RunProgress` for
-a job at work, and `slots`, which lets things keep their colour while others come and go.
+a job at work, `LogView` for what it says, `RunList` for the earlier ones, `Presets` for settings kept in files, `controllers`, which
+knows the kinds of controllers and those that were saved, and `slots`, which lets things keep their colour while others come and
+go. `useOverlay` keeps in the address which runs are laid over the one on screen, `changesBetween` and `changesText` put into words
+what sets two missions or trainings apart, `weather` has the words for the air, and `NozzlePad` shows where a nozzle points.
 
 ## Visual rules
 
@@ -136,11 +140,14 @@ not write another conversion.
   version at a time, because the server finishes what it has begun and a CAD model keeps it busy for seconds.
 - `useRuns(kind)`, `useRun(id)`, `useMetrics(id)`, `useRunLog(id)`, `useSnapshotList(id)` are live. Start a job
   with `api.runs.create(kind, config)` and go on with the returned id.
-- `useFlight(run, n, channels)` and `useSnapshot(run, iteration)` load binary results.
+- `useFlight(run, n, channels)` loads a flight, `useSnapshot(run, iteration)` the crowd that was recorded after an iteration of a
+  training. `useRunVehicle(spec)` gives shape and analysis of the vehicle that a run was made with, which may have changed since.
 - `useSchemas`, `useChannels`, `useParameters`, `useMaterials`, `useMeta`, `useVehicles` are lists that rarely change.
 - For anything else, `useQuery(key, load)` caches by key and shares requests; `invalidate(prefix)` refetches. When the
   key follows what somebody types, `useSettled(value, ms)` waits for a pause and `useLasting(query, owner)` keeps the
-  last answer on screen until the next one is there.
+  last answer on screen until the next one is there. `useInStep(key, load, owner)` follows a slider that is being
+  dragged: it asks for one thing at a time, always the newest, and says with `stale` when the answer is about an earlier
+  one. `useGrowing(key, run, load)` loads a result again and again to which a run is still adding.
 
 Failed calls throw an `ApiError`; validation failures are in `error.errors` by path, ready for `SchemaForm`.
 Elsewhere, `placeName(document, path)` turns such a path into "Airframe: wall thickness", and `sentence(message)`
@@ -164,7 +171,9 @@ reset. Start a new document with `emptyValue(shapeOf(schema))`.
 `{ "columns.keys": options }` for the keys of a dictionary), and `widgets` replaces a control. Materials, training
 checkpoints, colours and dispersions have better controls built in. A widget takes the control column, the whole width
 with `block: true`, or stands without a label with `block: "bare"`. What counts as changed, and what a reset goes back
-to, is the default of the schema, or `defaults` where a form starts from something else, such as a preset.
+to, is the default of the schema, or `defaults` where a form starts from something else, such as a preset. `Spreads` is a
+line about what varies between flights, with a button that opens the limits of every parameter. `Part` is a section of a long
+setup that says in a few words what is in it while it is closed.
 
 ## Charts (`src/charts`)
 
@@ -177,11 +186,12 @@ const playback = usePlayback(0, flight.duration);
 
 Series with different units get panes of their own, never a second axis. Give an entity its colour once and
 keep it; `SERIES` has six, and scatter plots stay readable with the first three only. Limits, bands, markers,
-logarithmic axes, series with their own x values, table view, CSV and image export are built in. `kind: "points"`
+dimension lines (`spans`, for the margin between a curve and a limit), logarithmic axes, series with their own x values,
+table view, CSV and image export are built in. `yRange` may be a function of a pane's unit. `kind: "points"`
 draws samples that no line should join, `above` stacks an area on another one, and `unnamed` leaves a name out of the
 legend that the page shows next to the same colour elsewhere. The legend reads the values at the pointer, else at the
 `playback`, else at `readAt`, and prints them as finely as the picture shows them. A click moves the `playback`, which can as well be a cursor on another axis than time:
-the Aero page reads its curves at a Mach number that way. Memoize `series`, `markers` and `limits`: a new array means
+the Aero page reads its curves at a Mach number that way, with `useCursor`. Memoize `series`, `markers` and `limits`: a new array means
 new data. `MetricsGrid` draws the metrics of one or
 several runs, `Histogram` and `ScatterChart` the results of many flights.
 
@@ -207,7 +217,9 @@ frees it again; `useSceneFrame(callback)` runs before every frame and is the pla
 rendering React. What moves the camera passes `"camera"` as the second argument, so that labels and arrows find it
 in its new place; `CameraMount` puts it at a pose of its own, for example on the airframe. Ordinary elements inside a
 `Viewer` are laid over the picture. Colour maps in `src/lib/color.ts` are perceptually even and shared with charts;
-show a `ColorBar` with the same scale, `flat` where there is little room. A `LaunchSite` seen from high above needs a
+show a `ColorBar` with the same scale, `flat` where there is little room. `flameGeometry` and `flameMaterial` are the plume of
+`RocketModel` for instanced drawing: the gym of the Train page draws a thousand rockets with them, see `CrowdObject` there. It
+measures its frames and calls `economise` on the view when they take too long. A `LaunchSite` seen from high above needs a
 larger `haze`, and can do without its `figure` and `compass`.
 
 ## Tests

@@ -2,8 +2,9 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocketServer, type WebSocket } from "ws";
 import type { EnvironmentSpec, GrainMotor, MotorMount, VehicleSpec } from "../src/api/specs";
-import type { LiveEvent, MetricsRow, RunInfo } from "../src/api/types";
+import type { ControllerSpec, LiveEvent, MetricsRow, RunInfo } from "../src/api/types";
 import { databases, describe, flow, iterate, keep, sweep } from "./aero";
+import { analyzeLoop, dropController, evaluationOf, findController, keepController, listControllers, scheduleOf, searchOf } from "./control";
 import { encodeEmb1 } from "./emb1";
 import channels from "./fixtures/channels.json";
 import materials from "./fixtures/materials.json";
@@ -12,8 +13,8 @@ import schemas from "./fixtures/schemas.json";
 import { simulateFlight, simulateSnapshot } from "./flight";
 import { batchOf, dropMission, ensembleOf, findMission, flightsOf, flownMission, keepMission, listMissions, profile } from "./fly";
 import { findMotor, fire, MOTORS } from "./motors";
-import { random } from "./random";
-import { addRun, runs, say, trainingRow, type MockRun } from "./runs";
+import { addRun, runs, say, type MockRun } from "./runs";
+import { checkTraining, dropTraining, findTraining, keepTraining, listTrainings, policyMessage, skillAt, summaryOf, trainedOn, trainingRow } from "./training";
 import { analyze, completeVehicle, meshOf, VEHICLES } from "./vehicles";
 
 /**
@@ -35,6 +36,7 @@ type Body = {
   motor?: MotorMount["motor"];
   spec?: object; id?: string; name?: string; kind?: RunInfo["kind"]; config?: Record<string, unknown>;
   machs?: number[]; alphas_deg?: number[]; altitude?: number; power_on?: boolean; run?: string; environment?: EnvironmentSpec;
+  vehicle?: string | VehicleSpec; controller?: ControllerSpec; time?: number;
 };
 type Handler = (args: string[], query: URLSearchParams, body: Body) => unknown;
 
@@ -83,6 +85,21 @@ const slug = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
 function mission(id: string) {
   const found = findMission(id);
   if (!found) throw new HttpError(404, `There is no mission ${id}`);
+  return found;
+}
+
+function training(id: string) {
+  const found = findTraining(id);
+  if (!found) throw new HttpError(404, `There is no training ${id}`);
+  return found;
+}
+
+/** The configuration of a training run. */
+const learned = (config: Record<string, unknown>) => config as unknown as ReturnType<typeof trainedOn>;
+
+function controller(id: string) {
+  const found = findController(id);
+  if (!found) throw new HttpError(404, `There is no controller ${id}`);
   return found;
 }
 
@@ -145,7 +162,49 @@ const routes: [string, string, Handler][] = [
   ["GET", "missions/*", ([id]) => mission(id!)],
   ["PUT", "missions/*", ([id], _, body) => keepMission(mission(id!).id, body.spec!)],
   ["DELETE", "missions/*", ([id]) => (dropMission(mission(id!).id), null)],
+
+  ["GET", "trainings", () => listTrainings()],
+  ["POST", "trainings", (_, __, body) => keepTraining(slug((body.spec as { name: string }).name), body.spec!)],
+  ["POST", "trainings/check", (_, __, body) => {
+    const answer = checkTraining(body.spec!);
+    if ("message" in answer) throw new HttpError(422, answer.message, [answer]);
+    return answer;
+  }],
+  ["GET", "trainings/*", ([id]) => training(id!)],
+  ["PUT", "trainings/*", ([id], _, body) => keepTraining(training(id!).id, body.spec!)],
+  ["DELETE", "trainings/*", ([id]) => (dropTraining(training(id!).id), null)],
+  ["GET", "algorithms", () => {
+    const known: Record<string, object[]> = {};
+    for (const { info, config } of runs.values()) if (info.kind === "train") (known[learned(config).algorithm.type] ??= []).unshift({ id: info.id, vehicle: learned(config).vehicle.name, task: learned(config).task.type });
+    return known;
+  }],
+  ["GET", "runs/*/policy", ([id], query) => {
+    const { config, info: { summary }, snapshots } = run(id!);
+    const checkpoint = query.get("checkpoint") ?? "best.pt";
+    const { header, arrays } = policyMessage(learned(config), checkpoint, checkpoint === "best.pt" ? (summary.best as { iteration: number }).iteration : snapshots.at(-1)!);
+    return encodeEmb1(header, arrays);
+  }],
+  ["POST", "runs/*/resume", ([id]) => change(run(id!), { status: "running", started: new Date().toISOString(), ended: undefined, error: undefined })],
+
   ["POST", "environment/profile", (_, __, body) => profile(body.environment!)],
+
+  ["GET", "controllers", () => listControllers()],
+  ["POST", "controllers", (_, __, body) => {
+    const base = slug((body.spec as { name: string }).name);
+    let id = base;
+    for (let k = 2; findController(id); k++) id = `${base}-${k}`;
+    return keepController(id, body.spec!);
+  }],
+  ["GET", "controllers/*", ([id]) => controller(id!)],
+  ["PUT", "controllers/*", ([id], _, body) => keepController(controller(id!).id, body.spec!)],
+  ["DELETE", "controllers/*", ([id]) => (dropController(controller(id!).id), null)],
+  ["POST", "control/analyze", (_, __, body) => analyzeLoop({ controller: body.controller!, time: body.time })],
+  ["POST", "control/gains", (_, __, body) => scheduleOf({ controller: body.controller! })],
+  // The same flight whatever the gains: attitudes are what the mock knows least about.
+  ["POST", "control/try", (_, __, body) => {
+    const { time, data, ...header } = simulateFlight(analyze(typeof body.vehicle === "string" ? vehicle(body.vehicle) : body.vehicle!), 0, true);
+    return encodeEmb1({ ...header, warnings: [], channels: Object.keys(data) }, { time, ...data });
+  }],
 
   ["GET", "aero/runs", () => [...runs.values()].filter((r) => r.info.kind === "aero").map(describe)],
   ["GET", "aero/databases", () => [...databases.values()]],
@@ -154,7 +213,7 @@ const routes: [string, string, Handler][] = [
 
   ["GET", "runs", (_, query) => [...runs.values()].map((r) => r.info).filter((i) => !query.get("kind") || i.kind === query.get("kind")).sort((a, b) => b.created.localeCompare(a.created))],
   ["POST", "runs", (_, __, body) => {
-    const config = body.kind === "flight" ? { ...flownMission(body.config!) } : body.config!;
+    const config = body.kind === "flight" ? { ...flownMission(body.config!) } : body.kind === "train" ? { ...trainedOn(body.config!) } : body.config!;
     const r = addRun(body.kind!, String(config.name ?? body.kind), config, { status: "running", progress: 0 });
     broadcast({ type: "run", info: r.info });
     return r.info;
@@ -184,8 +243,8 @@ const routes: [string, string, Handler][] = [
     return encodeEmb1({ ...header, warnings: [], channels: Object.keys(data) }, { time, ...data });
   }],
   ["GET", "runs/*/snapshots/*", ([id, iteration]) => {
-    const last = run(id!).snapshots.at(-1) ?? 1;
-    const { header, arrays } = simulateSnapshot(Number(iteration), Math.min(1, (1.6 * Number(iteration)) / Math.max(last, 60)));
+    const spec = learned(run(id!).config);
+    const { header, arrays } = simulateSnapshot(Number(iteration), skillAt(Number(iteration), spec), Math.min(spec.snapshot_envs, spec.eval_episodes));
     return encodeEmb1(header, arrays);
   }],
   ["GET", "runs/*/artifacts/**", ([id, path]) => {
@@ -274,13 +333,47 @@ function fly(r: MockRun): void {
   change(r, { status: "done", ended: new Date().toISOString(), summary: { flights, ...nominal, ...(flights > 1 && { success_rate: batch.statistics.success_rate }) } });
 }
 
+function learn(r: MockRun): void {
+  const spec = learned(r.config);
+  const i = r.metrics.length;
+  const row = trainingRow(i, spec);
+  if (row.eval_cost !== undefined) {
+    r.snapshots.push(i);
+    r.checkpoints = ["best.pt", "last.pt"];
+    broadcast({ type: "snapshot", id: r.info.id, iteration: i });
+    r.info.summary = summaryOf([...r.metrics, row]);
+  }
+  const { success_rate: best } = r.info.summary as { success_rate: number };
+  advance(r, { row, total: spec.iterations + 1, text: `iteration ${i}, best policy ${(100 * best).toFixed(1)}% successful`, summary: r.info.summary });
+}
+
+/** The results of a comparison appear a hundred flights at a time. */
+function compare(r: MockRun): void {
+  const flights = Number(r.config.flights ?? 200);
+  const progress = Math.min(1, r.info.progress + 0.08);
+  const flown = progress === 1 ? flights : 100 * Math.floor((progress * flights) / 100);
+  if (flown > 0) r.artifacts["comparison.json"] = JSON.stringify(evaluationOf({ ...r.config, flights: flown }));
+  const { contenders } = evaluationOf({ ...r.config, flights: Math.max(1, flown) });
+  const best = contenders.toSorted((a, b) => b.held.rate - a.held.rate)[0]!.name;
+  change(r, { progress, progress_text: `flight ${Math.floor(progress * flights)} of ${flights}`, ...(progress === 1 && { status: "done", ended: new Date().toISOString(), summary: { flights, best, contenders: Object.fromEntries(contenders.map((c) => [c.name, { success_rate: c.held.rate }])) } }) });
+}
+
+/** A search takes a step for each round, and tests what it has found at the end. */
+function search(r: MockRun): void {
+  const total = Number(r.config.iterations ?? 20);
+  const i = r.metrics.length;
+  const { summary, comparison, row } = searchOf(r.config);
+  if (i + 1 >= total) r.artifacts["comparison.json"] = JSON.stringify(comparison);
+  advance(r, { row: row(i, total), total, text: `iteration ${i + 1} of ${total}`, summary });
+}
+
 /** Moves every running job on by one step. */
 function tick(): void {
   for (const r of runs.values()) {
     if (r.info.status === "stopping") {
       say(r, "Stopped on request");
       broadcast({ type: "log", id: r.info.id, rows: r.log.slice(-1), next: r.log.length });
-      change(r, { status: "stopped", ended: new Date().toISOString(), summary: { iterations: r.metrics.length } });
+      change(r, { status: "stopped", ended: new Date().toISOString() });
       continue;
     }
     if (r.info.status !== "running") continue;
@@ -292,17 +385,16 @@ function tick(): void {
       fly(r);
       continue;
     }
-    const total = Number(r.config.iterations ?? 60);
-    const i = r.metrics.length;
-    const row = trainingRow(i, total / 5, random(i + 1));
-    if (i % 10 === 0) {
-      say(r, `Iteration ${i}: success ${((row.eval_success as number) * 100).toFixed(0)} %, tilt ${(row.eval_tilt_rms_deg as number).toFixed(1)} deg`);
-      broadcast({ type: "log", id: r.info.id, rows: r.log.slice(-1), next: r.log.length });
-      r.snapshots.push(i);
-      r.checkpoints = ["last.pt"];
-      broadcast({ type: "snapshot", id: r.info.id, iteration: i });
+    if (r.info.kind === "evaluate" || r.info.kind === "tune") {
+      (r.info.kind === "tune" ? search : compare)(r);
+      continue;
     }
-    advance(r, { row, total, text: `iteration ${i + 1} of ${total}`, summary: { success_rate: 0.97 } });
+    if (r.info.kind === "train") {
+      learn(r);
+      continue;
+    }
+    const i = r.metrics.length;
+    advance(r, { row: { iteration: i, cost: 0.4 + Math.exp(-i / 6) }, total: 30, text: `iteration ${i + 1} of 30`, summary: { cost: 0.4 } });
   }
 }
 

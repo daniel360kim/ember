@@ -71,6 +71,7 @@ class ActuatorChain(nn.Module):
         self.delay = compute_delay + (g.command_delay if g else 0.0)
         self.depth = math.ceil((self.delay + MAX_EXTRA_DELAY) / dt) + 2
         self.memory_size = 4 + self.depth * channels
+        self.exact_play = False     # whether gradients see the free play
 
     def initial_memory(self, batch: int, *, device=None, dtype=None) -> Tensor:
         return torch.zeros(batch, self.memory_size, device=device, dtype=dtype)
@@ -84,8 +85,11 @@ class ActuatorChain(nn.Module):
             g = straight_through(torch.where((g - sent).abs() > self.deadband, g, sent), g)
         # The linkage trails the command by its free play. The gradient leaves that out: small commands
         # would otherwise have none at all, and an untrained policy, which gives only those, could not learn.
+        # But then it does not know either that high gains make a loose linkage hunt. To tune a controller
+        # that already works, set ``exact_play``.
         half = 0.5 * (self.backlash + ep.gimbal_backlash)
-        moved = g + (play - g).detach().clamp(-half, half)
+        slack = play - g if self.exact_play else (play - g).detach()
+        moved = g + slack.clamp(-half, half)
         hist = torch.cat([torch.cat([moved, command[:, 2:]], dim=-1).unsqueeze(1), hist[:, :-1]], dim=1)
         lag = ((self.delay + ep.control_delay.clamp(0.0, MAX_EXTRA_DELAY)) / self.dt)
         n = lag.detach().floor().clamp(max=self.depth - 2)

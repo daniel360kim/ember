@@ -27,11 +27,6 @@ def safe_norm(v: Tensor, eps: float = _EPS) -> Tensor:
     return torch.sqrt((v * v).sum(dim=-1, keepdim=True) + eps * eps)
 
 
-def quat_identity(batch: int | None = None, *, device=None, dtype=None) -> Tensor:
-    q = torch.tensor([0.0, 0.0, 0.0, 1.0], device=device, dtype=dtype)
-    return q if batch is None else q.expand(batch, 4).clone()
-
-
 def quat_normalize(q: Tensor) -> Tensor:
     return q / q.norm(dim=-1, keepdim=True)
 
@@ -79,23 +74,6 @@ def quat_to_matrix(q: Tensor) -> Tensor:
     return m.unflatten(-1, (3, 3))
 
 
-def matrix_to_quat(m: Tensor) -> Tensor:
-    """Inverse of :func:`quat_to_matrix` (Shepperd's method, branch by largest term)."""
-    m00, m11, m22 = m[..., 0, 0], m[..., 1, 1], m[..., 2, 2]
-    tr = m00 + m11 + m22
-    cand = torch.stack([m00, m11, m22, tr], dim=-1)
-    # Four candidate (unnormalized) quaternions; each is well conditioned when its
-    # own squared term is the largest.
-    qx = torch.stack([1 + m00 - m11 - m22, m[..., 0, 1] + m[..., 1, 0], m[..., 0, 2] + m[..., 2, 0], m[..., 2, 1] - m[..., 1, 2]], dim=-1)
-    qy = torch.stack([m[..., 0, 1] + m[..., 1, 0], 1 - m00 + m11 - m22, m[..., 1, 2] + m[..., 2, 1], m[..., 0, 2] - m[..., 2, 0]], dim=-1)
-    qz = torch.stack([m[..., 0, 2] + m[..., 2, 0], m[..., 1, 2] + m[..., 2, 1], 1 - m00 - m11 + m22, m[..., 1, 0] - m[..., 0, 1]], dim=-1)
-    qw = torch.stack([m[..., 2, 1] - m[..., 1, 2], m[..., 0, 2] - m[..., 2, 0], m[..., 1, 0] - m[..., 0, 1], 1 + tr], dim=-1)
-    allq = torch.stack([qx, qy, qz, qw], dim=-2)
-    idx = cand.argmax(dim=-1)[..., None, None].expand(*cand.shape[:-1], 1, 4)
-    q = torch.gather(allq, -2, idx).squeeze(-2)
-    return quat_normalize(q)
-
-
 def quat_deriv(q: Tensor, omega_b: Tensor) -> Tensor:
     """Kinematics ``q_dot = 0.5 q * [omega, 0]`` for body-frame ``omega_b``."""
     qv, qw = q[..., :3], q[..., 3:]
@@ -141,14 +119,6 @@ def quat_from_euler(euler: Tensor) -> Tensor:
     )
 
 
-def quat_to_euler(q: Tensor) -> Tensor:
-    x, y, z, w = q.unbind(-1)
-    ex = torch.atan2(2 * (w * x + y * z), 1 - 2 * (x * x + y * y))
-    ey = torch.asin((2 * (w * y - z * x)).clamp(-1, 1))
-    ez = torch.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
-    return torch.stack([ex, ey, ez], dim=-1)
-
-
 def body_axis_w(q: Tensor) -> Tensor:
     """World-frame direction of the body +Z (nose) axis."""
     x, y, z, w = q.unbind(-1)
@@ -182,16 +152,5 @@ def inv3(m: Tensor) -> Tensor:
     return torch.stack([r0, r1, r2], dim=-1) / det
 
 
-def solve3(m: Tensor, v: Tensor) -> Tensor:
-    """Solve ``m x = v`` for (..., 3, 3) ``m`` and (..., 3) ``v``."""
-    return matvec(inv3(m), v)
-
-
 def matvec(m: Tensor, v: Tensor) -> Tensor:
     return torch.matmul(m, v.unsqueeze(-1)).squeeze(-1)
-
-
-def parallel_axis(r: Tensor) -> Tensor:
-    """Unit-mass parallel-axis tensor ``|r|^2 E - r r^T`` for offsets (..., 3)."""
-    eye = torch.eye(3, dtype=r.dtype, device=r.device)
-    return (r * r).sum(-1)[..., None, None] * eye - r.unsqueeze(-1) * r.unsqueeze(-2)

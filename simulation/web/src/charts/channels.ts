@@ -1,7 +1,7 @@
 import type { ChannelInfo } from "../api/types";
 import type { Flight } from "../state/flights";
 import type { LineSeries } from "./data";
-import type { Marker } from "./plot";
+import type { Marker } from "./look";
 
 /** Series of a recorded channel, one per component, for a LineChart over the time of the flight. */
 export function channelSeries(flight: Flight, channels: Record<string, ChannelInfo>, name: string, style: Partial<LineSeries> = {}): LineSeries[] {
@@ -19,4 +19,4 @@ export function channelSeries(flight: Flight, channels: Record<string, ChannelIn
 }
 
 /** Flight events as chart markers. */
-export const eventMarkers = (flight: Flight): Marker[] => flight.events.map((e) => ({ x: e.time, label: e.name.replaceAll("_", " ") }));
+export const eventMarkers = (flight: Flight): Marker[] => flight.happened.map((e) => ({ x: e.time, label: e.name.replaceAll("_", " ") }));

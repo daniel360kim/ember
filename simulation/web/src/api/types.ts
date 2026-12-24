@@ -348,10 +348,10 @@ export interface AeroDatabaseFile {
   error?: string;
 }
 
-// --- missions ------------------------------------------------------------------------
+// --- documents of the workspace -------------------------------------------------------
 
-/** A mission file of the workspace. */
-export interface MissionSummary {
+/** A file with settings for a run, as lists show it. */
+export interface DocumentSummary {
   id: string;
   name: string;
   /** The comment the file starts with. */
@@ -359,14 +359,49 @@ export interface MissionSummary {
   modified: string;
   /** Id of the vehicle it was made for; null when the file defines its own. */
   vehicle: string | null;
-  flights: number | null;
   /** Why the file cannot be used. */
   error?: string;
 }
 
-export interface MissionDocument {
-  id: string;
-  spec: MissionSpec;
+/** What every such file holds. */
+export type StoredDocument = { name: string; vehicle: string | VehicleSpec | null };
+
+export interface MissionSummary extends DocumentSummary {
+  flights: number | null;
+}
+
+export interface TrainingSummary extends DocumentSummary {
+  algorithm: AlgorithmSpec["type"] | null;
+  task: TaskSpec["type"] | null;
+}
+
+/** What can be known about a training before it starts. */
+export interface TrainingCheck {
+  /** Every number the network sees, such as "body_rate.x", or "body_rate.x@-1" one control step ago. */
+  inputs: string[];
+  /** Widths of the layers, from the inputs to the outputs. */
+  sizes: number[];
+  weights: number;
+  /** s between two commands. */
+  period: number;
+  cost: NetworkCost;
+  /** Why the flight computer could not run the policy. */
+  obstacle: string | null;
+  /** The longest an episode can take. */
+  episode: { steps: number; seconds: number };
+}
+
+/** What a network takes of the flight computer, estimated by `rule`. */
+export interface NetworkCost {
+  /** Bytes. */
+  flash: number;
+  ram: number;
+  /** Floating-point operations, and s, for one command. */
+  operations: number;
+  time: number;
+  /** Share of the processor. */
+  load: number;
+  rule: string;
 }
 
 // --- motors and weather ------------------------------------------------------------
@@ -560,15 +595,137 @@ export interface FlightHeader {
 
 // --- control and deployment -----------------------------------------------------------
 
-export interface ControlRequest {
+/** A controller file of the workspace. */
+export interface SavedController {
+  name: string;
+  /** Id of the vehicle it was designed for. The server does not keep an inline one. */
+  vehicle: string | VehicleSpec | null;
+  controller: ControllerSpec;
+  estimator: EstimatorSpec | null;
+}
+
+export interface ControllerSummary extends DocumentSummary {
+  /** Null for a file that cannot be read. */
+  controller: ControllerSpec | null;
+  estimator: EstimatorSpec | null;
+}
+
+export interface LoopRequest {
   vehicle: string | VehicleSpec;
   environment?: EnvironmentSpec;
   controller: ControllerSpec;
   estimator?: EstimatorSpec;
+  /** Instant to look at closely; the worst one if left out. */
   time?: number;
 }
 
+type Numbers = (number | null)[];
+type Complex = [real: number, imaginary: number];
+
+/** How stable a control loop is along the burn, and one instant of it in detail (ember_sim.studio.loops). Angles in deg, frequencies in rad/s. */
+export interface LoopAnalysis {
+  /** The instant in detail, s, and the worst one. */
+  time: number;
+  worst: number;
+  stable: boolean;
+  /** Factor by which a small tilt grows while the loop is unstable. */
+  growth: number;
+  sweep: LoopSweep;
+  burn: BurnFacts;
+  frequency: number[];
+  /** Of the open loop, for rotation about body x and about body y. */
+  gain_db: [number, number][];
+  phase_deg: [number, number][];
+  /** 1/s, the last mode to die out first. */
+  open_loop_poles: Complex[];
+  closed_loop_poles: Complex[];
+  /** Attitude and nozzle angle per unit of a jump of the reference, by the axis of the jump. */
+  step_time: number[];
+  step_tilt: [number, number][];
+  step_nozzle: [number, number][];
+  /** Null where the controller does not steer. */
+  phase: PhaseBudget | null;
+}
+
+/** One entry for each instant. Margins are null in an unstable loop, and where nothing limits them. */
+export interface LoopSweep {
+  time: number[];
+  /** False while the controller gives no commands, like the firmware before it has noticed the launch. */
+  steers: boolean[];
+  stable: boolean[];
+  gain_margin_db: Numbers;
+  gain_reduction_db: Numbers;
+  phase_margin_deg: Numbers;
+  crossover: Numbers;
+  /** s */
+  delay_margin: Numbers;
+  disc_margin: Numbers;
+  /** 1/s, of the motion that dies out last; positive if it grows. */
+  growth_rate: Numbers;
+  /** Factors on all gains between which the loop is stable, or would be; null if there are none. */
+  least_gain: Numbers;
+  most_gain: Numbers;
+}
+
+/** What a controller has to deal with at each instant of the nominal climb. */
+export interface BurnFacts {
+  time: number[];
+  thrust: number[];
+  speed: number[];
+  altitude: number[];
+  /** Angular acceleration per angle of the nozzle, and per tilt if positive when the air turns the rocket over; 1/s^2. */
+  authority: number[];
+  tipping: number[];
+}
+
+/** Who adds to the phase margin and who takes from it, deg. The parts add up to `margin`. */
+export interface PhaseBudget {
+  frequency: number;
+  margin: number;
+  controller: number;
+  servo: number;
+  delay: number;
+  sampling: number;
+  airframe: number;
+}
+
+/** Gains along the burn by name; empty for a controller that has none. */
+export interface GainSchedule {
+  time: number[];
+  gains: Record<string, number[]>;
+}
+
 export type DeployTarget = "cpp" | "onnx" | "torchscript";
+
+/** How far an export is from the original policy on the same readings, in degrees of nozzle angle. */
+export interface ExportDifference {
+  states: number;
+  largest_deg: number;
+  rms_deg: number;
+  command_deg: number;
+}
+
+/** A policy written for another computer, and how it compares with the original. */
+export interface PolicyExport {
+  /** Source code as `text`, everything else in base64. */
+  files: { name: string; text?: string; base64?: string }[];
+  report: {
+    target: DeployTarget;
+    /** Texts for people. */
+    policy: Record<string, string>;
+    /** Hz */
+    rate: number;
+    /** Null when there is no compiler to check it with. */
+    parity: { flights?: ExportDifference; random: ExportDifference } | null;
+    tolerance_deg: number;
+    /** For C++ only. */
+    cost: NetworkCost | null;
+    /** When the firmware notices the launch, s after ignition, and the share of the thrust that it needs for that. */
+    launch: { time: number | null; weakest_thrust: number | null } | null;
+    /** What to look out for, the most important first. */
+    notes: string[];
+  };
+}
 
 // --- live updates ------------------------------------------------------------------------
 

@@ -17,6 +17,13 @@ look out for something that cannot happen in it.
 Whatever happens at a fixed delay after an event is an :class:`Action`. :class:`Timeline` turns
 the events seen so far into the times of all actions, and the integrator steps on these exactly.
 
+An order of the flight computer (``control.base.Orders``) is such an event, too. The simulator hears
+of it at the control tick at which it is given and takes the instant it names for that of the event.
+A landing policy names one that is still to come within the tick, and its motor lights exactly then.
+The firmware decides a thousand times per second and may name one that has passed since the last
+tick. The canopy then opens as of that instant, only what it would have done to the rocket until the
+tick, when it has hardly begun to fill, is left out.
+
 While integrating, only states, commands and switching times are recorded. The channels of
 ``sim.result`` then come from one evaluation of the plant for all recorded instants together,
 which costs little more than evaluating it for one.
@@ -34,6 +41,7 @@ import numpy as np
 import torch
 from torch import Tensor, nn
 
+from ..control.base import Orders
 from ..core.constants import G0, P_SL
 from ..core.math3d import cross, matvec, quat_error, quat_exp, quat_from_two_vectors, quat_mul, quat_rotate, quat_to_matrix, safe_norm, tilt_angle
 from ..core.params import EpisodeParams
@@ -52,7 +60,7 @@ from .adaptive import RK4, Event, IntegrationError, Samples, Solution, integrate
 from .loop import ClosedLoop, LoopMemory
 from .native import FOR_PYTHON, MARKED, QUIET, TICK, NativeLeg, NativeLegs
 from .result import CHANNELS, Flight, FlightEvent
-from .statistics import derived_events, headline_numbers
+from .statistics import GENTLE, crash, derived_events, hard_opening, headline_numbers
 from .vehicle import Configuration, Vehicle, compass_direction
 
 Rhs = Callable[[Tensor, Tensor, Tensor, EpisodeContext], Tensor]
@@ -91,14 +99,24 @@ class Timeline:
     """When motors light, stages drop off and recovery devices open, from the events seen so far.
 
     ``seen`` (B, E) holds the time at which each event was first seen, NEVER before that. Its
-    columns are the launch command, liftoff, apogee, and the descent through each of ``heights``.
+    columns are the launch command, liftoff, what the flight computer orders (to release the
+    recovery devices, to light motors), apogee, and the descent through each of ``heights``.
     A burnout needs no column: it is known as soon as the motor is lit.
+
+    A flight computer that decides about recovery takes the place of the apogee as a trigger. The
+    delay after the apogee in the vehicle file then does not count, because it stands for the time a
+    flight computer takes to notice the apogee. ``ep.deploy_delay`` is that of the mechanism and
+    counts from the order.
+
+    Args:
+        orders: those that are not None may be given.
     """
 
-    LAUNCH, LIFTOFF, APOGEE = range(3)
+    LAUNCH, LIFTOFF, RELEASE, COMMAND, APOGEE = range(5)
 
-    def __init__(self, vehicle: Vehicle):
+    def __init__(self, vehicle: Vehicle, orders: Orders = Orders()):
         stages, stack = vehicle.spec.stages, vehicle.configurations[0]
+        self.orders = orders
         self.names = component_names(stages)
         self.heights: list[float] = []
         self.where = [(s, m) for s, stage in enumerate(stages) for m in stage.motors]
@@ -114,7 +132,21 @@ class Timeline:
     @property
     def event_count(self) -> int:
         """Columns of ``seen``."""
-        return 3 + len(self.heights)
+        return self.height_column(len(self.heights))
+
+    @staticmethod
+    def height_column(k: int) -> int:
+        return Timeline.APOGEE + 1 + k
+
+    @property
+    def waiting_mounts(self) -> list[str]:
+        """Those that are lit by an order of the flight computer."""
+        return [a.name for a in self.mounts if a.event == self.COMMAND]
+
+    @property
+    def waiting_devices(self) -> list[str]:
+        """Those that open on an order of the flight computer."""
+        return [a.name for a in self.devices if a.event == self.RELEASE]
 
     def may_burn(self, k: int) -> bool:
         """Whether mount ``k`` is ever lit."""
@@ -156,12 +188,16 @@ class Timeline:
                 return Action(name, self.LIFTOFF, delay=trigger.time + trigger.delay)
             case "launch" | "time":
                 return Action(name, self.LAUNCH, delay=trigger.delay)
+            case "apogee" if chute and self.orders.recovery is not None:
+                return Action(name, self.RELEASE)
+            case "command" if own is not None and self.orders.ignition is not None:
+                return Action(name, self.COMMAND, delay=trigger.delay)
             case "apogee":
                 return Action(name, self.APOGEE, delay=trigger.delay)
             case "altitude":
                 if trigger.altitude not in self.heights:
                     self.heights.append(trigger.altitude)
-                return Action(name, 3 + self.heights.index(trigger.altitude), delay=trigger.delay)
+                return Action(name, self.height_column(self.heights.index(trigger.altitude)), delay=trigger.delay)
             case "burnout":
                 if trigger.after:
                     after = [self._mount_called(trigger.after, name, stage, own)]
@@ -170,7 +206,7 @@ class Timeline:
                 if not after:
                     raise ValueError(f"{name!r} waits for a burnout, but it is not clear of which motor; set 'after' to the name of a motor mount")
                 return Action(name, None, tuple(after), first=chute, delay=trigger.delay)
-            case _:     # "never", or "command", which nobody gives here
+            case _:     # "never", or "command" with nobody to give it
                 return Action(name, None)
 
     def _mount_called(self, name: str, waiting: str, stage: int, own: int | None) -> int:
@@ -214,22 +250,29 @@ class FlightSimulator:
             and for a roll angle on the pad.
         loop: the flight computer, built for the complete vehicle. It runs from the ignition
             command to the last burnout, or until the first recovery device opens if there are
-            fins, brakes or a wheel to drive. A stage separation ends it as well.
+            fins, brakes or a wheel to drive. One that decides when the recovery devices open runs
+            and moves the nozzle down to the ground. A stage separation ends the steering, and the
+            rest as well, unless there may be orders: these come from the uppermost stage.
         rhs: turns a plant into the function ``(t, x, u, ctx) -> x_dot`` that is integrated, for
             example ``dynamics.compiled.CompiledPlant``. If the result also has the methods
             ``evaluate`` or ``run`` of that, the sensors and the integrator make use of them, and
             with ``native`` whole stretches of a flight are flown in native code (``sim.native``).
+        ground_time: s for which the flight computer is watched after the end of a flight, next to
+            the rocket that lies still. The firmware takes five to be sure that it has landed.
     """
 
     def __init__(self, vehicle: Vehicle, settings: SimulationSpec | None = None, launch: LaunchSpec | None = None,
-                 loop: ClosedLoop | None = None, *, rhs: Callable[[Plant], Rhs] | None = None):
+                 loop: ClosedLoop | None = None, *, rhs: Callable[[Plant], Rhs] | None = None, ground_time: float = 0.0):
         plant = vehicle.plant
         if loop is not None and loop.chain.channels != plant.controls.dim:
             raise ValueError(f"the control loop has {loop.chain.channels} command channels but the vehicle {plant.controls.dim}; "
                              "build the loop for this vehicle")
         self.vehicle, self.settings, self.loop = vehicle, settings or SimulationSpec(), loop
-        self.launch = launch or LaunchSpec(mode="pad" if plant.guide is not None else "free")
-        self.timeline = timeline = Timeline(vehicle)
+        self.launch, self.ground_time = launch or LaunchSpec(mode="pad" if plant.guide is not None else "free"), ground_time
+        self.warnings = [*vehicle.warnings]
+        controller = loop.controller if loop is not None else None
+        self.timeline = timeline = Timeline(vehicle, controller.orders(controller.initial_memory(1)) if controller is not None else Orders())
+        self.listens = timeline.orders.recovery is not None or timeline.orders.ignition is not None
         mounts, devices = range(len(timeline.mounts)), range(len(timeline.devices))
         #: What can switch, in the order in which switches due at the same instant are dealt with.
         self.switches = [
@@ -241,9 +284,12 @@ class FlightSimulator:
         self.settling = _settling_time(plant)
         self.lit_mounts = [k for k in mounts if timeline.may_burn(k)]
         self.bodies = [_Body(self, c, i, rhs) for i, c in enumerate(vehicle.configurations)]
-        waiting = [a.name for a, (_, m) in zip(timeline.mounts, timeline.where) if m.ignition.event == "command"]
-        self.warnings = [*vehicle.warnings]
-        self.warnings += [f"{name!r} is lit by a command, which nothing in a flight simulation gives, so it stays unlit" for name in waiting]
+        if timeline.orders.ignition is None:
+            waiting = [a.name for a, (_, m) in zip(timeline.mounts, timeline.where) if m.ignition.event == "command"]
+            self.warnings += [f"{name!r} is lit by a command, which nothing on board gives, so it stays unlit" for name in waiting]
+        elif not timeline.waiting_mounts:
+            self.warnings.append("the controller decides when to light a motor, but no motor waits for its command; "
+                                 "give the mount of the motor it should light the ignition event 'command'")
 
     def fly(self, ep: EpisodeParams, *, seed: int = 0, numbers: Sequence[int] | None = None, progress: Progress | None = None,
             should_stop: Callable[[], bool] | None = None) -> list[Flight]:
@@ -264,8 +310,7 @@ class FlightSimulator:
         """
         with torch.inference_mode():
             for body in self.bodies:
-                if body.legs is not None:
-                    body.legs.refresh()
+                body.refresh(self)
             batch = _Batch(self, ep, seed, range(ep.batch) if numbers is None else numbers, progress, should_stop)
             legs = [batch.launch()]
             while legs:
@@ -276,7 +321,7 @@ class FlightSimulator:
         """The context with everything that follows from the events seen so far."""
         ep = ctx.plant.ep
         lit, burnout, separation, deploy = self.timeline.resolve(ctx.seen, ep)
-        if self.loop is None:
+        if self.loop is None or self.timeline.orders.recovery is not None:
             control_end = torch.full_like(ctx.going, NEVER)
         elif body.plant.controls.extra:
             control_end = torch.cat([torch.full_like(ctx.going, NEVER), deploy], dim=-1).amin(-1, keepdim=True)
@@ -304,6 +349,8 @@ class _Body:
         self.recovery = next((m for m in self.plant.modules_ if isinstance(m, RecoveryModule)), None)
         self.length = configuration.built.geometry.length
         self.steered = sim.loop is not None and index == 0
+        self.watched = self.steered or sim.listens      # by a flight computer that may only have orders to give
+        self.tail = sim.vehicle.configurations[0].built.stage_offsets[len(configuration.stages) - 1]     # m, its station in the complete vehicle
         here = {"burnout": self.mounts, "ignition": self.mounts, "bend": self.mounts, "deploy": self.devices, "open": self.devices,
                 "control_end": self.steered, "servos_rest": self.steered, "liftoff": self.plant.guide is not None}
         concerns = [k == index if kind == "separation" else k < here[kind] for kind, k in sim.switches]
@@ -312,10 +359,16 @@ class _Body:
         self.evaluate = (self._f if hasattr(self._f, "evaluate") else self.plant).evaluate
         if hasattr(self._f, "run"):     # the integrator hands over whole steps; see integrate
             self.run = lambda function, inputs, ctx, **structure: self._f.run(function, inputs, ctx.u, ctx.plant, **structure)
-        self.computer = _Computer(sim.loop) if self.steered else None
+        self.computer = _Computer(sim, self) if self.watched else None
         self.laws = _Laws(sim, self)
         self.legs = NativeLegs(self._f, self.laws, self.computer) if hasattr(self._f, "native") else None
         self.last: tuple[Tensor, Tensor, PlantOutput] | None = None     # what the plant worked out most recently, and where
+
+    def refresh(self, sim: FlightSimulator) -> None:
+        """Take note of what the owner of the simulator has changed since the last flight."""
+        self.laws.ground_height = sim.settings.ground_height
+        if self.legs is not None:
+            self.legs.refresh()
 
     def __call__(self, t: Tensor, x: Tensor, ctx: _Context) -> Tensor:
         """Right-hand side for the integrator."""
@@ -425,9 +478,9 @@ class _Laws(nn.Module):
         super().__init__()
         self.guide, self.propulsion, self.mass = body.plant.guide, body.plant.propulsion, body.plant.mass
         self.on_rail = self.guide is not None and self.guide.length > 0
-        self.length, self.ground_height, self.heights = body.length, sim.settings.ground_height, tuple(sim.timeline.heights)
+        self.length, self.ground_height, self.heights = body.length, sim.settings.ground_height, tuple(sim.timeline.heights)     # m
         self.burnouts, self.control_end, self.motors = sim.burnouts, sim.control_end, bool(sim.lit_mounts)
-        self.tick = sim.loop.dt if body.steered else None       # s
+        self.tick = sim.loop.dt if body.watched else None       # s
 
     def events(self, kind: LegKind) -> list[Event]:
         """Only what can happen in this kind of leg, so that no function needs to be switched off."""
@@ -443,7 +496,8 @@ class _Laws(nn.Module):
                     Event("apogee", lambda t, x, ctx: torch.where(x[:, 2:3] > ctx.top, rate(x), 1.0), -1, terminal=True)]
         events.append(Event("landing", self.clearance, -1, terminal=True))
         for k, height in enumerate(self.heights):
-            above = lambda t, x, ctx, k=k, height=height: torch.where(ctx.seen[:, 3 + k:4 + k] < NEVER, 1.0, x[:, 2:3] - height)  # noqa: E731
+            column = Timeline.height_column(k)
+            above = lambda t, x, ctx, at=slice(column, column + 1), height=height: torch.where(ctx.seen[:, at] < NEVER, 1.0, x[:, 2:3] - height)  # noqa: E731
             events.append(Event(f"height {k}", above, -1))
         if self.motors:
             events.append(Event("climb", lambda t, x, ctx: torch.where(self.burnt_out(t, ctx), -1.0, rate(x)), 1, terminal=True))
@@ -485,21 +539,42 @@ class _Laws(nn.Module):
 
 
 class _Computer(nn.Module):
-    """One step of the flight computer, for every row. It returns the new context, and first where Python has to look at that: nowhere."""
+    """The flight computer at work on one configuration of the vehicle. What is said of :class:`_Laws` holds here, too, if it holds for the controller."""
 
-    def __init__(self, loop: ClosedLoop):
+    def __init__(self, sim: FlightSimulator, body: _Body):
         super().__init__()
-        self.loop = loop
+        self.loop, self.steers, self.listens = sim.loop, body.steered, sim.listens
+        self.tail = body.tail if body.tail > 0.0 else None
 
     def forward(self, t: Tensor, x: Tensor, ctx: _Context, out: PlantOutput, noise: Tensor) -> tuple[Tensor, _Context]:
-        """``out`` is what the plant says at this instant, ``noise`` the random numbers of the sensors."""
-        u = ctx.u
+        """A control tick for every row, whether it has given an order that is not in ``ctx.seen`` yet (B, 1), and the new context.
+
+        ``out`` is what the plant says at this instant, ``noise`` the random numbers of the sensors.
+        """
+        u, sensed = ctx.u, self.sensed(out)
         if self.loop.controller is None:
-            nav, ref, memory = self.loop.observe(t, out, x, ctx.plant, ctx.memory, noise)
+            nav, ref, memory = self.loop.observe(t, sensed, x, ctx.plant, ctx.memory, noise)
         else:
-            u, nav, ref, memory = self.loop.tick(t, out, x, ctx.plant, ctx.memory, noise)
+            command, nav, ref, memory = self.loop.tick(t, sensed, x, ctx.plant, ctx.memory, noise)
+            u = command if self.steers else u
         heard = torch.cat([memory.command[:, :2], ref.quat, nav.quat, nav.altitude, nav.velocity[:, 2:3]], dim=-1)
-        return torch.zeros_like(t), replace(ctx, u=u, memory=memory, heard=heard, cg=out.mass.cg[:, 2:3])
+        ctx = replace(ctx, u=u, memory=memory, heard=heard, cg=out.mass.cg[:, 2:3])
+        return (self.seen(ctx) != ctx.seen).any(-1, keepdim=True) if self.listens else torch.zeros_like(t), ctx
+
+    def sensed(self, out: PlantOutput) -> PlantOutput:
+        """With stations counted from the aft end of the complete vehicle, like the places of the sensors."""
+        if self.tail is None:
+            return out
+        cg = out.mass.cg
+        return replace(out, mass=replace(out.mass, cg=torch.cat([cg[:, :2], cg[:, 2:3] + self.tail], dim=-1)))
+
+    def seen(self, ctx: _Context) -> Tensor:
+        """``ctx.seen`` with what the flight computer has ordered by now."""
+        orders, columns = self.loop.controller.orders(ctx.memory.controller), list(ctx.seen.split(1, dim=-1))
+        for column, instant in ((Timeline.RELEASE, orders.recovery), (Timeline.COMMAND, orders.ignition)):
+            if instant is not None:
+                columns[column] = instant
+        return torch.cat(columns, dim=-1)
 
 
 class _LegRun:
@@ -509,7 +584,7 @@ class _LegRun:
         self.batch, self.sim, self.kind = batch, batch.sim, leg.kind
         self.body = self.sim.bodies[leg.stage]
         self.body.last = None
-        self.laws, self.loop = self.body.laws, self.sim.loop if self.body.steered else None
+        self.laws, self.loop = self.body.laws, self.sim.loop if self.body.watched else None
         self.rows = leg.rows
         self.marks: list[_Mark] = []
 
@@ -519,7 +594,7 @@ class _LegRun:
         ctx = replace(leg.ctx, going=torch.ones_like(t))
         if self.kind == "falling":      # the top is behind, and so is every trigger height above it
             heights = x.new_tensor([self.sim.timeline.heights]).expand(len(t), -1)
-            past = torch.cat([~everyone, ~everyone, everyone, x[:, 2:3] <= heights], dim=-1)
+            past = torch.cat([*[~everyone] * Timeline.APOGEE, everyone, x[:, 2:3] <= heights], dim=-1)
             ctx = replace(ctx, seen=torch.where(past & (ctx.seen >= NEVER), t, ctx.seen))
         ctx = self.sim.schedule(ctx, self.body)
         if self.kind == "guided":
@@ -528,6 +603,7 @@ class _LegRun:
         ctx = replace(ctx, cg=out.mass.cg[:, 2:3])
         if self.loop is not None and ctx.memory is None:
             ctx = self._tick(t, x, replace(ctx, memory=self.loop.initial_memory(t, out, x, ctx.plant)), everyone)
+            ctx = self._listen(t, x, ctx) if self.sim.listens else ctx
         x, ctx = self._switch(t, x, ctx)
         if self.kind == "guided":
             ctx = self._give_up(everyone, t, x, ctx)
@@ -582,7 +658,7 @@ class _LegRun:
             elif name == "climb":
                 ctx = self._end(_End.CLIMBS, rows, ctx)
             else:
-                ctx = self._see(3 + int(name.split()[1]), rows, t, ctx)
+                ctx = self._see(self.sim.timeline.height_column(int(name.split()[1])), rows, t, ctx)
         return self._switch(t, x, self.sim.schedule(ctx, self.body))
 
     # -- stops ----------------------------------------------------------------------------
@@ -592,7 +668,9 @@ class _LegRun:
             hit, tick = hit[:, :-1], hit[:, -1:]
             if bool(tick.any()):
                 ctx = self._tick(t, x, ctx, tick)
-        return self._switch(t, x, ctx) if bool(hit.any()) else (x, ctx)
+            if self.sim.listens:        # also to what a tick in native code has ordered
+                ctx = self._listen(t, x, ctx)
+        return self._switch(t, x, ctx) if self.sim.listens or bool(hit.any()) else (x, ctx)
 
     def _tick(self, t: Tensor, x: Tensor, ctx: _Context, rows: Tensor) -> _Context:
         """One step of the flight computer for the marked rows."""
@@ -601,6 +679,18 @@ class _LegRun:
             return after
         u, heard, cg = (torch.where(rows, new, old) for new, old in ((after.u, ctx.u), (after.heard, ctx.heard), (after.cg, ctx.cg)))
         return replace(ctx, u=u, memory=ctx.memory.where(rows, after.memory), heard=heard, cg=cg)
+
+    def _listen(self, t: Tensor, x: Tensor, ctx: _Context) -> _Context:
+        """Enter what the flight computer has ordered by now."""
+        seen = self.body.computer.seen(ctx)
+        new = seen != ctx.seen
+        if not bool(new.any()):
+            return ctx
+        ctx = self.sim.schedule(replace(ctx, seen=seen), self.body)
+        if self.kind == "guided":       # with this motor it may lift off
+            liftoff = torch.where(new[:, Timeline.COMMAND:Timeline.COMMAND + 1], self._liftoff_time(t, x, ctx), ctx.liftoff)
+            ctx = self.sim.schedule(replace(ctx, liftoff=liftoff), self.body)
+        return ctx
 
     def _switch(self, t: Tensor, x: Tensor, ctx: _Context) -> tuple[Tensor, _Context]:
         """Deal with every switch that is due, also with those that only become due by it."""
@@ -643,11 +733,13 @@ class _LegRun:
             ctx = self.sim.schedule(ctx, self.body)
             self.mark("liftoff", "", rows, t, x, ctx)
         elif what == "deploy":
-            airspeed = safe_norm(x[:, S.VEL] - self.body.output(t, x, ctx, rows).air.wind_w)
+            out, then = self.body.output(t, x, ctx, rows), torch.minimum(t, ctx.plant.t_deploy[:, k:k + 1])
+            there = x - (t - then) * out.xdot       # an order may be some milliseconds old
+            airspeed = safe_norm(there[:, S.VEL] - out.air.wind_w)
             fill_time = ctx.fill_time.clone()
             fill_time[:, k:k + 1] = torch.where(rows, self.body.recovery.fill_time(airspeed)[:, k:k + 1], fill_time[:, k:k + 1])
             ctx = self.sim.schedule(replace(ctx, fill_time=fill_time), self.body)
-            self.mark("deploy", timeline.devices[k].name, rows, t, x, ctx)
+            self.mark("deploy", timeline.devices[k].name, rows, then, there, ctx)
         elif what == "bend":    # thrust may peak here, between two samples
             self.mark("", "", rows, t, x, ctx)
         # "open": the drag of the canopy stops growing, for which the integrator only has to end a step
@@ -656,8 +748,10 @@ class _LegRun:
     # -- small steps ----------------------------------------------------------------------
 
     def _give_up(self, rows: Tensor, t: Tensor, x: Tensor, ctx: _Context) -> _Context:
-        """Nothing left will lift a rocket that still stands on its pad without a burning motor."""
+        """Nothing left will lift a rocket that still stands on its pad without a burning motor, or one that waits for an order."""
         stands = rows & self.laws.burnt_out(t, ctx) & (ctx.seen[:, Timeline.LIFTOFF:Timeline.LIFTOFF + 1] >= NEVER)
+        if self.sim.timeline.waiting_mounts:
+            stands = stands & (ctx.seen[:, Timeline.COMMAND:Timeline.COMMAND + 1] < NEVER)
         return self._finish("no_liftoff", "no motor is lit" if self._never_lit(ctx) else "thrust stayed below weight", stands, t, x, ctx)
 
     def _never_lit(self, ctx: _Context) -> bool:
@@ -727,6 +821,7 @@ class _Batch:
         self.progress, self.should_stop, self._looked, self._fraction, self._top = progress, should_stop, 0.0, 0.0, 0.0
         self.notes: list[list[str]] = [list(sim.warnings) for _ in range(ep.batch)]
         self.events: list[list[FlightEvent]] = [[] for _ in range(ep.batch)]
+        self.computer: list[list[tuple[str, str, float]]] = [[] for _ in range(ep.batch)]   # its events: name, detail and time, s
         self.pieces: list[_Piece] = []
 
     # -- legs ------------------------------------------------------------------------------
@@ -779,12 +874,37 @@ class _Batch:
             sample_dt=1.0 / s.output_rate, sample_from=torch.ceil(leg.t * s.output_rate - 1e-9) / s.output_rate, shortcut=run.shortcut(leg), **stepping,
         )
         self._time_is_up(run, end)
+        if run.loop is not None and getattr(run.loop.controller, "states", ()):
+            self._debrief(run, _Leg(leg.kind, leg.stage, leg.rows, end.t, end.x, end.ctx))
         self.pieces.append(_Piece(run.body, leg.rows, end.samples, run.marks))
         for mark in filter(lambda m: m.name, run.marks):
             speeds = mark.x[:, S.VEL].norm(dim=-1)
             for row, t, altitude, speed in zip(leg.rows[mark.rows].tolist(), mark.t[:, 0].tolist(), mark.x[:, 2].tolist(), speeds.tolist()):
                 self.events[row].append(FlightEvent(mark.name, t, altitude, speed, mark.detail))
         return self._follow(_Leg(leg.kind, leg.stage, leg.rows, end.t, end.x, end.ctx))
+
+    def _debrief(self, run: _LegRun, leg: _Leg) -> None:
+        """Write down what the flight computers have been through by the end of a leg, and what those that are down still do."""
+        controller, memory, over = run.loop.controller, leg.ctx.memory.controller, (leg.ctx.going == -float(_End.OVER))[:, 0]
+        if self.sim.ground_time > 0 and bool(over.any()):
+            memory = memory.index_put((over,), self._lie_still(run, leg.only(over)))
+        released = controller.orders(memory).recovery
+        for i, row in enumerate(leg.rows.tolist()):
+            self.computer[row] = [("flight_computer", state, t) for state, t in controller.timeline(memory, i)]
+            if released is not None and (t := released[i].item()) < NEVER:
+                self.computer[row].append(("release", "", t))
+
+    def _lie_still(self, run: _LegRun, leg: _Leg) -> Tensor:
+        """Memory of the controllers after ``ground_time`` s next to rockets that do not move any more."""
+        loop, t, x, ctx = run.loop, leg.t, leg.x.clone(), leg.ctx
+        x[:, S.VEL] = x[:, S.OMEGA] = 0.0
+        out = run.body.evaluate(t, x, ctx.u, ctx.plant)
+        weight = -matvec(quat_to_matrix(x[:, S.QUAT]).transpose(1, 2), out.air.gravity_w)
+        out, memory = replace(out, omega_dot=torch.zeros_like(weight), specific_force_b=weight, aux={}), ctx.memory
+        for _ in range(round(self.sim.ground_time / loop.dt)):
+            t = next_tick(t, loop.dt)
+            *_, memory = loop.tick(t, run.body.computer.sensed(out), x, ctx.plant, memory, self.noise(leg.rows, t))
+        return memory.controller
 
     def _time_is_up(self, run: _LegRun, end: Solution) -> None:
         """Note the final state of rockets that are still flying at ``t_max``."""
@@ -847,7 +967,9 @@ class _Batch:
             states = new.plant.layout[name]
             x[:, states] = x_old[:, old.plant.layout[name]][:, :states.stop - states.start]
             u[:, commands] = u_old[:, old.plant.controls[name]][:, :commands.stop - commands.start]
-        ctx = self.sim.schedule(replace(ctx, u=u, memory=None, heard=torch.full_like(ctx.heard, math.nan)), new)
+        if not new.watched:
+            ctx = replace(ctx, memory=None, heard=torch.full_like(ctx.heard, math.nan))
+        ctx = self.sim.schedule(replace(ctx, u=u), new)
         after = new.evaluate(t, x, u, ctx.plant)
 
         arm, rot = after.mass.cg - before.mass.cg, quat_to_matrix(x[:, S.QUAT])
@@ -903,14 +1025,28 @@ class _Batch:
 
     def _flight(self, row: int, times: np.ndarray, data: dict[str, np.ndarray]) -> Flight:
         events, notes = self.events[row], self.notes[row]
-        names = {e.name for e in events}
-        if len(times) and "no_liftoff" not in names:
+        if len(times) and not any(e.name == "no_liftoff" for e in events):
             events = events + derived_events(times, data)
-        if "landing" in names and "deploy" not in names:
-            notes = [*notes, f"hit the ground at {next(e.speed for e in events if e.name == 'landing'):.1f} m/s without an open recovery device"]
+        summary = headline_numbers(times, data, events)
+        if (hit := crash(events)) is not None:
+            notes = [*notes, f"hit the ground at {hit.speed:.1f} m/s without an open recovery device"]
+        notes = notes + [hard_opening(e, summary["apogee_time"]) for e in events if e.name == "deploy" and e.speed > GENTLE]
+        if len(times) and self.computer[row]:
+            # From its own log, to the millisecond. A rocket that is watched beyond the end of the flight lies still.
+            read = lambda name, t, after: float(np.interp(t, times, data[name], right=after))  # noqa: E731
+            events = [FlightEvent(name, t, read("altitude", t, None), read("speed", t, 0.0), detail) for name, detail, t in self.computer[row]] + events
+            data["computer_state"] = self._state_history(row, times, data)
         given, usual = self.ep.to_dict(row), EpisodeParams.nominal(1, dtype=self.ep.data.dtype).to_dict()
         parameters = {k: v for k, v in given.items() if v != usual[k]}
-        return Flight(times, data, sorted(events, key=lambda e: e.time), headline_numbers(times, data, events), parameters, notes)
+        return Flight(times, data, sorted(events, key=lambda e: e.time), summary, parameters, notes)
+
+    def _state_history(self, row: int, times: np.ndarray, data: dict[str, np.ndarray]) -> np.ndarray:
+        """The channel ``computer_state``, NaN while the flight computer is not followed."""
+        states = self.sim.loop.controller.states
+        entered = sorted((t, states.index(state)) for name, state, t in self.computer[row] if name == "flight_computer")
+        instants, numbers = np.array(entered, np.float64).reshape(-1, 2).T
+        last = np.searchsorted(instants, times + 1e-9, side="right") - 1        # -1 before the first
+        return np.where(np.isfinite(data["nav_altitude"]), np.append(numbers, np.nan)[last], np.nan)
 
 
 # --- helpers --------------------------------------------------------------------------------------
@@ -999,9 +1135,9 @@ def _channels(body: _Body, t: Tensor, x: Tensor, held: Tensor, ep: EpisodeParams
         still = torch.cat([x[:, :S.OMEGA.start], torch.zeros_like(x[:, S.OMEGA]), x[:, S.OMEGA.stop:]], dim=-1)
         channels["cp"] = body.evaluate(t, still, u, ctx).aero.aux["cp"][:, 0]
         channels["stability"] = (cg - channels["cp"]) / plant.aero.ref_length
-    if body.steered:
+    if body.watched:
         command, reference, estimate, altitude, climb = heard
-        if plant.servo is not None:
+        if body.steered and plant.servo is not None:
             channels["gimbal_command"] = command
         channels["attitude_error"], channels["nav_attitude_error"] = _angle_between(quat, reference), _angle_between(quat, estimate)
         channels["nav_altitude"], channels["nav_vertical_speed"] = altitude[:, 0], climb[:, 0]

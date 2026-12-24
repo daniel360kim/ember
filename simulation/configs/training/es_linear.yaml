@@ -1,0 +1,19 @@
+# The task of atlas_bptt.yaml without any gradient: a linear policy of 16 weights, found by trying out variations.
+#
+# The gains per axis are those of a PID, but each of them is free, those from one axis to the other included.
+# In every iteration 16 candidates fly the same 32 episodes. Evolution asks nothing of the simulator or the
+# cost, so it is the method of last resort for problems on which gradients fail, and it takes the most flights.
+name: atlas evolution
+vehicle: atlas
+environment:
+  wind: {model: log, speed: 2.0, reference_height: 2.0}
+  turbulence: {model: dryden, intensity: 0.15}
+task: {type: ascent, start: mixed}
+estimator: {type: noisy}
+policy:
+  type: linear
+  observations: [attitude_error, body_rate, attitude_integral]
+algorithm: {type: es}
+num_envs: 512
+iterations: 60
+eval_every: 5

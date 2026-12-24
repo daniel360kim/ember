@@ -1,8 +1,8 @@
 import { useRef, type PointerEvent } from "react";
+import { azimuthOf, compassPoint } from "../../../domain/weather";
 import type { WidgetProps } from "../../../form";
 import { NumberField } from "../../../ui";
 import styles from "../fly.module.css";
-import { azimuthOf, compassPoint } from "./weather";
 
 const DEGREES = { unit: "deg" };
 /** Dragging the needle goes by this many degrees. */

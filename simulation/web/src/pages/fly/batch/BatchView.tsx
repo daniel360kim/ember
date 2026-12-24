@@ -3,6 +3,7 @@ import type { MissionSpec, VehicleSpec } from "../../../api/specs";
 import type { BatchStatistics, RunInfo, Spread } from "../../../api/types";
 import { navigate, useRoute } from "../../../app/router";
 import { Histogram, LineChart, type LineSeries, type Marker } from "../../../charts";
+import { isSteered } from "../../../domain/controllers";
 import { figureOf } from "../../../domain/figures";
 import { RunProgress } from "../../../domain/RunProgress";
 import { formatNumber, plural, sentence } from "../../../lib/format";
@@ -12,7 +13,7 @@ import { isActive } from "../../../state/runs";
 import { EmptyState, FlyIcon, Notice, Readout, ReadoutRow, Select, StatusDot, type Tone } from "../../../ui";
 import { useBatch, useEnsemble } from "../data";
 import styles from "../fly.module.css";
-import { isSteered } from "../setup/mission";
+import { GENTLE } from "../replay/facts";
 import { bandsOf, failuresFirst, numberOf, OUTCOMES, type BatchFlight } from "./batch";
 import { FlightTable } from "./FlightTable";
 import { Influences } from "./Influences";
@@ -116,10 +117,10 @@ const MEDIAN = "Median of all flights. Nine out of ten lie in the range below.";
 function Summary({ statistics, steered }: { statistics: BatchStatistics; steered: boolean }) {
   const { success_rate: rate, success_interval: [low, high], outcomes, numbers, count } = statistics;
   const percent = (share: number) => formatNumber(100 * share, share > 0.99 && share < 1 ? 3 : 2);
-  const middle = (name: string, label: string, hint = "") => {
+  const middle = (name: string, label: string, hint = "", status?: Tone) => {
     const spread = numbers[name];
     const { unit, scale } = displayUnit(figureOf(name).meta);
-    return spread && <Cell label={label} value={formatNumber(spread.p50 * scale, 3)} unit={unitLabel(unit)} range={`${formatNumber(spread.p5 * scale, 3)} to ${formatNumber(spread.p95 * scale, 3)}`} hint={`${hint}${MEDIAN}`} />;
+    return spread && <Cell label={label} value={formatNumber(spread.p50 * scale, 3)} unit={unitLabel(unit)} range={`${formatNumber(spread.p5 * scale, 3)} to ${formatNumber(spread.p95 * scale, 3)}`} hint={`${hint}${MEDIAN}`} status={status} />;
   };
   return (
     <div className={styles.batchFigures}>
@@ -142,6 +143,7 @@ function Summary({ statistics, steered }: { statistics: BatchStatistics; steered
         </div>
         {middle("apogee", "Apogee")}
         {steered && middle("max_tilt", "Max tilt", "Angle from vertical before burnout. ")}
+        {middle("deployment_speed", "Opens at", `Speed when the first recovery device opens. A thin canopy may tear from ${GENTLE} m/s on. `, (numbers.deployment_speed?.p95 ?? 0) > GENTLE ? "warn" : undefined)}
         {middle("landing_speed", "Lands at")}
         {numbers.drift && <Cell label="Field needed" value={formatNumber(numbers.drift.p95, 3)} unit="m" range="around the pad" hint="19 out of 20 flights come down within this distance of the pad." />}
       </ReadoutRow>

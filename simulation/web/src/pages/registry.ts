@@ -1,6 +1,8 @@
 import type { ComponentType } from "react";
+import type { RunInfo } from "../api/types";
 import type { PageId } from "../app/router";
-import { AeroIcon, DesignIcon, FlyIcon, OverviewIcon, RunsIcon, type Icon } from "../ui/icons";
+import { runKind } from "../domain/run";
+import { AeroIcon, ControlIcon, DesignIcon, FlyIcon, OverviewIcon, RunsIcon, TrainIcon, type Icon } from "../ui/icons";
 
 export interface PageEntry {
   id: PageId;
@@ -16,8 +18,19 @@ export const PAGES: PageEntry[] = [
   { id: "design", label: "Design", icon: DesignIcon, load: () => import("./design") },
   { id: "aero", label: "Aero", icon: AeroIcon, load: () => import("./aero") },
   { id: "fly", label: "Fly", icon: FlyIcon, load: () => import("./fly") },
+  { id: "control", label: "Control", icon: ControlIcon, load: () => import("./control") },
+  { id: "train", label: "Train", icon: TrainIcon, load: () => import("./train") },
   { id: "runs", label: "Runs", icon: RunsIcon, load: () => import("./runs") },
 ];
 
 /** Whether a page exists, before offering a link to it. */
 export const hasPage = (id: PageId): boolean => PAGES.some((page) => page.id === id);
+
+/** Pages that show a run when its id follows theirs in the address. */
+const SHOWS_RUNS: readonly PageId[] = ["fly", "control", "train", "aero"];
+
+/** Where a run is shown best; among all runs if no page shows its kind. */
+export function pageOf(run: Pick<RunInfo, "kind">): PageId {
+  const { page } = runKind(run);
+  return page && SHOWS_RUNS.includes(page) && hasPage(page) ? page : "runs";
+}

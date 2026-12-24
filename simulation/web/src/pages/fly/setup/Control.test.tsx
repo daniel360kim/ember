@@ -13,8 +13,13 @@ const schema = (read("schemas") as Schemas).mission;
 const vehicle = { name: "Atlas", stages: [{ name: "sustainer", body: [], parts: [], motors: [{ name: "main", gimbal: { limit_deg: 5 } }] }] } as unknown as VehicleSpec;
 const usual = defaultMission(schema, vehicle, 0.95);
 
+const SAVED = [{
+  id: "soft", name: "Soft landing", description: "", modified: "2026-01-14T10:15:00Z", vehicle: null,
+  controller: { ...usual.controller, kp: 0.4 }, estimator: { type: "ekf", rate: null },
+}];
+
 beforeEach(() => {
-  vi.stubGlobal("fetch", async (url: string) => Response.json(read(url.split("/").pop()!)));
+  vi.stubGlobal("fetch", async (url: string) => Response.json(url.endsWith("/controllers") ? SAVED : read(url.split("/").pop()!)));
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   Element.prototype.scrollIntoView = () => {};
 });
@@ -36,7 +41,10 @@ test("another controller of the same family keeps the gains", async () => {
   const gains = "kp" in usual.controller ? usual.controller.kp : null;
   await click(field("Controller"));
   await click(button("Firmware"));
-  expect(mission.controller).toMatchObject({ type: "firmware", kp: gains });
+  expect(mission.controller).toMatchObject({ type: "firmware", kp: gains, opens_parachute: true });
+  await click(button("Details"));
+  await click(document.querySelector("[role=switch][aria-label='Opens parachute']")!);
+  expect(mission.controller).toMatchObject({ opens_parachute: false });
 });
 
 test("a mistake is shown once, where it can be corrected", async () => {
@@ -54,4 +62,17 @@ test("a refusal of the server lands at its field", async () => {
   const { container } = await render(<Host refused={[{ path: "controller.kp", message: "Input should be greater than 0" }, { path: "launch.rail_length", message: "elsewhere" }]} />);
   expect([...container.querySelectorAll("[role=alert]")].map((e) => e.textContent)).toEqual(["Input should be greater than 0"]);
   expect(field("Kp, on tilt").getAttribute("aria-invalid")).toBe("true");
+});
+
+test("a saved controller goes by its name, brings its filter, and leaves with its gains", async () => {
+  await render(<Host />);
+  await click(field("Controller"));
+  await click(button("Soft landing"));
+  expect(mission.controller).toMatchObject({ type: "pid", kp: 0.4 });
+  expect(mission.estimator.type).toBe("ekf");
+  expect(field("Controller").textContent).toContain("Soft landing");
+  await click(field("Controller"));
+  await click(button("PIDas on"));
+  expect(mission.controller).toEqual(usual.controller);
+  expect(field("Controller").textContent).toContain("PID");
 });

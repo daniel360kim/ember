@@ -3,6 +3,7 @@ import { api } from "../api/client";
 import type { RunInfo } from "../api/types";
 import { runKind, RunStatusLabel, timeLeft } from "../domain/run";
 import { formatAgo, formatDuration, plural } from "../lib/format";
+import { pageOf } from "../pages/registry";
 import { isActive, useRuns } from "../state/runs";
 import { Button, IconButton, Popover, Progress, StopIcon, toast } from "../ui";
 import { href } from "./router";
@@ -64,7 +65,7 @@ function TrayRun({ run, onOpen }: { run: RunInfo; onOpen: () => void }) {
   return (
     <div className={styles.trayRun}>
       <IconShape size={15} />
-      <a href={href("runs", [run.id])} className={`truncate ${styles.trayName}`} onClick={onOpen}>
+      <a href={href(pageOf(run), [run.id])} className={`truncate ${styles.trayName}`} onClick={onOpen}>
         {run.name}
       </a>
       {isActive(run) ? (
