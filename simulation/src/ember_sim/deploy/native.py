@@ -17,7 +17,7 @@ import tempfile
 from pathlib import Path
 from typing import Mapping, Sequence
 
-from ..files import replace_file
+from ..files import add_file
 
 _FLAGS = ("-std=c++17", "-O2", "-fPIC", "-shared")
 
@@ -77,7 +77,7 @@ def build_library(name: str, files: Mapping[str, str], *, sources: Sequence[Path
             for file, text in files.items():
                 (folder / file).write_text(text, encoding="utf-8")
             library = compile_cpp([*(folder / f for f in files if f.endswith(".cpp")), *sources], folder / path.name, include=(folder, *include), flags=flags)
-            replace_file(library, path)       # in one step, because another process may be looking for it
+            add_file(library, path)
     return Library(path)
 
 
