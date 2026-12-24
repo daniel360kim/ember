@@ -136,8 +136,9 @@ function Correction({ runs }: { runs: readonly FlowRun[] }) {
   if (used && !options.some((o) => o.value === used)) options.push({ value: used, label: databaseLabel(used), group: files ? "Not in the workspace" : undefined });
 
   const choose = (id: string) => {
+    const chosen = finished.find((r) => r.info.id === id);
     if (id === NONE) flyWith(null);
-    else if (finished.some((r) => r.info.id === id)) void flyWithRun(id);
+    else if (chosen) void flyWithRun(chosen.info);
     else flyWith(files!.find((f) => f.id === id)!.file);
   };
   return (

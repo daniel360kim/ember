@@ -254,7 +254,7 @@ def test_runs_folder_can_be_chosen(ember, folder):
 
 def test_vehicle_info(ember, folder):
     code, out, _ = ember("vehicle", "info", "hopper.yaml")
-    assert code == 0 and "length              0.5 m" in out and "main   Estes F15  F" in out and "calibres" in out
+    assert code == 0 and "length              0.5 m" in out and "main   Estes F15  F" in out and "calibres" in out and "uncertain by about 0." in out
     code, _, err = ember("vehicle", "info", "hop.yaml")
     assert code == 1 and "not a vehicle file" in err
 
@@ -306,6 +306,11 @@ def test_help_is_fast_because_nothing_heavy_is_imported():
     program = "import sys, ember_sim.cli; print([m for m in ('torch', 'numpy', 'pydantic', 'fastapi') if m in sys.modules])"
     r = subprocess.run([sys.executable, "-c", program], capture_output=True, text=True, env={**os.environ, "PYTHONPATH": str(TESTS.parent / "src")})
     assert r.stdout.strip() == "[]", r.stderr
+
+
+def test_the_package_is_the_command():
+    r = subprocess.run([sys.executable, "-m", "ember_sim", "--help"], capture_output=True, text=True, env={**os.environ, "PYTHONPATH": str(TESTS.parent / "src")})
+    assert r.returncode == 0 and r.stdout.startswith("usage: ember ")
 
 
 def test_studio_passes_its_options_on(monkeypatch, ember, folder):

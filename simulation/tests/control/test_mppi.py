@@ -14,6 +14,7 @@ from ember_sim.control.analysis import linearize_loop
 from ember_sim.control.base import Controller, NavState, Reference
 from ember_sim.control.factory import build_controller
 from ember_sim.control.linearize import rows, vertical_flight
+from ember_sim.control.lqr import LqrController
 from ember_sim.control.mpc import MpcController
 from ember_sim.control.mppi import MppiController, Situation, _regrouped
 from ember_sim.core.integrate import rk4_step
@@ -22,7 +23,7 @@ from ember_sim.core.state import S
 from ember_sim.dynamics import compiled
 from ember_sim.sim.vehicle import Vehicle, compile_vehicle
 from ember_sim.spec import EnvironmentSpec, Gust, LaunchSpec, Turbulence, Wind
-from ember_sim.spec.control import MpcSpec, MppiSpec
+from ember_sim.spec.control import LqrSpec, MpcSpec, MppiSpec
 
 START = 1.2         # s after launch, where most tests begin
 
@@ -278,6 +279,8 @@ def test_small_motions_know_only_the_regulator():
 
 
 def test_disturbances_leave_no_tilt():
+    """A crooked linkage, a crooked motor, and wind, of which more is left than by the planner over a longer horizon."""
     vehicle = windy()
-    leans = lean(vehicle, MppiController.from_spec(MppiSpec(samples=8, horizon=6), vehicle, dt=DT), **UPSETS)
-    assert leans[:2].max() < 0.1 and leans[2] < 0.7, "a crooked linkage, a crooked motor, wind"
+    planned, regulated = (lean(vehicle, kind.from_spec(spec, vehicle, dt=DT), **UPSETS) for kind, spec in (
+        (MppiController, MppiSpec(samples=8, horizon=6)), (LqrController, LqrSpec(integral_max_deg_s=0.0))))
+    assert planned[:2].max() < 0.1 and planned[2] < 0.45 * regulated[2]

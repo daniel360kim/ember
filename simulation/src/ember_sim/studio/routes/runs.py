@@ -5,7 +5,7 @@ Result files a job leaves in its run directory for the endpoints below::
     artifacts/flights/<n>.npz   sim.result.Flight, n counts from 0 (the nominal flight)
     artifacts/flights.json      {"flights": [summary of flight 0, ...], "statistics": {...}, "saved": [n, ...]}
     artifacts/flow/<n>.npz      aero.solution.FlowSolution
-    artifacts/flow.json         [what to show in a list of solutions, one object per file]
+    artifacts/flow.json         [what became of every condition: the coefficients of file "n", or an "error"]
     artifacts/database.json     aero.database.AeroDatabase of an aero run
 """
 

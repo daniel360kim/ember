@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import type { RunInfo, RunKind } from "../api/types";
-import { href } from "../app/router";
+import { href, type PageId } from "../app/router";
 import { cx } from "../lib/dom";
 import { formatAgo, plural } from "../lib/format";
 import { score } from "../lib/search";
@@ -29,12 +29,14 @@ interface RunListProps {
   result: (run: RunInfo) => ReactNode;
   /** What stands before its date. */
   badge?: (run: RunInfo) => ReactNode;
-  /** There are results while a run is at work, enough to compare it. */
+  /** There are results while a run is at work, enough to compare it, and they are good even if it fails later. */
   live?: boolean;
+  /** Where a click leads, if not to the page of its kind. */
+  page?: PageId;
 }
 
 /** Runs of one kind in this workspace, to open or to lay over the one on screen. */
-export function RunList({ kind, noun, empty, selected, main, result, badge, live = false }: RunListProps) {
+export function RunList({ kind, noun, empty, selected, main, result, badge, live = false, page }: RunListProps) {
   const runs = useRuns(kind);
   const [text, setText] = useState("");
   const { slots, lay } = useOverlay();
@@ -55,7 +57,7 @@ export function RunList({ kind, noun, empty, selected, main, result, badge, live
           return (
             <Row
               key={run.id} run={run} color={isMain ? MAIN_COLOR : colors.get(run.id)} selected={selected === run.id} comparing={main !== null}
-              onCompare={isMain || !hasResult(run) || (isActive(run) && !live) ? null : (on) => lay(run.id, on)} result={result} badge={badge}
+              onCompare={isMain || !hasResult(run, live) || (isActive(run) && !live) ? null : (on) => lay(run.id, on)} result={result} badge={badge} live={live} page={page}
             />
           );
         })}
@@ -66,9 +68,10 @@ export function RunList({ kind, noun, empty, selected, main, result, badge, live
   );
 }
 
-const hasResult = (run: RunInfo): boolean => run.status !== "failed" && Object.keys(run.summary).length > 0;
+const hasResult = (run: RunInfo, live: boolean): boolean => (live || run.status !== "failed") && Object.keys(run.summary).length > 0;
 
-interface RowProps extends Pick<RunListProps, "result" | "badge"> {
+interface RowProps extends Pick<RunListProps, "result" | "badge" | "page"> {
+  live: boolean;
   run: RunInfo;
   /** While it is drawn. */
   color: string | undefined;
@@ -79,16 +82,15 @@ interface RowProps extends Pick<RunListProps, "result" | "badge"> {
   onCompare: ((on: boolean) => void) | null;
 }
 
-function Row({ run, color, selected, comparing, onCompare, result, badge }: RowProps) {
+function Row({ run, color, selected, comparing, onCompare, result, badge, live, page = runKind(run).page ?? "runs" }: RowProps) {
   const active = isActive(run);
-  const page = runKind(run).page ?? "runs";
   return (
     <li className={styles.run} data-selected={selected || undefined} data-comparing={comparing || undefined}>
       {comparing && <Checkbox hideLabel label={`Compare with ${run.name}`} checked={color !== undefined} disabled={!onCompare} onChange={(on) => onCompare?.(on)} />}
       <a href={href(page, [run.id])} aria-current={selected ? "page" : undefined}>
         {comparing && <span className={styles.dot} style={{ background: color }} />}
         <span className="truncate" {...tip(run.name)}>{run.name}</span>
-        <span className={cx("truncate", styles.result)}>{active ? run.progress_text || "Waiting" : hasResult(run) ? result(run) : run.status === "failed" ? "Could not be computed" : "Stopped"}</span>
+        <span className={cx("truncate", styles.result)}>{active ? run.progress_text || "Waiting" : hasResult(run, live) ? result(run) : run.status === "failed" ? "Could not be computed" : "Stopped"}</span>
       </a>
       <span className={styles.state}>
         {run.status === "running" ? (

@@ -1,10 +1,10 @@
 import { useMemo, useRef } from "react";
 import type { LogRow } from "../../../api/types";
 import { LogView } from "../../../domain/LogView";
+import type { Evaluation } from "../../../domain/training";
 import { useSize } from "../../../lib/dom";
 import { formatDuration, formatFixed, formatNumber } from "../../../lib/format";
 import { DataTable, type Column } from "../../../ui";
-import type { Evaluation } from "../data";
 import styles from "../train.module.css";
 import { stepsParts } from "../words";
 

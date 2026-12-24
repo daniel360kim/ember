@@ -32,6 +32,11 @@ class LowPass:
     shared: float
     rest: float
 
+    @property
+    def mean_rms(self) -> float:
+        """RMS of the mean over a tick of the noise ahead of the filter, if the noise behind it has an RMS of 1."""
+        return math.hypot(self.shared, self.rest)
+
     @classmethod
     def over_tick(cls, time_constant: float, dt: float, samples: int = 1) -> "LowPass":
         """

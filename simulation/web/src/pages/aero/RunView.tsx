@@ -5,7 +5,7 @@ import type { AeroSolution, Analysis, RunInfo } from "../../api/types";
 import { href, navigate, useQueryParam } from "../../app/router";
 import { runDuration, RunStatusLabel } from "../../domain/run";
 import { RunProgress } from "../../domain/RunProgress";
-import { formatDuration, formatNumber, plural } from "../../lib/format";
+import { formatDuration, plural } from "../../lib/format";
 import { useQuery } from "../../state/query";
 import { isActive, useRun } from "../../state/runs";
 import { useVehicle } from "../../state/vehicle";
@@ -14,6 +14,7 @@ import {
 } from "../../ui";
 import styles from "./aero.module.css";
 import { ConditionTable } from "./ConditionTable";
+import { conditionName } from "./conditions";
 import { Convergence, LiveConvergence } from "./Convergence";
 import { DEG } from "./curves";
 import { useCoefficients, useFlow, withoutDatabase, type FlowRun, type FlowRuns } from "./data";
@@ -21,8 +22,8 @@ import { FlowViewer, type FlowFacts } from "./FlowViewer";
 import type { Flow } from "./flow";
 import { Picture } from "./Picture";
 import { Result, SolverFacts } from "./Result";
-import { limitsOf, sourceName } from "./solvers";
-import { databaseId, fitsShape, flyWith, flyWithRun } from "./sources";
+import { limitsOf, solverInfo, sourceName } from "./solvers";
+import { adviceOf, databaseId, fitsShape, flyWith, flyWithRun } from "./sources";
 
 /** One run of a flow solver: its progress, then every solution as a picture and in numbers. */
 export function RunView({ id, list }: { id: string; list: FlowRuns }) {
@@ -123,7 +124,7 @@ function Use({ run }: { run: FlowRun }) {
   }
   const fits = fitsShape(run, shape, name);
   const use = async () => {
-    if (await flyWithRun(info.id)) toast.success(`${name} now flies with "${info.name}"`, { action: { label: "Show what changes", run: () => navigate("aero") } });
+    if (await flyWithRun(info)) toast.success(`${name} now flies with "${info.name}"`, { action: { label: "Show what changes", run: () => navigate("aero") } });
   };
   return (
     <span {...tip(fits ? "Corrects the built-in model wherever this run has samples" : "It was computed for another shape than the one on screen")}>
@@ -164,8 +165,9 @@ function Solutions({ run, config }: { run: FlowRun; config: AeroRunSpec | null }
   const solution = solutions.find((s) => s.n === data?.n) ?? null;
   const flow = error || !solution ? null : data!.flow;
   const active = isActive(info);
+  const { iterates } = solverInfo(found?.solver ?? "auto");
 
-  if (!selected) return <LiveConvergence run={info.id} />;
+  if (!selected) return iterates ? <LiveConvergence run={info.id} /> : <EmptyState icon={AeroIcon} title="Solving the first condition" />;
   const live = active && tab === "convergence";
   const pictures = (): ReactNode => {
     if (error) {
@@ -179,7 +181,7 @@ function Solutions({ run, config }: { run: FlowRun; config: AeroRunSpec | null }
     if (!flow) return <EmptyState title="Loading the flow" />;
     return tab === "convergence" ? <Convergence flow={flow} /> : <FlowPicture run={run} config={config} flow={flow} solution={solution!} />;
   };
-  const hasHistory = active || (flow !== null && Object.keys(flow.history).length > 0);
+  const hasHistory = iterates && (active || (flow !== null && Object.keys(flow.history).length > 0));
   return (
     <div className={styles.solutions}>
       <SplitPane id="aero.inspector" size={316} min={260} max={520} fixed="second">
@@ -196,12 +198,25 @@ function Solutions({ run, config }: { run: FlowRun; config: AeroRunSpec | null }
               <ConditionTable run={run} active={active} selected={selected} onSelect={(n) => choose(String(n))} />
             </section>
             {flow && <Numbers run={run} config={config} flow={flow} solution={solution!} />}
+            {!active && <Worth run={info} />}
             {flow && tab === "flow" && hasPicture(flow) && <Picture flow={flow} />}
             {flow && <SolverFacts flow={flow} />}
           </div>,
         ]}
       </SplitPane>
     </div>
+  );
+}
+
+/** Whether to fly with the result. */
+function Worth({ run }: { run: RunInfo }) {
+  const advice = adviceOf(run);
+  if (!advice) return null;
+  return (
+    <section className={styles.part}>
+      <h3 className="section">As a correction</h3>
+      {advice.worse ? <Notice tone="warn">{advice.text}</Notice> : <p className={styles.remark}>{advice.text}</p>}
+    </section>
   );
 }
 
@@ -223,7 +238,7 @@ interface SolutionProps {
 function useBuiltIn({ run, config, flow }: SolutionProps) {
   const { spec } = useRunVehicle(run.info.id, config);
   const { data } = useCoefficients(
-    spec && config ? { spec: withoutDatabase(spec), machs: [flow.mach], alphasDeg: [Number((flow.alpha * DEG).toFixed(4))], altitude: config.altitude, powerOn: config.power_on } : null,
+    spec && config ? { spec: withoutDatabase(spec), machs: [flow.mach], alphasDeg: [Number((flow.alpha * DEG).toFixed(4))], altitude: config.altitude } : null,
   );
   const diameter = run.found?.ref_diameter;
   const force = data && diameter ? (0.5 * data.air.density * (flow.mach * data.air.sound_speed) ** 2 * Math.PI * diameter ** 2) / 4 : null;
@@ -235,9 +250,7 @@ function Numbers(props: SolutionProps) {
   const { builtIn, force } = useBuiltIn(props);
   return (
     <section className={styles.part}>
-      <h3 className="section">
-        Mach {formatNumber(flow.mach)}, {formatNumber(flow.alpha * DEG, 3)}°
-      </h3>
+      <h3 className="section">{conditionName(flow)}</h3>
       <Result flow={flow} limits={limitsOf(run.found?.solver, flow.source)} cp={solution.cp} builtIn={builtIn} force={force} />
     </section>
   );

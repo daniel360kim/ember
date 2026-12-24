@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal, Optional, Union
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, ValidationInfo, field_validator, model_validator
 
 from .base import F, Spec
 from .materials import Finish, MaterialRef, resolve_material
@@ -53,13 +53,23 @@ class _Skin(_Solid):
 
 NoseShape = Literal["conical", "ogive", "elliptical", "power", "parabolic", "haack"]
 
+#: Smallest exponent of the power series. At 0.1 a nose has 63 percent of its full radius after a hundredth of its length. Below
+#: that it is a cylinder with a flat face, whose lift at the rim the aerodynamic models get wrong, in the end even its sign.
+LEAST_EXPONENT = 0.1
+
+
+def _no_flat_face(exponent: Optional[float], info: ValidationInfo) -> Optional[float]:
+    if exponent is not None and exponent < LEAST_EXPONENT and info.data.get("shape") == "power":
+        raise ValueError(f"the exponent of a power series has to be at least {LEAST_EXPONENT:g}, or the shape ends in a flat face")
+    return exponent
+
 
 class NoseCone(_Skin):
     type: Literal["nose_cone"] = "nose_cone"
     shape: NoseShape = F("ogive", "Profile family", group="Geometry")
     shape_param: Optional[float] = F(
         None,
-        "Ogive: 1 tangent, <1 secant. Power: exponent. Parabolic: K'. Haack: C (0 von Karman, 0.333 LV-Haack). Blank uses 1, 0.5, 1, 0",
+        "Ogive: 1 tangent, <1 secant. Power: exponent, from 0.1. Parabolic: K'. Haack: C (0 von Karman, 0.333 LV-Haack). Blank uses 1, 0.5, 1, 0",
         ge=0, le=1, group="Geometry",
     )
     length: float = F(..., "Exposed length", unit="m", gt=0, group="Geometry")
@@ -69,6 +79,8 @@ class NoseCone(_Skin):
     shoulder_length: float = F(0.0, "Length of the shoulder inside the tube below", unit="m", ge=0, group="Shoulder")
     shoulder_diameter: float = F(0.0, "Shoulder outer diameter", unit="m", ge=0, group="Shoulder")
     shoulder_wall_thickness: Optional[float] = F(None, "Shoulder wall; blank uses the shell thickness", unit="m", gt=0, group="Shoulder", advanced=True)
+
+    _shape_param = field_validator("shape_param")(_no_flat_face)
 
 
 class BodyTube(_Skin):
@@ -88,6 +100,8 @@ class Transition(_Skin):
     fore_diameter: float = F(..., "Diameter at the nose end", unit="m", gt=0, group="Geometry")
     aft_diameter: float = F(..., "Diameter at the tail end", unit="m", gt=0, group="Geometry")
     wall_thickness: Optional[float] = F(0.002, "Shell thickness; blank means solid", unit="m", gt=0, group="Geometry")
+
+    _shape_param = field_validator("shape_param")(_no_flat_face)
 
 
 BodyComponent = Annotated[Union[NoseCone, BodyTube, Transition], Field(discriminator="type")]
@@ -492,7 +506,7 @@ class AeroOptions(Spec):
     strips: int = F(24, "Axial strips for distributed body loads", ge=4, le=200, advanced=True)
     cp_override: Optional[float] = F(None, "Force the static centre of pressure to this station (testing only)", unit="m", advanced=True)
     cd_override: Optional[float] = F(None, "Force the zero-lift drag coefficient (testing only)", ge=0, advanced=True)
-    laminar_fraction: float = F(0.0, "Fraction of the body length with laminar flow", ge=0, le=1, advanced=True)
+    laminar_fraction: Optional[float] = F(None, "Fraction of the body length with laminar flow; blank estimates it from speed and finish, 0 is turbulent from the tip", ge=0, le=1, advanced=True)
 
 
 class VehicleSpec(Spec):

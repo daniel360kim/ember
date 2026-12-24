@@ -166,8 +166,8 @@ export interface Analysis {
   mass: { total: number; dry: number; propellant: number };
   cg: LoadedEmpty;
   cp: number | null;
-  /** Static margin in calibres. */
-  stability: LoadedEmpty<number | null>;
+  /** Static margin in calibres, and how far off it may be: one standard deviation, null where the user has set the centre of pressure. */
+  stability: LoadedEmpty<number | null> & { doubt: number | null };
   inertia: LoadedEmpty<number[]>;
   thrust_to_weight: number | null;
   motors: AnalysisMotor[];
@@ -303,8 +303,9 @@ export interface AeroRun {
   alphas_deg?: number[];
   phis_deg?: number[];
   altitude?: number;
-  power_on?: boolean;
   solutions: AeroSolution[];
+  /** Conditions that the solver could not solve, and why. */
+  failures: { mach: number; alpha: number; phi: number; error: string }[];
   /** What the flight model would use: the database, or the converged solutions while there is none. */
   samples: AeroSample[];
   /** Whether it has a database a vehicle can use. */
@@ -593,6 +594,79 @@ export interface FlightHeader {
   channels: string[];
 }
 
+// --- flight logs -----------------------------------------------------------------------
+
+/** What is different about the rocket and the day of a simulated flight, by episode parameter. */
+export interface SimulatedFlight {
+  /** Name of the vehicle. */
+  vehicle: string;
+  parameters: Record<string, number | number[]>;
+}
+
+/** A flight log of the workspace. */
+export interface LogFile {
+  /** File name with its suffix. */
+  id: string;
+  /** What `log` of a calibration takes. */
+  path: string;
+  modified: string;
+  /** Bytes. */
+  size: number;
+  /** Null for a real flight. */
+  simulated: SimulatedFlight | null;
+}
+
+/** How to read a log. Whatever is empty or null is guessed. */
+export interface HowToRead {
+  /** Quantity to title of its column; "time" is the clock, and "time.altitude" that of the altitude if it has its own. */
+  columns: Record<string, string>;
+  /** Quantity to the factor that makes it SI. */
+  scales: Record<string, number>;
+  /** Liftoff on the clock of the log, s. */
+  time_offset: number | null;
+}
+
+/** One recorded quantity, thinned out for a plot. SI, on the clock of the log. */
+export interface LogSignal {
+  label: string;
+  unit: string;
+  display_unit: string;
+  display_scale: number;
+  /** The instrument it comes from. */
+  group: string;
+  /** The column. */
+  source: string;
+  /** Hz */
+  rate: number;
+  /** Standard deviation of what changes from sample to sample. */
+  noise: number;
+  time: number[];
+  value: (number | null)[];
+}
+
+/** A log the way a calibration will read it (ember_sim.studio.routes.logs). */
+export interface LogReading {
+  id: string;
+  path: string;
+  /** Titles of the columns; for a recording of the Ember rocket the quantities in it. */
+  columns: string[];
+  /** The first rows as they are in the file; empty for a recording. */
+  preview: string[][];
+  guesses: Record<string, string>;
+  scales: Record<string, number>;
+  /** By quantity. */
+  signals: Record<string, LogSignal>;
+  liftoff: { time: number; uncertainty: number; method: string } | null;
+  /** Time of the highest point. */
+  apogee: number | null;
+  notes: string[];
+  /** Why there are no signals. */
+  problem: string | null;
+  /** What a column can be. */
+  quantities: Record<string, { label: string; unit: string; group: string }>;
+  simulated: SimulatedFlight | null;
+}
+
 // --- control and deployment -----------------------------------------------------------
 
 /** A controller file of the workspace. */
@@ -699,7 +773,9 @@ export type DeployTarget = "cpp" | "onnx" | "torchscript";
 
 /** How far an export is from the original policy on the same readings, in degrees of nozzle angle. */
 export interface ExportDifference {
+  /** Readings that were compared, and the flights or random series they are from. */
   states: number;
+  sequences: number;
   largest_deg: number;
   rms_deg: number;
   command_deg: number;
@@ -720,11 +796,70 @@ export interface PolicyExport {
     tolerance_deg: number;
     /** For C++ only. */
     cost: NetworkCost | null;
-    /** When the firmware notices the launch, s after ignition, and the share of the thrust that it needs for that. */
-    launch: { time: number | null; weakest_thrust: number | null } | null;
+    launch: LaunchDetection | null;
+    /** Where the files belong in the firmware; for C++ only. */
+    install: Installation | null;
+    /** What another program has to know to run it; not for C++. */
+    interface: { period: number; inputs: string[]; initial_memory: number[] } | null;
     /** What to look out for, the most important first. */
     notes: string[];
   };
+}
+
+/** When the firmware notices the launch, s after ignition, and the share of the thrust that it needs for that: 0.5 stands for that or less, null for more than 1.5. */
+export interface LaunchDetection {
+  time: number | null;
+  weakest_thrust: number | null;
+}
+
+export interface Installation {
+  /** Folder for the files, and the main.cpp to change. */
+  folder: string;
+  main: string;
+  /** By line. `old` is null for a new line, which goes below that one. Null when main.cpp looks too different to tell. */
+  edits: { line: number; old: string | null; new: string }[] | null;
+  /** Files of the same names that are there already. */
+  existing: string[];
+}
+
+/** Whether the flight computer's own code can fly here, and what is in the way. */
+export interface FirmwareStatus {
+  source: string | null;
+  compiler: string | null;
+  problem: string | null;
+}
+
+/** What the flight computer does on the nominal climb of its rocket (ember_sim.deploy.firmware). */
+export interface FirmwareCheck {
+  launch: LaunchDetection & { problem: string | null };
+  /** To a lean to each side. */
+  answers: SteeringAnswer[];
+}
+
+export interface SteeringAnswer {
+  /** Axis of the body to which the nose leans. */
+  toward: "+x" | "-x" | "+y" | "-y";
+  lean_deg: number;
+  /** Where the firmware sends the nozzle, with the signs of the firmware. */
+  x_deg: number;
+  y_deg: number;
+  /** rad/s^2 that the lean adds to itself through the nozzle; negative brings the rocket back. */
+  turn: number;
+}
+
+/** The flight computer enters a state. */
+export interface Moment {
+  state: string;
+  time: number;
+  altitude: number;
+  speed: number;
+}
+
+/** Header of a flight with the flight computer in charge, watched until some seconds after the touchdown. */
+export interface RehearsalHeader extends FlightHeader {
+  moments: Moment[];
+  /** What a flier should know, in sentences. */
+  problems: string[];
 }
 
 // --- live updates ------------------------------------------------------------------------

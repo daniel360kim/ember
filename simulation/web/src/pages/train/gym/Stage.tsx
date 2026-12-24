@@ -1,9 +1,9 @@
 import { useMemo, type ComponentProps } from "react";
 import type { RunInfo } from "../../../api/types";
+import { resultOf, type Training } from "../../../domain/training";
 import { sentence } from "../../../lib/format";
 import { isActive } from "../../../state/runs";
 import { EmptyState, ErrorIcon, TrainIcon } from "../../../ui";
-import { resultOf, type Training } from "../data";
 import type { Crowd } from "./crowd";
 import { Gym } from "./Gym";
 import { restingCrowd } from "./resting";

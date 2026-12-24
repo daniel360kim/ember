@@ -1,10 +1,10 @@
-import type { KeyboardEvent } from "react";
+import { useState, type KeyboardEvent } from "react";
 import type { AeroSolution } from "../../api/types";
 import { cx } from "../../lib/dom";
-import { formatNumber } from "../../lib/format";
-import { Segmented, tip } from "../../ui";
+import { formatNumber, sentence } from "../../lib/format";
+import { Notice, Segmented, tip } from "../../ui";
 import styles from "./aero.module.css";
-import { conditionsOf, neighbour, solutionAt } from "./conditions";
+import { conditionsOf, failuresByReason, isStraight, neighbour, solutionAt } from "./conditions";
 import { DEG } from "./curves";
 import type { FlowRun } from "./data";
 
@@ -21,10 +21,16 @@ interface ConditionTableProps {
 
 /** Every condition of a run; a click or the arrow keys show its solution. */
 export function ConditionTable({ run, active, selected, onSelect }: ConditionTableProps) {
+  const [turned, setTurned] = useState<number | null>(null);
   if (!run.found) return null;
-  const { solutions } = run.found;
+  const { solutions, failures } = run.found;
   const table = conditionsOf(run.found);
-  const phi = selected ? selected.phi * DEG : (table.phis[0] ?? 0);
+  // A solution of straight flight stands in the table of every roll angle, so it does not say which one is open.
+  const phi = selected && !isStraight(selected) ? selected.phi * DEG : (turned ?? table.phis[0] ?? 0);
+  const select = (n: number) => {
+    setTurned(phi);
+    onSelect(n);
+  };
   // Mach numbers go down and angles across. With a single angle they lie down, to take a line instead of a column.
   const lying = table.alphas.length === 1 && table.machs.length > 1;
   const names = { mach: (v: number) => formatNumber(v), alpha: (v: number) => `${formatNumber(v)}°` };
@@ -32,13 +38,14 @@ export function ConditionTable({ run, active, selected, onSelect }: ConditionTab
   const [rowName, columnName] = lying ? [names.alpha, names.mach] : [names.mach, names.alpha];
 
   const onKeyDown = (event: KeyboardEvent<HTMLTableElement>) => {
-    const next = selected && neighbour(table, solutions, selected, lying ? (TURNED[event.key] ?? event.key) : event.key);
+    const next = selected && neighbour(table, solutions, selected, phi, lying ? (TURNED[event.key] ?? event.key) : event.key);
     if (!next) return;
     event.preventDefault();
-    onSelect(next.n);
+    select(next.n);
     event.currentTarget.querySelector<HTMLElement>(`[data-n="${next.n}"]`)?.focus();
   };
   const turn = (wanted: number) => {
+    setTurned(wanted);
     const same = selected && solutionAt(solutions, selected.mach, selected.alpha * DEG, wanted);
     const next = same ?? solutions.find((s) => Math.abs(s.phi * DEG - wanted) < 0.06);
     if (next) onSelect(next.n);
@@ -67,7 +74,7 @@ export function ConditionTable({ run, active, selected, onSelect }: ConditionTab
                   const [mach, alpha] = lying ? [column, row] : [row, column];
                   return (
                     <td key={column}>
-                      <Cell solution={solutionAt(solutions, mach, alpha, phi)} active={active} current={selected} name={`Mach ${names.mach(mach)}, ${names.alpha(alpha)}`} onSelect={onSelect} />
+                      <Cell solution={solutionAt(solutions, mach, alpha, phi)} active={active} current={selected} name={`Mach ${names.mach(mach)}, ${names.alpha(alpha)}`} onSelect={select} />
                     </td>
                   );
                 })}
@@ -82,6 +89,11 @@ export function ConditionTable({ run, active, selected, onSelect }: ConditionTab
           <Segmented size="sm" label="Roll angle" options={table.phis.map((p) => ({ value: p, label: `${formatNumber(p)}°` }))} value={table.phis.find((p) => Math.abs(p - phi) < 0.06) ?? phi} onChange={turn} />
         </label>
       )}
+      {failuresByReason(failures).map(({ reason, where }) => (
+        <Notice key={reason} tone="danger">
+          {where} could not be solved. {sentence(reason)}
+        </Notice>
+      ))}
     </div>
   );
 }

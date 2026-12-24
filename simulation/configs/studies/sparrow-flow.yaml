@@ -1,0 +1,12 @@
+# How far off is the built-in aerodynamic model? The flow around the actual shape of the Sparrow, by the panel method,
+# in a few seconds.
+#
+#     ember aero configs/studies/sparrow-flow.yaml
+#
+# To fly with the result, choose it on the Aero page, or name its database.json in the vehicle file under `aero: {database: ...}`.
+# `solver: auto` takes the built-in CFD instead, for minutes per condition, and works at any speed up to Mach 5.
+name: Sparrow, panel method
+vehicle: sparrow
+solver: panel
+machs: [0.1, 0.3]
+alphas_deg: [0, 2, 4, 8]

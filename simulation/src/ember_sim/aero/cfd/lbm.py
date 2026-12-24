@@ -19,7 +19,10 @@ Methods Fluids 51, 2006).
 flight Reynolds numbers the boundary layer is thinner than a cell and sticking would slow a layer
 many times too thick. The wall then moves along with the air next to it (Ladd, J. Fluid Mech. 271,
 1994), so it holds it back normal to the surface only: the flow slips, and leaves the body at
-edges but not on smooth surfaces.
+edges but not on smooth surfaces. Along the edges of plates thinner than a cell, such as fins, the wall
+moves with the air altogether. The air in the cells there mostly goes past such an edge. Held back, it
+would push with the pressure rho c u of a sudden stop instead of rho u^2 / 2, many times too much, and the
+plate would lose its lift.
 
 Units: lattice units of the finest grid, that is its cell size, its time step and density one.
 """
@@ -35,6 +38,7 @@ from torch import Tensor
 
 from ...geometry.model import TriMesh
 from .voxel import Grid, immerse
+from .voxel import Walls as Links
 
 STEPS = np.array(list(itertools.product((-1, 0, 1), repeat=3)))         # the opposite of i is 26 - i
 WEIGHTS = np.prod(np.where(STEPS == 0, 2.0 / 3.0, 1.0 / 6.0), axis=1)
@@ -141,8 +145,9 @@ class Walls:
     def __init__(self, mesh: TriMesh, grid: Grid, *, slip: bool, device="cpu", dtype=torch.float32):
         moving = np.flatnonzero((STEPS != 0).any(1))
         self.solid, links = immerse(mesh, grid, STEPS[moving])
-        inside = ((links.cell >= GHOST) & (links.cell < np.array(grid.shape) - GHOST)).all(1)
-        links = links[np.flatnonzero(inside)]
+        edge = _edge_on(self.solid, links, moving[links.direction]) if slip else np.zeros(len(links), bool)
+        inside = np.flatnonzero(((links.cell >= GHOST) & (links.cell < np.array(grid.shape) - GHOST)).all(1))
+        links, edge = links[inside], edge[inside]
         self.slip, self.point, step = slip, links.point, STEPS[moving][links.direction]
         i, size = moving[links.direction], self.solid.size
         at = np.ravel_multi_index(tuple(links.cell.T), grid.shape)
@@ -159,7 +164,7 @@ class Walls:
         self._back, self._hit, self._other = index((26 - i) * size + at), index(i * size + at), index(np.where(close, i * size + behind, (26 - i) * size + at))
         self._share, self._other_share = real(np.where(close, 2.0 * q, 0.5 / q)), real(np.where(close, 1.0 - 2.0 * q, 1.0 - 0.5 / q))
         push = 6.0 * WEIGHTS[i] * np.where(close, 1.0, 0.5 / q)
-        along = step - (step * links.normal).sum(1)[:, None] * links.normal
+        along = step - np.where(edge, 0.0, (step * links.normal).sum(1))[:, None] * links.normal
         cells, owner = np.unique(at, return_inverse=True)
         self._cells, self._owner = index(cells), index(owner)
         self._along = real(along.T)
@@ -190,6 +195,34 @@ class Walls:
     def friction(self) -> Tensor:
         """Force (3, L) along the surface on the pieces of wall during the last step."""
         return self.exchange * self._along
+
+
+def _edge_on(solid: np.ndarray, links: Links, i: np.ndarray) -> np.ndarray:
+    """Which of the steps ``i`` meet the edge of a plate thinner than a cell."""
+    number = lambda cell, i: 27 * np.ravel_multi_index(tuple(cell.T), solid.shape, mode="clip") + i  # noqa: E731
+    numbers = number(links.cell, i)
+    order = np.argsort(numbers)
+
+    def met(cell: np.ndarray, i: np.ndarray | int) -> np.ndarray:
+        """Normal of the wall that step ``i`` from these cells meets, zero if there is none."""
+        wanted = number(cell, i)
+        at = order[np.searchsorted(numbers, wanted, sorter=order).clip(max=len(order) - 1)]
+        return np.where((numbers[at] == wanted)[:, None], links.normal[at], 0.0)
+
+    dot = lambda a, b: (a * b).sum(1)  # noqa: E731
+    behind = links.cell + STEPS[i]
+    through = ~solid[tuple(behind.T)]
+    # Steps across a plate and back meet its two faces, which look away from each other. So do steps from either side to a cell in it.
+    facing = dot(links.normal, met(behind, 26 - i))
+    plate, edge = through & (facing < -0.5), np.zeros(len(i), bool)
+    for k in range(14, 27):
+        one, other = met(behind + STEPS[k], 26 - k), met(behind - STEPS[k], k)
+        inside = ~through & (dot(one, other) < -0.5)
+        plate |= inside
+        edge |= inside & (np.abs(dot(one, links.normal)) < 0.5)
+    beside = np.zeros(solid.shape, bool)
+    beside[tuple(links.cell[plate].T)] = True
+    return edge | through & (facing > -0.5) & (beside[tuple(links.cell.T)] | beside[tuple(behind.T)])
 
 
 class NestedFlow:

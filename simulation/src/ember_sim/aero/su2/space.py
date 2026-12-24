@@ -11,16 +11,18 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 
-from .gmsh_session import gmsh_session
+from .gmsh_session import gmsh_session, outside
 from .meridian import BASE, FAR, Layers
-from .meshfile import Mesh
+from .meshfile import Mesh, MeshingError
 from .prisms import grid_lines, prisms
 from .surface import Surface
 
 SYMMETRY = "symmetry"
 
 _GROWTH = 0.2               # increase of cell size per unit distance from the skin
-_WAKE = 0.07                # cell size behind the base, over its diameter
+_WAKE = 0.07                # cell size in the dead air behind the base, over its diameter
+_SHEAR = 0.025              # the same in the layer between it and the outer flow, where that leaves the rim
+_SHEAR_GROWTH = 0.03        # increase of that per unit length downstream
 
 
 @dataclass(frozen=True)
@@ -31,7 +33,7 @@ class Spread:
     size: np.ndarray        # (N,) m
     growth: float
     largest: float          # m
-    base: tuple[float, float, float] | None     # station and diameter of the base, and the cell size behind it
+    base: tuple[float, float, float] | None     # station and diameter of the base, and what its cell sizes are divided by
 
 
 @dataclass(frozen=True)
@@ -78,7 +80,7 @@ def _base(skin: Surface, refine: float) -> tuple[float, float, float] | None:
         return None
     p = skin.points[np.unique(skin.triangles[on])]
     diameter = 2.0 * float(np.hypot(p[:, 1], p[:, 2]).max())
-    return float(p[:, 0].mean()), diameter, _WAKE * diameter / refine
+    return float(p[:, 0].mean()), diameter, refine
 
 
 def _vertex_sizes(skin: Surface) -> np.ndarray:
@@ -170,11 +172,13 @@ def _set_spread(gmsh, spread: Spread) -> None:
         field.setString(grow, "F", f"{spread.size[members].mean():.6g} + {spread.growth:.6g} * F{near}")
         fields.append(grow)
     if spread.base is not None:
-        x0, d, size = spread.base
-        beyond = lambda v, lo, hi: f"0.5 * (Fabs({v} - {lo:.9g}) + Fabs({v} - {hi:.9g}) - {hi - lo:.9g})"  # noqa: E731  distance outside an interval
-        wake = field.add("MathEval")
-        field.setString(wake, "F", f"{size:.6g} + 0.08 * {beyond('x', x0, x0 + 2.0 * d)} + 0.3 * {beyond('Sqrt(y^2 + z^2)', 0.0, 0.65 * d)}")
-        fields.append(wake)
+        x0, d, refine = spread.base
+        r = "Sqrt(y^2 + z^2)"
+        for size, growth, inner, outer, length in ((_WAKE, 0.0, 0.0, 0.65, 2.0), (_SHEAR, _SHEAR_GROWTH, 0.42, 0.58, 1.5)):
+            region = field.add("MathEval")
+            field.setString(region, "F", f"({size * d:.6g} + {growth:.6g} * {outside('x', x0, x0)}) / {refine:.6g}"
+                                         f" + 0.15 * {outside('x', x0, x0 + length * d)} + 0.3 * {outside(r, inner * d, outer * d)}")
+            fields.append(region)
     gmsh.model.geo.synchronize()
     smallest = field.add("Min")
     field.setNumbers(smallest, "FieldsList", fields)
@@ -213,9 +217,9 @@ def _fill(points: np.ndarray, shells: list[np.ndarray], spread: Spread) -> tuple
 
 
 def _check(tetrahedra: np.ndarray, boundary: np.ndarray) -> None:
-    """Raise ValueError unless the outer faces of the tetrahedra are exactly the triangles of the boundary."""
+    """Raise MeshingError unless the outer faces of the tetrahedra are exactly the triangles of the boundary."""
     faces = np.sort(np.concatenate([tetrahedra[:, k] for k in ([0, 1, 2], [0, 1, 3], [0, 2, 3], [1, 2, 3])]), axis=1)
     single, times = np.unique(faces, axis=0, return_counts=True)
     single = single[times == 1]
     if single.shape != boundary.shape or (single != np.unique(np.sort(boundary, axis=1), axis=0)).any():
-        raise ValueError("gmsh could not fill the space around the vehicle; its skin probably intersects or touches itself")
+        raise MeshingError("gmsh could not fill the space around the vehicle; its skin probably intersects or touches itself")

@@ -1,9 +1,10 @@
 import type { FieldError, JsonSchema } from "../../../api/types";
+import { correctionText } from "../../../domain/parameters";
 import { Spreads } from "../../../form";
 import { plural } from "../../../lib/format";
 import { useParameters } from "../../../state/catalog";
 import { useVehicle } from "../../../state/vehicle";
-import { Field, NumberField, Segmented, TextField } from "../../../ui";
+import { Button, Field, NumberField, Segmented, TextField } from "../../../ui";
 import styles from "../fly.module.css";
 import { FLIGHTS, variableGroups, withFlights, type Mission } from "./mission";
 
@@ -27,6 +28,9 @@ export function Batch({ schema, mission, errors, onChange, suggestion }: BatchPr
   const { data: parameters } = useParameters();
   const many = mission.flights > 1;
   const change = (flights: number) => onChange(withFlights(mission, flights, vehicle, parameters ?? []));
+  const { dispersions } = mission;
+  const fixed = (parameters ?? []).filter((p) => dispersions.parameters[p.name]?.distribution === "fixed");
+  const release = () => onChange({ ...mission, dispersions: { ...dispersions, parameters: Object.fromEntries(Object.entries(dispersions.parameters).filter(([, d]) => d.distribution !== "fixed")) } });
   return (
     <div className={styles.fields}>
       <Segmented label="One flight or many" size="sm" className={styles.wide} options={KINDS} value={many ? "many" : "one"} onChange={(kind) => change(kind === "many" ? FLIGHTS : 1)} />
@@ -37,6 +41,16 @@ export function Batch({ schema, mission, errors, onChange, suggestion }: BatchPr
             The first flight is always nominal. Every other one draws each ticked parameter at random between its limits, on its own.
           </Spreads>
         </>
+      )}
+      {fixed.length > 0 && (
+        <div className={styles.corrections}>
+          <p>
+            Corrected in every flight, as after a calibration: {fixed.map((p) => correctionText(p, dispersions.parameters[p.name]!)).join("; ")}.
+          </p>
+          <Button size="sm" onClick={release}>
+            Take out
+          </Button>
+        </div>
       )}
       <Field label="Name">{(id) => <TextField id={id} value={mission.name} placeholder={suggestion} onChange={(name) => onChange({ ...mission, name })} />}</Field>
     </div>

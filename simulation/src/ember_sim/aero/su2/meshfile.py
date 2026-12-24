@@ -13,6 +13,10 @@ import numpy as np
 _VTK = {(1, 2): 3, (2, 3): 5, (2, 4): 9, (3, 4): 10, (3, 5): 14, (3, 6): 13, (3, 8): 12}
 
 
+class MeshingError(ValueError):
+    """There is no mesh for this shape; the message says why."""
+
+
 @dataclass
 class Mesh:
     """Cells and named boundaries.

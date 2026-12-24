@@ -55,8 +55,9 @@ def describe_run(run: Run) -> dict[str, Any]:
     """Settings and results of an aero run, also while it is still at work.
 
     ``samples`` are those of its database or, as long as there is none, of its converged solutions.
+    ``failures`` are the conditions that the solver could not solve, and why.
     """
-    entry = {"id": run.id, "solutions": [], "samples": [], "database": False, "geometry": None, "ref_diameter": None}
+    entry = {"id": run.id, "solutions": [], "failures": [], "samples": [], "database": False, "geometry": None, "ref_diameter": None}
     try:
         entry |= _setup(run.path)
         stored = run.path / "artifacts" / "database.json"
@@ -65,7 +66,7 @@ def describe_run(run: Run) -> dict[str, Any]:
             entry |= {"database": True, "geometry": found["geometry"], "ref_diameter": found["ref_diameter"], "samples": found["samples"]}
         else:
             entry["geometry"], entry["ref_diameter"] = _shape(run.path)
-        entry["solutions"] = _solutions(run, entry["ref_diameter"])
+        entry["solutions"], entry["failures"] = _solutions(run, entry["ref_diameter"]), _failures(run)
         if not entry["database"]:
             entry["samples"] = [s for s in entry["solutions"] if s["converged"] is not False]
     except (ValueError, LookupError, TypeError, OSError) as e:
@@ -85,13 +86,14 @@ def _database(path: Path, _changed: int) -> dict[str, Any]:
 
 
 def _sample(values: Mapping[str, Any], diameter: float | None) -> dict[str, Any]:
-    from ..aero.correction import INVISCID
+    from ..aero.correction import is_inviscid
 
     alpha, cn, cm = (float("nan") if values[k] is None else float(values[k]) for k in ("alpha", "cn", "cm"))
     tilted = alpha > _TILTED and abs(cn) > 1e-6
     return {
         **{k: values.get(k) for k in ("mach", "alpha", "phi", *_COEFFICIENTS, "reynolds", "source")},
-        "altitude": values.get("altitude", 0.0), "power_on": values.get("power_on", False), "viscous": values.get("source") not in INVISCID,
+        "altitude": values.get("altitude", 0.0), "power_on": values.get("power_on", False),
+        "viscous": not is_inviscid(values["source"], values.get("meta") or values.get("info") or {}),
         "cn_alpha": cn / alpha if tilted else None,
         "cp": diameter * cm / cn if tilted and diameter else None,
     }
@@ -102,7 +104,7 @@ def _setup(folder: Path) -> dict[str, Any]:
     """What was asked for. The configuration of a run never changes."""
     config = Run(folder).config
     vehicle = config.get("vehicle")
-    fields = ("solver", "machs", "alphas_deg", "phis_deg", "altitude", "power_on")
+    fields = ("solver", "machs", "alphas_deg", "phis_deg", "altitude")
     return {"vehicle": vehicle.get("name") if isinstance(vehicle, dict) else vehicle, **{k: config[k] for k in fields if k in config}}
 
 
@@ -132,6 +134,11 @@ def _solutions(run: Run, diameter: float | None) -> list[dict[str, Any]]:
         info = head["info"]
         found.append({"n": int(path.stem), **_sample(head, diameter), "converged": info.get("converged"), "warnings": info.get("warnings", [])})
     return found
+
+
+def _failures(run: Run) -> list[dict[str, Any]]:
+    path = run.path / "artifacts" / "flow.json"
+    return [entry for entry in json.loads(path.read_bytes()) if "error" in entry] if path.is_file() else []
 
 
 @lru_cache(maxsize=4096)

@@ -3,7 +3,7 @@ import type { FieldError, JsonSchema } from "../../../api/types";
 import { windText } from "../../../domain/weather";
 import { emptyValue, modelShape, shapeOf } from "../../../form/schema";
 import { formatNumber, plural } from "../../../lib/format";
-import { FEATURES } from "../network";
+import { FEATURES } from "../../../domain/network";
 import { ALGORITHMS, type AlgorithmType, type Pace } from "./algorithms";
 
 /** A training, for whatever vehicle is open. */

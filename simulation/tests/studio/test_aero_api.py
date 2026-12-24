@@ -1,4 +1,5 @@
 import copy
+import json
 
 import numpy as np
 import pytest
@@ -43,6 +44,10 @@ def test_results_of_a_run_appear_while_it_works(client, app, aero_run, geometry,
     assert straight["ca"] is None and straight["cp"] is None and straight["cn_alpha"] is None  # 0 / 0
     assert tilted["cn_alpha"] == pytest.approx(10.0) and tilted["cp"] == pytest.approx(0.1)
     assert failed["converged"] is False and failed["warnings"] == ["coarse"]
+    assert entry["failures"] == []
+    lost = {"mach": 0.3, "alpha": 0.2, "phi": 0.0, "error": "diverged"}
+    (aero_run.path / "artifacts" / "flow.json").write_text(json.dumps([{"n": 0, "mach": 0.3}, lost]))
+    assert client.get("/api/aero/runs").json()[0]["failures"] == [lost]
     assert [s["n"] for s in entry["samples"]] == [0, 1]  # what did not converge is not a result
     shape = client.post("/api/vehicles/analyze", json={"spec": vehicle}).json()["geometry"]
     assert entry["geometry"] == shape and entry["ref_diameter"] == pytest.approx(0.05)

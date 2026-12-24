@@ -461,6 +461,19 @@ section.part:not(:has(> header)) {
   color: var(--text-dim);
 }
 
+.remark {
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+}
+
+.solverNote {
+  margin-top: var(--s2);
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+}
+
 /* --- picture -------------------------------------------------------------------------------------- */
 
 .picture {
@@ -534,6 +547,10 @@ div.probe {
   height: 100%;
   padding: var(--s3) var(--s2);
   overflow-y: auto;
+}
+
+.convergence > p {
+  margin: var(--s2) 10px;
 }
 
 /* --- a new run ---------------------------------------------------------------------------------------- */

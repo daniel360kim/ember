@@ -28,7 +28,7 @@ from typing import Callable, Mapping, Sequence
 
 import numpy as np
 from scipy.linalg import cho_factor, cho_solve, solve_triangular
-from scipy.ndimage import maximum_filter1d
+from scipy.ndimage import maximum_filter1d, white_tophat
 
 from .errors import FREEDOM, Channel, ErrorModel, Process, lasting
 
@@ -41,6 +41,7 @@ _LONGEST_STEP = 3.0                         # in units of the usual spread; beyo
 _PROBE = 0.2                                # of a step, to find out how the simulation bends along it
 _NEGLIGIBLE = 0.05                          # standard deviations by which an unknown may still be off when the fit ends
 _LEAST_EVIDENCE = 12                        # independent values that a channel counts for, at least
+_JUMP = 5                                   # intervals of the clock in which a change has to be over to be a jump
 _LOOKS, _NEAR = 4, 0.5                      # how often the errors are worked out at most, and standard deviations by which the unknowns may still move then
 _REWEIGHTED = 8                             # iterations after which weights and errors stay, because they could change back and forth for ever
 
@@ -183,8 +184,8 @@ def _allow_for_errors(result: Fit, simulate: Simulate, record: np.ndarray, chann
     for look in range(1, _LOOKS + 1):
         shaped = [c.with_sensitivities(jacobian[rows]) for rows, c in zip(_places(channels), channels)]
         difference = record - simulated + jacobian @ at         # to the linearised simulation with the usual values
-        model = ErrorModel.usual(shaped, processes, dt, result.precision, model).learn(difference, jacobian)
-        mean, spread = model.judge(difference, jacobian)
+        model = ErrorModel.usual(shaped, processes, dt, result.precision, _edges(shaped, simulated), model).learn(difference, jacobian)
+        mean, spread = model.expect(difference, jacobian)
         if look == _LOOKS or (np.abs(np.clip(mean, low, high) - at) < _NEAR * np.sqrt(np.diag(spread))).all():
             break
         moved = np.clip(mean, low, high)
@@ -193,18 +194,28 @@ def _allow_for_errors(result: Fit, simulate: Simulate, record: np.ndarray, chann
         if not (all(np.isfinite(v).all() for v in seen) and improbable(moved, seen[0]) < improbable(at, simulated)):
             break       # the straight line has led astray
         at, (simulated, jacobian) = moved, seen
-    result.errors, result.mean, result.spread, result.jacobian = model, mean, spread, jacobian
+    result.errors, result.jacobian = model, jacobian
+    result.mean, result.spread = model.judge(difference, jacobian)
 
 
 def _doubts(channels: Sequence[Channel], simulated: np.ndarray) -> list[np.ndarray]:
-    """(n,) for each channel: errors to be expected at certain values. An acceleration that jumps is off by the whole
-    jump if that comes a little early, and a fit that insists on such values gets nowhere."""
-    out, first = [], 0
-    for c in channels:
-        slope = np.abs(np.gradient(simulated[first:first + len(c.value)]))
-        out.append(np.hypot(c.doubt, c.timing * maximum_filter1d(slope, 3)))
-        first += len(c.value)
-    return out
+    """(n,) for each channel: errors to be expected at certain values. An acceleration that ends at a burnout is off by all of
+    it if that comes a little early, and a fit that insists on such values gets nowhere."""
+    return [np.hypot(c.doubt, c.timing * maximum_filter1d(slope, 3)) for c, slope in zip(channels, _slopes(channels, simulated))]
+
+
+def _edges(channels: Sequence[Channel], simulated: np.ndarray) -> list[np.ndarray]:
+    """(n,) for each channel: errors of single values because something jumps there.
+
+    A slope that goes on for longer has no such errors: being early or late there is a lasting error, which the processes
+    stand for. The three values around a jump count as independent, so all in all it is taken to be exact to half of ``timing``.
+    """
+    return [c.timing * maximum_filter1d(white_tophat(slope, _JUMP), 3) for c, slope in zip(channels, _slopes(channels, simulated))]
+
+
+def _slopes(channels: Sequence[Channel], simulated: np.ndarray) -> list[np.ndarray]:
+    """(n,) for each channel: change per interval."""
+    return [np.abs(np.gradient(simulated[rows])) for rows in _places(channels)]
 
 
 def _settled_weights(channels: Sequence[Channel], difference: np.ndarray, doubts: list[np.ndarray], jacobian: np.ndarray, z: np.ndarray,

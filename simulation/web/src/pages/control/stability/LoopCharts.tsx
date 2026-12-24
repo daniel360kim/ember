@@ -1,10 +1,10 @@
 import { useMemo } from "react";
 import { LineChart, ScatterChart, useChartSync, type Limit, type LineSeries, type ScatterCurve, type ScatterGroup, type Span } from "../../../charts";
+import { MARGINS, toneOf } from "../../../domain/margins";
 import { formatNumber } from "../../../lib/format";
 import { theme } from "../../../lib/theme";
 import type { AnalysedLoop } from "../data";
 import { crossingsOf, responseOf, type Crossing } from "./bode";
-import { MARGINS, toneOf } from "./margins";
 
 const HZ = 2 * Math.PI;
 const DECIBEL = { unit: "dB" };

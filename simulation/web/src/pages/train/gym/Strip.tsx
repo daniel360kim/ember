@@ -1,9 +1,8 @@
 import { useRef, type KeyboardEvent, type PointerEvent } from "react";
+import { percentText, type Evaluation } from "../../../domain/training";
 import { cx } from "../../../lib/dom";
 import { Button, PauseIcon, PlayIcon, tip } from "../../../ui";
-import type { Evaluation } from "../data";
 import styles from "../train.module.css";
-import { percentText } from "../words";
 
 interface StripProps {
   /** Evaluations whose flights were recorded, in order. */

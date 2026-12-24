@@ -21,6 +21,8 @@ export interface SolverInfo {
   needs: readonly Tool[];
   /** Fields of AeroRunSpec that matter to it, the conditions first. */
   fields: readonly (keyof RunSetup)[];
+  /** Whether it approaches the solution step by step, which can be watched. */
+  iterates: boolean;
   /** Conditions it can solve. */
   mach: readonly [number, number];
   alphaDeg: readonly [number, number];
@@ -28,21 +30,22 @@ export interface SolverInfo {
 
 const CONDITIONS = ["machs", "alphas_deg", "phis_deg"] as const;
 const CFD: Omit<SolverInfo, "id" | "name"> = {
-  purpose: "Separated flow behind the base and at large angles, and shock waves from transonic speeds up, around any closed shape. Nothing to mesh.",
-  time: "Minutes to hours",
+  purpose: "Flow around any closed shape up to Mach 5, shock waves included. Without friction, which is estimated, like the drag of the base. Nothing to mesh.",
+  time: "Minutes per condition",
   needs: [],
-  fields: [...CONDITIONS, "altitude", "power_on", "cells_per_diameter", "max_steps", "device", "save_database"],
-  mach: [0, 10],
+  fields: [...CONDITIONS, "altitude", "cells_per_diameter", "max_steps", "device", "save_database"],
+  iterates: true,
+  mach: [0.01, 5],
   alphaDeg: [0, 180],
 };
-const SU2: Pick<SolverInfo, "mach"> = { mach: [0.01, 10] };
+const SU2: Pick<SolverInfo, "iterates" | "mach"> = { iterates: true, mach: [0.01, 10] };
 
 /** Those that can be chosen, the quickest first. */
 export const SOLVERS: readonly SolverInfo[] = [
   {
     id: "panel", name: "Panel method",
     purpose: "Normal force and centre of pressure of the actual shape at small angles, below Mach 0.9. Says nothing about drag.",
-    time: "Seconds", needs: [], fields: [...CONDITIONS, "panels", "save_database"],
+    time: "Seconds", needs: [], fields: [...CONDITIONS, "panels", "save_database"], iterates: false,
     mach: [0, 0.9], alphaDeg: [0, 30],
   },
   { id: "auto", name: "Built-in CFD", ...CFD },
@@ -50,22 +53,24 @@ export const SOLVERS: readonly SolverInfo[] = [
     id: "su2_axisymmetric", name: "SU2, body alone",
     purpose: "Friction, pressure and base drag of the body without fins, flying straight, from an external solver that is validated for it.",
     time: "Minutes per Mach number",
-    needs: ["su2", "gmsh"], fields: ["machs", "altitude", "turbulence", "max_steps", "ranks", "save_database"], ...SU2, alphaDeg: [0, 0],
+    needs: ["su2", "gmsh"], fields: ["machs", "altitude", "turbulence", "refine", "max_steps", "ranks", "save_database"], ...SU2, alphaDeg: [0, 0],
   },
   {
     id: "su2_3d", name: "SU2, whole vehicle",
-    purpose: "Turbulent flow around body and fins at an angle of attack. The most complete of the four.",
+    purpose: "Turbulent flow around body and fins at an angle of attack. Its drag reads about 16 % too high; take that from the body alone.",
     time: "Hours per condition",
-    needs: ["su2", "gmsh"], fields: [...CONDITIONS, "altitude", "turbulence", "max_steps", "ranks", "save_database"], ...SU2, alphaDeg: [0, 90],
+    needs: ["su2", "gmsh"], fields: [...CONDITIONS, "altitude", "turbulence", "refine", "max_steps", "ranks", "save_database"], ...SU2, alphaDeg: [0, 90],
   },
 ];
 
-/** Methods of the built-in solver. */
-export const CFD_METHODS: readonly { value: SolverId; label: string }[] = [
-  { value: "auto", label: "By Mach number" },
-  { value: "lbm", label: "Lattice Boltzmann" },
-  { value: "euler", label: "Euler" },
+/** Methods of the built-in solver, and the Mach numbers they cover. */
+export const CFD_METHODS: readonly { value: SolverId; label: string; mach: readonly [number, number] }[] = [
+  { value: "auto", label: "Euler", mach: CFD.mach },
+  { value: "lbm", label: "Lattice Boltzmann", mach: [0.01, 0.3] },
 ];
+
+/** "auto" is the Euler solver. */
+export const methodOf = (id: SolverId): SolverId => (id === "euler" ? "auto" : id);
 
 /** The entry of SOLVERS a run belongs to. */
 export const solverInfo = (id: SolverId): SolverInfo => SOLVERS.find((s) => s.id === id) ?? SOLVERS.find((s) => s.id === "auto")!;
@@ -78,11 +83,10 @@ const SOURCES: Record<string, string> = {
 /** Name of a solver, or of where a sample says it comes from. */
 export const sourceName = (source: string): string => SOURCES[source] ?? humanize(source);
 
-const INVISCID = "Flow without friction. Good for the normal force and for shock waves; the flight model does not use its axial force.";
+const INVISCID = "Flow without friction, so it does not leave the smooth sides of the body as real air does beyond a few degrees.";
 const LIMITS: Record<string, string> = {
   panel: "Attached flow without friction: no drag, and none of the extra normal force that separated flow gives a long body beyond a few degrees.",
-  lbm: "Friction and base pressure depend on the resolution; compare two of them before trusting the drag.",
-  euler: INVISCID, "su2-euler": INVISCID,
+  lbm: INVISCID, euler: INVISCID, "su2-euler": INVISCID,
   "su2-rans": "Turbulent from the nose on. Trust it where the residual fell and the forces settled.",
 };
 
@@ -102,11 +106,15 @@ export const INSTALLATION: Partial<Record<Tool, string>> = {
 /** Conditions worth solving first, for a vehicle that gets to this Mach number. */
 export function firstConditions({ id, alphaDeg }: SolverInfo, topMach: number): Pick<RunSetup, "machs" | "alphas_deg"> {
   const machs = id === "panel" && topMach > 0.45 ? [0.3, 0.6, 0.8] : [topMach];
-  return { machs, alphas_deg: alphaDeg[1] === 0 ? [0] : id === "panel" ? [0, 2, 4] : [0, 4] };
+  // One flow at a small angle says all that the flight model takes from a slow solver without friction.
+  return { machs, alphas_deg: alphaDeg[1] === 0 ? [0] : id === "panel" ? [0, 2, 4] : id === "auto" ? [2] : [0, 4] };
 }
 
-/** Why a solver would refuse these conditions, by field. */
-export function conditionProblems({ name, mach, alphaDeg }: SolverInfo, { machs, alphas_deg }: Pick<RunSetup, "machs" | "alphas_deg">): FieldError[] {
+/** Why the solver of a setup would refuse its conditions, by field. */
+export function conditionProblems({ solver, machs, alphas_deg }: Pick<RunSetup, "solver" | "machs" | "alphas_deg">): FieldError[] {
+  const { name: family, mach: speeds, alphaDeg } = solverInfo(solver);
+  const method = CFD_METHODS.find((m) => m.value === solver && solver !== "auto");
+  const [name, mach] = [method?.label ?? family, method?.mach ?? speeds];
   const errors: FieldError[] = [];
   const outside = (values: readonly number[], [low, high]: readonly [number, number]) => values.some((v) => v < low || v > high);
   if (outside(machs, mach)) errors.push({ path: "machs", message: `${name} covers Mach ${mach[0]} to ${mach[1]}` });
@@ -115,8 +123,12 @@ export function conditionProblems({ name, mach, alphaDeg }: SolverInfo, { machs,
   return errors;
 }
 
-/** Flows to solve. At zero incidence the roll angle makes no difference, but each is still solved. */
-export const conditionCount = ({ machs, alphas_deg, phis_deg }: Pick<RunSetup, "machs" | "alphas_deg" | "phis_deg">): number => machs.length * alphas_deg.length * phis_deg.length;
+/** Flows to solve. Without incidence the roll angle makes no difference, so that one is solved once. */
+export function conditionCount({ machs, alphas_deg, phis_deg }: Pick<RunSetup, "machs" | "alphas_deg" | "phis_deg">): number {
+  const [speeds, angles, rolls] = [machs, alphas_deg, phis_deg].map((values) => new Set(values));
+  const straight = Number(angles!.delete(0));
+  return speeds!.size * (angles!.size * rolls!.size + straight);
+}
 
 const span = (values: readonly number[], to: string): string => {
   const [low, high] = [Math.min(...values), Math.max(...values)];

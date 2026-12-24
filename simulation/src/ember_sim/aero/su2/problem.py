@@ -17,7 +17,7 @@ from .case import FreeStream, Su2Case, Su2Options
 from .config import Reference, Wall
 from .flowfield import body_skin, cut_at_plane, nodal_values, plane_slice, revolved_skin
 from .meridian import BASE, STING, Layers, meridian_mesh, rounded_tips, wall_pieces, with_sting
-from .meshfile import Mesh
+from .meshfile import Mesh, MeshingError
 from .output import read_breakdown, read_solution, read_version
 from .space import SYMMETRY, space_mesh
 from .surface import skin_surface, symmetric
@@ -40,6 +40,8 @@ class Problem:
 
     #: coefficient of ``aero.database`` -> column of SU2's history, with a minus sign if it is the opposite
     columns: ClassVar[dict[str, str]] = {}
+    #: coefficients that are not zero just because they are not computed
+    unknown: ClassVar[tuple[str, ...]] = ()
 
     @property
     def mesh_file(self) -> Path:
@@ -69,8 +71,8 @@ class Problem:
         last = {name: float(history[name][-1]) for name in self.columns if name != "ca"}
         return FlowSolution(
             source=case.source, mach=case.mach, alpha=case.alpha, phi=case.phi, ca=sum(parts.values()) if case.viscous else np.nan,
-            **{"cn": 0.0, "cm": 0.0, **last}, reynolds=FreeStream.of(case).reynolds(self.g.ref_diameter), ca_parts=parts,
-            mesh=mesh, cp=cp, slices=[self._slice(case, values)], history=history, info={**info, **self._facts(case, folder, solved)},
+            **{"cn": 0.0, "cm": 0.0, **dict.fromkeys(self.unknown, np.nan), **last}, reynolds=FreeStream.of(case).reynolds(self.g.ref_diameter), ca_parts=parts,
+            mesh=mesh, cp=cp, slices=[self._slice(case, values)], history={**history, "residual": 10.0 ** history["residual"]}, info={**info, **self._facts(case, folder, solved)},
         )
 
     def _skin_pressure(self, case: Su2Case, cp: np.ndarray):
@@ -109,6 +111,7 @@ class AxisymmetricProblem(Problem):
     """The body without fins, in its meridian plane."""
 
     columns = {"ca": "CFx"}
+    unknown = ("cl",)           # canted fins spin the vehicle in straight flight as well
 
     def _skin_pressure(self, case: Su2Case, cp: np.ndarray):
         return revolved_skin(self.mesh.points, self.skin, cp, self.g.length)
@@ -144,9 +147,9 @@ class SpaceProblem(Problem):
 
 
 class WholeProblem(SpaceProblem):
-    """Without a plane of symmetry there are a side force and a rolling moment too."""
+    """Without a plane of symmetry there are a side force with its moment and a rolling moment too."""
 
-    columns = {**SpaceProblem.columns, "cy": "CFy", "cl": "-CMx"}
+    columns = {**SpaceProblem.columns, "cy": "CFy", "cs": "-CMz", "cl": "-CMx"}
 
 
 # --- setting up -----------------------------------------------------------------------------------
@@ -163,7 +166,9 @@ def prepare(g: VehicleGeometry, cases: Sequence[Su2Case], workdir: Path, options
     if len({(c.solver, c.viscous, 0.0 if flat else c.phi) for c in cases}) != 1:
         raise ValueError("cases on one mesh have to use the same solver and roll angle, all with or all without viscosity")
     layers = wall_layers(cases, options, g)
-    description = [_MESH_VERSION, geometry_key(g), _skin_key(g), case.solver, case.viscous, 0.0 if flat else case.phi, asdict(layers), options.refine, options.far]
+    # The mesh also holds the names of the parts, which the key of the geometry leaves out.
+    parts = [[s.name for s in g.segments], [f.name for f in g.fins]]
+    description = [_MESH_VERSION, geometry_key(g), parts, case.solver, case.viscous, 0.0 if flat else case.phi, asdict(layers), options.refine, options.far]
     key = hashlib.sha256(json.dumps(description).encode()).hexdigest()[:12]
     stored = workdir / f"mesh-{key}.npz"
     if stored.exists():
@@ -194,18 +199,16 @@ def _space(g: VehicleGeometry, case: Su2Case, layers: Layers, options: Su2Option
     try:
         half = symmetric(g, case.phi)
         skin = skin_surface(g, case.phi, half, refine=options.refine, inviscid=not case.viscous)
-        return space_mesh(skin, g.length, half, layers if case.viscous else None, refine=options.refine, far=options.far)
-    except ValueError as e:
+        mesh = space_mesh(skin, g.length, half, layers if case.viscous else None, refine=options.refine, far=options.far)
+        if g.mesh is not None and g.fins and not case.viscous:
+            mesh.notes.append("the fins of the CAD model keep their blunt trailing edges, and flow without viscosity loses lift there")
+        return mesh
+    except MeshingError as e:
         if g.mesh is None:
             raise
         mesh = _space(replace(g, mesh=None), case, layers, options)
         mesh.notes.append(f"the exact skin of the CAD model could not be meshed, so the body and fins recognised in it were used: {e}")
         return mesh
-
-
-def _skin_key(g: VehicleGeometry) -> str:
-    """Fingerprint of a skin from a CAD file, which ``geometry_key`` does not cover."""
-    return "" if g.mesh is None else hashlib.sha256(np.round(g.mesh.vertices[g.mesh.faces], 6).tobytes()).hexdigest()
 
 
 def solver_walls(mesh: Mesh, g: VehicleGeometry, viscous: bool) -> list[Wall]:
@@ -229,6 +232,9 @@ def wall_layers(cases: Sequence[Su2Case], options: Su2Options, g: VehicleGeometr
     total is 1.3 times the turbulent thickness 0.37 x Re^-0.2 at the tail. Heights grow by 1.2 from one
     cell to the next, and by 1.3 in three dimensions, where cells are dear. Without viscosity a few
     layers remain in the meridian plane, for accuracy.
+
+    Wall functions would allow far fewer cells, but those of SU2 8.5 raise the pressure on the whole wall:
+    by 0.07 of the dynamic pressure at Mach 0.3, which a blunt base does not balance.
     """
     if not cases[0].viscous:
         return Layers(0.01 * g.ref_diameter / options.refine, 1.2, 0.1 * g.ref_diameter)

@@ -5,8 +5,8 @@ All geometry has been condensed into tables of Mach number by ``build``. One eva
 * the body's attached cross-flow load, which is linear in the cross-flow and its rate of change
   along the axis, so a few numbers carry it;
 * the body's separated cross-flow drag, summed over strips;
-* every fin, with the flow at its own aerodynamic centre and, if it stands behind others, in the
-  wash of their wakes;
+* every fin, with the flow at its own aerodynamic centre, in the wash of the vortices that leave the body
+  ahead of it and, if it stands behind other fins, of their wakes;
 * the axial force, friction with ``V u`` and pressure with ``u |u|``;
 * skin friction on a spinning body.
 
@@ -99,6 +99,8 @@ class AeroForces(nn.Module):
         buffer("stations", torch.stack([torch.ones(len(t.strip_z), dtype=torch.float64), torch.as_tensor(t.strip_z)]))
         buffer("strip_area", t.strip_area.reshape(1, -1))
         buffer("strip_tilt", (t.strip_area * t.strip_tilt).reshape(1, -1))
+        buffer("from_tail", t.strip_reach[:1] ** 2)
+        buffer("from_nose", t.strip_reach[1:] ** 2)
         self.off_axis = bool(abs(t.channels[:, sum(self._cuts[:3]) - 2 : sum(self._cuts[:3])]).max() > 0)
         self.brake_area = t.brake_area
         self.fins, self.controls = t.fin_count, t.control_count
@@ -110,6 +112,9 @@ class AeroForces(nn.Module):
             buffer("fin_radius", t.fin_radius.reshape(-1, 1))
             buffer("fin_centroid", t.fin_centroid.reshape(1, -1))
             buffer("fin_cant", t.fin_cant.reshape(1, -1))
+            buffer("of_set", t.of_set)                  # (S, F)
+            buffer("vortex_wash", t.vortex_wash)        # (S, N)
+            buffer("vortex_age", t.vortex_age)          # (S, N)
             if self.wakes:
                 buffer("wake_reach", t.wake_reach)      # (F, F), fin ahead by fin behind
             buffer("mix_alike", t.mix_alike)            # (n, F): each set's mean deflection
@@ -214,21 +219,41 @@ class AeroForces(nn.Module):
         attached = (body[:, :4] * size + body[:, 4:] * u).unflatten(-1, (2, 2))
         out = y @ attached * torch.sqrt(0.5 + 0.5 * size / flow.speed).unsqueeze(-1)
 
-        # Separated cross-flow on strips.
+        # Separated cross-flow on strips. With laminar separation its drag is there where the air has moved far enough
+        # across the body: the distance from the upstream end times the lateral over the axial velocity.
         side = y @ self.stations                                                 # (B, 2, N)
         side2 = (side * side).sum(1)
-        drag = self.by_crossflow_mach(torch.sqrt(side2.mean(1, keepdim=True) + _EPS) / flow.sound_speed)
-        laminar = ((self.separation_end - flow.log_re) * self.separation_inverse).clamp(0.0, 1.0)
-        level = drag[:, :1] + laminar * drag[:, 1:]
-        weight = level * (self.strip_area + flow.cosine * self.strip_tilt) * torch.sqrt(side2 + _EPS)
-        out = out + (side * weight.unsqueeze(1)) @ self.stations.T
+        turbulent, broadside, fresh, slow = self.by_crossflow_mach(
+            torch.sqrt(side2.mean(1, keepdim=True) + _EPS) / flow.sound_speed).split(1, dim=-1)
+        laminar = ((self.separation_end - flow.log_re) * self.separation_inverse).clamp(0.0, 1.0) * slow
+        moved, passed = side2 * torch.where(u > 0.0, self.from_nose, self.from_tail), u * u
+        moved = moved * moved
+        built_up = moved / (moved + passed * passed + _EPS**2)
+        weight = (1.0 - laminar) * turbulent * (self.strip_area + flow.cosine * self.strip_tilt)
+        weight = weight + laminar * (broadside + fresh * (flow.cosine * flow.cosine)) * self.strip_area * built_up
+        pull = side * (weight * torch.sqrt(side2 + _EPS)).unsqueeze(1)           # (B, 2, N)
+        out = out + pull @ self.stations.T
         if not self.fins:
             return out, None, None
-        loads, roll, induced = self._fins(flow, fins, wash, y, growth, spin, deflection)
+        loads, roll, induced = self._fins(flow, fins, wash, y, growth, spin, deflection, self._vortex_wash(u, side2, pull))
         return out + loads, roll, induced
 
-    def _fins(self, flow: _Flow, row: Tensor, wash: Tensor, y: Tensor, growth: Tensor, spin: Tensor, deflection: Tensor | None):
-        """``[f, m]``, roll moment and axial force of all fins; the last is None for undeflected ones."""
+    def _vortex_wash(self, u: Tensor, side2: Tensor, pull: Tensor) -> Tensor:
+        """Normal velocity (B, F) that every fin loses to the vortices of the separated flow ahead of it, m/s.
+
+        What drags the strips aside, ``pull`` (B, 2, N) at the square ``side2`` (B, N) of the lateral velocity, trails
+        behind them as the momentum of a pair of vortices (``interference.body_vortex_wash``) and drifts away with
+        the cross-flow. Such a pair belongs to slender flow. Like the upwash of the body it fades with the square of
+        the cosine of the incidence, and in tail-first flight the fins are ahead of it.
+        """
+        ahead, side2 = u.clamp_min(0.0).unsqueeze(1), side2.unsqueeze(1)
+        along = ahead * ahead
+        near = self.vortex_wash * ahead * along / ((along + side2 * self.vortex_age + _EPS) * (along + side2 + _EPS))      # (B, S, N)
+        return (pull @ near.transpose(1, 2) @ self.of_set * self.fin_normal).sum(1)
+
+    def _fins(self, flow: _Flow, row: Tensor, wash: Tensor, y: Tensor, growth: Tensor, spin: Tensor, deflection: Tensor | None, lost: Tensor):
+        """``[f, m]``, roll moment and axial force of all fins; the last is None for undeflected ones. ``lost`` (B, F) is what
+        the vortices of the body take from their normal velocity."""
         u, cosine = flow.u, flow.cosine
         (slope, extra, held, held_z, z_meets, z_half, spin_radius, vortex, plate, stall, cant_gain, pitch_gain, canted) = row.unflatten(
             -1, (FIN_CHANNELS, self.fins)).unbind(1)
@@ -237,7 +262,7 @@ class AeroForces(nn.Module):
         meets = z_meets - cosine * z_half
         here, slant = (y.transpose(1, 2) @ self.fin_normal).unbind(1)
         across = here + slant * meets
-        normal = across + across * extra * (cosine * cosine) + spin * spin_radius
+        normal = across + across * extra * (cosine * cosine) + spin * spin_radius - lost
         incidence = None
         if self.canted:
             incidence = self.fin_cant

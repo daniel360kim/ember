@@ -8,7 +8,9 @@ Two mechanisms, after Allen and Perkins (NACA Report 1048, 1951) and Jorgensen (
   Mach 1.3. It is linear in the cross-flow, so its sum and its moment per Mach number carry
   it, whatever the number of strips;
 * separated cross-flow drags each strip like a cylinder in the wind. It is quadratic in the
-  local cross-flow and is summed over strips at run time.
+  local cross-flow and is summed over strips at run time. While the boundary layer is laminar it first has to
+  build up, as the wake of a cylinder set in motion does: on its way to the station x a slice of air has
+  moved across the body by x tan(alpha).
 """
 
 from __future__ import annotations
@@ -45,8 +47,15 @@ _ENDS_AT_REST = np.array([0.577, 0.607, 0.643, 0.668, 0.685, 0.701, 0.724, 0.753
 #: compared second-hand); 0.62 is the middle of that, and halves the error against the Arcas
 #: Robin body at Mach 1.5 to 4.6, which was not used to choose it.
 TURBULENT_CROSSFLOW = 0.62
-#: Diameter Reynolds numbers between which that change happens.
+#: Diameter Reynolds numbers between which that change happens. Tunnels differ: between 1.3 and 2.3e5 in one, 2.2 and
+#: 4.3e5 in another, below 1.6e5 in an open jet (second-hand).
 CROSSFLOW_TRANSITION = (1.5e5, 3.5e5)
+#: Diameters by which air has moved across a body when half of the laminar cross-flow drag is there, and that drag over
+#: the one of a cylinder that sheds vortices. The first is fitted to the body B3 of AEDC-TR-75-125 (fineness 10, Mach
+#: 0.59, 9 to 20 deg, diameter Reynolds numbers 1.0 and 1.3e5), whose normal force it gives within 7 percent rms instead
+#: of 24; NASA TN D-1297 puts the onset between 1.0 and 1.7. The second was measured between 2 and 5 diameters on
+#: cylinders set in motion (T. Sarpkaya, NPS-69SL-78-008). All second-hand.
+_ONSET, _FRESH_WAKE = 1.5, 1.2
 
 
 @dataclass
@@ -68,9 +77,10 @@ class BodyAero:
     load_reversed: np.ndarray  # (2,) the same in tail-first flight
     strip_area: np.ndarray    # (N,) m^2, planform
     strip_z: np.ndarray       # (N,) m
-    strip_tilt: np.ndarray    # (N,) shifts cross-flow drag toward the downstream end
+    strip_tilt: np.ndarray    # (N,) shifts turbulent cross-flow drag toward the downstream end
+    onset: float              # m, air has moved so far across the body when half of the laminar cross-flow drag is there
     crossflow_mach: np.ndarray  # abscissa of ``crossflow``
-    crossflow: np.ndarray     # (C, 2) cylinder drag including end effects: laminar, turbulent separation
+    crossflow: np.ndarray     # (C, 4), see ``crossflow_table``
     supersonic: dict[float, shock_expansion.SupersonicBody]
 
 
@@ -106,19 +116,22 @@ def body_profile(g: VehicleGeometry, elements: int = 20) -> Profile:
 
 
 def crossflow_table(fineness: float) -> np.ndarray:
-    """Cross-flow drag coefficient on the planform area at ``_MN``: laminar, turbulent.
+    """Cross-flow drag coefficient on the planform area at ``_MN``.
+
+    Columns: with turbulent separation; with laminar separation across the wind; what small incidence
+    adds to that, times the square of the cosine; the weight of laminar separation while the Reynolds number is low.
 
     Jorgensen's finite-length factor was measured on bodies of fineness near 11. For others it
     is rescaled by its known variation at rest, an effect that dies out as the factor rises
-    to 1 with cross-flow Mach number. Turbulence delays separation only while the cross-flow
-    is subcritical, so both columns merge between cross-flow Mach 0.3 and 0.6.
+    to 1 with cross-flow Mach number. It stands for air that flows around the ends, which it does across
+    the wind and not along it. Laminar and turbulent separation differ only while the cross-flow
+    is subcritical, so both merge between cross-flow Mach 0.3 and 0.6.
     """
     rest = np.interp(fineness, _FINENESS, _ENDS_AT_REST)
     risen = np.maximum.accumulate((_ENDS - _ENDS[0]) / (1.0 - _ENDS[0]))
     ends = _ENDS * (rest + (1.0 - rest) * risen) / (_ENDS[0] + (1.0 - _ENDS[0]) * risen)
-    laminar = _CYLINDER * ends
-    fade = np.clip((0.6 - _MN) / 0.3, 0.0, 1.0)
-    return np.stack([laminar, laminar * (1.0 - (1.0 - TURBULENT_CROSSFLOW) * fade)], axis=1)
+    slow = np.clip((0.6 - _MN) / 0.3, 0.0, 1.0)
+    return np.stack([_CYLINDER * ends * (1.0 - (1.0 - TURBULENT_CROSSFLOW) * slow), _CYLINDER * ends, _CYLINDER * (_FRESH_WAKE - ends), slow], axis=1)
 
 
 def _slices(p: Profile) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -180,12 +193,12 @@ def body_aero(g: VehicleGeometry, machs: np.ndarray, strips: int) -> BodyAero:
     strip = np.minimum((np.arange(len(dx)) * strips) // len(dx), strips - 1)
     area = np.bincount(strip, plan, strips)
     centre = np.bincount(strip, plan * z, strips) / np.maximum(area, 1e-12)
-    # Separation develops along the body: at small incidence tests place the cross-flow force
+    # Turbulent separation develops along the body: at small incidence tests place the cross-flow force
     # near the tail, at 90 deg it is spread evenly. The tilt adds no net force.
     tilt = 1.0 - 2.0 * centre / p.length
     tilt = tilt - (area @ tilt) / area.sum()
     return BodyAero(
         profile=p, load=_over_mach(p, _attached_load(p), solved, machs), load_reversed=_reversed_load(p),
-        strip_area=area, strip_z=centre, strip_tilt=tilt,
+        strip_area=area, strip_z=centre, strip_tilt=tilt, onset=_ONSET * p.diameter,
         crossflow_mach=_MN, crossflow=crossflow_table(p.length / p.diameter), supersonic=solved,
     )

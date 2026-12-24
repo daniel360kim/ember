@@ -34,19 +34,20 @@ class Reference:
 
 
 def su2_config(case: Su2Case, walls: Sequence[Wall], markers: Iterable[str], ref: Reference, options: Su2Options, *,
-               iterations: int, careful: bool = False, mesh: str = "mesh.su2", history: str = "history", start: str | None = None) -> str:
+               iterations: int, careful: bool = False, mesh: str = "mesh.su2", history: str = "history",
+               start: str | None = None, cfl: float | None = None) -> str:
     """Text of the configuration file.
 
     ``markers`` are all boundaries of the mesh. ``careful`` trades speed for stability; it is for
-    flows that diverge otherwise. ``start`` is the name of a solution file to begin
-    from, instead of the undisturbed stream. SU2 writes ``history``.csv, ``restart.dat`` and
-    ``forces_breakdown.dat``.
+    flows that diverge otherwise. ``start`` is the name of a solution file to begin from, instead of
+    the undisturbed stream, and ``cfl`` the CFL number that had been reached there, if it is known.
+    SU2 writes ``history``.csv, ``restart.dat`` and ``forces_breakdown.dat``.
     """
     air = FreeStream.of(case)
     entries = {
         **_physics(case, air, ref),
         **_boundaries(case, walls, set(markers), options),
-        **_numerics(case, careful, start is not None),
+        **_numerics(case, careful, start is not None, cfl or 0.0),
         **_files(case, iterations, mesh, history, start),
         "REF_AREA": ref.area, "REF_LENGTH": ref.length,
         "REF_ORIGIN_MOMENT_X": ref.aft_end, "REF_ORIGIN_MOMENT_Y": 0.0, "REF_ORIGIN_MOMENT_Z": 0.0,
@@ -117,6 +118,11 @@ def _boundaries(case: Su2Case, walls: Sequence[Wall], markers: set[str], options
 def caveats(case: Su2Case, walls: Sequence[Wall], options: Su2Options) -> list[str]:
     """What SU2 8.5 does not do right in this combination of settings."""
     out = []
+    if case.solver == "3d" and case.viscous:
+        out.append(
+            "viscous solutions in three dimensions have about a sixth too much drag, most of it at the base; "
+            "use the axisymmetric solver for drag and this one for the effect of incidence"
+        )
     if case.turbulence == "sa":
         if options.rough and any(w.roughness > 0.0 for w in walls):
             out.append("walls were taken as smooth, because SU2 crashes on rough ones with the SA model; use 'sst' to include roughness")
@@ -125,26 +131,37 @@ def caveats(case: Su2Case, walls: Sequence[Wall], options: Su2Options) -> list[s
     return out
 
 
-def _numerics(case: Su2Case, careful: bool, restarted: bool) -> dict[str, Any]:
+def _numerics(case: Su2Case, careful: bool, restarted: bool, reached: float) -> dict[str, Any]:
     """Second-order fluxes and implicit pseudo-time steps that grow as long as the linear systems converge."""
     # First and smallest CFL number, its growth per iteration, and the largest. Shocks have to find
     # their place before the steps may become long.
     low, growth, high = (1.0, 1.03, 100.0) if careful else (5.0, 1.05, 500.0) if case.mach > _SHOCKS else (5.0, 1.1, 2000.0)
     out: dict[str, Any] = {
         "NUM_METHOD_GRAD": "GREEN_GAUSS", "TIME_DISCRE_FLOW": "EULER_IMPLICIT",
-        "CFL_NUMBER": 10.0 * low if restarted else low, "CFL_ADAPT": True, "CFL_ADAPT_PARAM": (0.5, growth, low, high, 0.1),
+        "CFL_NUMBER": min(max(10.0 * low, reached), high) if restarted else low, "CFL_ADAPT": True, "CFL_ADAPT_PARAM": (0.5, growth, low, high, 0.1),
         "LINEAR_SOLVER": "FGMRES", "LINEAR_SOLVER_PREC": "ILU", "LINEAR_SOLVER_ERROR": 0.05, "LINEAR_SOLVER_ITER": 20,
     }
     if case.solver == "3d" and case.viscous:
         # Thin prisms on a curved skin defeat upwind schemes: an edge along the skin rises through many
         # layers, so extrapolating the steep profile along it gives nonsense. A central scheme does not.
-        out |= {"CONV_NUM_METHOD_FLOW": "JST", "MUSCL_FLOW": False, "JST_SENSOR_COEFF": (0.5, 0.02 if careful else 0.01)}
+        # Its dissipation must be small, though, because on the tetrahedra behind the base it does not vanish in
+        # smooth flow: 0.01 instead of 0.003 raised the base drag of a coarse mesh from 22 to 57 percent too high.
+        out |= {"CONV_NUM_METHOD_FLOW": "JST", "MUSCL_FLOW": False, "JST_SENSOR_COEFF": (0.5, 0.02 if careful else 0.003)}
+        if case.incompressible:
+            # More dissipation in the matrix alone, as SU2 has by default in the compressible solver. Without it
+            # the linear systems are so hard to solve that time steps stay ten times shorter.
+            out["CENTRAL_INC_JACOBIAN_FIX_FACTOR"] = 4.0
     else:
         limiter = "BARTH_JESPERSEN" if careful else "VENKATAKRISHNAN_WANG" if case.mach >= _LIMITED else "NONE"
         out |= {
             "CONV_NUM_METHOD_FLOW": "FDS" if case.incompressible else "ROE", "MUSCL_FLOW": True, "SLOPE_LIMITER_FLOW": limiter,
             "VENKAT_LIMITER_COEFF": 0.05, "ENTROPY_FIX_COEFF": 0.1 if careful else 0.0,
         }
+        if case.solver == "3d" and not careful:
+            # Purely upwind extrapolation on tetrahedra is dissipative enough for the flow to separate from the
+            # lee side of a body at incidence. At 4 deg that adds two thirds to the normal force of an
+            # ogive-cylinder. With half of it central the total is within 7 percent of attached flow.
+            out["MUSCL_KAPPA_FLOW"] = 0.5
     if case.viscous:
         # SU2 leaves the r-direction of the convection out of the SA model in axisymmetric flow. The
         # bounded form of the scheme, which exists for the incompressible solver, does not need it.

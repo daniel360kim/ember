@@ -20,9 +20,9 @@ from ..spec.base import Spec, read_yaml
 SUFFIXES = (".yaml", ".yml")
 
 #: Fields that may name a file. Relative ones start from the folder of the document they are in.
-FILE_FIELDS: dict[type[Spec], str] = {
-    CadModel: "file", MotorFile: "path", AeroOptions: "database", PolicySpec: "checkpoint",
-    FirmwareSpec: "source", CalibrationSpec: "log", TrainingSpec: "init_from",
+FILE_FIELDS: dict[type[Spec], tuple[str, ...]] = {
+    CadModel: ("file",), MotorFile: ("path",), AeroOptions: ("database",), PolicySpec: ("checkpoint",),
+    FirmwareSpec: ("source", "policy"), CalibrationSpec: ("log",), TrainingSpec: ("init_from",),
 }
 
 S = TypeVar("S", bound=Spec)
@@ -143,11 +143,11 @@ def absolute_paths(node: Any, folders: Sequence[Path]) -> None:
     folders (a run id, a motor from the library) stay as they are.
     """
     if isinstance(node, BaseModel):
-        field = FILE_FIELDS.get(type(node))
-        if field and (value := getattr(node, field)):
-            candidates = ((folder / Path(value).expanduser()).resolve() for folder in folders)  # "../aero/x.json" even before the folder exists
-            if path := next((c for c in candidates if c.is_file()), None):
-                setattr(node, field, str(path))
+        for field in FILE_FIELDS.get(type(node), ()):
+            if value := getattr(node, field):
+                candidates = ((folder / Path(value).expanduser()).resolve() for folder in folders)  # "../aero/x.json" even before the folder exists
+                if path := next((c for c in candidates if c.is_file()), None):
+                    setattr(node, field, str(path))
         node = [getattr(node, name) for name in type(node).model_fields]
     elif isinstance(node, dict):
         node = list(node.values())

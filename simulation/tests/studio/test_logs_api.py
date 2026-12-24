@@ -1,5 +1,6 @@
 """Uploading flight logs and reading them back."""
 
+import json
 import math
 from urllib.parse import quote
 
@@ -8,6 +9,8 @@ import pytest
 from studio_support import HOSTILE
 
 from ember_sim.spec import CalibrationSpec
+from ember_sim.studio.example_log import ExampleLog
+from ember_sim.studio.routes import logs
 from ember_sim.sysid.ember_records import _SD_RECORD
 
 G0 = 9.80665
@@ -55,9 +58,10 @@ def test_what_is_uploaded_can_be_calibrated_with(client):
 def test_columns_chosen_by_hand(client):
     upload(client, "a.csv", "a,b,c\n" + "\n".join(f"{0.1 * k:.1f},{5 * max(k - 20, 0) ** 2 / 100:.3f},{k}" for k in range(80)))
     log = client.post("/api/logs/a.csv", json={}).json()
-    assert log["guesses"] == {} and log["signals"] == {} and "which column of a.csv is the time" in log["problem"]
+    assert log["guesses"] == {} and log["signals"] == {} and "which column of a.csv is the time" in log["problem"] and log["notes"]
     log = client.post("/api/logs/a.csv", json={"columns": {"time": "a", "altitude": "b"}, "time_offset": 2.0}).json()
     assert log["problem"] is None and log["liftoff"] == {"time": 2.0, "uncertainty": 0.0, "method": "as given"} and max(log["signals"]["altitude"]["value"]) == pytest.approx(174.05)
+    assert log["notes"] == [], "what was guessed no longer matters"
     assert "no column 'z'" in client.post("/api/logs/a.csv", json={"columns": {"time": "a", "altitude": "z"}}).json()["problem"]
 
 
@@ -71,6 +75,57 @@ def test_recordings_of_the_rocket(client):
     assert log["problem"] is None and log["liftoff"]["time"] == pytest.approx(2.0, abs=0.05) and "accelerometer" in log["liftoff"]["method"]
     assert set(log["columns"]) == set(log["signals"]) >= {"altitude", "specific_force.z", "omega.x", "gimbal_command.y"} and log["guesses"] == {} and log["preview"] == []
     assert math.isclose(max(log["signals"]["altitude"]["value"]), 120.0, rel_tol=0.02) and len(log["signals"]["altitude"]["time"]) <= 600
+
+
+def test_the_climb_gets_most_of_the_points(client):
+    """A plot of a flight under a large parachute would otherwise show the climb with a dozen of them."""
+    t = np.arange(0.0, 200.0, 0.05)
+    height = np.where(t < 12.0, np.maximum(0.5 * 40.0 * np.clip(t - 2.0, 0.0, 2.0) ** 2 + 80.0 * np.maximum(t - 4.0, 0.0) - 0.5 * G0 * np.maximum(t - 4.0, 0.0) ** 2, 0.0), 400.0 - 2.0 * (t - 12.0))
+    log = upload(client, "long.csv", "Time (s),Altitude (m)\n" + "".join(f"{a:.2f},{h:.2f}\n" for a, h in zip(t, height))).json()
+    time = np.array(log["signals"]["altitude"]["time"])
+    assert len(time) <= 600 and (time <= log["apogee"]).sum() == round(20.0 * log["apogee"]) + 1, "nothing of the climb is left out"
+    assert time[-1] == pytest.approx(199.95) and (np.diff(time) > 0.0).all()
+
+
+@pytest.fixture
+def example(monkeypatch):
+    """Logs without a flight; the one of ``test_example_log.py`` takes a simulator."""
+    def made(spec, base_dir=None):
+        label = json.dumps({"vehicle": spec.vehicle.name, "parameters": {"thrust_scale": 0.95}})
+        return ExampleLog(f"{spec.vehicle.name} simulated.csv", f"# ember.simulated: {label}\n{flight()}".encode())
+
+    monkeypatch.setattr(logs, "example_log", made)
+
+
+def test_an_example_is_kept_once_and_says_what_it_is(client, vehicle, example):
+    log = client.post("/api/logs/example", json={"vehicle": vehicle}).json()
+    assert log["id"] == "Test Rocket simulated.csv" and log["simulated"] == {"vehicle": "Test Rocket", "parameters": {"thrust_scale": 0.95}} and log["problem"] is None
+    assert client.post("/api/logs/example", json={"vehicle": vehicle}).json()["id"] == log["id"]
+    other = client.post("/api/logs/example", json={"vehicle": {**vehicle, "name": "Test"}}).json()
+    assert other["id"] == "Test simulated.csv" and upload(client).json()["simulated"] is None
+    assert {entry["id"]: entry["simulated"] and entry["simulated"]["vehicle"] for entry in client.get("/api/logs").json()} == {"Test Rocket simulated.csv": "Test Rocket", "Test simulated.csv": "Test", "flight 3.csv": None}
+
+
+def test_an_example_that_cannot_be_flown(client, vehicle, monkeypatch):
+    def made(spec, base_dir=None):
+        raise ValueError("Test Rocket does not leave the pad")
+
+    monkeypatch.setattr(logs, "example_log", made)
+    r = client.post("/api/logs/example", json={"vehicle": vehicle})
+    assert r.status_code == 422 and "does not leave the pad" in r.json()["detail"]
+    assert client.post("/api/logs/example", json={"vehicle": {"name": "x", "stages": 3}}).status_code == 422 and client.get("/api/logs").json() == []
+
+
+def test_a_deleted_log_can_be_found_in_the_trash(client, workspace):
+    log = upload(client).json()
+    assert client.delete(f"/api/logs/{quote(log['id'])}").json() == {"id": "flight 3.csv"}
+    assert client.get("/api/logs").json() == [] and not (workspace.root / log["path"]).exists()
+    assert [p.read_text() for p in workspace.root.rglob("*.csv")] == [flight(feet=True)]
+    assert client.delete("/api/logs/flight%203.csv").status_code == 404
+    (workspace.root / "secrets").write_text("x")
+    for name in filter(None, HOSTILE):
+        assert client.delete(f"/api/logs/{quote(name, safe='')}").status_code in (404, 405, 422)
+    assert (workspace.root / "secrets").exists()
 
 
 def test_what_is_no_log_is_refused(client):

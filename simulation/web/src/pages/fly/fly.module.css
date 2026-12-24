@@ -51,6 +51,16 @@
   flex: 1;
 }
 
+.corrections {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--s3);
+  align-items: start;
+  padding: 4px 0;
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+}
+
 .besideLabel {
   justify-self: start;
   margin-left: calc(40% + 2px);

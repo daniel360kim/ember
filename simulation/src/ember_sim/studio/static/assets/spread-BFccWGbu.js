@@ -1,0 +1,1 @@
+function e(e,t,n,r){let i=[],a=e=>e.sum/e.count;e.forEach((e,n)=>{for(i.push({sum:e-n*t,count:1});i.length>1&&a(i.at(-2))>a(i.at(-1));){let{sum:e,count:t}=i.pop(),n=i.at(-1);n.sum+=e,n.count+=t}});let o=e.length-1;return i.flatMap(e=>Array(e.count).fill(a(e))).map((e,i)=>Math.max(n+i*t,Math.min(r-(o-i)*t,e+i*t)))}export{e as t};

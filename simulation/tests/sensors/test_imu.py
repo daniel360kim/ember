@@ -127,15 +127,21 @@ def test_noise_density_and_bandwidth_are_those_of_the_data_sheet():
 
 
 def test_a_sample_is_noisy_and_the_mean_over_a_tick_is_not():
-    """RMS of a sample is density x sqrt(pi/2 bandwidth); the integrated angle walks with density x sqrt(t/2)."""
-    imu = Imu(rate=6660, gyro_bias_instability=0.0)
-    seen = noise_only(imu, nominal(4000, sensor_noise_scale=2.0), 40, dt=0.01)
-    sample = 2.0 * imu.gyro_noise_density * math.sqrt(math.pi / 2 * imu.bandwidth)
-    assert float(seen[-1].gyro.std()) == pytest.approx(math.hypot(sample, math.radians(2000) / 2**15 / math.sqrt(12)), rel=0.03)
-    angle = 0.01 * torch.stack([m.gyro_mean for m in seen]).sum(0)
-    assert float(angle.std()) == pytest.approx(2.0 * imu.gyro_noise_density * math.sqrt(0.4 / 2), rel=0.03)
-    speed = 0.01 * torch.stack([m.accel_mean for m in seen]).sum(0)[:, 0]
-    assert float(speed.std()) == pytest.approx(2.0 * imu.accel_noise_density * math.sqrt(0.4 / 2), rel=0.05)
+    """RMS of a sample is density x sqrt(pi/2 bandwidth); the integrated angle walks with density x sqrt(t/2).
+
+    The first is the limit of fast sampling. A filter that works on few samples per time constant lets less noise through:
+    of each second's ``rate`` / 2 hertz the share (1 - s) / (1 + s), where s is what is left of a step after one sample.
+    """
+    for imu, left in [(Imu(rate=66600, bandwidth=1440.0, gyro_bias_instability=0.0), 1.0), (Imu(gyro_bias_instability=0.0), 0.93)]:
+        seen = noise_only(imu, nominal(4000, sensor_noise_scale=2.0), 40, dt=0.01)
+        s = math.exp(-2 * math.pi * imu.bandwidth / imu.rate)
+        sample = 2.0 * imu.gyro_noise_density * math.sqrt(imu.rate / 2 * (1 - s) / (1 + s))
+        assert sample == pytest.approx(left * 2.0 * imu.gyro_noise_density * math.sqrt(math.pi / 2 * imu.bandwidth), rel=0.005)
+        assert float(seen[-1].gyro.std()) == pytest.approx(math.hypot(sample, math.radians(2000) / 2**15 / math.sqrt(12)), rel=0.02)
+        angle = 0.01 * torch.stack([m.gyro_mean for m in seen]).sum(0)
+        assert float(angle.std()) == pytest.approx(2.0 * imu.gyro_noise_density * math.sqrt(0.4 / 2), rel=0.03)
+        speed = 0.01 * torch.stack([m.accel_mean for m in seen]).sum(0)[:, 0]
+        assert float(speed.std()) == pytest.approx(2.0 * imu.accel_noise_density * math.sqrt(0.4 / 2), rel=0.05)
 
 
 def allan_deviation(rate: np.ndarray, m: int) -> float:

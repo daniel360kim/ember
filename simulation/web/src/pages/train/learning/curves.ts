@@ -1,10 +1,10 @@
 import type { AlgorithmSpec } from "../../../api/types";
 import type { LineSeries, Limit } from "../../../charts";
 import { MAIN_COLOR } from "../../../domain/overlay";
+import { timeSpent, type Figures, type TrainingResult } from "../../../domain/training";
 import { withAlpha } from "../../../lib/theme";
 import type { UnitMeta } from "../../../lib/units";
 import type { MetricsTable } from "../../../state/metrics";
-import { timeSpent, type Figures, type TrainingResult } from "../data";
 
 /** Learning curves: what is drawn of one training, or of several over each other. */
 

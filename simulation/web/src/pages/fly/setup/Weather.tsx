@@ -22,6 +22,8 @@ interface WeatherProps {
   onChange: (environment: EnvironmentSpec) => void;
   /** Height the rocket gets to, about, m. */
   top: number;
+  /** Leaves out gusts and turbulence: nobody knows those of a day that is over. */
+  steady?: boolean;
 }
 
 const SOURCES = [
@@ -31,7 +33,7 @@ const SOURCES = [
 ] as const;
 
 /** Air and wind: set by hand, forecast for a place and time, or measured by a balloon. */
-export function Weather({ schema, value, usual, errors, onChange, top }: WeatherProps) {
+export function Weather({ schema, value, usual, errors, onChange, top, steady = false }: WeatherProps) {
   const used = sourceOf(value);
   // Another tab may be open while there is nothing to fly with in it yet.
   const [visit, setVisit] = useState<{ tab: WeatherSource; used: WeatherSource } | null>(null);
@@ -59,11 +61,11 @@ export function Weather({ schema, value, usual, errors, onChange, top }: Weather
       {tab === "forecast" && <Forecast value={value} onChange={onChange} onLoaded={take} />}
       {tab === "sounding" && <Sounding value={value} onLoaded={take} />}
       {tab !== "hand" && (used === tab ? <Imported value={value} onChange={onChange} /> : <p className={styles.hint}>Nothing is loaded yet. The flight still uses {used === "hand" ? "the weather set by hand" : `the ${used}`}.</p>)}
-      <SchemaForm schema={schema} model="Turbulence" at="environment.turbulence" value={inEffect(value.turbulence)} defaults={inEffect(usual.turbulence)} errors={errors} omit={TURBULENCE_OMIT} labels={LABELS} widgets={WIDGETS} onChange={(turbulence) => onChange({ ...value, turbulence: switched(turbulence) })} />
+      {!steady && <SchemaForm schema={schema} model="Turbulence" at="environment.turbulence" value={inEffect(value.turbulence)} defaults={inEffect(usual.turbulence)} errors={errors} omit={TURBULENCE_OMIT} labels={LABELS} widgets={WIDGETS} onChange={(turbulence) => onChange({ ...value, turbulence: switched(turbulence) })} />}
       <Chart environment={value} top={top} />
       <Block title="Details" quiet defaultOpen={false}>
         {tab === "hand" && value.wind.model !== "none" && value.wind.model !== "constant" && <SchemaForm {...part("wind")} model="Wind" omit={SHEAR_OMIT[value.wind.model]} labels={LABELS} />}
-        <SchemaForm schema={schema} value={value} defaults={usual} model="EnvironmentSpec" at="environment" errors={rest} omit={REST_OMIT} labels={LABELS} onChange={(next) => onChange({ ...next, gusts: next.gusts.map(placed) })} />
+        <SchemaForm schema={schema} value={value} defaults={usual} model="EnvironmentSpec" at="environment" errors={rest} omit={steady ? STEADY_OMIT : REST_OMIT} labels={LABELS} onChange={(next) => onChange({ ...next, gusts: next.gusts.map(placed) })} />
         {tab === "hand" && <SchemaForm {...part("atmosphere")} model="Atmosphere" omit={value.atmosphere.model === "offset" ? AIR_OMIT : [...AIR_OMIT, ...MEASURED]} labels={LABELS} choices={CHOICES} widgets={WIDGETS} />}
       </Block>
       <Block title="Site" quiet meta={value.site.name} defaultOpen={false}>
@@ -81,6 +83,7 @@ const WIND_OMIT: Record<EnvironmentSpec["wind"]["model"], string[]> = { none: ["
 const SHEAR_OMIT = { power_law: [...WIND_LEAD, "roughness_length"], log: [...WIND_LEAD, "exponent"], profile: [...WIND_LEAD, ...SHEAR] };
 const TURBULENCE_OMIT = ["model", "sigma", "seed"];
 const REST_OMIT = ["site", "datetime", "atmosphere", "wind", "turbulence"];
+const STEADY_OMIT = [...REST_OMIT, "gusts"];
 const MEASURED = ["ground_temperature", "ground_pressure", "relative_humidity"];
 const AIR_OMIT = ["profile", "source"];
 

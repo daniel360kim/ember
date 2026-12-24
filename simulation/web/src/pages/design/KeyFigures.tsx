@@ -28,7 +28,9 @@ export function KeyFigures({ analysis, steered }: { analysis: Analysis; steered:
         <Readout label="CP" value={formatNumber(cp === null ? null : cp * mm, 4)} unit="mm" delta={delta(cp === null ? null : cp * mm, saved?.cp == null ? null : saved.cp * mm, 4)} stale={stale} hint="Centre of pressure at small angles of attack, from the tail" />
         <Readout
           label="Static margin" value={formatNumber(margin, 3)} unit="cal" delta={delta(margin, saved?.stability.loaded)} stale={stale} status={marginStatus(margin, steered)}
-          hint={steered ? "How far the CG lies ahead of the CP, in diameters. Negative is unstable; the gimbal has to overcome it." : "How far the CG lies ahead of the CP, in diameters. One to two is usual."}
+          hint={`How far the CG lies ahead of the CP, in diameters. ${steered ? "Negative is unstable; the gimbal has to overcome it." : "One to two is usual."}${
+            stability.doubt === null ? "" : ` Wind tunnels put the CP of similar rockets about ${formatNumber(stability.doubt, 2)} diameters from the computed one.`
+          }`}
         />
         <Readout label="Thrust / weight" value={formatNumber(ratio, 3)} delta={delta(ratio, saved?.thrust_to_weight)} stale={stale} status={ratio !== null && ratio < 1.2 ? "danger" : undefined} hint="Average thrust over weight on the pad" />
         {steering && (

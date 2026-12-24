@@ -37,6 +37,7 @@ test("messages of the server become sentences, with fields in words and names as
   expect(sentence("throat_diameter is too small, set unit_scale")).toBe("Throat diameter is too small, set unit scale");
   expect(sentence("'left_fin' is not in cad/my_rocket.step")).toBe("'left_fin' is not in cad/my_rocket.step");
   expect(sentence("bad.eng, line 1: no header")).toBe("bad.eng, line 1: no header");
+  expect(sentence("g++ failed: src/main.cpp:22: error: ‘g_policy’ was not declared")).toBe("g++ failed: src/main.cpp:22: error: ‘g_policy’ was not declared");
 });
 
 test("humanize knows our abbreviations and leaves other text alone", () => {

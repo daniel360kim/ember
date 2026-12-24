@@ -58,6 +58,15 @@ _MOST_TAIL_SUCTION = 0.35
 #: Reynolds number per metre at 60 m/s and sea level, for effects too small to deserve a table.
 _TYPICAL_REYNOLDS = 4.1e6
 
+#: Reynolds number of the distance from the tip at which the boundary layer of a smooth nose turns turbulent. On a slender
+#: cone flown below Mach 0.8 it was 2.7 to 4.2 million (NASA TP-1971), on two bodies in a quiet tunnel 3.0 to 4.3 million
+#: (NACA RM A56G17); second-hand.
+_TRANSITION = 3e6
+#: Speed of flight times grain of the surface over viscosity: below the first, paint leaves a laminar layer alone; above the
+#: second it has tripped it at the tip. In between the air at the top of the grain, a few centimetres behind the tip, passes
+#: the 250 to 600 at which grains do so (NACA TN 4363, NACA TR 1349; second-hand).
+_TRIPPING_GRAIN = (400.0, 1000.0)
+
 
 @dataclass
 class DragPart:
@@ -71,20 +80,20 @@ class DragPart:
     spin_radius: float = 0.0  # m, lever arm of friction against a spin; 0 for fins, whose lift does far more
 
 
-def skin_friction(reynolds, mach, roughness: float = 0.0, laminar: float = 0.0) -> np.ndarray:
-    """Mean skin-friction coefficient of a flat plate with an insulated wall.
+def skin_friction(reynolds, mach, roughness: float = 0.0) -> np.ndarray:
+    """Mean skin-friction coefficient of a flat plate with an insulated wall, turbulent from its front edge.
 
     Args:
         reynolds: on the plate length.
         roughness: equivalent sand grain over the plate length.
-        laminar: laminar fraction of the length, with Blasius's 1.328 / sqrt(Re).
     """
     re, m = np.maximum(np.asarray(reynolds, float), 10.0), np.asarray(mach, float)
-    cf = _turbulent(re, m, roughness)
-    if laminar > 0:
-        f = min(laminar, 1.0)
-        cf = cf - f * (_turbulent(f * re, m, roughness / f) - 1.328 / np.sqrt(f * re))
-    return np.maximum(cf, 1.328 / np.sqrt(re))  # below Re of about 1e4 the flow is laminar anyway
+    return np.maximum(_turbulent(re, m, roughness), laminar_friction(re))  # below Re of about 1e4 the flow is laminar anyway
+
+
+def laminar_friction(reynolds) -> np.ndarray:
+    """The same for a laminar layer (Blasius)."""
+    return 1.328 / np.sqrt(np.maximum(np.asarray(reynolds, float), 10.0))
 
 
 def _turbulent(reynolds: np.ndarray, mach: np.ndarray, roughness: float) -> np.ndarray:
@@ -232,20 +241,44 @@ def boattail(p: Profile, i: int, j: int, solved, mach: np.ndarray) -> tuple[np.n
     return (1.0 - apart) * attached + apart * base * lost, (1.0 - apart) * relief + apart
 
 
-def body_friction(g: VehicleGeometry, p: Profile, mach: np.ndarray, reynolds: np.ndarray, laminar: float) -> list[DragPart]:
+def laminar_run(p: Profile, roughness: float, reynolds: np.ndarray) -> np.ndarray:
+    """Distance from the tip (m) over which the boundary layer stays laminar, by Reynolds number per metre.
+
+    It ends at a Reynolds number, or sooner because the paint is rough, and at the latest where the nose does: at
+    the joint with the tube. The usual step there, 0.1 to 0.3 mm, trips the layer above 45 to 130 m/s (limits of the
+    X-21 programme, second-hand), and tubes carry seams, buttons and lugs. A smooth and closed one could stay
+    laminar to its end below 30 m/s, with a quarter of the friction.
+
+    So the drag coefficient of a painted rocket rises with speed: slow, its nose is laminar, and fast, the paint trips
+    the layer. From the slow to the fast half of their coasts the drag of five recorded rockets rises 6 +- 2 percent more
+    than with a layer that is turbulent from the tip, and 2 +- 2 percent more than with this one. No constant here
+    was chosen for that.
+    """
+    kind, first, last = _regions(p)[0]
+    if kind != 1 or p.r[first] > 0.05 * p.r[last]:      # no nose, or a blunt one
+        return np.zeros_like(reynolds)
+    smooth = 1.0 - smoothstep(np.log(reynolds * max(roughness, 1e-9)), *np.log(_TRIPPING_GRAIN))
+    return np.minimum(_TRANSITION / reynolds, p.x[last]) * smooth
+
+
+def body_friction(g: VehicleGeometry, p: Profile, mach: np.ndarray, reynolds: np.ndarray, laminar: float | None) -> list[DragPart]:
     """Friction of every body segment, each with its own roughness.
 
-    Form factor: Hoerner's supervelocity term (p. 6-16) and DATCOM's transverse curvature.
+    Form factor: Hoerner's supervelocity term (p. 6-16) and DATCOM's transverse curvature. ``laminar`` is the share
+    of the length ahead of transition, None to estimate it.
     """
     fineness = p.length / p.diameter
     form = 1.0 + 1.5 / fineness**1.5 + 0.0025 * fineness
+    foremost = max(g.segments, key=lambda s: float(s.z[-1]))
+    run = np.maximum(laminar_run(p, foremost.roughness, reynolds) if laminar is None else np.full_like(reynolds, laminar * p.length), 1e-6)
     parts = []
     for seg in g.segments:
         z, r = np.asarray(seg.z, float), np.asarray(seg.r, float)
         middle = 0.5 * (r[1:] + r[:-1])
         wetted = 2.0 * np.pi * middle * np.diff(z)
-        cf = skin_friction(reynolds[None, :] * p.length, mach[:, None], seg.roughness / p.length, laminar)
-        area = form * wetted.sum() * cf
+        ahead = wetted.sum() - np.interp(p.length - run, z, np.concatenate([[0.0], np.cumsum(wetted)]))
+        saved = skin_friction(reynolds * run, mach[:, None], seg.roughness / run) - laminar_friction(reynolds * run)
+        area = form * (wetted.sum() * skin_friction(reynolds * p.length, mach[:, None], seg.roughness / p.length) - ahead * saved)
         parts.append(DragPart(seg.name, "friction", area, area, spin_radius=float(np.sqrt(wetted @ middle**2 / wetted.sum()))))
     return parts
 
@@ -320,29 +353,32 @@ def fin_parts(fin: FinGeometry, mach: np.ndarray, reynolds: np.ndarray) -> list[
 def _edge_drag(fin: FinGeometry, area: float, mach: np.ndarray) -> np.ndarray:
     """Pressure drag area of a fin set with total planform ``area``, by its section.
 
-    Square leading edge: 0.4 of the stagnation pressure on a long plate, whose separation bubble
-    returns part of the face pressure (Hoerner p. 3-12, Fig. 22), 0.94 above Mach 1.2 (p. 18-14).
-    Round: none while subcritical, two thirds of the stagnation pressure above. Both follow
-    cos^2 of the sweep. Square trailing edge: Hoerner's 0.135 / C_fB^(1/3) with C_fB the
-    friction on the base area (p. 3-21), then the measured supersonic base pressure; a rounded
-    one is given half of it.
+    An edge feels only the flow normal to it, so a swept one reaches a given state at a higher Mach number,
+    and its drag follows cos^2 of the sweep. Square leading edge: 0.4 of the stagnation pressure on a long plate,
+    whose separation bubble returns part of the face pressure (Hoerner p. 3-12, Fig. 22), 0.94 above Mach 1.2
+    (p. 18-14). Round: two thirds of the stagnation pressure from Mach 1.4, and it begins at Mach 0.5, where the
+    flow around it turns supersonic: 0.2 at Mach 0.8, where a plate with a round nose had 0.1 to 0.4 (Tain and
+    Cumpsty, Proc. IMechE C 214, 2000, reduced second-hand).
+
+    Square trailing edge: Hoerner's 0.135 / C_fB^(1/3) with C_fB the friction on the base area (p. 3-21), then
+    the measured supersonic base pressure; a rounded one is given half of it.
     """
     chord, cos_sweep = mean_chord(fin.outline)
     ratio = fin.thickness / chord
     frontal = fin.count * fin.thickness * float(np.max(fin.outline[:, 1]))
-    cp0 = stagnation_cp(mach)
     if fin.section == "double_wedge":
         return area * thickness_wave_drag(ratio, 4.0, mach)
     if fin.section == "airfoil":  # never more than the round edge it is made of
-        return np.minimum(area * thickness_wave_drag(ratio, 7.5, mach), frontal * (2.0 / 3.0) * cp0)
+        return np.minimum(area * thickness_wave_drag(ratio, 7.5, mach), frontal * (2.0 / 3.0) * stagnation_cp(mach))
+    normal = mach * cos_sweep
     if fin.section == "square":
-        leading, share = (0.4 + 0.54 * smoothstep(mach, 0.8, 1.2)) * cp0, 1.0
+        leading, share = 0.4 + 0.54 * smoothstep(normal, 0.8, 1.2), 1.0
     else:
-        leading, share = (2.0 / 3.0) * smoothstep(mach, 0.75, 1.2) * cp0, 0.5
+        leading, share = (2.0 / 3.0) * smoothstep(normal, 0.5, 1.4), 0.5
     typical = skin_friction(_TYPICAL_REYNOLDS * chord, 0.0, fin.roughness / chord)
     slow = 0.135 / np.cbrt(2.0 * typical / ratio) * (1.0 + 1.08 * mach**2)
     trailing = np.where(mach < 0.95, np.minimum(slow, _EDGE_BASE[1][0]), _table(mach, _EDGE_BASE))
-    return frontal * (leading * cos_sweep**2 + share * trailing)
+    return frontal * (leading * stagnation_cp(normal) * cos_sweep**2 + share * trailing)
 
 
 def thickness_wave_drag(ratio: float, shape: float, mach: np.ndarray) -> np.ndarray:
@@ -382,8 +418,8 @@ def item_part(item: DragItem, mach: np.ndarray) -> DragPart:
     return DragPart(item.name, "pressure", area[:, None], area[:, None], tuple(item.lateral))
 
 
-def drag_parts(g: VehicleGeometry, p: Profile, solved, mach: np.ndarray, reynolds: np.ndarray, laminar: float = 0.0) -> tuple[list[DragPart], float]:
-    """All parts of the vehicle, and the base area (m^2). ``reynolds`` is per metre."""
+def drag_parts(g: VehicleGeometry, p: Profile, solved, mach: np.ndarray, reynolds: np.ndarray, laminar: float | None = None) -> tuple[list[DragPart], float]:
+    """All parts of the vehicle, and the base area (m^2). ``reynolds`` is per metre, ``laminar`` as in ``body_friction``."""
     pressure, relief = body_pressure(g, p, solved, mach)
     base, base_area = body_base(p, relief, mach, reynolds)
     parts = body_friction(g, p, mach, reynolds, laminar) + pressure + base

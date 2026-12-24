@@ -1,4 +1,6 @@
 import type { LoopAnalysis } from "../../../api/types";
+import { factorOf, instantAt, isWeak, MARGIN_LIST, marginAt, shortfall, toneOf } from "../../../domain/margins";
+import { moment, verdictOf } from "../../../domain/stability";
 import { formatNumber, sentence } from "../../../lib/format";
 import { displayUnit, unitLabel } from "../../../lib/units";
 import { useCursor } from "../../../playback";
@@ -9,9 +11,7 @@ import styles from "../control.module.css";
 import { setDesign, usePage, type Setup } from "../page";
 import { BodeChart, PoleChart, StepChart } from "./LoopCharts";
 import { MarginCharts } from "./MarginCharts";
-import { factorOf, instantAt, isWeak, MARGIN_LIST, marginAt, shortfall, toneOf } from "./margins";
 import { PhaseTable } from "./PhaseTable";
-import { moment, verdictOf } from "./verdict";
 
 /** Whether the loop is stable through the burn, by how much, and why it is not more. */
 export function StabilityView({ setup, drawn }: { setup: Setup; drawn: readonly Drawn[] }) {
@@ -37,14 +37,16 @@ export function StabilityView({ setup, drawn }: { setup: Setup; drawn: readonly 
 
 function VerdictBar({ analysis, setup }: { analysis: LoopAnalysis; setup: Setup }) {
   const { controller } = setup.design;
-  const { tone, title, text, remedy } = verdictOf(analysis, controller);
+  const { tone, title, text, caveat, remedy } = verdictOf(analysis, controller);
   return (
     <div className={styles.verdict}>
       <div>
         <StatusDot tone={tone}>
           <strong>{title}</strong>
         </StatusDot>
-        <p>{text}</p>
+        <p>
+          {text} {caveat}
+        </p>
       </div>
       {remedy && <Button onClick={() => setDesign(setup, { ...setup.design, controller: remedy.apply(controller) })}>{remedy.label}</Button>}
     </div>

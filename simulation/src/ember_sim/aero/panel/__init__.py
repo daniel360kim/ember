@@ -2,6 +2,6 @@
 
 from .database import panel_database
 from .solve import crossflow_slice, panel_solve
-from .system import PanelSystem
+from .system import PanelSystem, require_covered
 
-__all__ = ["PanelSystem", "crossflow_slice", "panel_database", "panel_solve"]
+__all__ = ["PanelSystem", "crossflow_slice", "panel_database", "panel_solve", "require_covered"]

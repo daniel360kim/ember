@@ -1,0 +1,20 @@
+# Which fins take the Sparrow highest, and still keep it stable? A search over their span, root chord and sweep in some minutes.
+#
+#     ember optimize configs/studies/sparrow-fins.yaml
+#
+# Every design is built from scratch and flies the nominal flight. The best one ends up as a vehicle file among the results of
+# the run, next to designs.json with all that were tried and with what each limit costs. All values are in SI units.
+name: sparrow fins
+vehicle: sparrow
+environment:
+  site: {name: sod farm, latitude_deg: 40.0, elevation: 50}
+  wind: {model: power_law, speed: 3.0, from_deg: 270}
+launch: {mode: rail, rail_length: 1.8, elevation_deg: 85, azimuth_deg: 270}
+objective: maximize_apogee          # or target_apogee with a `target`, minimize_mass, minimize_drift
+variables:
+  - {path: stages.0.parts.0.span, low: 0.03, high: 0.09}
+  - {path: stages.0.parts.0.root_chord, low: 0.045, high: 0.13}
+  - {path: stages.0.parts.0.sweep, low: 0.0, high: 0.09}
+constraints:
+  - {metric: min_stability, low: 1.5}         # diameters, at every instant from the rail or rod to the top
+  - {metric: rail_exit_speed, low: 14.0}      # so that the fins have something to work with

@@ -118,6 +118,7 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--force", action="store_true", help="replace the files of an earlier export")
 
     command("doctor", "check the installation and say how to get what is missing", _doctor)
+    command("verify", "fly cases with known answers and compare, which takes about a minute", _verify)
     return parser
 
 
@@ -387,7 +388,8 @@ def _vehicle_info(args: argparse.Namespace) -> int:
         ["mass", f"{a['mass']['total']:.4g} kg, {a['mass']['propellant']:.4g} kg of it propellant"],
         ["centre of gravity", f"{a['cg']['loaded']:.4g} m from the tail, {a['cg']['empty']:.4g} m after burnout"],
         ["centre of pressure", f"{a['cp']:.4g} m from the tail"],
-        ["static margin", f"{a['stability']['loaded']:.3g} calibres, {a['stability']['empty']:.3g} after burnout"],
+        ["static margin", f"{a['stability']['loaded']:.3g} calibres, {a['stability']['empty']:.3g} after burnout"
+                          + (f"; uncertain by about {a['stability']['doubt']:.2g}" if a["stability"]["doubt"] else "")],
         ["thrust to weight", "no motor is lit at launch" if a["thrust_to_weight"] is None else f"{a['thrust_to_weight']:.3g}"],
     ])
     if a["motors"]:
@@ -504,6 +506,27 @@ def _doctor(args: argparse.Namespace) -> int:
     return 0
 
 
+def _verify(args: argparse.Namespace) -> int:
+    from .studio.threads import use_one_core
+
+    use_one_core()  # before the next imports, which load numpy
+    from .loading import loading
+
+    with loading():
+        from .validation.selfcheck import run_checks
+    differ = total = 0
+    for check in run_checks():
+        verdict = f"same in {check.digits} digits" if check.passed else f"DIFFERS by {check.difference:.2g} of it"
+        print(f"{check.name:<50} {check.known:>12.7g} {check.unit:<6} {verdict:<20} {check.because}", flush=True)
+        total, differ = total + 1, differ + (not check.passed)
+    from .deploy.native import find_compiler
+
+    if find_compiler() is None:
+        print("\nThere is no C++ compiler, so flights do without native code, and it could not be checked. 'ember doctor' says how to get one.")
+    print(f"\n{differ} of {total} differ. This installation does not compute what it should." if differ else f"\nAll {total} agree.")
+    return int(differ > 0)
+
+
 # --- output --------------------------------------------------------------------------------
 
 
@@ -536,6 +559,7 @@ _UNITS = {
     **dict.fromkeys(["max_tilt", "max_alpha"], ("deg", math.pi / 180)),
     **dict.fromkeys(["min_stability", "max_stability"], ("calibers", 1.0)),
     "max_acceleration": ("m/s^2", 1.0), "max_dynamic_pressure": ("Pa", 1.0), "success_rate": ("%", 0.01), "at_least": ("%", 0.01),
+    **dict.fromkeys(["cp", "built-in cp"], ("m", 1.0)),
 }
 
 

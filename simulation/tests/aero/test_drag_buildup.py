@@ -7,7 +7,7 @@ from test_model_shapes import INCH, basic_finner, fin_set, model_rocket, nose_ra
 
 from ember_sim.aero import drag_breakdown, flow, stability_breakdown, static_coefficients
 from ember_sim.aero.build import build_aero
-from ember_sim.aero.drag import boattail, skin_friction
+from ember_sim.aero.drag import boattail, laminar_friction, skin_friction
 from ember_sim.aero.body import body_aero
 from ember_sim.geometry.model import BodySegment, DragItem, VehicleGeometry
 from ember_sim.spec.vehicle import AeroOptions
@@ -28,10 +28,41 @@ def test_smooth_turbulent_plate(reynolds):
 
 
 def test_laminar_plate():
-    assert skin_friction(1e6, 0.0, laminar=1.0) == pytest.approx(1.328e-3, rel=1e-6)
+    assert laminar_friction(1e6) == pytest.approx(1.328e-3, rel=1e-6)
     assert skin_friction(3e3, 0.0) == pytest.approx(1.328 / np.sqrt(3e3)), "too slow for turbulence"
-    turbulent, mixed = skin_friction(1e6, 0.0), skin_friction(1e6, 0.0, laminar=0.3)
-    assert 1.328e-3 < mixed < turbulent
+
+
+def small_body(**options) -> float:
+    """Axial force coefficient of a 22 mm ogive-cylinder, 7 diameters long, at 58 m/s."""
+    g = rocket(0.044, 0.022, 0.110, roughness=1e-6)
+    return float(static_coefficients(build_aero(g, AeroOptions(**options)), 0.17, 0.0, reynolds=8.3e4)["ca"])
+
+
+def test_a_small_body_held_by_magnets():
+    """Total drag without any support, on a scale of model rockets: 0.26 smooth and 0.29 with a trip wire (R. I. Henderson,
+    thesis, Southampton, 1976, second-hand). The nose, not given there, is taken as that of the Army-Navy spinner."""
+    assert small_body() == pytest.approx(0.26, abs=0.01)
+    assert small_body(laminar_fraction=0.0) == pytest.approx(0.29, abs=0.015)
+
+
+def test_laminar_flow_ends_at_a_fraction_or_with_speed_and_paint():
+    """All laminar is Blasius's friction on the whole skin. Left to itself the layer is laminar on a smooth nose, as far as the
+    joint with the tube, and shorter the faster the rocket is; rough paint trips it at the tip."""
+    def friction(speed, roughness=1e-6, **options):
+        g = rocket(0.5, 0.1, 1.5, roughness=roughness)
+        return sum(of(drag_breakdown(build_aero(g, AeroOptions(**options)), speed / 340.294), n, "friction")[0] for n in ("nose", "tube"))
+
+    g = rocket(0.5, 0.1, 1.5)
+    skin = sum(np.trapezoid(2.0 * np.pi * s.r, s.z) for s in g.segments) / g.ref_area
+    form = 1.0 + 1.5 / 20.0**1.5 + 0.0025 * 20.0
+    assert friction(60.0, laminar_fraction=1.0) == pytest.approx(form * skin * 1.328 / np.sqrt(2.0 * 60.0 / 1.4607e-5), rel=0.01)
+
+    def saved(speed, roughness=1e-6):
+        return 1.0 - friction(speed, roughness) / friction(speed, roughness, laminar_fraction=0.0)
+
+    assert 0.15 < saved(60.0) < 0.19, "the nose is 19 percent of the skin and has a quarter of the friction there"
+    assert saved(60.0) > saved(120.0) > saved(240.0) > 0.01
+    assert saved(60.0, 60e-6) > 0.1 and saved(250.0, 60e-6) == pytest.approx(0.0, abs=1e-3)
 
 
 def rough_plate(reynolds: float, grain: float) -> float:
@@ -224,10 +255,23 @@ def test_breakdown_adds_up():
 # -- whole vehicles ----------------------------------------------------------------------------
 
 
+def test_stoney_free_flight_models():
+    """Zero-lift drag of three bodies with a long nose, three thin swept fins and a flat base, flown from a helium gun
+    (W. E. Stoney, NACA RM L53I01, second-hand). The section of the fins is not known here. Polished as they were, their
+    fins may have been laminar too, which would explain most of what the model has too much."""
+    d, mach = 1.5 * INCH, np.array([0.8, 0.9, 1.0, 1.1, 1.2])
+    flown = {8.91: [0.250, 0.249, 0.338, 0.350, 0.337], 10.63: [0.273, 0.270, 0.336, 0.368, 0.356], 12.13: [0.283, 0.277, 0.345, 0.373, 0.361]}
+    chord, span = 1.85 * INCH, 1.75 * INCH
+    fins = fin_set(3, chord, chord, span, span, d / 2, thickness=0.05 * INCH, section="rounded", roughness=2e-6)
+    error = [static_coefficients(build_aero(rocket(7.13 * d, d, (length - 7.13) * d, [fins], shape="parabolic", parameter=1.0, roughness=2e-6)),
+                                 mach, 0.0, reynolds=2.3e7 * mach * d)["ca"] / cd - 1.0 for length, cd in flown.items()]
+    assert 0.0 < np.min(error) and np.max(error) < 0.25
+
+
 def test_hart_free_flight_model():
     """Zero-lift drag of a fineness-11 finned body flown without a sting (R. G. Hart, as cited for
-    base drag in the reference files; second-hand). Its boundary layer was partly laminar, so a
-    fully turbulent estimate should come out a little high. OpenRocket reads 19 to 39 percent high."""
+    base drag in the reference files; second-hand). Its boundary layer was partly laminar. On the steep rise at
+    Mach 1 his error in Mach number, 0.01, is worth 5 percent. OpenRocket reads 19 to 39 percent high."""
     d = 5.0 * INCH
     fins = fin_set(4, 8.38 * INCH, 1.38 * INCH, 7.0 * INCH, 7.0 * INCH, d / 2, ahead=0.24 * INCH, thickness=0.091 * INCH, section="rounded",
                    roughness=2e-6)
@@ -235,17 +279,19 @@ def test_hart_free_flight_model():
     mach, measured = np.array([0.8, 0.9, 1.0, 1.1, 1.2]), np.array([0.333, 0.346, 0.473, 0.487, 0.453])
     reynolds = np.array([20e6, 23e6, 26e6, 29e6, 32e6]) / (55.06 / 5.0)
     ours = static_coefficients(model, mach, 0.0, reynolds=reynolds)["ca"]
-    np.testing.assert_allclose(ours, measured, rtol=0.16)
-    assert ours[:3] == pytest.approx(measured[:3], rel=0.05)
+    np.testing.assert_allclose(ours, measured, rtol=0.10)
+    assert ours[:2] == pytest.approx(measured[:2], rel=0.03)
 
 
 def test_calisto_against_rasaero():
     """Power-off curve shipped with RocketPy (data/rockets/calisto, MIT), computed with RASAero II.
-    That code uses the base drag 0.12 + 0.13 M^2, higher than sting-free tests from Mach 0.7 to 1."""
+    That code uses the base drag 0.12 + 0.13 M^2, higher than sting-free tests from Mach 0.7 to 1. Where it put
+    the transition is not known; here the layer is turbulent from the tip. At Mach 1.1 and 1.2 it is a fifth
+    higher, as OpenRocket is; the flights above side with this model."""
     fins = fin_set(4, 0.12, 0.04, 0.1, 0.08, 0.0635, ahead=0.084, thickness=0.003, roughness=0.0)
-    model = build_aero(rocket(0.5583, 0.127, 1.9147, [fins], shape="haack", boattail=(0.06, 0.087), roughness=0.0))
+    model = build_aero(rocket(0.5583, 0.127, 1.9147, [fins], shape="haack", boattail=(0.06, 0.087), roughness=0.0), AeroOptions(laminar_fraction=0.0))
     curve = {0.1: 0.4019, 0.2: 0.3882, 0.3: 0.3815, 0.5: 0.3812, 0.7: 0.4060, 0.9: 0.4570, 1.0: 0.6274, 1.1: 0.7123, 1.2: 0.6837,
              1.5: 0.5991, 1.8: 0.5390, 2.0: 0.5119}
-    ours = static_coefficients(model, np.array(list(curve)), 0.0)["ca"]
-    np.testing.assert_allclose(ours, list(curve.values()), rtol=0.17)
-    assert np.mean(ours / np.array(list(curve.values())) - 1.0) == pytest.approx(0.0, abs=0.08)
+    mach, theirs = np.array(list(curve.items())).T
+    ratio = static_coefficients(model, mach, 0.0)["ca"] / theirs
+    assert np.abs(ratio[mach <= 0.5] - 1.0).max() < 0.08 and 0.79 < ratio.min() < ratio.max() < 1.08

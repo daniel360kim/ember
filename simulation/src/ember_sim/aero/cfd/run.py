@@ -54,7 +54,7 @@ class FlowSolver(Protocol):
     residual: float
     friction_resolved: bool
     base: Literal["solved", "doubtful", "covered"]      # whether the pressure on the base is there, and to be trusted
-    warnings: list[str]
+    notes: list[str]            # what the method leaves out of every flow like this one
 
     def advance(self) -> None: ...
 
@@ -65,7 +65,13 @@ class FlowSolver(Protocol):
 
 
 class _Windows:
-    """Means over consecutive stretches of a run; a run has settled when two of them agree."""
+    """Means over consecutive stretches of a run. It has settled when little changes from one to the next and little is to come.
+
+    Slow flows settle slowly: at Mach 0.1 a window may change by two percent when ten are still to come. Changes that shrink
+    by a factor r from window to window add up to r / (1 - r) times the last one.
+    """
+
+    _SLOWEST = 0.9              # largest r believed; tiny changes do not shrink, they tremble
 
     def __init__(self, length: int, tolerance: float):
         self._length, self._tolerance = length, tolerance
@@ -74,7 +80,7 @@ class _Windows:
         self._means: list[tuple[np.ndarray, np.ndarray, np.ndarray]] = []       # surface, loads, their spread
 
     def add(self, surface: np.ndarray, loads: np.ndarray) -> bool:
-        """True when the last two complete windows have the same mean loads."""
+        """True when a window is complete and the mean loads are where they will stay."""
         self._sum = self._sum + surface
         self._loads.append(loads)
         if len(self._loads) < self._length:
@@ -82,9 +88,10 @@ class _Windows:
         self._close()
         if len(self._means) < 3:
             return False                                                        # the first one is the start-up
-        before, now = self._means[-2][1], self._means[-1][1]
-        scale = np.maximum(np.abs(now), [0.05, 0.05, 0.1])
-        return bool((np.abs(now - before) <= self._tolerance * scale).all())
+        earlier, before, now = (means[1] for means in self._means[-3:])
+        last, scale = now - before, np.maximum(np.abs(now), [0.05, 0.05, 0.1])
+        shrink = np.divide(last, before - earlier, out=np.zeros(3), where=before != earlier).clip(0.0, self._SLOWEST)
+        return bool((np.abs(last) * np.maximum(1.0, shrink / (1.0 - shrink)) <= self._tolerance * scale).all())
 
     def _close(self) -> None:
         loads = np.array(self._loads)
@@ -110,9 +117,10 @@ def run_cfd(g: VehicleGeometry | TriMesh, case: CfdCase, progress: Progress | No
 
     ``ca_parts`` splits the axial force into "pressure" on the front and the sides, "base", "friction"
     and, if fins are too thin for the grid, "edges". All but the first are estimates of the
-    engineering model unless the boundary layer is resolved (see ``forces``). The axial force of a bare
-    mesh with a flat base is NaN in the Euler solver, which has no say on the base.
-    ``info["warnings"]`` says what the numbers are worth.
+    engineering model unless the boundary layer is resolved (see ``forces``); ``info["estimated"]`` names
+    them. The axial force of a bare mesh with a flat base is NaN in the Euler solver, which has no say on the base.
+    ``info["warnings"]`` holds what speaks against the numbers, ``info["notes"]`` what the method does
+    without in general.
 
     Raises ``MemoryError`` before starting if the grid does not fit, and ``ArithmeticError`` if the solution
     diverges.
@@ -170,24 +178,25 @@ def _loads(problem: Problem, solver: FlowSolver) -> forces.WallLoads:
     return forces.WallLoads(point, area, problem.reference, symmetric=problem.symmetric, parts=parts, known=known)
 
 
-def _doubts(problem: Problem, solver: FlowSolver, loads: forces.WallLoads, cp: np.ndarray) -> list[str]:
+def _doubts(problem: Problem, solver: FlowSolver, loads: forces.WallLoads, cp: np.ndarray) -> dict[str, list[str]]:
     """What the user should know about the numbers."""
-    case, out = problem.case, list(solver.warnings)
+    case, warnings, notes = problem.case, [], list(solver.notes)
     if case.cells_per_diameter < QUALITATIVE:
-        out.insert(0, f"{case.cells_per_diameter} cells across the body: forces are qualitative below {QUALITATIVE}")
+        warnings.append(f"{case.cells_per_diameter} cells across the body: forces are qualitative below {QUALITATIVE}")
     for name, value in loads.known.items():
         if np.isnan(value):
-            out.append("the axial force is unknown, because the drag of the base comes from the engineering model, which needs a vehicle and not a bare mesh")
+            warnings.append("the axial force is unknown, because the drag of the base comes from the engineering model, which needs a vehicle and not a bare mesh")
         elif loads.parts[name].any():
-            out.append(f"the pressure on the {_UNRESOLVED[name]} is not to be trusted at this resolution; its axial force coefficient of "
-                       f"{loads.computed(name, cp):.3f} is replaced by {value:.3f} from the engineering model")
+            notes.append(f"the pressure on the {_UNRESOLVED[name]} is not to be trusted at this resolution; its axial force coefficient of "
+                         f"{loads.computed(name, cp):.3f} is replaced by {value:.3f} from the engineering model")
     if solver.base == "doubtful" and "base" not in loads.known:
-        out.append(f"the axial force coefficient of {loads.computed('base', cp):.3f} on the base is a guess: the layer of air that sets it is not "
-                   "resolved, and the engineering model knows it only for vehicles that meet the air nose first")
+        warnings.append(f"the axial force coefficient of {loads.computed('base', cp):.3f} on the base is a guess: the layer of air that sets it is not "
+                        "resolved, and the engineering model knows it only for vehicles that meet the air nose first")
     if case.alpha > _ATTACHED and not solver.friction_resolved:
-        out.append(f"at {np.degrees(case.alpha):.0f} deg the flow separates from the smooth sides of a real body, "
-                   "which this solution leaves to numerical errors")
-    return out
+        warnings.append(f"at {np.degrees(case.alpha):.0f} deg the flow separates from the smooth sides of a real body, "
+                        "which this solution leaves to numerical errors")
+    estimated = [name for name, value in loads.known.items() if np.isfinite(value)] + ["friction"] * (not solver.friction_resolved)
+    return {"warnings": warnings, "notes": notes, "estimated": estimated}
 
 
 def _solution(problem: Problem, solver: FlowSolver, loads: forces.WallLoads, surface: np.ndarray) -> FlowSolution:
@@ -211,7 +220,7 @@ def _solution(problem: Problem, solver: FlowSolver, loads: forces.WallLoads, sur
         reynolds=reference.reynolds * problem.width, ca_parts=parts,
         mesh=TriMesh(shown.vertices @ problem.turn.T, shown.faces, shown.groups), cp=face_cp, slices=slices,
         info={"cells": solver.cells, "cells_per_diameter": case.cells_per_diameter, "symmetric": problem.symmetric, "device": str(problem.device),
-              "friction_resolved": solver.friction_resolved, "warnings": _doubts(problem, solver, loads, cp)})
+              "friction_resolved": solver.friction_resolved, **_doubts(problem, solver, loads, cp)})
 
 
 def _whole(point: np.ndarray, area: np.ndarray, symmetric: bool) -> tuple[np.ndarray, np.ndarray]:

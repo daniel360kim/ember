@@ -9,8 +9,8 @@ export interface AeroOptions {
   cp_override: number | null;
   /** Force the zero-lift drag coefficient (testing only) */
   cd_override: number | null;
-  /** Fraction of the body length with laminar flow */
-  laminar_fraction: number;
+  /** Fraction of the body length with laminar flow; blank estimates it from speed and finish, 0 is turbulent from the tip */
+  laminar_fraction: number | null;
 }
 
 /** Solve the flow around a vehicle at a grid of conditions. */
@@ -19,7 +19,7 @@ export interface AeroRunSpec {
   name: string;
   /** Vehicle file or an inline definition */
   vehicle: string | VehicleSpec;
-  /** Panel method, built-in lattice-Boltzmann (low speed) or Euler (transonic up), 'auto' picks the built-in one by Mach, or external SU2 */
+  /** Panel method, built-in CFD ('auto' is the Euler solver, lattice Boltzmann an alternative up to Mach 0.3), or external SU2 */
   solver: "panel" | "lbm" | "euler" | "auto" | "su2_axisymmetric" | "su2_3d";
   /** Mach numbers */
   machs: number[];
@@ -29,8 +29,6 @@ export interface AeroRunSpec {
   phis_deg: number[];
   /** Altitude, sets the Reynolds number [m] */
   altitude: number;
-  /** Exhaust fills the nozzle area of the base */
-  power_on: boolean;
   /** Built-in CFD resolution across the body */
   cells_per_diameter: number;
   /** Iteration limit; blank uses the solver's default */
@@ -38,7 +36,9 @@ export interface AeroRunSpec {
   /** Panel-method surface resolution */
   panels: number;
   /** SU2 model */
-  turbulence: "sa" | "sst" | "euler";
+  turbulence: "sst" | "sa" | "euler";
+  /** SU2 mesh; 2 halves every cell along the skin and in the wake */
+  refine: number;
   /** SU2 MPI ranks */
   ranks: number;
   /** torch device for the built-in solvers; blank picks cuda when present */
@@ -443,6 +443,8 @@ export interface FirmwareSpec {
   ki: number;
   /** CMD_PID_SET derivative gain [s] */
   kd: number;
+  /** Trained policy on board, which steers in place of the PID: a run id, or path to a .pt checkpoint. It flies as the C++ code that an export writes */
+  policy: string | null;
   /** The state machine opens the recovery devices that the vehicle opens at the apogee; otherwise they open as the vehicle file says, and the flight computer is followed until burnout */
   opens_parachute: boolean;
 }
@@ -891,7 +893,7 @@ export interface NoseCone {
   type: "nose_cone";
   /** Profile family */
   shape: "conical" | "ogive" | "elliptical" | "power" | "parabolic" | "haack";
-  /** Ogive: 1 tangent, <1 secant. Power: exponent. Parabolic: K'. Haack: C (0 von Karman, 0.333 LV-Haack). Blank uses 1, 0.5, 1, 0 */
+  /** Ogive: 1 tangent, <1 secant. Power: exponent, from 0.1. Parabolic: K'. Haack: C (0 von Karman, 0.333 LV-Haack). Blank uses 1, 0.5, 1, 0 */
   shape_param: number | null;
   /** Exposed length [m] */
   length: number;

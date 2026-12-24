@@ -5,7 +5,7 @@ import { SchemaForm, type WidgetProps, type Widgets } from "../../../form";
 import { cx } from "../../../lib/dom";
 import { formatNumber } from "../../../lib/format";
 import { Notice, tip } from "../../../ui";
-import { ACTIONS, FEATURES, sizeProblem, type Feature } from "../network";
+import { ACTIONS, FEATURES, sizeProblem, type Feature } from "../../../domain/network";
 import styles from "../train.module.css";
 import { AdviceNotice } from "./AdviceNotice";
 import type { PartOfSetup } from "./Task";

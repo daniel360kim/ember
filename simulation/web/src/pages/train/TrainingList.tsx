@@ -1,8 +1,7 @@
 import type { RunInfo } from "../../api/types";
 import { RunList } from "../../domain/RunList";
+import { costText, percentText, resultOf } from "../../domain/training";
 import { formatNumber } from "../../lib/format";
-import { resultOf } from "./data";
-import { costText, percentText } from "./words";
 
 /** Trainings of this workspace, to open or to lay their curves over those on screen. */
 export function TrainingList({ run }: { run: string | null }) {

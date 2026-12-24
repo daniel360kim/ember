@@ -59,6 +59,8 @@ interface Hit {
 const NONE: never[] = [];
 /** How close the pointer has to come to a point, px. */
 const REACH = 18;
+/** px at the top of the plot that the name of its y axis takes. */
+const LABEL = 20;
 
 /** Points in a plane. The nearest point answers the pointer, so nobody has to hit a dot exactly. */
 export function ScatterChart(props: ScatterChartProps) {
@@ -84,7 +86,8 @@ export function ScatterChart(props: ScatterChartProps) {
       if (z) return z;
       const x = padded(e.x[0], e.x[1], false) as [number, number];
       const y = padded(e.y[0], e.y[1], false) as [number, number];
-      if (!same || !self.bbox?.width) return { x, y };
+      if (!self.bbox?.width) return { x, y };
+      if (!same) return { x, y: [y[0], y[1] + ((y[1] - y[0]) * LABEL) / Math.max(2 * LABEL, self.bbox.height / devicePixelRatio - LABEL)] };
       // Widen the axis that has pixels to spare.
       const perPixel = Math.max((x[1] - x[0]) / self.bbox.width, (y[1] - y[0]) / self.bbox.height);
       const widen = ([a, b]: [number, number], pixels: number): [number, number] => [(a + b - perPixel * pixels) / 2, (a + b + perPixel * pixels) / 2];

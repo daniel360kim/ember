@@ -66,8 +66,9 @@ class InertialSensor(nn.Module):
         constant = lambda v: torch.tensor([v], dtype=torch.float64)  # noqa: E731
         full_scale = constant([math.radians(spec.gyro_range_dps)] * 3 + [spec.accel_range_g * G0] * 3)
         step = full_scale / 2 ** (spec.bits - 1)
-        # RMS behind a first-order low-pass: its noise bandwidth is pi/2 times the corner frequency.
-        rms = constant([spec.gyro_noise_density] * 3 + [spec.accel_noise_density] * 3) * math.sqrt(math.pi / 2 * spec.bandwidth)
+        # A data sheet gives the density well inside the bandwidth, and that alone decides the mean over a time dt, which is
+        # far longer than the filter: density / sqrt(2 dt). The RMS of a sample follows from it.
+        rms = constant([spec.gyro_noise_density] * 3 + [spec.accel_noise_density] * 3) / (math.sqrt(2 * dt) * self.filter.mean_rms)
         self.register_buffer("full_scale", full_scale)
         self.register_buffer("step", step)
         self.register_buffer("rms", rms)

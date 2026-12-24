@@ -98,6 +98,6 @@ function useCheckpointChoices(): Choices {
   return useMemo(() => {
     const runs = JSON.parse(listed) as [string, string, string][];
     const options = runs.map(([id, name, created]) => ({ value: id, label: name, hint: formatAgo(created) }));
-    return { "PolicySpec.checkpoint": options, "TrainingSpec.init_from": options };
+    return { "PolicySpec.checkpoint": options, "FirmwareSpec.policy": options, "TrainingSpec.init_from": options };
   }, [listed]);
 }

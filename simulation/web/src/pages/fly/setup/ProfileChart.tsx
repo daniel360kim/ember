@@ -62,7 +62,7 @@ function Reading({ name, text, color }: { name: string; text: string; color?: st
 function Panels({ width, rows, top, height }: { width: number; rows: AirReading[]; top: number; height: number | null }) {
   const each = (width - LEFT - 2 * GAP) / 3;
   const y = (h: number) => 4 + HEIGHT * (1 - h / top);
-  const [unit, metres] = top < 2000 ? ["m", 1] : ["km", 1000];
+  const [unit, metres] = top < 1000 ? ["m", 1] : ["km", 1000];
   const strongest = Math.max(4, ...rows.map((r) => r.wind + r.sigma)) * 1.05;
   const span = (values: number[], least: number): [number, number] => {
     const [min, max] = [Math.min(...values), Math.max(...values)];

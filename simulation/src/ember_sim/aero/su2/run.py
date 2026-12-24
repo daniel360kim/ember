@@ -29,7 +29,21 @@ from .output import failure, read_history, read_solution, write_solution
 from .problem import Problem, prepare
 from .restart import start_fields
 
-Progress = Callable[[float, str], None]
+
+@dataclass(frozen=True)
+class Su2Progress:
+    """State of a case that is being solved, for live plots."""
+
+    case: Su2Case
+    fraction: float             # of the iterations allowed, 0 to 1
+    steps: int
+    residual: float             # of mass conservation
+    ca: float
+    cn: float | None            # not computed for a body flying straight
+    cm: float | None
+
+
+Progress = Callable[[Su2Progress], None]
 ShouldStop = Callable[[], bool]
 
 _POLL = 1.0                 # s between looks at a running solver
@@ -38,6 +52,7 @@ _LAST = 10.0                # s between the last request and force
 _WINDOW = 100               # iterations over which forces must have settled
 _SETTLED = 0.005            # largest change of a coefficient over the window, relative
 _RESIDUAL_DROP = 2.0        # orders of magnitude below the residual of an impulsive start
+_FLOOR_DROP = 1.5           # the same for a residual that has stopped falling while the forces stand still
 _DEEP = 5.0                 # with a residual this far down, a shorter window is enough
 _DEEP_WINDOW = 30
 _STALLED = 0.2              # a residual that fell less than this over two windows has reached its floor
@@ -60,7 +75,7 @@ def run_su2(g: VehicleGeometry, case: Su2Case, workdir: str | Path, progress: Pr
         case: flight condition, geometry treatment and turbulence model.
         workdir: files are kept here. Calling again with the same directory continues an unfinished
             run and returns a finished one at once.
-        progress: called with a fraction from 0 to 1 and a line of text.
+        progress: called every second or so while SU2 iterates.
         should_stop: asked every second. When it says yes, SU2 saves its state and the unfinished
             solution is returned with ``info["stopped"]`` set. :class:`Su2Stopped` is raised if there
             is none yet.
@@ -175,16 +190,21 @@ class _CaseFolder:
     def iterations(self) -> int:
         return len(self.history()["residual"])
 
+    def _last_cfl(self) -> float | None:
+        """CFL number at the end of the last part."""
+        values = read_history(self.folder / f"history-{self.state.parts}.csv").get("Avg CFL", ())
+        return float(values[-1]) if len(values) else None
+
     # -- running ----------------------------------------------------------------------
 
     def advance(self, su2: Su2Installation, limit: int, progress: Progress | None, should_stop: ShouldStop | None, start_from: str | Path | None) -> bool:
         """Run SU2 until it converges, reaches the limit or is stopped; True if it was stopped."""
         earlier = self.history()
         before = len(earlier["residual"])
-        start = self._start_file(start_from)
+        start, reached = self._start_file(start_from), self._last_cfl()
         self.state.parts += 1
         part = self.state.parts
-        config = self._config(self.problem, self.case, limit - before, careful=self.state.careful, history=f"history-{part}", start=start)
+        config = self._config(self.problem, self.case, limit - before, careful=self.state.careful, history=f"history-{part}", start=start, cfl=reached)
         (self.folder / "case.cfg").write_text(config, encoding="ascii")
         self.save_state()
 
@@ -197,7 +217,8 @@ class _CaseFolder:
                 self.state.reference_residual = float(h["residual"][0])
             k = before + len(h["residual"])
             if progress is not None:
-                progress(min(k / limit, 1.0), f"{self.case.label}: iteration {k}, residual {h['residual'][-1]:.2f}, axial force {h['ca'][-1]:.4f}")
+                ca, cn, cm = (float(h[name][-1]) if name in h else None for name in ("ca", "cn", "cm"))
+                progress(Su2Progress(self.case, min(k / limit, 1.0), k, 10.0 ** float(h["residual"][-1]), ca, cn, cm))
             return _is_final({name: np.concatenate([earlier[name], h[name]]) for name in h}, self.state.reference_residual)
 
         command = su2.command("case.cfg", self.problem.options.ranks)
@@ -317,17 +338,21 @@ def _spreads(history: dict[str, np.ndarray], window: int) -> dict[str, float]:
 
 
 def _is_final(history: dict[str, np.ndarray], reference: float | None) -> bool:
-    """Whether more iterations would not change the forces.
-
-    Either the equations are solved, or the residual has reached its floor. With shocks the gradient
-    limiter keeps switching in a few cells, and the residual never gets near zero.
-    """
+    """Whether more iterations would not change the forces: the equations are solved, or solved as well as they will be."""
     if reference is None:
         return False
     if _drop(history, reference, _DEEP_WINDOW) > _DEEP:
         return max(_spreads(history, _DEEP_WINDOW).values()) < 0.02 * _SETTLED
+    return _at_floor(history, reference)
+
+
+def _at_floor(history: dict[str, np.ndarray], reference: float | None) -> bool:
+    """Whether the residual has stopped falling and the forces have stood still for twice the usual window.
+
+    With shocks the gradient limiter keeps switching in a few cells, and the residual never gets near zero.
+    """
     residual = history["residual"]
-    if len(residual) < 4 * _WINDOW or _drop(history, reference, _WINDOW) < _RESIDUAL_DROP:
+    if len(residual) < 4 * _WINDOW or _drop(history, reference, _WINDOW) < _FLOOR_DROP:
         return False
     fell = residual[:-2 * _WINDOW].min() - residual[-2 * _WINDOW:].min()
     return bool(fell < _STALLED and max(_spreads(history, 2 * _WINDOW).values()) < 0.5 * _SETTLED)
@@ -345,9 +370,10 @@ def _judgement(history: dict[str, np.ndarray], reference: float | None, stopped:
         warnings.append(f"reached the limit of {limit} iterations")
     if unsettled:
         warnings.append(f"the coefficients {', '.join(unsettled)} still change; the flow may be unsteady, or needs more iterations")
-    if drop < _RESIDUAL_DROP:
+    solved = drop >= _RESIDUAL_DROP or _at_floor(history, reference)
+    if not solved:
         warnings.append(f"the residual fell by only {drop:.1f} orders of magnitude")
-    converged = not stopped and not unsettled and drop >= _RESIDUAL_DROP
+    converged = solved and not stopped and not unsettled
     change = max(spread.values())
     return {"converged": converged, "iterations": n, "residual_drop": round(drop, 2), "force_change": round(change, 6) if np.isfinite(change) else None,
             "warnings": warnings}

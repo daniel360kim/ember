@@ -36,7 +36,10 @@ def geometry_key(g: VehicleGeometry) -> str:
     for s in g.segments:
         h.update(np.round(np.concatenate([s.z, s.r]), 6).tobytes())
     for f in g.fins:
+        h.update(f.section.encode())
         h.update(np.round([f.count, f.z_root_le, f.thickness, f.cant, f.rotation, f.body_radius, *np.ravel(f.outline)], 6).tobytes())
+    if g.mesh is not None:      # a skin from CAD has more to it than the body and fins recognised in it
+        h.update(np.round(g.mesh.vertices[g.mesh.faces], 6).tobytes())
     return h.hexdigest()[:16]
 
 
