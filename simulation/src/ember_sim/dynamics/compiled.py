@@ -892,6 +892,8 @@ def assembler(template: Any, places: Iterator[int] | None = None) -> Callable[[S
         k, shape = next(places), template.shape[1:]
         if template.dtype == torch.bool:
             return lambda values: values[k] > 0.5
+        if not shape:
+            return lambda values: values[k][:, 0]
         return (lambda values: values[k]) if len(shape) == 1 else (lambda values: values[k].unflatten(1, shape))
     if template is None:
         return lambda values: None
@@ -906,6 +908,11 @@ def assembler(template: Any, places: Iterator[int] | None = None) -> Callable[[S
         return lambda values: tuple(part(values) for part in items)
     kind, parts = type(template), [assembler(getattr(template, f.name), places) for f in dataclasses.fields(template)]
     return lambda values: kind(*[part(values) for part in parts])
+
+
+def _as_rows(v: Tensor, dtype: torch.dtype) -> Tensor:
+    """In the form (rows, width) in which numbers go into native code and come out of it."""
+    return v.reshape(len(v), math.prod(v.shape[1:])).to(dtype)
 
 
 def held(u: Tensor, ctx: EpisodeContext) -> tuple[Tensor, ...]:
@@ -1580,7 +1587,8 @@ class CompiledFunctions:
     ::
 
         native = CompiledFunctions("tick", loop, {"tick": tick}, {"tick": (t, x, ctx)})
-        native["tick"].address      # None instead of a function while it is being built, or if that is not possible
+        native("tick", t, x, ctx)   # what tick(loop, t, x, ctx) returns
+        native["tick"].address      # for other native code; None instead of a function while it is being built, or if that is not possible
 
     How they are recorded, built, kept and checked is told at the top of this file.
 
@@ -1599,8 +1607,9 @@ class CompiledFunctions:
         self._kind, self._thing, self._functions, self._sources, self._background = kind, thing, functions, sources, background
         self._folder = Path(cache_dir) if cache_dir is not None else default_cache_dir()
         self._dtype = next(v.dtype for v in flatten(tuple(examples.values())) if v.is_floating_point())
-        self._examples = {name: [v.detach().flatten(1).to(self._dtype) for v in flatten(given)] for name, given in examples.items()}
+        self._examples = {name: [_as_rows(v.detach(), self._dtype) for v in flatten(given)] for name, given in examples.items()}
         self._assemblers = {name: assembler(given) for name, given in examples.items()}
+        self._results: dict[str, Callable[[Sequence[Tensor]], Any]] = {}
         self._nesting = [f"{name}: {_nesting(given)}" for name, given in examples.items()]
         self._look_up(_Parts(thing, self._dtype))
 
@@ -1611,6 +1620,14 @@ class CompiledFunctions:
         if function.owner is not self._parts.data:
             function.give(_pointers(self._parts.data), self._parts.data)
         return function
+
+    def __call__(self, name: str, *inputs: Any) -> Any:
+        """What the function returns for these inputs, nested like the examples. It runs as it is until there is native code."""
+        if (native := self[name]) is None:
+            return self._functions[name](self._thing, *inputs)
+        if name not in self._results:
+            self._results[name] = assembler(self._functions[name](self._thing, *self._assemblers[name](self._examples[name])))
+        return self._results[name](native([_as_rows(v, self._dtype) for v in flatten(inputs)], [True] * len(native.outputs)))
 
     @property
     def failure(self) -> Exception | None:
@@ -1647,7 +1664,7 @@ class CompiledFunctions:
             library, data = _open(path), _pointers(parts.data)
             loaded = {name: _Loaded(library, name, data, self._dtype, parts.data) for name in self._functions}
             for name, function in loaded.items() if check else ():
-                eager = lambda *inputs, name=name: [v.flatten(1).to(self._dtype) for v in flatten(self._call(name)(self._thing, *inputs))]  # noqa: E731
+                eager = lambda *inputs, name=name: [_as_rows(v, self._dtype) for v in flatten(self._call(name)(self._thing, *inputs))]  # noqa: E731
                 _check(function, eager, _variations(self._examples[name]))
             return loaded
 
@@ -1768,6 +1785,10 @@ class CompiledPlant:
         """Everything known at one instant, like ``plant.evaluate(t, x, u, ctx)``."""
         outputs = self._call((t, x, *held(u, ctx)), None, self._plant_code)
         return self._assemble(outputs) if outputs is not None else self.plant.evaluate(t, x, u, ctx)
+
+    def launch_state(self, ctx: EpisodeContext, roll: float = 0.0) -> Tensor:
+        """Like ``plant.launch_state(ctx, roll)``."""
+        return Plant.launch_state(self, ctx, roll)
 
     # -- and what is built on it ----------------------------------------------------------------------
 

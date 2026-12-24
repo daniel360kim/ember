@@ -41,20 +41,24 @@ struct Leg {                            // what the rockets have in common
 
 enum Kind : int8_t { FOR_PYTHON, QUIET, MARKED, TICK };         // a marked stop leaves a sample
 
+// What the integrator keeps for a rocket (adaptive._Run) after its time, state, context, first derivative and event values. ``taken``: samples
+// so far. ``stale``: whether the derivative belongs to another time, state or context.
+enum { WANTED, LAST_RATIO, T_END, RTOL, ATOL, DT_MAX, FIRST_SAMPLE, TAKEN, STEPS, TRIES, STALE, SCALARS };
+enum { ACTIVE, LANDED, ENDED, ODD, HIT };       // flags of a rocket: whether to fly it, then those of adaptive.Landing, one for every stop, one for every event
+
 struct Flights {                        // a line for every rocket
-  real *t, *x, *context, *k1, *values, *wanted, *last_ratio, *steps, *tries, *taken;    // taken: samples so far
-  const real *t_end, *rtol, *atol, *dt_max, *first;                                     // first: time of the first sample
+  real* line;                           // time, state, context, k1, values, scalars
+  int8_t* flags;
   const real* const* numbers;           // random numbers for the coming ticks
   const int64_t* ticks;                 // how many of these are covered
-  const int8_t* active;
-  int8_t *stale, *landed, *hit, *fired, *ended, *odd;                                   // see adaptive._Run and adaptive.Landing
   int64_t rows;
 };
 
-struct Log {                            // samples taken by one thread
-  std::vector<int64_t> row, index;      // index is -1 for a marked stop
+struct Log {                            // samples taken by one thread, on the grid or at marked stops
+  std::vector<int64_t> row, index;
   std::vector<real> t, x, seen;
 };
+struct Records { Log grid, marks; };
 
 static inline bool any(I mask) { integer m = 0; EACH m |= mask[l]; return m; }
 static inline void copy(const V* from, int n, V* to) { for (int i = 0; i < n; ++i) to[i] = from[i]; }
@@ -62,10 +66,10 @@ static inline void take(I mask, const V* from, int n, V* to) { for (int i = 0; i
 
 class Pilot {                           // one thread
  public:
-  Pilot(const Leg& leg, const Flights& all, std::atomic<int64_t>& next, Clock::time_point deadline, Log& log)
-      : leg(leg), all(all), next(next), deadline(deadline), log(log), n(leg.states), c(leg.context), e(leg.watched), lines(1 + n + c + n + e + SCALARS) {
+  Pilot(const Leg& leg, const Flights& all, std::atomic<int64_t>& next, Clock::time_point deadline, Records& records)
+      : leg(leg), all(all), next(next), deadline(deadline), records(records), n(leg.states), c(leg.context), e(leg.watched), width(1 + n + c + n + e + SCALARS) {
     const int step = 5 + 5 * n + 3 + leg.inner * n, sizes[] = {
-      lines, 1 + n + c + leg.said + leg.draws, 2 * n + 9 + leg.held, step + 6 * n + leg.said + n, 5 * n + 3, 5 * n + 3, 1 + n, (leg.inner + 2) * e, e, 1, n,
+      width, 1 + n + c + leg.said + leg.draws, 2 * n + 9 + leg.held, step + 6 * n + leg.said + n, 5 * n + 3, 5 * n + 3, 1 + n, (leg.inner + 2) * e, e, 1, n,
       2 + leg.stops, leg.stops, 1 + c, leg.observed};
     V** const places[] = {&now, &then, &in, &out, &dense, &probe, &spot, &g, &after, &quiet, &landing, &ahead, &hits, &ticked, &seen};
     int64_t total = 0;
@@ -91,12 +95,11 @@ class Pilot {                           // one thread
   const Flights& all;
   std::atomic<int64_t>& next;
   const Clock::time_point deadline;
-  Log& log;
-  const int n, c, e, lines;
+  Records& records;
+  const int n, c, e, width;
 
-  enum { WANTED, RATIO, T_END, RTOL, ATOL, DT_MAX, FIRST, TAKEN, STEPS, TRIES, STALE, SCALARS };
   std::unique_ptr<V[]> room;
-  V *now, *x, *context, *k1, *values, *scalar;      // the state of the lanes: t, x, context, k1, values, scalars, one after the other
+  V *now, *x, *context, *k1, *values, *scalar;      // the lines of the rockets in the lanes, and what is where in there
   V *then, *there;                                  // t, x, context at another instant, followed by the other inputs of a tick
   V *in, *out, *dense, *probe, *spot, *g, *after, *quiet, *landing, *ahead, *hits, *ticked, *seen;
   int64_t row[W], ticks[W];                         // row is -1 in a lane without a rocket of its own
@@ -114,7 +117,7 @@ class Pilot {                           // one thread
       if (row[l] >= 0 && leg.tick.block && ticks[l] == 0) hand_back(l);
       while (row[l] < 0 && next.load(std::memory_order_relaxed) < all.rows) {
         const int64_t r = next++;
-        if (r < all.rows && all.active[r]) { board(l, r); changed = true; }
+        if (r < all.rows && flags(r)[ACTIVE]) { board(l, r); changed = true; }
       }
       changed |= row[l] < 0;
       if (row[l] >= 0) busy = l;
@@ -123,33 +126,22 @@ class Pilot {                           // one thread
     if (changed) EACH {
       mine[l] = row[l] >= 0 ? -1 : 0;
       if (row[l] >= 0) continue;
-      for (int i = 0; i < lines; ++i) now[i][l] = now[i][busy];
+      for (int i = 0; i < width; ++i) now[i][l] = now[i][busy];
       ticks[l] = ticks[busy]; numbers[l] = numbers[busy];
     }
     if (changed) copy(context, c, there);
     return true;
   }
 
-  // Calls move(row array, width, lanes) for everything that is the same in a lane and in a row.
-  template <class Move> void every_line(Move move) {
-    move(all.t, 1, now); move(all.x, n, x); move(all.context, c, context); move(all.k1, n, k1); move(all.values, e, values);
-    real* const scalars[] = {all.wanted, all.last_ratio, nullptr, nullptr, nullptr, nullptr, nullptr, all.taken, all.steps, all.tries};
-    for (int k = 0; k < STALE; ++k) if (scalars[k]) move(scalars[k], 1, scalar + k);
-  }
   void board(int l, int64_t r) {
-    row[l] = r;
-    every_line([&](const real* rows, int width, V* lanes) { for (int i = 0; i < width; ++i) lanes[i][l] = rows[r * width + i]; });
-    scalar[T_END][l] = all.t_end[r]; scalar[RTOL][l] = all.rtol[r]; scalar[ATOL][l] = all.atol[r]; scalar[DT_MAX][l] = all.dt_max[r];
-    scalar[FIRST][l] = all.first[r]; scalar[STALE][l] = all.stale[r];
-    ticks[l] = all.ticks[r]; numbers[l] = all.numbers[r];
+    for (int i = 0; i < width; ++i) now[i][l] = all.line[r * width + i];
+    row[l] = r; ticks[l] = all.ticks[r]; numbers[l] = all.numbers[r];
   }
   void hand_back(int l) {
-    const int64_t r = row[l];
-    every_line([&](real* rows, int width, const V* lanes) { for (int i = 0; i < width; ++i) rows[r * width + i] = lanes[i][l]; });
-    all.stale[r] = scalar[STALE][l] > 0;
-    row[l] = -1;
-    mine[l] = 0;
+    for (int i = 0; i < width; ++i) all.line[row[l] * width + i] = now[i][l];
+    row[l] = -1; mine[l] = 0;
   }
+  int8_t* flags(int64_t r) const { return all.flags + r * (HIT + leg.stops + e); }
 
   // -- a step --
 
@@ -165,7 +157,7 @@ class Pilot {                           // one thread
     }
     V* p = in;
     *p++ = t; copy(x, n, p); p += n; copy(k1, n, p); p += n;
-    for (const V v : {stop, scalar[WANTED], scalar[RATIO], splat(1), scalar[RTOL], scalar[ATOL], scalar[DT_MAX]}) *p++ = v;
+    for (const V v : {stop, scalar[WANTED], scalar[LAST_RATIO], splat(1), scalar[RTOL], scalar[ATOL], scalar[DT_MAX]}) *p++ = v;
     copy(context, leg.held, p);
     leg.stride(in, out);
     const V h = out[0], end = out[1], before_end = out[2], slack = out[3], *const y = out + 5, *const last = y + n, *const bend = last + n;
@@ -216,11 +208,11 @@ class Pilot {                           // one thread
   void look(V t, const V* x, V* values) { then[0] = t; copy(x, n, then + 1); leg.events(then, values); }
 
   void count_step(I good, const V* verdict) {
-    scalar[WANTED] = verdict[1]; scalar[RATIO] = verdict[2];
+    scalar[WANTED] = verdict[1]; scalar[LAST_RATIO] = verdict[2];
     scalar[TRIES] += splat(1); scalar[STEPS] += good ? splat(1) : V{};
   }
 
-  void give_up(int l) { all.odd[row[l]] = 1; hand_back(l); }
+  void give_up(int l) { flags(row[l])[ODD] = 1; hand_back(l); }
 
   // Deals with stops, events and the end of rows, or hands them back to Python.
   void arrive(I stopped, I hit, I over, const int8_t (&fired)[W][64], V just_after, V until, const V* said) {
@@ -233,10 +225,10 @@ class Pilot {                           // one thread
     }
     python |= hit | over;
     if (any(python & mine)) EACH if (python[l] && row[l] >= 0) {
-      const int64_t r = row[l];
-      all.landed[r] = stopped[l] != 0; all.ended[r] = over[l] != 0;
-      for (int k = 0; k < leg.stops; ++k) all.hit[r * leg.stops + k] = ((I)hits[k])[l] != 0;
-      for (int i = 0; i < e; ++i) all.fired[r * e + i] = fired[l][i];
+      int8_t* const f = flags(row[l]);
+      f[LANDED] = stopped[l] != 0; f[ENDED] = over[l] != 0;
+      for (int k = 0; k < leg.stops; ++k) f[HIT + k] = ((I)hits[k])[l] != 0;
+      std::copy_n(fired[l], e, f + HIT + leg.stops);
       hand_back(l);
     }
     const I on = stopped & ~python;
@@ -255,10 +247,10 @@ class Pilot {                           // one thread
     copy(context, c, there);
     if (marking &= on & mine; any(marking)) {
       leg.observe(now, seen);
-      EACH if (marking[l]) record(l, -1, now[0][l], x);
+      EACH if (marking[l]) record(records.marks, l, 0, now[0][l], x);
     }
     scalar[STALE] = on ? splat(1) : scalar[STALE];
-    if (any(ticking)) if (const I called = ticking & (ticked[0] > (real)0.5) & mine; any(called)) EACH if (called[l]) { all.landed[row[l]] = 1; hand_back(l); }
+    if (any(ticking)) if (const I called = ticking & (ticked[0] > (real)0.5) & mine; any(called)) EACH if (called[l]) { flags(row[l])[LANDED] = 1; hand_back(l); }
 
     // The event functions may jump here. If one jumps across zero, that is a crossing, too.
     leg.ahead(now, ahead);
@@ -268,7 +260,7 @@ class Pilot {                           // one thread
       const I rise = leg.rising[i] ? (values[i] < 0) & (after[i] >= 0) : I{}, fall = leg.falling[i] ? (values[i] > 0) & (after[i] <= 0) : I{};
       hits[0] = (V)((rise | fall) & on & mine);
       jumped |= (I)hits[0];
-      if (any((I)hits[0])) EACH if (((I)hits[0])[l]) all.fired[row[l] * e + i] = 1;
+      if (any((I)hits[0])) EACH if (((I)hits[0])[l]) flags(row[l])[HIT + leg.stops + i] = 1;
     }
     take(on, after, e, values);
     if (any(jumped)) EACH if (jumped[l]) hand_back(l);
@@ -279,7 +271,7 @@ class Pilot {                           // one thread
   // Records the instants of the uniform grid before ``until`` in the lanes ``wanted``.
   void sample(V t, V h, V until, I wanted) {
     for (;;) {
-      const V at = scalar[FIRST] + scalar[TAKEN] * splat(leg.period);
+      const V at = scalar[FIRST_SAMPLE] + scalar[TAKEN] * splat(leg.period);
       const I due = wanted & (at < until);
       if (!any(due)) return;
       dense[0] = due ? min(max((at - t) / h, V{}), splat(1)) : V{};
@@ -287,12 +279,12 @@ class Pilot {                           // one thread
       then[0] = at;
       copy(spot + 1, n, then + 1);
       leg.observe(then, seen);
-      EACH if (due[l]) record(l, scalar[TAKEN][l], at[l], spot + 1);
+      EACH if (due[l]) record(records.grid, l, scalar[TAKEN][l], at[l], spot + 1);
       scalar[TAKEN] += due ? splat(1) : V{};
     }
   }
 
-  void record(int l, int64_t index, real t, const V* state) {
+  void record(Log& log, int l, int64_t index, real t, const V* state) {
     log.row.push_back(row[l]); log.index.push_back(index); log.t.push_back(t);
     for (int i = 0; i < n; ++i) log.x.push_back(state[i][l]);
     for (int i = 0; i < leg.observed; ++i) log.seen.push_back(seen[i][l]);
@@ -351,30 +343,31 @@ class Pilot {                           // one thread
 };
 
 // Moves every active row until Python has to see it or ``patience`` seconds have passed. Returns what was recorded, for ``collect``.
-extern "C" std::vector<Log>* fly(const Leg* leg, const Flights* flights, int threads, double patience) {
+extern "C" std::vector<Records>* fly(const Leg* leg, const Flights* flights, int threads, double patience) {
   const auto deadline = Clock::now() + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(patience));
   std::atomic<int64_t> next(0);
-  auto* const logs = new std::vector<Log>(threads);
-  share(threads, [&](int k) { Pilot(*leg, *flights, next, deadline, (*logs)[k]).fly(); });
-  return logs;
+  auto* const records = new std::vector<Records>(threads);
+  share(threads, [&](int k) { Pilot(*leg, *flights, next, deadline, (*records)[k]).fly(); });
+  return records;
 }
 
-extern "C" int64_t recorded(const std::vector<Log>* logs) {
+extern "C" int64_t recorded(const std::vector<Records>* records, int marks) {
   int64_t total = 0;
-  for (const Log& log : *logs) total += log.row.size();
+  for (const Records& r : *records) total += (marks ? r.marks : r.grid).row.size();
   return total;
 }
 
-// Copies the records into arrays with ``recorded`` lines and forgets them.
-extern "C" void collect(std::vector<Log>* logs, int64_t* row, int64_t* index, real* t, real* x, real* seen) {
-  for (const Log& log : *logs) {
+// Copies the records into arrays with room for all of them, first those on the grid, then the marks, and forgets them.
+extern "C" void collect(std::vector<Records>* records, int64_t* row, int64_t* index, real* t, real* x, real* seen) {
+  for (Log Records::*part : {&Records::grid, &Records::marks}) for (const Records& r : *records) {
+    const Log& log = r.*part;
     row = std::copy(log.row.begin(), log.row.end(), row);
     index = std::copy(log.index.begin(), log.index.end(), index);
     t = std::copy(log.t.begin(), log.t.end(), t);
     x = std::copy(log.x.begin(), log.x.end(), x);
     seen = std::copy(log.seen.begin(), log.seen.end(), seen);
   }
-  delete logs;
+  delete records;
 }
 
 extern "C" const int64_t sizes[] = {sizeof(Leg), sizeof(Flights)};      // sim/native.py has the same structures

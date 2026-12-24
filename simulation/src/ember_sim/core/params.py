@@ -79,6 +79,16 @@ class EpisodeParams:
             out[p.name] = v[0] if p.size == 1 else v
         return out
 
+    def differing(self) -> list[dict[str, float | list[float]]]:
+        """For every row the parameters that are not nominal."""
+        data, nominal = self.data.cpu(), EpisodeParams.nominal(1, dtype=self.data.dtype).data
+        out: list[dict[str, float | list[float]]] = [{} for _ in range(self.batch)]
+        for p in PARAMS:
+            values = data[:, _SLICES[p.name]]
+            for row in (values != nominal[:, _SLICES[p.name]]).any(-1).nonzero()[:, 0].tolist():
+                out[row][p.name] = values[row].tolist() if p.size > 1 else values[row, 0].item()
+        return out
+
     @classmethod
     def from_dict(cls, values: Mapping[str, float | Iterable[float]], batch: int = 1, *, device=None, dtype=None) -> "EpisodeParams":
         return cls.nominal(batch, device=device, dtype=dtype).replace(**values)

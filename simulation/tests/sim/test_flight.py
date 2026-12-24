@@ -426,8 +426,8 @@ def test_the_flight_computer_steers_until_burnout(monkeypatch):
     np.testing.assert_allclose(d["attitude_error"][:burnt], d["tilt"][:burnt], atol=0.02)      # the reference is as old as the last tick
     assert np.abs(d["nav_altitude"][:burnt] - d["altitude"][:burnt]).max() < 0.01 * d["speed"].max() + 1e-9
     assert np.isnan(d["attitude_error"][burnt:]).all() and np.isnan(d["gimbal_command"][burnt:]).all() and np.isfinite(d["gimbal"]).all()
-    # Besides the integrator: the launch attitude, the search for liftoff (3), one look at the start and one at the channels of every leg.
-    assert len(calls) == sum(evaluations) + 1 + 3 + 2 * len(evaluations), "the sensors read what the integrator has just worked out"
+    # Besides the integrator: the launch attitude, the search for liftoff (3), one look at the start of every leg, the channels.
+    assert len(calls) == sum(evaluations) + 1 + 3 + len(evaluations) + 1, "the sensors read what the integrator has just worked out"
     assert len(evaluations) == 3 and evaluations[2] < 700, "servos at rest let the integrator take long steps on the way down"
 
 
