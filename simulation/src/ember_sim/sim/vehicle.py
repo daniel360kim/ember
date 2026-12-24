@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Sequence
 
@@ -105,11 +105,7 @@ def compile_vehicle(
         base_dir: folder that relative file references in the spec start from.
         database: aerodynamic database, overriding ``spec.aero.database``.
     """
-    from ..environment import build_environment
-
-    base = Path(base_dir) if base_dir is not None else None
-    if environment is None or isinstance(environment, EnvironmentSpec):
-        environment = build_environment(environment or EnvironmentSpec())
+    base, environment = Path(base_dir) if base_dir is not None else None, _environment(environment)
     if database is None and spec.aero.database:
         path = Path(spec.aero.database)
         database = AeroDatabase.load(path if path.is_absolute() or base is None else base / path)
@@ -123,6 +119,29 @@ def compile_vehicle(
         warnings += [x for x in w if x not in warnings]
         database = None if attached > 1 else database  # a database describes the full stack only
     return Vehicle(spec, configurations, warnings)
+
+
+def relocate(vehicle: Vehicle, environment=None, launch: LaunchSpec | None = None, *, physics: PhysicsOptions | None = None) -> Vehicle:
+    """The same vehicle in other air, on another rail, or with other effects switched on; the arguments are those of :func:`compile_vehicle`.
+
+    Geometry, motors, masses and aerodynamics are shared with the vehicle given, because compiling
+    them takes most of the time. So neither can move to another precision or device any more
+    without taking the other along.
+    """
+    environment = _environment(environment)
+
+    def moved(k: int, c: Configuration) -> Configuration:
+        p = c.plant
+        return replace(c, plant=Plant(environment, p.propulsion, p.mass, aero=p.aero, servo=p.servo, guide=_guide(launch) if k == 0 else None,
+                                      modules=tuple(p.modules_), options=physics))
+
+    return replace(vehicle, configurations=[moved(k, c) for k, c in enumerate(vehicle.configurations)])
+
+
+def _environment(environment):
+    from ..environment import build_environment
+
+    return build_environment(environment or EnvironmentSpec()) if environment is None or isinstance(environment, EnvironmentSpec) else environment
 
 
 def _guide(launch: LaunchSpec | None) -> LaunchGuide | None:

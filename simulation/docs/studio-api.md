@@ -130,7 +130,7 @@ Every long computation is a run (see `runs.py`).
 | Method, path | Returns |
 | --- | --- |
 | `GET /api/runs?kind=` | run infos, newest first |
-| `POST /api/runs` | body `{kind, config}`; validates, creates, starts a subprocess. The stored configuration holds the vehicle inline and absolute file paths |
+| `POST /api/runs` | body `{kind, config}`; validates, creates, starts it in a process of its own. The stored configuration holds the vehicle inline and absolute file paths |
 | `GET /api/runs/{id}` | `{info, config, checkpoints, snapshots, artifacts}` |
 | `PATCH /api/runs/{id}` | body `{name}` |
 | `DELETE /api/runs/{id}` | only finished runs |
@@ -143,6 +143,25 @@ Every long computation is a run (see `runs.py`).
 | `GET /api/runs/{id}/snapshots/{iteration}` | *binary*: `Snapshot`, meta in the header |
 | `GET /api/runs/{id}/flow`, `/flow/{n}` | flow solutions: list, then *binary* `FlowSolution` |
 | `GET /api/runs/{id}/artifacts/{path}` | file |
+
+## Previews
+
+| Method, path | Returns |
+| --- | --- |
+| `POST /api/preview` | body: a mission, like the `config` of a run; *binary*: its nominal flight, in the format of the flights of a run |
+
+What a flight would be while somebody is still at its settings. No run is made and nothing is written. The numbers in
+`summary` are those that the first flight of a run would have, `flights` and `dispersions` are ignored, and the arrays
+are thinned to what a drawing needs: `time`, `position`, `speed` and `tilt` at up to a thousand instants and at every
+event.
+
+The server computes one preview at a time, on one core. It keeps the last vehicles it has compiled, so another wind,
+launch or gain costs little more than the flight itself, and it keeps the last answers. Files that a vehicle refers to
+are looked at every time. A client whose settings have changed meanwhile closes the connection (in a browser, by
+aborting the request), and its flight is dropped. A flight that takes more than ten seconds of processor time is given
+up with 503. The first preview of a new kind of vehicle has to wait until its native code is built.
+
+Whoever asks for previews is about to fly: the server then keeps a process ready, in which the next run starts at once.
 
 ## Control and deployment
 

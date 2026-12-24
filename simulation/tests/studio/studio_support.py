@@ -46,10 +46,10 @@ def alive(pid):
 
 
 @contextlib.contextmanager
-def serving(app):
+def serving(app, **options):
     """The app behind a real server on a free port; yields its port."""
     sock = socket.create_server(("127.0.0.1", 0))
-    server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
+    server = uvicorn.Server(uvicorn.Config(app, log_level="warning", **options))
     thread = threading.Thread(target=server.run, args=([sock],))
     thread.start()
     try:

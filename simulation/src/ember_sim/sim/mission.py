@@ -17,6 +17,7 @@ import json
 import math
 import os
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
@@ -24,11 +25,12 @@ import numpy as np
 import torch
 
 from ..core.params import EpisodeParams
+from ..dynamics.plant import Plant
 from ..runs import Run, json_safe
 from ..spec import (BodyTube, EnvironmentSpec, EstimatorSpec, Gimbal, LaunchSpec, MissionSpec, MotorMount, NoseCone, Parachute, PidSpec, SimulationSpec, Stage,
                     Turbulence, VehicleSpec)
 from .dispersion import sample_dispersions
-from .flight import FlightSimulator, FlightStopped, Progress
+from .flight import FlightSimulator, FlightStopped, Progress, Rhs
 from .loop import ClosedLoop
 from .result import Flight
 from .statistics import HEADLINES, SUCCESSFUL, altitude_history, band_clock, batch_statistics, summary_row
@@ -102,10 +104,12 @@ def run_summary(rows: list[dict[str, Any]], statistics: dict[str, Any]) -> dict[
     return out
 
 
+@lru_cache(maxsize=1)
 def prepare() -> None:
     """Fly a small rocket for a moment, so that the next flight in this process starts at once.
 
-    This loads the modules that are only imported on the way to a flight, and works out the tables that all vehicles share.
+    This loads the modules that are only imported on the way to a flight, and works out the tables
+    that all vehicles share. Once is enough: further calls do nothing.
     """
     rocket = VehicleSpec(name="rehearsal", stages=[Stage(
         body=[NoseCone(length=0.15, diameter=0.076), BodyTube(length=0.8, diameter=0.076)], parts=[Parachute(diameter=0.7)],
@@ -131,7 +135,12 @@ def build_simulator(mission: MissionSpec, *, base_dir: str | Path | None = None,
     spec, folder = find_vehicle(mission.vehicle, base_dir)
     vehicle = compile_vehicle(spec, mission.environment, mission.launch, physics=s.physics, base_dir=folder)
     vehicle = vehicle.to(device=device, dtype=getattr(torch, s.dtype))
-    return FlightSimulator(vehicle, s, mission.launch, _flight_computer(mission, vehicle, base_dir), rhs=CompiledPlant if native and device.type == "cpu" else None)
+    return simulator_for(mission, vehicle, base_dir=base_dir, rhs=CompiledPlant if native and device.type == "cpu" else None)
+
+
+def simulator_for(mission: MissionSpec, vehicle: Vehicle, *, base_dir: str | Path | None = None, rhs: Callable[[Plant], Rhs] | None = None) -> FlightSimulator:
+    """The same for a vehicle that has been compiled for this mission already. ``rhs`` is that of :class:`FlightSimulator`."""
+    return FlightSimulator(vehicle, mission.simulation, mission.launch, _flight_computer(mission, vehicle, base_dir), rhs=rhs)
 
 
 def _flight_computer(mission: MissionSpec, vehicle: Vehicle, base_dir: str | Path | None) -> ClosedLoop | None:

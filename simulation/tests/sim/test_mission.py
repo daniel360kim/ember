@@ -71,7 +71,7 @@ def test_unsuccessful_flights_are_kept_beyond_the_limit(monkeypatch):
 def test_getting_ready_leaves_no_trace():
     """A job that draws unseeded random numbers has to draw the same ones whether or not its process was made ready before."""
     state, threads, grad = torch.random.get_rng_state(), torch.get_num_threads(), torch.is_grad_enabled()
-    mission_module.prepare()
+    mission_module.prepare.__wrapped__()
     assert torch.equal(state, torch.random.get_rng_state()) and torch.get_default_dtype() == torch.float32
     assert (threads, grad) == (torch.get_num_threads(), torch.is_grad_enabled())
 
