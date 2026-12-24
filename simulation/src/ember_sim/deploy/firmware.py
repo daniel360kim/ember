@@ -33,9 +33,10 @@ from ..control.base import Controller, NavState, Orders, Reference
 from ..control.linearize import reference_plant, require_gimbal, rows, steered_window, vertical_flight
 from ..core.math3d import quat_exp
 from ..core.state import S
+from ..dynamics.compiled import call_rows, entry
 from ..dynamics.interfaces import NEVER
 from ..spec.control import FirmwareSpec
-from .convention import ctrl_input, nozzle_command
+from .convention import ctrl_fields, nozzle_command
 from .cpp import CppSource
 from .native import BuildError, Library, build_library, find_compiler
 
@@ -232,7 +233,7 @@ class FirmwareController(Controller):
         """
         super().__init__()
         self.library, self.dt, self.channels, self.opens_parachute = library, dt, channels, opens_parachute
-        self.gains, self.imu_rate, self.baro_rate = gains, imu_rate, baro_rate
+        self.tick = entry(library.functions.flight_computer_tick, _Settings(dt, imu_rate, baro_rate, gains))
         names = library.functions.flight_computer_layout().decode().split()
         self.layout: dict[str, list[int]] = {name: [] for name in names}
         for place, name in enumerate(names):
@@ -251,15 +252,13 @@ class FirmwareController(Controller):
         return cls(load_flight_computer(folder, policy), gains=(spec.kp, spec.ki, spec.kd), dt=dt,
                    imu_rate=avionics.imu.rate, baro_rate=avionics.barometer.rate, channels=vehicle.plant.controls.dim, opens_parachute=spec.opens_parachute)
 
+    def __setstate__(self, state: dict) -> None:
+        super().__setstate__(state)
+        self.tick[0] = entry(self.library.functions.flight_computer_tick)[0]    # it lies elsewhere in every process
+
     def forward(self, nav: NavState, ref: Reference, memory: Tensor) -> tuple[Tensor, Tensor]:
-        seen = np.hstack([nav.time.detach().cpu().numpy().astype(np.float32), ctrl_input(nav)])
-        after = np.array(memory.detach().cpu().numpy(), np.float64, order="C")
-        gimbal = np.empty((len(seen), 2), np.float32)
-        settings = _Settings(self.dt, self.imu_rate, self.baro_rate, self.gains)
-        pointers = (a.ctypes.data_as(ctypes.c_void_p) for a in (seen, after, gimbal))
-        self.library.functions.flight_computer_tick(len(seen), ctypes.byref(settings), *pointers)
-        command = nozzle_command(torch.as_tensor(gimbal).to(memory), self.channels)
-        return command, torch.as_tensor(after).to(memory)
+        after = call_rows(self.tick, torch.cat([nav.time, ctrl_fields(nav, nav.altitude), memory], dim=-1), 2 + self.memory_size)
+        return nozzle_command(after[:, :2], self.channels), after[:, 2:]
 
     def timeline(self, memory: Tensor, row: int = 0) -> list[tuple[str, float]]:
         """The states that one flight computer has been in and when it entered them, s since the launch command."""
@@ -268,7 +267,8 @@ class FirmwareController(Controller):
 
     def orders(self, memory: Tensor) -> Orders:
         """The parachute goes when ``main.cpp`` moves the servo that holds it, on entering DESCENT."""
-        released = memory[:, self.layout["released"]]
+        place, = self.layout["released"]
+        released = memory[:, place:place + 1]
         return Orders(recovery=torch.where(released >= 0.0, released, NEVER)) if self.opens_parachute else Orders()
 
 

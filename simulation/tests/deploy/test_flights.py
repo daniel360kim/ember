@@ -16,7 +16,7 @@ from ember_sim.deploy.cpp import Surroundings, write_cpp
 from ember_sim.deploy.firmware import STATES
 from ember_sim.deploy.parity import CompiledPolicy
 from ember_sim.deploy.rehearsal import rehearse
-from ember_sim.dynamics.compiled import CompiledPlant
+from ember_sim.dynamics.compiled import CompiledPlant, native_threads_only
 from ember_sim.learn.policy import save_policy
 from ember_sim.sim.assemble import build_loop
 from ember_sim.sim.flight import FlightSimulator
@@ -59,6 +59,24 @@ def test_exported_policy_flies_the_flight_of_the_original(boost):
     assert np.degrees(ours["tilt"]).max() < 3.0 and np.nanmax(np.abs(np.degrees(ours["gimbal_command"]))) > 0.5
     np.testing.assert_allclose(theirs["quaternion"], ours["quaternion"], atol=1e-4)
     np.testing.assert_allclose(theirs["position"], ours["position"], atol=1e-3)
+
+
+@pytest.mark.slow
+def test_the_firmware_flies_in_native_code(boost):
+    """It is called from there at every tick, on several threads. The flights are those in which Python calls it, with every state
+    that it goes through and its order to open the parachute."""
+    ep, flights = EpisodeParams.nominal(12, dtype=F64).replace(launch_tilt=torch.linspace(-0.02, 0.02, 24, dtype=F64).reshape(12, 2)), []
+    for rhs, rows in ((partial(CompiledPlant, background=False), slice(None)), (lambda plant: CompiledPlant(plant).__call__, slice(0, 12, 5))):
+        loop = build_loop(boost.vehicle, estimator=EstimatorSpec(type="mahony"), guidance=GuidanceSpec(), controller=build_controller(FirmwareSpec(), boost.vehicle, dt=DT), dt=DT)
+        sim = FlightSimulator(boost.vehicle, SimulationSpec(stop="time", t_max=7.0, output_rate=50.0), LaunchSpec(mode="pad"), loop, rhs=rhs)
+        with native_threads_only(3):
+            flights.append(sim.fly(ep.index(rows), seed=3, numbers=range(12)[rows]))
+        assert sim.bodies[0].legs is None or sim.bodies[0].legs.ticks.failure is None
+    for ours, theirs in zip(flights[0][::5], flights[1], strict=True):
+        assert [(e.name, e.detail) for e in ours.events] == [(e.name, e.detail) for e in theirs.events] and ours.event("release") is not None
+        np.testing.assert_allclose([e.time for e in ours.events], [e.time for e in theirs.events], atol=1e-6)
+        for name in ("position", "gimbal_command", "computer_state"):
+            np.testing.assert_allclose(ours.data[name], theirs.data[name], atol=1e-5, err_msg=name)
 
 
 @pytest.mark.slow

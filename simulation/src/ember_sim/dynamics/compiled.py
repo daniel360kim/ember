@@ -752,6 +752,35 @@ class _Symbolic(Tensor):
         return result if rule is _reveal else cls(program, _array(result))
 
 
+# --- code from elsewhere ------------------------------------------------------------------------------------
+
+
+def entry(function: Any, settings: ctypes.Structure | None = None) -> Tensor:
+    """A C function from a library of ``ctypes`` and its settings, in the form in which :func:`call_rows` and native code can read them."""
+    words = bytes(settings) if settings is not None else b""
+    return torch.tensor([ctypes.cast(function, ctypes.c_void_p).value, *np.frombuffer(words.ljust(-(-len(words) // 8) * 8, b"\0"), np.int64).tolist()])
+
+
+def call_rows(entry: Tensor, x: Tensor, width: int) -> Tensor:
+    """What a C function makes of every row of ``x``, a (rows, width) tensor without a gradient.
+
+    With it a controller can run other software, such as the firmware, and still be recorded: native
+    code calls the function by itself.
+
+    Args:
+        entry: of ``void f(int rows, const Settings* settings, const double* in, double* out)``. Several threads
+            call it at once, and what it makes of a row must not depend on anything else.
+    """
+    if isinstance(x, _Symbolic):
+        cells = [_convert(c, _REAL) for c in x.cells.flat]
+        result = x.program.add(_MANY, f"call_rows<{width}>({entry.held.pointer()}, {_blanks(len(cells))})", *cells)
+        return _Symbolic(x.program, _array([x.program.add(_REAL, "{}[{:d}]", result, k) for k in range(width)]).reshape(1, width))
+    given, function = x.detach().to("cpu", torch.float64).contiguous(), ctypes.CFUNCTYPE(None, ctypes.c_int, *[ctypes.c_void_p] * 3)(int(entry[0]))
+    result = given.new_empty(len(x), width)
+    function(len(x), entry[1:].data_ptr(), given.data_ptr(), result.data_ptr())
+    return result.to(x)
+
+
 # --- the numbers and the structure of an object -----------------------------------------------------------
 
 
@@ -1201,6 +1230,20 @@ template <int M, int N, size_t K, class Term> static auto terms(const V (&given)
       if (alone) y[k] = splat(total); else y[k][l] = total;
     }
   }
+  return y;
+}
+
+// Lets a C function work on the rockets, each of which has a row of its input and of its output. One that flies alone, and is therefore
+// in every lane, has only one.
+template <int M, size_t N> static std::array<V, M> call_rows(const int64_t* entry, const V (&x)[N]) {
+  double in[W][N], out[W][M];
+  I differs{};
+  for (size_t k = 0; k < N; ++k) { differs |= x[k] != splat(x[k][0]); EACH in[l][k] = x[k][l]; }
+  int alone = 1;
+  EACH alone &= !differs[l];
+  ((void (*)(int, const void*, const double*, double*))entry[0])(alone ? 1 : W, entry + 1, in[0], out[0]);
+  std::array<V, M> y;
+  for (int k = 0; k < M; ++k) EACH y[k][l] = out[alone ? 0 : l][k];
   return y;
 }
 
@@ -1689,8 +1732,8 @@ class CompiledFunctions:
 
     def __call__(self, name: str, *inputs: Any) -> Any:
         """What the function returns for these inputs. It runs as it is until there is native code, and if it does not take them."""
-        native = self[name] if self.takes(name, *inputs) else None
-        if native is None:
+        native = self[name]
+        if native is None or not self.takes(name, *inputs):
             return self._functions[name](self._thing, *inputs)
         if name not in self._results:
             self._results[name] = assembler(self._functions[name](self._thing, *self._assemblers[name](self._examples[name])))

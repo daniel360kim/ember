@@ -11,7 +11,7 @@ from torch import Tensor, nn
 
 from ember_sim.core.params import EpisodeParams
 from ember_sim.dynamics import compiled
-from ember_sim.dynamics.compiled import CompiledFunctions, CompiledSource
+from ember_sim.dynamics.compiled import CompiledFunctions, CompiledSource, call_rows, entry
 
 F32, F64 = torch.float32, torch.float64
 
@@ -196,6 +196,44 @@ def test_a_library_written_by_hand(tmp_path, builds):
     assert library.total(values.data_ptr()) == 28.0
     broken = CompiledSource("sum", "no C++ at all", F64, background=False, cache_dir=tmp_path)
     assert not broken.wait() and broken.library is None
+
+
+class Factors(ctypes.Structure):
+    _fields_ = [("gain", ctypes.c_double), ("shift", ctypes.c_float)]
+
+
+class Caller(nn.Module):
+    """A controller that leaves its work to a C function."""
+
+    def __init__(self, function):
+        super().__init__()
+        self.entry = entry(function, Factors(2.0, 0.5))
+
+
+def call(caller: Caller, x: Tensor) -> tuple[Tensor, Tensor]:
+    return call_rows(caller.entry, torch.cat([x, 2.0 * x[:, :1]], dim=-1), 2).split(1, dim=-1)
+
+
+@pytest.mark.parametrize("dtype", [F64, F32])
+def test_code_from_elsewhere_is_called_from_native_code(tmp_path, dtype):
+    """It gets a row for every rocket, whatever the precision, and only one from a rocket that flies alone and is therefore in every lane."""
+    source = """struct Factors { double gain; float shift; };
+        extern "C" { int rows_seen = 0; }
+        extern "C" void work(int rows, const Factors* factors, const double* in, double* out) {
+          for (rows_seen += rows; rows--; in += 4, out += 2) { out[0] = factors->gain * (in[0] + in[3]); out[1] = in[1] * in[2] + factors->shift; }
+        }
+"""
+    library = CompiledSource("elsewhere", source, dtype, background=False, cache_dir=tmp_path).library
+    seen, x = ctypes.c_int.in_dll(library, "rows_seen"), torch.randn(20, 3, dtype=dtype, generator=torch.Generator().manual_seed(2))
+    caller, expected = Caller(library.work), (6.0 * x[:, :1], x[:, 1:2] * x[:, 2:] + 0.5)
+    fast = CompiledFunctions("call", caller, {"call": call}, {"call": (x[:2],)}, background=False, cache_dir=tmp_path)
+    assert fast.failure is None
+    for function in (lambda x: call(caller, x), lambda x: fast("call", x)):
+        for ours, exact in zip(function(x), expected):
+            torch.testing.assert_close(ours, exact)
+    before = seen.value
+    fast("call", x[:1])
+    assert seen.value == before + 1
 
 
 def test_threads_share_the_work(tmp_path):

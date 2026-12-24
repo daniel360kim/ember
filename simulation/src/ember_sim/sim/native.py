@@ -179,10 +179,12 @@ class NativeLegs:
         self._stops_without_ticks = np.where(self.stops == TICK, FOR_PYTHON, self.stops).astype(np.int8)
         self.functions: CompiledFunctions | None = None
         self.ticks: CompiledFunctions | None = None
+        self._ticks_fit = False     # to the memory that the flight computer has in this flight
         self._plans: dict[tuple[str, Method, tuple[int, ...]], _Plan] = {}
 
     def refresh(self) -> None:
         """Take note of what has been changed since the last flight, such as the gains of the controller."""
+        self._ticks_fit = False
         for functions in (self.functions, self.ticks):
             if functions is not None:
                 functions.refresh()
@@ -202,6 +204,9 @@ class NativeLegs:
 
     def ask_for_ticks(self, *example: Any) -> None:
         """The same for a control tick, given the arguments of one."""
+        if self._ticks_fit:
+            return
+        self._ticks_fit = True
         if self.ticks is None or not self.ticks.takes("tick", *example):
             self.ticks = CompiledFunctions("tick", self.computer, {"tick": _ticked}, {"tick": example}, sources=SOURCES, **self.plant.build_options)
 
