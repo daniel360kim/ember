@@ -4,12 +4,13 @@ The cost of a flight is a differentiable function of the weights of the policy, 
 sensor reading, command and physics step. Its gradient is exact and costs about as much as the flight,
 whatever the number of weights, which is why this method needs few flights.
 
-Its weakness is time. An unguided finless rocket amplifies a small deviation a thousandfold during the
-burn, and the gradient of a late cost with respect to an early action grows just as much, until it
-says more about chance than about the policy. Two things keep this in check. With a ``horizon`` the
-gradient reaches back only that many control steps and the actor learns after each such window;
-0.3 to 0.6 s are enough to see what an action does to the attitude. And :func:`tame` keeps the few
-rockets that are about to tumble from drowning out the others.
+Its weakness is time. Unguided, the Atlas amplifies a small deviation ten thousand times during its burn,
+and the gradient of a late cost with respect to an early action grows just as much, until it says more
+about chance than about the policy. Two things keep this in check. With a ``horizon`` the gradient
+reaches back only that many control steps, and the actor learns after each such window; for the attitude of
+the Atlas a third of a second is enough. And :func:`tame` keeps the few rockets that are about to tumble from
+drowning out the others. With whole episodes of an unstable linear rocket it made the difference between eight
+and five out of eight runs that had learned to balance after six iterations.
 
 What the gradient cannot see is an event: losing a rocket has a cost but no slope. The tilt that leads
 there has one.

@@ -2,6 +2,9 @@
 # only adds up to 30 percent of the gimbal range, so a bad network cannot do much harm.
 name: atlas pid plus network
 vehicle: atlas
+environment:
+  wind: {model: log, speed: 2.0, reference_height: 2.0}
+  turbulence: {model: dryden, intensity: 0.15}
 task: {type: ascent, start: mixed}
 estimator: {type: mahony}         # the filter that runs on the flight computer
 policy:
@@ -10,6 +13,7 @@ policy:
   action: residual
   residual_base: {type: pid, kp: 0.8, ki: 0.1, kd: 0.15}
   residual_scale: 0.3
-algorithm: {type: shac, horizon: 32}
-num_envs: 512
-iterations: 150
+algorithm: {type: bptt, horizon: 32, learning_rate: 0.01}
+num_envs: 256
+iterations: 60
+eval_episodes: 256

@@ -35,7 +35,7 @@ def test_gradient_of_a_window_with_its_value_matches_finite_differences_on_the_a
         learning.obs = None
         env._generator = torch.Generator().manual_seed(5)
         learning.generator.manual_seed(6)
-        return learning.window()[0]
+        return learning.window(0.3)[0]
 
     weights = list(actor.parameters())
     gradient = torch.autograd.grad(loss(), weights)
@@ -58,7 +58,7 @@ def test_episodes_that_end_within_a_window(monkeypatch):
     fly = learning.fly
     monkeypatch.setattr(learning, "fly", lambda *args: steps.append(fly(*args)) or steps[-1])
     seeds()
-    loss, _, _ = learning.window()
+    loss, _, _ = learning.window(0.3)
 
     total, lost, cut = 0.0, 0, 0
     for row in range(env.num_envs):
@@ -77,7 +77,7 @@ def test_episodes_that_end_within_a_window(monkeypatch):
     def again():
         learning.obs = None
         seeds()
-        return learning.window()[0]
+        return learning.window(0.3)[0]
 
     gradient = torch.autograd.grad(loss, learning.actor.head.weight)[0]
     direction = torch.tensor([[0.3, -1.0, 0.5]], dtype=F64)
@@ -85,7 +85,7 @@ def test_episodes_that_end_within_a_window(monkeypatch):
 
 
 def test_lambda_returns_are_the_mixture_they_are_defined_as():
-    """Equation 5 of the paper: (1 - lam) sum lam^(k-1) G^k + lam^(h-1) G^h, with n-step returns G that stop where an episode ends."""
+    """TD(lambda) over a window of h steps: (1 - lam) sum lam^(k-1) G^k + lam^(h-1) G^h, with n-step returns G that stop where an episode ends."""
     generator = torch.Generator().manual_seed(0)
     signal, after = torch.randn(9, 30, generator=generator, dtype=F64), torch.randn(9, 30, generator=generator, dtype=F64)
     fate = torch.rand(9, 30, generator=generator)
@@ -119,7 +119,7 @@ def test_critic_learns_the_values_and_the_slopes_of_a_known_problem():
     """
     gamma, gain = 0.98, np.array([0.5, 0.8, 0.0])
     env = LinearRocket(256, length=30, instability=4.0)
-    learning = learner(ShacSpec(horizon=16, gamma=gamma, critic_lr=5e-3, critic_iterations=2, actor_lr=1e-12), env)
+    learning = learner(ShacSpec(horizon=16, gamma=gamma, critic_lr=5e-3, critic_iterations=2, actor_lr=1e-12), env, iterations=10**6)     # nothing fades
     set_gain(learning.actor, gain)
     for i in range(80):
         metrics = learning.iterate(i)
