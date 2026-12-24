@@ -74,6 +74,11 @@ class RunIndex:
         for tell in list(self._listeners):
             tell()
 
+    @property
+    def watched(self) -> bool:
+        """Whether somebody has a page of the Studio open."""
+        return bool(self._listeners)
+
     @contextmanager
     def listening(self, tell: Callable[[], None]) -> Iterator[None]:
         """``tell`` is called for every announcement, in whichever thread makes it."""

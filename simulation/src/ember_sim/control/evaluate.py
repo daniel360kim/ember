@@ -29,7 +29,6 @@ from __future__ import annotations
 import functools
 import json
 import math
-import os
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Iterator, Sequence
@@ -38,6 +37,7 @@ import numpy as np
 import torch
 
 from ..core.params import PARAMS, EpisodeParams, param_slice
+from ..files import replace_file
 from ..runs import Run, Snapshot, json_safe
 from ..spec.control import FirmwareSpec
 from ..spec.jobs import Contender, EvaluationSpec
@@ -441,4 +441,4 @@ def _write(run: Run, comparison: Comparison) -> None:
     path = run.file("artifacts", "comparison.json")
     draft = path.with_suffix(".tmp")
     draft.write_text(json.dumps(json_safe(comparison.report())), encoding="utf-8")
-    os.replace(draft, path)
+    replace_file(draft, path)

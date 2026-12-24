@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import json
 import math
-import os
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -26,6 +25,7 @@ import torch
 
 from ..core.params import EpisodeParams
 from ..dynamics.plant import Plant
+from ..files import replace_file
 from ..runs import Run, json_safe
 from ..spec import (BodyTube, EnvironmentSpec, EstimatorSpec, Gimbal, LaunchSpec, LqrSpec, MissionSpec, MotorMount, NoseCone, Parachute, SimulationSpec, Stage,
                     Turbulence, VehicleSpec)
@@ -225,7 +225,7 @@ def _write_results(run: Run, tally: _Tally, lines: list[str], saved: list[int]) 
     path = run.file("artifacts", "flights.json")
     draft = path.with_suffix(".tmp")
     draft.write_text(f'{{"flights": [{", ".join(lines)}], "statistics": {_compact(tally.statistics())}, "saved": {saved}}}', encoding="utf-8")
-    os.replace(draft, path)
+    replace_file(draft, path)
 
 
 def _compact(content: Any) -> str:
