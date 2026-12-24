@@ -242,7 +242,7 @@ class Bench:
         return compile_vehicle(vehicle, self.environment, self.launch, base_dir=self.folder)
 
     def remarks(self) -> list[Note]:
-        """What in the vehicle may keep a study from seeing the effect of a change."""
+        """What a study cannot see, for reasons that lie in the vehicle or in what may change."""
         notes = []
         if self.original.aero.database:
             notes.append(Note("fixed", f"the aerodynamic coefficients come from {self.original.aero.database} and do not follow changes of the shape; "
@@ -252,6 +252,8 @@ class Bench:
                 notes.append(Note("fixed", f"the mass of {stage.name!r} is the measured one and does not follow changes of its parts; remove 'measured' to have it computed"))
         if any(m.gimbal for stage in self.original.stages for m in stage.motors):
             notes.append(Note("autopilot", "an ideal autopilot steers every design; fly the result with the real controller"))
+        if any(".placement." in v.path for v in self.variables):
+            notes.append(Note("collisions", "nobody looks whether a part that moves runs into another one; see where it has ended before you build it"))
         return notes
 
 

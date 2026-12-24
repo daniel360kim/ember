@@ -132,7 +132,9 @@ def test_what_a_study_cannot_see_is_said(sparrow):
     document["stages"][0]["measured"] = {"mass": 0.1, "cg": [0, 0, 0.3]}
     notes = Bench(study_of(VehicleSpec.model_validate(document), {SPAN: (0.03, 0.1)}, objective="minimize_mass")).remarks()
     assert [note.key for note in notes] == ["fixed"] and "the mass of 'sustainer' is the measured one" in notes[0].text
-    assert [note.key for note in Bench(study_of(VehicleSpec.from_yaml(CONFIGS / "vehicles" / "atlas.yaml"), {TUBE: (0.7, 0.9)})).remarks()] == ["autopilot"]
+    atlas, battery = VehicleSpec.from_yaml(CONFIGS / "vehicles" / "atlas.yaml"), "stages.0.parts.4.placement.offset"
+    assert [[note.key for note in Bench(study_of(atlas, {path: bounds})).remarks()] for path, bounds in ((TUBE, (0.7, 0.9)), (battery, (-0.4, -0.3)))] == [
+        ["autopilot"], ["autopilot", "collisions"]]
 
 
 # --- what comes out -------------------------------------------------------------------------
