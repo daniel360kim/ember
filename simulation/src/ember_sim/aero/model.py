@@ -243,10 +243,12 @@ class AeroForces(nn.Module):
 
         What drags the strips aside, ``pull`` (B, 2, N) at the square ``side2`` (B, N) of the lateral velocity, trails
         behind them as the momentum of a pair of vortices (``interference.body_vortex_wash``) and drifts away with
-        the cross-flow. In tail-first flight the fins are ahead of it.
+        the cross-flow. Such a pair belongs to slender flow. Like the upwash of the body it fades with the square of
+        the cosine of the incidence, and in tail-first flight the fins are ahead of it.
         """
-        ahead = u.clamp_min(0.0).unsqueeze(1)
-        near = self.vortex_wash * ahead / (ahead * ahead + side2.unsqueeze(1) * self.vortex_age + _EPS)      # (B, S, N)
+        ahead, side2 = u.clamp_min(0.0).unsqueeze(1), side2.unsqueeze(1)
+        along = ahead * ahead
+        near = self.vortex_wash * ahead * along / ((along + side2 * self.vortex_age + _EPS) * (along + side2 + _EPS))      # (B, S, N)
         return (pull @ near.transpose(1, 2) @ self.of_set * self.fin_normal).sum(1)
 
     def _fins(self, flow: _Flow, row: Tensor, wash: Tensor, y: Tensor, growth: Tensor, spin: Tensor, deflection: Tensor | None, lost: Tensor):
