@@ -27,7 +27,7 @@ import torch
 from ..core.params import EpisodeParams
 from ..dynamics.plant import Plant
 from ..runs import Run, json_safe
-from ..spec import (BodyTube, EnvironmentSpec, EstimatorSpec, Gimbal, LaunchSpec, MissionSpec, MotorMount, NoseCone, Parachute, PidSpec, SimulationSpec, Stage,
+from ..spec import (BodyTube, EnvironmentSpec, EstimatorSpec, Gimbal, LaunchSpec, LqrSpec, MissionSpec, MotorMount, NoseCone, Parachute, SimulationSpec, Stage,
                     Turbulence, VehicleSpec)
 from .dispersion import sample_dispersions
 from .flight import FlightSimulator, FlightStopped, Progress, Rhs
@@ -111,8 +111,9 @@ def run_summary(rows: list[dict[str, Any]], statistics: dict[str, Any]) -> dict[
 def prepare() -> None:
     """Fly a small rocket for a moment, so that the next flight in this process starts at once.
 
-    This loads the modules that are only imported on the way to a flight, and works out the tables
-    that all vehicles share. Once is enough: further calls do nothing.
+    This loads the modules that are only imported on the way to a flight or to the gains of its
+    controller, and works out the tables that all vehicles share. Once is enough: further calls do
+    nothing.
     """
     rocket = VehicleSpec(name="rehearsal", stages=[Stage(
         body=[NoseCone(length=0.15, diameter=0.076), BodyTube(length=0.8, diameter=0.076)], parts=[Parachute(diameter=0.7)],
@@ -120,7 +121,7 @@ def prepare() -> None:
     )])
     mission = MissionSpec(
         vehicle=rocket, environment=EnvironmentSpec(turbulence=Turbulence(model="dryden")), launch=LaunchSpec(mode="rail"),
-        controller=PidSpec(), estimator=EstimatorSpec(type="mahony"), simulation=SimulationSpec(t_max=0.05),
+        controller=LqrSpec(), estimator=EstimatorSpec(type="mahony"), simulation=SimulationSpec(t_max=0.05),
     )
     sim = build_simulator(mission, native=False)
     sim.fly(EpisodeParams.nominal(1, dtype=torch.float64))

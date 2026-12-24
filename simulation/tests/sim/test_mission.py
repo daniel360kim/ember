@@ -2,7 +2,10 @@
 
 import json
 import math
+import subprocess
+import sys
 from functools import partial
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -74,6 +77,28 @@ def test_getting_ready_leaves_no_trace():
     mission_module.prepare.__wrapped__()
     assert torch.equal(state, torch.random.get_rng_state()) and torch.get_default_dtype() == torch.float32
     assert (threads, grad) == (torch.get_num_threads(), torch.is_grad_enabled())
+
+
+@pytest.mark.slow
+def test_getting_ready_leaves_nothing_to_load():
+    """In a process of its own, because this one has loaded everything."""
+    fly_two = """
+import sys, torch
+from pathlib import Path
+from ember_sim.core.params import EpisodeParams
+from ember_sim.sim.mission import build_simulator, prepare
+from ember_sim.spec import LqrSpec, PidSpec, SimulationSpec
+from ember_sim.studio.configs import load_job
+mission = load_job("flight", Path(sys.argv[1])).model_copy(update={"simulation": SimulationSpec(t_max=0.05)})
+prepare()
+ready = set(sys.modules)
+for controller in (PidSpec(), LqrSpec()):
+    build_simulator(mission.model_copy(update={"controller": controller}), native=False).fly(EpisodeParams.nominal(1, dtype=torch.float64))
+print(*sorted(set(sys.modules) - ready))
+"""
+    example = Path(__file__).parents[2] / "configs" / "missions" / "atlas-hop.yaml"
+    late = subprocess.run([sys.executable, "-c", fly_two, example], stdout=subprocess.PIPE, text=True, check=True).stdout.split()
+    assert late == []
 
 
 def test_the_job_leaves_its_results_in_the_run(tmp_path):
