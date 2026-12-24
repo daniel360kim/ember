@@ -15,8 +15,9 @@ from functools import lru_cache
 import numpy as np
 
 #: Where the two vortices lie that leave an inclined body, in body radii from its axis: so far to either side of the plane
-#: of incidence and so far to leeward. The first is a round number between 0.6 and 0.8, within which nothing depends on
-#: it; the second is where such a pair can rest behind a cylinder (Foeppl).
+#: of incidence and so far to leeward. The first was 0.6 to 0.8 on inclined ogive-cylinders (from memory, not looked up), which
+#: changes the loss by 2 percent for fins twice as long as the body radius and by 12 for fins as long as it. The second
+#: follows from the first: there such a pair can rest behind a cylinder (Foeppl).
 _VORTEX = (0.7, 1.8)
 
 

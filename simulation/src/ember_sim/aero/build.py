@@ -20,7 +20,7 @@ from .tables import FIN_CHANNELS, AeroTables, small_angle
 
 #: Mach grid of the lookup tables. Flight beyond the end uses the last values.
 MACH = np.linspace(0.0, 5.0, 201)
-#: log10 of the Reynolds number per metre: from 1 m/s in thin air to Mach 3.5 at sea level.
+#: log10 of the Reynolds number per metre: from 1 m/s in the thin air at 30 km to Mach 7 at sea level.
 LOG_RE = np.linspace(3.0, 8.25, 36)
 #: Taper of the body, deg, up to which the flow follows it, and from which it is gone.
 _SEPARATION = (8.0, 12.0)
