@@ -90,6 +90,12 @@ def test_gains_rise_as_the_rocket_gets_faster(vehicle):
     assert (gains["kd"] > 0).all() and (gains["ki"] > 0).all()
 
 
+def test_a_wind_that_takes_all_of_the_nozzle_leaves_a_regulator():
+    """Where the stops are makes no difference to the gains, even if the nozzle stands at one of them to hold the nose up."""
+    far, near = (LqrController.from_spec(LqrSpec(), atlas(12.0, spec=atlas_spec(limit_deg=limit)), dt=DT).gain_schedule()["kp"] for limit in (5.0, 1.5))
+    np.testing.assert_allclose(near, far, rtol=0.05)
+
+
 def test_both_axes_push_against_the_tilt(vehicle):
     controller = LqrController.from_spec(LqrSpec(), vehicle, dt=DT)
     quat = quat_exp(torch.tensor([[0.02, 0.0, 0.0], [0.0, 0.02, 0.0]], dtype=F64))
