@@ -132,21 +132,21 @@ def test_problems_are_named(tmp_path):
     assert any("did not notice the landing" in p for p in r.problems) and r.moments[-1].state == "DESCENT"
 
 
-def test_every_flight_of_a_batch_has_its_own_sensor_noise(monkeypatch):
+def test_a_flight_of_a_batch_is_rehearsed_with_its_own_sensor_noise(monkeypatch):
     """Whether the parachute opens at the right time depends on it."""
     class Enough(Exception):
         pass
 
-    def fly(self, ep, *, seed):
-        seeds.append(seed)
+    def fly(self, ep, *, seed, numbers):
+        asked.append((seed, *numbers))
         raise Enough
 
-    seeds = []
+    asked, batch = [], mission(FirmwareSpec()).model_copy(update={"seed": 7})
     monkeypatch.setattr(FlightSimulator, "fly", fly)
     for number in range(3):
         with pytest.raises(Enough):
-            rehearse(mission(FirmwareSpec()), number=number)
-    assert len(set(seeds)) == 3
+            rehearse(batch, number=number)
+    assert asked == [(7, 0), (7, 1), (7, 2)], "what the simulator is given for these flights of a batch"
 
 
 def test_only_what_runs_on_the_flight_computer_is_rehearsed():

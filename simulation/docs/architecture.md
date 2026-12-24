@@ -135,7 +135,10 @@ control blocks cut out of `main.cpp`, so an edit there flies in the simulator wi
 If `main.cpp` changes beyond what `deploy/flight_computer.cpp` can stand in for, building it fails
 with the reason.
 
-Sensors draw noise only from the `generator` they are given; `None` means noise-free. Filters
+Sensors make noise only of the `noise` they are given, standard normal numbers or a generator to draw
+them from; `None` means noise-free. In a simulated flight these numbers follow from the seed, the
+number of the flight and that of the control tick (`sensors/noise.py`), so any flight of a batch can be
+flown again alone: `FlightSimulator.fly(ep, seed=seed, numbers=[17])`. Filters
 align on `SensorSuite.at_rest(...)`, never on a measurement taken under thrust.
 
 The moving mass of a gimbal (`Gimbal.moving_mass`) must also be a part, or be inside the

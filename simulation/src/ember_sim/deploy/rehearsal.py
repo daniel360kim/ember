@@ -29,6 +29,7 @@ from ..core.state import S
 from ..core.types import MassState, PlantOutput
 from ..dynamics.compiled import CompiledPlant
 from ..dynamics.interfaces import NEVER
+from ..sensors.noise import FlightNoise
 from ..sim.assemble import build_loop
 from ..sim.dispersion import sample_dispersions
 from ..sim.flight import FlightSimulator
@@ -74,8 +75,8 @@ def rehearse(mission: MissionSpec, *, number: int = 0, store: "RunStore | None" 
         mission: with a controller that runs on the flight computer, its own PID ('firmware') or a
             trained 'policy', which is exported to C++ for this. Estimator and guidance do not count,
             because the firmware brings its own.
-        number: which flight of a Monte Carlo batch; 0 is the nominal one. It has the rocket and the weather of that
-            flight but other sensor noise, because the flights of a batch draw theirs together.
+        number: which flight of a Monte Carlo batch; 0 is the nominal one. It has the rocket, the weather and the sensor
+            noise of that flight.
         store: where run ids are looked up; the default run folder when omitted.
         base_dir: folder that file names in the mission start from.
     """
@@ -90,14 +91,14 @@ def rehearse(mission: MissionSpec, *, number: int = 0, store: "RunStore | None" 
     settings = mission.simulation.model_copy(update={"output_rate": 1.0 / dt, "stop": "landing", "dtype": "float64", "device": None})
     simulator = FlightSimulator(vehicle, settings, mission.launch, loop, rhs=CompiledPlant)
     ep = sample_dispersions(mission.dispersions, number + 1, mission.seed).index(slice(number, None))
-    seed = mission.seed + number        # of the sensor noise
+    fly = lambda ep: simulator.fly(ep, seed=mission.seed, numbers=[number])[0]  # noqa: E731
 
-    flight = simulator.fly(ep.replace(deploy_delay=NEVER), seed=seed)[0]
-    watch = _Watch(loop, vehicle, ep, seed)
+    flight = fly(ep.replace(deploy_delay=NEVER))
+    watch = _Watch(loop, vehicle, ep, FlightNoise(mission.seed, [number], loop.sensors.draws))
     watch.follow(flight, until_released=True)
     released, liftoff = computer.released(watch.memory.controller), flight.event("liftoff")
     if parachutes and released is not None and liftoff is not None:
-        flight = simulator.fly(ep.replace(deploy_delay=ep.deploy_delay + released - liftoff.time), seed=seed)[0]
+        flight = fly(ep.replace(deploy_delay=ep.deploy_delay + released - liftoff.time))
     watch.follow(flight)
     moment = lambda state, t: Moment(state, t, *(float(np.interp(t, flight.time, flight.data[name])) for name in ("altitude", "speed")))  # noqa: E731
     moments = [moment(state, t) for state, t in computer.timeline(watch.memory.controller)]
@@ -130,10 +131,9 @@ def _flight_computer(mission: MissionSpec, vehicle: "Vehicle", dt: float, store:
 class _Watch:
     """The flight computer of ``loop`` looking at flights that were recorded once per control tick."""
 
-    def __init__(self, loop: "ClosedLoop", vehicle: "Vehicle", ep: EpisodeParams, seed: int):
+    def __init__(self, loop: "ClosedLoop", vehicle: "Vehicle", ep: EpisodeParams, noise: FlightNoise):
         self.loop, self.vehicle, self.ep, self.context = loop, vehicle, ep, vehicle.plant.context(ep)
-        # The same random numbers as in the simulator, so that the sensors make the same noise again.
-        self.noise = torch.Generator().manual_seed(seed)
+        self.noise = noise      # that of the simulator, so that the sensors make the same mistakes again
         self.tick, self.memory = 0, None
 
     @torch.no_grad()
@@ -145,7 +145,8 @@ class _Watch:
             t, x, seen = time[now], state[now], _rows(out, now)
             if self.memory is None:
                 self.memory = self.loop.initial_memory(t, seen, x, self.context)
-            *_, self.memory = self.loop.tick(t, seen, x, self.context, self.memory, self.noise)
+            noise = torch.as_tensor(self.noise.at(np.zeros(1, int), np.array([self.tick])))
+            *_, self.memory = self.loop.tick(t, seen, x, self.context, self.memory, noise)
             self.tick += 1
             if until_released and self.loop.controller.released(self.memory.controller) is not None:
                 return

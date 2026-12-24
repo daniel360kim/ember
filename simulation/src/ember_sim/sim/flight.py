@@ -28,7 +28,7 @@ import math
 import time
 from dataclasses import dataclass, replace
 from enum import IntEnum
-from typing import Callable, Literal
+from typing import Callable, Literal, Sequence
 
 import numpy as np
 import torch
@@ -44,6 +44,7 @@ from ..dynamics.plant import LaunchGuide, Plant
 from ..dynamics.recovery import RecoveryModule
 from ..geometry.build import component_names
 from ..propulsion import MotorData
+from ..sensors.noise import FlightNoise
 from ..spec.environment import LaunchSpec
 from ..spec.simulation import SimulationSpec
 from ..spec.vehicle import Ignition, RecoveryTrigger
@@ -242,23 +243,25 @@ class FlightSimulator:
         self.warnings = [*vehicle.warnings]
         self.warnings += [f"{name!r} is lit by a command, which nothing in a flight simulation gives, so it stays unlit" for name in waiting]
 
-    def fly(self, ep: EpisodeParams, *, seed: int = 0, progress: Progress | None = None, should_stop: Callable[[], bool] | None = None) -> list[Flight]:
+    def fly(self, ep: EpisodeParams, *, seed: int = 0, numbers: Sequence[int] | None = None, progress: Progress | None = None,
+            should_stop: Callable[[], bool] | None = None) -> list[Flight]:
         """One flight for every row of ``ep``, which needs the dtype and device of the vehicle.
 
-        A flight does not depend on what else is in the batch, except that sensor noise is drawn
-        for all rows together. A rocket whose integration fails is taken out and the others go
-        on; its flight ends early and says so in its warnings. If it is alone, the
-        ``IntegrationError`` is raised.
+        A flight does not depend on what else is in the batch. A rocket whose integration fails is
+        taken out and the others go on; its flight ends early and says so in its warnings. If it is
+        alone, the ``IntegrationError`` is raised.
 
         Args:
             seed: of the sensor noise.
+            numbers: which flights these are, if they are part of a larger campaign; 0, 1, 2, ... by
+                default. Every number has noise of its own, so flight 17 can be flown again alone.
             progress: called a few times per second with a fraction from 0 to 1 and a text.
 
         Raises:
             FlightStopped: ``should_stop`` returned true.
         """
         with torch.inference_mode():
-            batch = _Batch(self, ep, seed, progress, should_stop)
+            batch = _Batch(self, ep, seed, range(ep.batch) if numbers is None else numbers, progress, should_stop)
             legs = [batch.launch()]
             while legs:
                 legs += batch.fly(legs.pop(0))
@@ -548,11 +551,11 @@ class _LegRun:
 
     def _tick(self, t: Tensor, x: Tensor, ctx: _Context, rows: Tensor) -> _Context:
         """One step of the flight computer for the marked rows."""
-        out, u = self.body.output(t, x, ctx, rows), ctx.u
+        out, u, noise = self.body.output(t, x, ctx, rows), ctx.u, self.batch.noise(self.rows, t)
         if self.loop.controller is None:
-            nav, ref, memory = self.loop.observe(t, out, x, ctx.plant, ctx.memory, self.batch.noise)
+            nav, ref, memory = self.loop.observe(t, out, x, ctx.plant, ctx.memory, noise)
         else:
-            u, nav, ref, memory = self.loop.tick(t, out, x, ctx.plant, ctx.memory, self.batch.noise)
+            u, nav, ref, memory = self.loop.tick(t, out, x, ctx.plant, ctx.memory, noise)
         heard = torch.cat([memory.command[:, :2], ref.quat, nav.quat, nav.altitude, nav.velocity[:, 2:3]], dim=-1)
         cg = out.mass.cg[:, 2:3]
         if not bool(rows.all()):
@@ -662,11 +665,14 @@ class _LegRun:
 class _Batch:
     """One call of :meth:`FlightSimulator.fly`."""
 
-    def __init__(self, sim: FlightSimulator, ep: EpisodeParams, seed: int, progress: Progress | None, should_stop: Callable[[], bool] | None):
+    def __init__(self, sim: FlightSimulator, ep: EpisodeParams, seed: int, numbers: Sequence[int], progress: Progress | None,
+                 should_stop: Callable[[], bool] | None):
+        if len(numbers) != ep.batch:
+            raise ValueError(f"{len(numbers)} flight numbers for {ep.batch} flights")
         self.sim = sim
         # A fresh object: it caches views, and those made in inference mode would break autograd elsewhere.
         self.ep = EpisodeParams(ep.data)
-        self.noise = torch.Generator(device=ep.data.device).manual_seed(seed)
+        self._noise = FlightNoise(seed, numbers, sim.loop.sensors.draws) if sim.loop is not None else None
         self.progress, self.should_stop, self._looked, self._fraction, self._top = progress, should_stop, 0.0, 0.0, 0.0
         self.notes: list[list[str]] = [list(sim.warnings) for _ in range(ep.batch)]
         self.events: list[list[FlightEvent]] = [[] for _ in range(ep.batch)]
@@ -748,6 +754,11 @@ class _Batch:
             up = rest.x[:, S.VEL][:, 2] > 0
             legs += [replace(rest.only(some), kind=kind) for some, kind in ((up, "climbing"), (~up, "falling")) if bool(some.any())]
         return legs
+
+    def noise(self, rows: Tensor, t: Tensor) -> Tensor:
+        """Random numbers (b, n) for the sensors at the control tick at time ``t`` (b, 1) of these flights."""
+        ticks = (t[:, 0] / self.sim.loop.dt).round().long()
+        return torch.as_tensor(self._noise.at(rows.cpu().numpy(), ticks.cpu().numpy())).to(t)
 
     def note(self, rows: Tensor, text: str) -> None:
         """Add a warning to these flights."""

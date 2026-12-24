@@ -150,8 +150,7 @@ def _batches(sim: FlightSimulator, ep: EpisodeParams, seed: int, progress: Progr
             progress((done + fraction * (end - done)) / total, which + text)
 
         try:
-            # Sensor noise is drawn per batch, hence a seed of its own for each.
-            flights = sim.fly(ep.index(slice(done, end)), seed=seed + done, progress=report if progress is not None else None, should_stop=should_stop)
+            flights = sim.fly(ep.index(slice(done, end)), seed=seed, numbers=range(done, end), progress=report if progress is not None else None, should_stop=should_stop)
         except FlightStopped:
             return
         yield flights

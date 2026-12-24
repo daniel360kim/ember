@@ -119,8 +119,9 @@ class ClosedLoop(nn.Module):
         )
 
     def observe(self, t: Tensor, out: PlantOutput, x: Tensor, ctx: EpisodeContext, mem: LoopMemory,
-                generator: torch.Generator | None = None) -> tuple[NavState, Reference, LoopMemory]:
-        meas, sens = self.sensors(t, out, x, ctx.ep, mem.sensors, generator)
+                noise: Tensor | torch.Generator | None = None) -> tuple[NavState, Reference, LoopMemory]:
+        """Sensors, estimator and guidance. ``noise`` is that of the sensors; see :class:`~ember_sim.sensors.base.SensorSuite`."""
+        meas, sens = self.sensors(t, out, x, ctx.ep, mem.sensors, noise)
         nav, est = self.estimator(t, meas, x, mem.estimator)
         ref = self.guidance(nav, mem.launch_quat)
         return nav, ref, LoopMemory(sens, est, mem.controller, mem.chain, mem.command, mem.launch_quat)
@@ -130,9 +131,9 @@ class ClosedLoop(nn.Module):
         return u, LoopMemory(mem.sensors, mem.estimator, mem.controller, chain, command, mem.launch_quat)
 
     def tick(self, t: Tensor, out: PlantOutput, x: Tensor, ctx: EpisodeContext, mem: LoopMemory,
-             generator: torch.Generator | None = None) -> tuple[Tensor, NavState, Reference, LoopMemory]:
+             noise: Tensor | torch.Generator | None = None) -> tuple[Tensor, NavState, Reference, LoopMemory]:
         """Full control step with the built-in controller; returns the plant input ``u``."""
-        nav, ref, mem = self.observe(t, out, x, ctx, mem, generator)
+        nav, ref, mem = self.observe(t, out, x, ctx, mem, noise)
         command, c = self.controller(nav, ref, mem.controller)
         mem.controller = c
         u, mem = self.actuate(command, ctx.ep, mem)
