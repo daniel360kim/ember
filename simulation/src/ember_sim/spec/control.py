@@ -6,9 +6,9 @@ degree of tilt" and match the firmware's PID directly.
 
 from __future__ import annotations
 
-from typing import Annotated, Literal, Optional, Union
+from typing import Annotated, Any, Literal, Optional, Union
 
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from .base import METRES, F, Spec
 
@@ -103,6 +103,21 @@ class EstimatorSpec(Spec):
         "truth: perfect state. noisy: perfect attitude, noisy rates. mahony: the firmware's filter. ekf: multiplicative Kalman filter with bias and baro",
     )
     rate: Optional[float] = F(None, "Filter update rate; blank uses the control rate", unit="Hz", gt=0)
+
+
+class SavedController(Spec):
+    """A controller with the settings found for a vehicle: a file in configs/controllers, to be flown and compared."""
+
+    name: str = F(..., "Name")
+    vehicle: Optional[str] = F(None, "Vehicle it was designed for; blank if that has no file")
+    controller: ControllerSpec = F(..., "Controller")
+    estimator: Optional[EstimatorSpec] = F(None, "Navigation filter it was designed with")
+
+    @field_validator("vehicle", mode="before")
+    @classmethod
+    def _by_name(cls, v: Any) -> Optional[str]:
+        """The controller is what is kept here, not a copy of the vehicle."""
+        return v if isinstance(v, str) else None
 
 
 class AttitudeKnot(Spec):

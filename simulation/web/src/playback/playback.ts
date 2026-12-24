@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { createStore, useStore, type StoreApi } from "zustand";
+import { useLatest } from "../lib/dom";
 
 interface PlaybackState {
   /** Current time, s. Charts draw it as a line, 3D scenes show this moment. */
@@ -79,8 +80,8 @@ export class Playback {
   }
 
   private readonly advance = (now: number): void => {
-    // A long pause between frames means the tab was hidden; do not jump over it.
-    const elapsed = Math.min((now - this.last) / 1000, 0.1);
+    // A long pause between frames means the tab was hidden; do not jump over it. A frame may also have begun before `play` was called.
+    const elapsed = Math.min(Math.max(now - this.last, 0) / 1000, 0.1);
     this.last = now;
     const { time, start, end, loop } = this.store.getState();
     const next = time + elapsed * speedOf(this.store.getState());
@@ -103,6 +104,15 @@ export function usePlayback(start: number, end: number): Playback {
   useEffect(() => playback.setRange(start, end), [playback, start, end]);
   useEffect(() => () => playback.pause(), [playback]);
   return playback;
+}
+
+/** A position on the x axis that charts show as a line and move on a click. To them it is a playback that stands still. */
+export function useCursor(value: number, end: number, onMove: (x: number) => void): Playback {
+  const cursor = usePlayback(0, Math.max(end, value));
+  const latest = useLatest({ value, onMove });
+  useEffect(() => cursor.seek(value), [cursor, value, end]);
+  useEffect(() => cursor.onTime((x) => Math.abs(x - latest.current.value) > 1e-9 && latest.current.onMove(x)), [cursor, latest]);
+  return cursor;
 }
 
 export function usePlaybackState<T>(playback: Playback, select: (state: PlaybackState) => T): T {

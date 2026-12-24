@@ -49,3 +49,10 @@ export function column(data: ArrayLike<number>, size: number, index: number): Fl
   for (let i = 0; i < out.length; i++) out[i] = data[i * size + index]!;
   return out;
 }
+
+/** Percentile `p`, 0 to 100, of ascending values: linear between the ranks, like numpy. */
+export function percentile(sorted: ArrayLike<number>, p: number): number {
+  const at = (p / 100) * (sorted.length - 1);
+  const i = Math.floor(at);
+  return sorted[i]! + (at - i) * ((sorted[i + 1] ?? sorted[i]!) - sorted[i]!);
+}

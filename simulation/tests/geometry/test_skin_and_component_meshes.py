@@ -23,6 +23,7 @@ FINS = {
     "swept freeform": dict(shape="freeform", points=[(0, 0), (0.06, 0.04), (0.12, 0.06), (0.14, 0.055), (0.1, 0)]),
     "notched freeform": dict(shape="freeform", points=[(0, 0), (0.02, 0.05), (0.05, 0.02), (0.08, 0.05), (0.1, 0)], count=2),
     "on the boat-tail": dict(parent="tail", root_chord=0.05, tip_chord=0.02, sweep=0.02, span=0.03, count=4),
+    "swept over the boat-tail": dict(parent="tail", root_chord=0.05, tip_chord=0.04, sweep=0.04, span=0.03),
     "over the joint": dict(parent="tail", root_chord=0.09, tip_chord=0.04, sweep=0.03, count=3),
     "on the nose": dict(parent="nose", root_chord=0.05, tip_chord=0.02, sweep=0.02, span=0.02, count=2),
 }
@@ -60,13 +61,15 @@ def test_skin_is_one_closed_solid_of_the_right_volume(fins, section):
     assert skin.volume - body == pytest.approx(fin, rel=0.03)
 
 
+@pytest.mark.parametrize("section", SECTIONS)
 @pytest.mark.parametrize("fins", FINS)
-def test_drawn_fins_are_closed_solids_that_end_on_the_body(fins):
-    stage = rocket(FinSet(**{**dict(name="fins", parent="tube", root_chord=0.1, span=0.05, thickness=0.003), **FINS[fins]}))
+def test_drawn_fins_are_closed_solids_that_end_on_the_body(fins, section):
+    stage = rocket(FinSet(**{**dict(name="fins", parent="tube", root_chord=0.1, span=0.05, thickness=0.003, section=section), **FINS[fins]}))
     b = build_geometry([stage])
     solid = as_solid(component_meshes([stage], b)["fins"])
     assert_closed(solid, one_piece=False)
-    assert solid.volume == pytest.approx(fin_set_mass(b.geometry.fins[0], 1.0, b.geometry.radius).mass, rel=1e-9)
+    rel = 1e-9 if section == "square" else 0.02                 # flat facets make round edges slimmer
+    assert solid.volume == pytest.approx(fin_set_mass(b.geometry.fins[0], 1.0, b.geometry.radius).mass, rel=rel)
 
 
 @pytest.mark.parametrize("shape, param", [
@@ -161,6 +164,15 @@ def test_bodies_with_steps_and_flat_fronts():
     flat = as_solid(skin_mesh(build_geometry(stages[1:]).geometry))
     assert_closed(flat)
     assert flat.volume == pytest.approx(np.pi * 0.03**2 * 0.2 * np.sinc(2 / 48))
+
+
+def test_a_length_in_the_wrong_unit_does_not_fill_the_memory():
+    """Fins of 40 m on a tube of 60 mm would be a billion triangles as large as those of the tube, and a tube of 4 km has too many rings."""
+    stage = rocket(FinSet(name="fins", parent="tube", root_chord=40.0, tip_chord=20.0, span=30.0, sweep=10.0))
+    fins = component_meshes([stage], build_geometry([stage]))["fins"]
+    skin = skin_mesh(build_geometry([Stage(body=[BodyTube(name="tube", length=4000.0, diameter=0.06)])]).geometry)
+    assert max(len(fins.faces), len(skin.faces)) < 1_000_000
+    assert as_solid(fins).is_watertight and as_solid(skin).is_watertight
 
 
 def test_skin_survives_single_precision_stl(tmp_path):

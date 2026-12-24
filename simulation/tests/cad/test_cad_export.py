@@ -154,6 +154,13 @@ def test_stages_of_the_same_name_are_all_written(tmp_path):
     assert [[n.name for n in a.lineage(p.name)] for p in a.parts] == [[n, s, "rocket"] for n, s in (("nose", "sustainer"), ("a", "sustainer"), ("b", "sustainer 2"), ("c", "sustainer 2"))]
 
 
+def test_names_in_any_language_come_back(tmp_path):
+    body = [BodyTube(name=name, length=0.1, diameter=0.05) for name in ("Röhre (weiß)", "胴体")]
+    export_step(VehicleSpec(name="Höhenrakete", stages=[Stage(name="étage", body=body)]), tmp_path / "größe.step")
+    a = load_cad(tmp_path / "größe.step")
+    assert [[n.name for n in a.lineage(p.name)] for p in a.parts] == [[c.name, "étage", "Höhenrakete"] for c in body]
+
+
 def test_a_cad_stage_cannot_be_exported(tmp_path):
     with pytest.raises(ValueError, match="stage 'imported' is a CAD model already \\(hull.stl\\)"):
         export_step([Stage(name="imported", cad=CadModel(file="hull.stl"))], tmp_path / "a.step")

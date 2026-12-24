@@ -6,7 +6,7 @@ from typing import Annotated, Literal, Optional, Union
 
 from pydantic import Field
 
-from .base import F, Spec
+from .base import METRES, F, Spec
 from .control import ControllerSpec, EstimatorSpec, GuidanceSpec, LqrSpec
 from .environment import EnvironmentSpec
 from .mission import DispersionSpec
@@ -44,9 +44,9 @@ class LandingTask(Spec):
     """Descend tail-first and touch down softly on a landing motor lit at the right height."""
 
     type: Literal["landing"] = "landing"
-    altitude: tuple[float, float] = F((20.0, 40.0), "Starting height range", unit="m")
+    altitude: tuple[float, float] = F((20.0, 40.0), "Starting height range", unit="m", display=METRES)
     descent_speed: tuple[float, float] = F((5.0, 15.0), "Starting descent speed range", unit="m/s")
-    lateral_offset: float = F(3.0, "Largest starting horizontal offset", unit="m", ge=0)
+    lateral_offset: float = F(3.0, "Largest starting horizontal offset", unit="m", display=METRES, ge=0)
     initial_tilt_deg: float = F(5.0, "Largest initial tilt", unit="deg", ge=0)
     ignition_authority: float = F(0.0, "Share of the estimated ignition height by which a third action may shift it; 0 leaves the ignition to the estimate", ge=0, le=0.5)
     touchdown_speed: float = F(2.0, "Vertical speed that counts as a landing", unit="m/s", gt=0)

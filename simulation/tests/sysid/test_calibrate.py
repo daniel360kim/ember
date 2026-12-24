@@ -1,0 +1,177 @@
+"""From a log to calibrated parameters and everything that is said about them.
+
+The rocket is a point mass (point_mass.py), so that the truth is known and a calibration takes a second. The slow
+tests at the end use the simulator and real flights.
+"""
+
+import json
+
+import numpy as np
+import pytest
+import torch
+import yaml
+from point_mass import PointMass
+from synthetic import altimeter_csv
+
+from ember_sim import jobs
+from ember_sim.core.params import EpisodeParams
+from ember_sim.runs import RunStore
+from ember_sim.sim.dispersion import sample_dispersions
+from ember_sim.sim.result import Flight
+from ember_sim.sim.vehicle import compile_vehicle
+from ember_sim.spec import CalibrationSpec, MissionSpec, VehicleSpec
+from ember_sim.sysid.calibrate import calibrate
+from ember_sim.sysid.experiment import Experiment
+from ember_sim.sysid.unknowns import episode_unknowns
+
+
+#: A measured temperature, which makes heights by barometer good to one percent instead of four.
+WEATHER = {"atmosphere": {"model": "offset", "ground_temperature": 288.15, "ground_pressure": 101325.0}}
+
+
+@pytest.fixture(scope="module")
+def sparrow():
+    from synthetic import ROOT
+
+    spec = VehicleSpec.from_yaml(ROOT / "configs" / "vehicles" / "sparrow.yaml")
+    return spec, compile_vehicle(spec)
+
+
+@pytest.fixture
+def rocket(monkeypatch, sparrow):
+    """Puts a point mass in the place of the simulator. Returns a function that records a flight of another one."""
+    def use(tmp_path, truth, *, simulated=PointMass(), real=None, seed=0, **instrument):
+        monkeypatch.setattr(Experiment, "_build", lambda self, environment, base_dir: (sparrow[1], simulated))
+        flight = (real or PointMass(simulated.wind, simulated.lean)).fly(EpisodeParams.nominal(1, dtype=torch.float64).replace(**truth))[0]
+        path = altimeter_csv(tmp_path / "flight.csv", flight, np.random.default_rng(seed), **instrument)
+        return lambda parameters, **kw: CalibrationSpec(**{"vehicle": sparrow[0], "log": str(path), "parameters": parameters, **kw})
+
+    return use
+
+
+def by_name(result):
+    return {e.unknown.name: e for e in result.estimates + result.instruments}
+
+
+def off(estimate, truth):
+    """Error in standard deviations."""
+    return abs(estimate.value - truth) / estimate.deviation
+
+
+def test_a_flight_with_known_parameters(rocket, tmp_path):
+    truth = {"thrust_scale": 1.07, "ca_scale": 0.85}
+    result = calibrate(rocket(tmp_path, truth, accelerometer=0.05, lag=0.12)(["thrust_scale", "ca_scale"]))
+    found = by_name(result)
+    assert result.fit.converged and result.fit.iterations < 15
+    assert all(off(found[name], value) < 3.0 for name, value in truth.items())
+    assert found["thrust_scale"].deviation < 0.02 and found["ca_scale"].deviation < 0.08
+    assert found["thrust_scale"].learned > 0.9 and found["thrust_scale"].interval[0] < found["thrust_scale"].value < found["thrust_scale"].interval[1]
+    assert found["barometer lag"].value == pytest.approx(0.12, abs=0.05), "the barometer trails, the accelerometer does not"
+    before, after = (result.misfit(simulated, fitted=True) for simulated in (result.before, result.after))
+    assert before["altitude"] > 20.0 and after["altitude"] < 1.0 and after["specific_force.z"] < 0.5 * before["specific_force.z"]
+    top = result.apogee()
+    assert abs(top["after"] - top["recorded"]) < 1.5 < 20.0 < abs(top["before"] - top["recorded"]) and top["low"] <= top["high"]
+
+
+def test_the_rest_of_the_record_is_a_test(rocket, tmp_path):
+    spec = rocket(tmp_path, {"thrust_scale": 0.94, "ca_scale": 1.12}, accelerometer=0.03)(["thrust_scale", "ca_scale"], window=(0.0, 3.5))
+    result = calibrate(spec)
+    assert result.experiment.window == (0.0, 3.5) and result.experiment.horizon > 5.0
+    before, after = (result.misfit(simulated, fitted=False)["altitude"] for simulated in (result.before, result.after))
+    assert after < 0.2 * before
+    recorded = result.experiment.record[~result.experiment.fitted]
+    low, high = np.percentile(result.possible[:, ~result.experiment.fitted], [5, 95], axis=0)
+    assert np.mean((recorded > low - 2.0) & (recorded < high + 2.0)) > 0.8, "what is still possible includes what happened, up to the noise"
+
+
+def test_what_cannot_be_told_apart_is_named(rocket, tmp_path):
+    spec = rocket(tmp_path, {"ca_scale": 1.1})(["thrust_scale", "ca_scale", "density_scale", "ignition_delay"])
+    result = calibrate(spec)
+    groups = {tuple(g["names"]): g["text"] for g in result.inseparable}
+    assert "a combination" in groups["ca_scale", "density_scale"] and "next to nothing" in groups[("ignition_delay",)]
+    assert not any("thrust_scale" in names for names in groups)
+    correlations = np.array(result.report()["correlations"])
+    assert correlations[1, 2] < -0.7 and np.allclose(np.diag(correlations), 1.0)
+    assert by_name(result)["ignition_delay"].learned < 0.1
+
+
+def test_a_direction_that_the_altitude_does_not_show(rocket, tmp_path):
+    result = calibrate(rocket(tmp_path, {"launch_tilt": [0.13, 0.0]}, noise=0.1)(["launch_tilt.x"], prior_strength=0.01, environment=WEATHER))
+    assert abs(by_name(result)["launch_tilt.x"].value) == pytest.approx(0.13, abs=0.04)
+    assert any("the opposite value explains the record as well: launch_tilt.x" in note for note in result.notes)
+
+
+def test_a_thrust_curve_of_another_shape_widens_the_uncertainty(rocket, tmp_path):
+    ask = lambda real: calibrate(rocket(tmp_path, {"thrust_scale": 1.03}, real=real, accelerometer=0.03)(["thrust_scale", "ca_scale"]))  # noqa: E731
+    right, wrong = ask(None), ask(PointMass(curve=0.4))
+    assert wrong.fit.errors.settings["force"][0] > 3.0 * right.fit.errors.settings["force"][0]
+    assert by_name(wrong)["thrust_scale"].deviation > 1.5 * by_name(right)["thrust_scale"].deviation
+
+
+def test_a_strong_prior_keeps_the_usual_values(rocket, tmp_path):
+    ask = rocket(tmp_path, {"thrust_scale": 1.07})
+    free, held = (calibrate(ask(["thrust_scale"], prior_strength=s)) for s in (0.0, 1e6))
+    assert by_name(free)["thrust_scale"].value == pytest.approx(1.07, abs=0.02) and by_name(held)["thrust_scale"].value == pytest.approx(1.0, abs=1e-3)
+
+
+def test_unlikely_values_and_limits_are_pointed_out(rocket, tmp_path):
+    result = calibrate(rocket(tmp_path, {"thrust_scale": 1.35})(["thrust_scale"]))
+    assert any("thrust_scale" in note and "times its usual spread" in note for note in result.notes)
+    result = calibrate(rocket(tmp_path, {})(["thrust_scale"], environment={"turbulence": {"model": "dryden", "sigma": 1.0}}))
+    assert any("turbulence is switched off" in note for note in result.notes)
+
+
+def test_the_job_leaves_its_results_in_the_run(rocket, tmp_path):
+    spec = rocket(tmp_path, {"thrust_scale": 1.05, "wind_offset": [2.0, 0.0, 0.0]})(["thrust_scale", "wind_offset.east"], environment=WEATHER)
+    run = jobs.create_job(RunStore(tmp_path / "runs"), "calibrate", spec)
+    summary = jobs.execute(run)
+    assert run.info["status"] == "done" and summary["parameters"]["thrust_scale"]["value"] == pytest.approx(1.05, abs=0.03)
+    assert summary["misfit"]["altitude"]["after"] < summary["misfit"]["altitude"]["before"]
+
+    report = json.loads((run.path / "artifacts" / "calibration.json").read_text())
+    assert [p["name"] for p in report["parameters"]] == ["thrust_scale", "wind_offset.east"] and [p["of_the_day"] for p in report["parameters"]] == [False, True]
+    channel, = report["channels"]
+    n = len(channel["time"])
+    assert channel["name"] == "altitude" and all(len(channel[k]) == n for k in ("recorded", "before", "after", "low", "high", "weight"))
+    assert channel["misfit"]["fitted"].keys() == {"before", "after"} and report["apogee"]["recorded"] > 100.0
+
+    dispersions = yaml.safe_load((run.path / "artifacts" / "dispersions.yaml").read_text())
+    mission = MissionSpec(vehicle="sparrow", flights=3, dispersions=dispersions)
+    ep = sample_dispersions(mission.dispersions, 3)
+    assert (ep.thrust_scale == pytest.approx(summary["parameters"]["thrust_scale"]["value"], rel=1e-5)) and (ep.wind_offset[:, 1:] == 0.0).all()
+
+    metrics = run.metrics()
+    assert metrics[-1]["rms_altitude"] < metrics[0]["rms_altitude"] and metrics[0].keys() >= {"iteration", "cost", "thrust_scale", "wind_offset.east"}
+    flights = json.loads((run.path / "artifacts" / "flights.json").read_text())
+    assert flights["saved"] == [0, 1] and flights["flights"][1]["apogee"] > flights["flights"][0]["apogee"]
+    assert Flight.load(run.path / "artifacts" / "flights" / "1.npz").event("apogee")
+
+
+def test_a_stopped_job_says_what_it_knows(rocket, tmp_path, monkeypatch):
+    run = jobs.create_job(RunStore(tmp_path / "runs"), "calibrate", rocket(tmp_path, {"thrust_scale": 1.05})(["thrust_scale"]))
+    monkeypatch.setattr(type(run), "should_stop", lambda self: True)
+    summary = jobs.execute(run)
+    assert run.info["status"] == "stopped" and len(run.metrics()) == 1 and "thrust_scale" in summary["parameters"]
+
+
+@pytest.mark.parametrize("change, message", [
+    ({"parameters": ["thrust"]}, "unknown episode parameter 'thrust'"),
+    ({"parameters": ["gust_seed"]}, "cannot be estimated: gusts are drawn at random"),
+    ({"parameters": ["accel_bias"]}, "Lag and scale of the instruments"),
+    ({"parameters": ["wind_offset.x"]}, "'wind_offset' has the components east, north, up, not 'x'"),
+    ({"parameters": ["thrust_scale.x"]}, "'thrust_scale' has no components"),
+    ({"parameters": ["thrust_scale"], "window": (30.0, 40.0)}, "choose another one"),
+    ({"parameters": ["thrust_scale"], "columns": {"time": "Time (s)", "latitude": "Altitude (ft)"}}, "no launch found"),
+])
+def test_refusals_say_what_to_do(rocket, tmp_path, change, message):
+    with pytest.raises(ValueError, match=message):
+        calibrate(rocket(tmp_path, {})(**change))
+
+
+def test_scales_of_parameters():
+    """The spread for randomization counts as one standard deviation; factors are as often halved as doubled."""
+    thrust, lag, delay, east = (episode_unknowns([name])[0] for name in ("thrust_scale", "gimbal_tau_scale", "ignition_delay", "wind_offset.east"))
+    assert thrust.value(1.0) == pytest.approx(1 / 0.95, rel=1e-3) and thrust.value(-1.0) == pytest.approx(0.95, rel=1e-3)
+    assert lag.value(1.0) * lag.value(-1.0) == pytest.approx(1.0) and east.value(2.0) == 6.0 and east.component == 0
+    assert delay.bounds[0] == 0.0 and delay.value(1.0) == pytest.approx(0.1), "a delay cannot be negative"
+    assert [u.name for u in episode_unknowns(["gimbal_bias", "gimbal_bias.y"])] == ["gimbal_bias.x", "gimbal_bias.y"]

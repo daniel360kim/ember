@@ -8,7 +8,7 @@ import { displayUnit } from "../lib/units";
 import type { Playback } from "../playback/playback";
 import styles from "./charts.module.css";
 import { alignPane, columnsOf, type LineSeries } from "./data";
-import { bandEdge, bandFill, drawLimits, drawMarkers, lineOptions, padded, RIGHT, scale, stackFill, stepsOfData, xAxis, yAxis, type Limit, type Marker } from "./plot";
+import { bandEdge, bandFill, drawLimits, drawMarkers, drawSpans, lineOptions, padded, RIGHT, scale, stackFill, stepsOfData, xAxis, yAxis, type Limit, type Marker, type Span } from "./plot";
 import type { ChartSync } from "./sync";
 
 export interface PlotProps {
@@ -24,6 +24,7 @@ export interface PlotProps {
   yRange?: [number | null, number | null];
   markers: Marker[];
   limits: Limit[];
+  spans?: Span[];
   /** Draws marker names above the plot. */
   markerLabels: boolean;
   showXAxis: boolean;
@@ -39,7 +40,7 @@ const DRAG = 6;
 
 /** One uPlot instance: a pane of a chart. */
 export function Plot(props: PlotProps) {
-  const { x, series, colors, hidden, xLabel, xLog, yLog, xRange, yRange, markers, limits, markerLabels, showXAxis, sync, playback, onPlot } = props;
+  const { x, series, colors, hidden, xLabel, xLog, yLog, xRange, yRange, markers, limits, spans, markerLabels, showXAxis, sync, playback, onPlot } = props;
   const host = useRef<HTMLDivElement>(null);
   const plot = useRef<uPlot | null>(null);
   const size = useSize(host);
@@ -68,6 +69,10 @@ export function Plot(props: PlotProps) {
     }
     const isEdge = all.map((s) => s.width === 0);
     const bars = first.kind === "bars";
+    const references = (self: uPlot) => {
+      drawMarkers(self, latest.current.markers, markerLabels, bars);
+      drawLimits(self, latest.current.limits.map(({ y, label, side }) => ({ at: y * unitScale, label, side })));
+    };
 
     const u = new uPlot(
       {
@@ -101,10 +106,11 @@ export function Plot(props: PlotProps) {
         },
         hooks: {
           // Behind lines, but in front of bars, which would hide them.
-          [bars ? "draw" : "drawAxes"]: [
-            (self: uPlot) => {
-              drawMarkers(self, latest.current.markers, markerLabels, bars);
-              drawLimits(self, latest.current.limits.map((l) => ({ at: l.y * unitScale, label: l.label })));
+          drawAxes: bars ? [] : [references],
+          draw: [
+            (self) => {
+              if (bars) references(self);
+              drawSpans(self, (latest.current.spans ?? []).map((s) => ({ ...s, from: s.from * unitScale, to: s.to * unitScale })));
             },
           ],
           setCursor: [(self) => sync.setHover(self.cursor.left! >= 0 ? self.posToVal(self.cursor.left!, "x") : null, self)],
@@ -169,7 +175,7 @@ export function Plot(props: PlotProps) {
   }, [size]);
   useEffect(() => {
     if (plot.current) rescale(plot.current);
-  }, [xRange?.[0], xRange?.[1], yRange?.[0], yRange?.[1], markers, limits]);
+  }, [xRange?.[0], xRange?.[1], yRange?.[0], yRange?.[1], markers, limits, spans]);
   useEffect(() => {
     const u = plot.current;
     if (!u) return;

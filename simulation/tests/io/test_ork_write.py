@@ -116,6 +116,33 @@ def test_the_importer_reads_the_same_rocket(name, root, tmp_path):
     assert {i.name: pytest.approx(i.cd_area) for i in theirs.recovery} == {i.name: i.cd_area for i in ours.recovery}
 
 
+def test_a_rounded_fin_on_a_flare_comes_back(tmp_path):
+    """Its trailing edge dips into the widening body, so the straight line between the ends of the root crosses it."""
+    body = [{"type": "nose_cone", "name": "nose", "length": 0.1, "diameter": 0.04}, {"type": "transition", "name": "flare", "length": 0.12, "fore_diameter": 0.04, "aft_diameter": 0.08}]
+    fins = {"type": "fin_set", "name": "fins", "shape": "elliptical", "root_chord": 0.1, "span": 0.05}
+    spec = VehicleSpec.model_validate({"name": "x", "stages": [{"body": body, "parts": [fins]}]})
+    ours, theirs = build_geometry(spec.stages), build_geometry(load_ork(written(spec, tmp_path)[0]).stages)
+    assert theirs.airframe.mass == pytest.approx(ours.airframe.mass, rel=5e-3)
+
+
+def test_a_rounded_nose_keeps_its_weight_and_balance(tmp_path):
+    """OpenRocket draws it pointed, which would be 4 percent lighter for a tip of 4 mm."""
+    nose = {"type": "nose_cone", "name": "nose", "length": 0.15, "diameter": 0.06, "tip_radius": 0.004, "shoulder_length": 0.03, "shoulder_diameter": 0.05}
+    spec = VehicleSpec.model_validate({"name": "x", "stages": [{"body": [nose, {"type": "body_tube", "name": "tube", "length": 0.4, "diameter": 0.06}]}]})
+    path, lost = written(spec, tmp_path)
+    ours, theirs = build_geometry(spec.stages).items[0], build_geometry(load_ork(path).stages).items[0]
+    assert theirs.mass == pytest.approx(ours.mass, rel=1e-6) and theirs.cg[2] == pytest.approx(ours.cg[2], abs=1e-8)
+    assert lost == ["the tip of 'nose' is pointed instead of rounded; its mass and CG are those of the rounded one"]
+
+
+def test_characters_that_xml_cannot_hold_are_left_out(tmp_path):
+    """Text pasted from a PDF or a spreadsheet can bring some. A file with one of them opens nowhere."""
+    body = [{"type": "nose_cone", "name": "Nase \x07 ß", "length": 0.1, "diameter": 0.05, "comment": "sand\x0b it\n\ttwice"}]
+    path, _ = written(VehicleSpec.model_validate({"name": "x\x00y", "stages": [{"body": body}]}), tmp_path)
+    back = load_ork(path)
+    assert (back.name, back.stages[0].body[0].name, back.stages[0].body[0].comment) == ("xy", "Nase  ß", "sand it\n\ttwice")
+
+
 def test_events_come_back(tmp_path):
     again = load_ork(written(two_stages(), tmp_path)[0])
     upper, booster = again.stages
@@ -272,7 +299,11 @@ GIMBAL = {"motors": [{"name": "main", "motor": "Estes F15", "gimbal": {"pivot": 
 WAITING = {"motors": [{"name": "first", "motor": "AeroTech E18"}, {"name": "second", "motor": "Estes F15", "positions": [[0.01, 0]], "ignition": {"event": "apogee"}}]}
 
 
+BULGING = {"body": [{"type": "nose_cone", "name": "nose", "shape": "haack", "shape_param": 0.6, "length": 0.14, "diameter": 0.0416}, {"type": "body_tube", "name": "tube", "length": 0.46, "diameter": 0.0416}]}
+
+
 @pytest.mark.parametrize("change, said", [
+    (BULGING, "the Haack parameter of 'nose' is 0.333 instead of 0.6"),
     (GIMBAL, "does not swing"),
     (WAITING, "the ignition of 'second' never comes"),
     ({"measured": {"mass": 0.1, "cg": [0.001, 0, 0.3], "inertia": [1e-3, 1e-3, 1e-4]}}, "off the centreline"),

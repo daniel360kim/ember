@@ -3,6 +3,7 @@ import type { MissionSpec, VehicleSpec } from "../../../api/specs";
 import type { BatchStatistics, RunInfo, Spread } from "../../../api/types";
 import { navigate, useRoute } from "../../../app/router";
 import { Histogram, LineChart, type LineSeries, type Marker } from "../../../charts";
+import { isSteered } from "../../../domain/controllers";
 import { figureOf } from "../../../domain/figures";
 import { RunProgress } from "../../../domain/RunProgress";
 import { formatNumber, plural, sentence } from "../../../lib/format";
@@ -13,7 +14,6 @@ import { EmptyState, FlyIcon, Notice, Readout, ReadoutRow, Select, StatusDot, ty
 import { useBatch, useEnsemble } from "../data";
 import styles from "../fly.module.css";
 import { GENTLE } from "../replay/facts";
-import { isSteered } from "../setup/mission";
 import { bandsOf, failuresFirst, numberOf, OUTCOMES, type BatchFlight } from "./batch";
 import { FlightTable } from "./FlightTable";
 import { Influences } from "./Influences";

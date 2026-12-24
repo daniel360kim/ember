@@ -1,22 +1,23 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Analysis } from "../../../api/types";
-import type { VehicleMesh } from "../../../state/vehicle";
+import { MAIN_COLOR } from "../../../domain/overlay";
+import { PlaybackBar, usePlayback } from "../../../playback";
 import { ColorBar } from "../../../scene";
 import { useChannels, useSchemas } from "../../../state/catalog";
-import { PlaybackBar, usePlayback } from "../../../playback";
+import type { VehicleMesh } from "../../../state/vehicle";
 import { EmptyState, Segmented, Select, SplitPane } from "../../../ui";
-import { MAIN_COLOR, type Compared } from "../data";
+import type { Compared } from "../data";
 import styles from "../fly.module.css";
 import { usePage, type CameraMode } from "../page";
 import { CAMERAS } from "./cameras";
-import { ChartsPane } from "./ChartsPane";
 import { channelGroups, colourable, spansOf, type Drawn, type Span } from "./charts";
+import { ChartsPane } from "./ChartsPane";
 import { Comparison, Headline } from "./Comparison";
 import { EventLog } from "./EventLog";
 import { factsOf, gimbalLimit, type Flown } from "./facts";
 import { FlightScene } from "./FlightScene";
 import { headlineOf } from "./headline";
-import { Hud, NozzlePad } from "./Instruments";
+import { BurnPad, Hud } from "./Instruments";
 import { logOf } from "./log";
 import { paceOf } from "./pace";
 
@@ -96,7 +97,7 @@ export function Replay({ id, name, flown, mesh, analysis, others, onRemove, auto
                     {(scale) => (
                       <>
                         <Hud flight={flight} playback={playback} facts={facts} />
-                        {facts.steered && limit !== null && <NozzlePad flight={flight} playback={playback} limit={limit} until={facts.burnout ?? flight.duration} />}
+                        {facts.steered && limit !== null && <BurnPad flight={flight} playback={playback} limit={limit} until={facts.burnout ?? flight.duration} />}
                         {scale && channels && (
                           <div className={styles.colour}>
                             <Colour flown={flown} channels={channels} value={quantity} />

@@ -91,7 +91,7 @@ class FlightRecord:
     """What the flight computer logged. Gaps are NaN."""
 
     time: np.ndarray                    # (N,) s since liftoff
-    altitude: np.ndarray                # (N,) m, true height above the pad
+    altitude: np.ndarray                # (N,) m, true height above the pad, except that altimeters read low while the rocket is fast, see data/README.md
     reading: np.ndarray                 # (N,) m, as logged
     vertical_speed: np.ndarray | None   # (N,) m/s, estimated on board
     acceleration: np.ndarray | None     # (N,) m/s^2, vertical, 0 on the pad and -9.8 in free fall; until apogee

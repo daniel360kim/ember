@@ -1,10 +1,10 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { create } from "zustand";
 import { api, errorMessage } from "../api/client";
 import { LiveConnection, type LinkState } from "../api/live";
 import type { LiveEvent, LogRow, MetricsRow, Rows, RunDetail, RunInfo, RunKind, RunStatus } from "../api/types";
 import { MetricsTable } from "./metrics";
-import { fetchQuery, invalidate, retryFailed, useQuery } from "./query";
+import { fetchQuery, invalidate, retryFailed, useLasting, useQuery, type Query } from "./query";
 
 /** What arrives while a run is being watched. */
 interface Streams {
@@ -238,4 +238,24 @@ export function useRunLog(id: string | null): { rows: LogRow[]; loaded: boolean 
 /** Iterations with a recorded rollout, ascending. */
 export function useSnapshotList(id: string | null): number[] {
   return useStreams(id).snapshots;
+}
+
+/** ms between looks at a result to which a run is still adding. */
+const PACE = 1500;
+
+/** A result of a run that appears while it is at work: loaded again when the run reports progress, not too often. */
+export function useGrowing<T>(key: string, run: RunInfo, load: () => Promise<T>): Query<T> {
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const news = `${run.status} ${run.progress}`;
+  const seen = useRef(news);
+  useEffect(() => {
+    if (seen.current === news) return;
+    seen.current = news;
+    timer.current ??= setTimeout(() => {
+      timer.current = undefined;
+      invalidate(key);
+    }, isActive(run) ? PACE : 0);
+  }, [news, key]);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  return useLasting(useQuery(key, load), run.id);
 }

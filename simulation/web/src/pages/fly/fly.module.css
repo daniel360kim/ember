@@ -30,41 +30,10 @@
 
 /* --- setup ------------------------------------------------------------------------------ */
 
-.presets {
-  display: grid;
-  gap: 6px;
-  padding: var(--s3) var(--s4);
-  border-bottom: 1px solid var(--border-soft);
-}
-
-.presetRow {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 4px;
-}
-
-.changes {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--s2);
-  color: var(--text-dim);
-  font-size: var(--fs-sm);
-  line-height: 1.45;
-}
-
-.changes > span {
-  padding-top: 3px;
-}
-
 .hint {
   color: var(--text-dim);
   font-size: var(--fs-sm);
   line-height: 1.45;
-}
-
-.part {
-  padding: 0 var(--s4);
 }
 
 .wrong {
@@ -217,87 +186,6 @@
   border-radius: 1px;
 }
 
-.varied {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
-  gap: var(--s2);
-}
-
-/* --- list of flights ----------------------------------------------------------------------- */
-
-.list {
-  padding-bottom: var(--s4);
-}
-
-.filter {
-  padding: var(--s2);
-  border-bottom: 1px solid var(--border-soft);
-}
-
-.flight {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  padding: 0 var(--s3) 0 var(--s4);
-}
-
-.flight[data-comparing] {
-  grid-template-columns: auto minmax(0, 1fr) auto;
-}
-
-.flight:hover {
-  background: var(--surface);
-}
-
-.flight[data-selected] {
-  background: var(--accent-dim);
-}
-
-.flight > a {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  align-items: center;
-  justify-items: start;
-  gap: 1px 7px;
-  min-width: 0;
-  padding: 6px var(--s2) 6px 0;
-  color: var(--text);
-}
-
-.flight[data-comparing] > a {
-  grid-template-columns: 10px minmax(0, 1fr);
-  padding-left: 7px;
-}
-
-.flight > a:hover {
-  text-decoration: none;
-}
-
-.flight > a > :global(.truncate),
-.flightResult {
-  max-width: 100%;
-}
-
-.flightResult {
-  grid-column: -2;
-  color: var(--text-dim);
-  font-size: var(--fs-sm);
-}
-
-.flightState {
-  display: grid;
-  justify-items: end;
-  gap: 2px;
-  color: var(--text-dim);
-  font-size: var(--fs-sm);
-}
-
-.flightProgress {
-  display: block;
-  width: 48px;
-}
-
 .dotKey {
   display: inline-block;
   flex: none;
@@ -433,77 +321,6 @@
 .hud dd {
   font: 500 var(--fs-md) / 1.45 var(--mono);
   text-align: right;
-}
-
-.pad {
-  position: absolute;
-  bottom: var(--s2);
-  left: var(--s2);
-  width: 124px;
-  padding: 6px 8px 5px;
-  border-radius: var(--radius);
-  background: rgb(11 14 20 / 0.6);
-  pointer-events: none;
-}
-
-.pad svg {
-  display: block;
-  width: 100%;
-}
-
-.pad figcaption {
-  display: flex;
-  justify-content: space-around;
-  margin-top: 3px;
-  color: var(--text-dim);
-  font-size: var(--fs-xs);
-}
-
-.pad text {
-  fill: var(--text-dim);
-  font: 9px var(--mono);
-}
-
-.pad figcaption [data-kind]::before {
-  content: "";
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  margin-right: 4px;
-  border-radius: 50%;
-  background: var(--ember);
-}
-
-.pad figcaption [data-kind="lean"]::before {
-  border: 1.5px solid var(--text);
-  background: none;
-}
-
-.padLimit {
-  fill: rgb(11 14 20 / 0.5);
-  stroke: var(--border-strong);
-}
-
-.padAxes {
-  stroke: var(--border-strong);
-  stroke-width: 0.75;
-}
-
-.padTrail {
-  fill: none;
-  stroke: var(--ember);
-  stroke-width: 1.5;
-  opacity: 0.55;
-}
-
-.padNozzle {
-  fill: var(--ember);
-}
-
-.padLean {
-  fill: none;
-  stroke: var(--text);
-  stroke-width: 1.5;
 }
 
 .colour {

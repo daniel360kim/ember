@@ -252,7 +252,7 @@ def write_step(name: str, stages: list[tuple[str, list[NamedSolid]]], path: Path
     shapes, colors = XCAFDoc_DocumentTool.ShapeTool_s(doc.Main()), XCAFDoc_DocumentTool.ColorTool_s(doc.Main())
 
     def named(label, text: str):
-        TDataStd_Name.Set_s(label, TCollection_ExtendedString(text))
+        TDataStd_Name.Set_s(label, TCollection_ExtendedString(text, True))      # as UTF-8, not one character per byte
         return label
 
     root = named(shapes.NewShape(), name)

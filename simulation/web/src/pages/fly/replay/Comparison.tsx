@@ -1,9 +1,9 @@
 import type { JsonSchema } from "../../../api/types";
+import { changesBetween, changesText } from "../../../domain/changes";
 import { cx } from "../../../lib/dom";
 import { CloseIcon, IconButton, Readout, ReadoutRow, tip } from "../../../ui";
 import type { Compared } from "../data";
 import styles from "../fly.module.css";
-import { changesBetween, changesText } from "../setup/changes";
 import { factsOf, type Flown } from "./facts";
 import { headlineOf, type Figure } from "./headline";
 

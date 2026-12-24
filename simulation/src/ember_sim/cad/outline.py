@@ -158,25 +158,31 @@ def nose_evidence(o: Outline, hints: list[float]) -> tuple[float, list[str]]:
         reasons.append("one end is pointed and the other cut off flat")
     elif point_lo + point_hi > 1.0:
         score += 2.0 * (taper_hi - taper_lo) / (taper_hi + taper_lo)
-        reasons.append("both ends are pointed, and the longer taper is taken as the nose")
+        reasons.append("both ends are pointed, and a nose usually tapers for longer than a tail")
     elif abs(width_hi - width_lo) > 0.03:
         score += np.sign(width_hi - width_lo)
-        reasons.append("the end that narrows more is taken as the tail, because it is cut off flat")
+        reasons.append("an end that narrows and is cut off flat is usually the tail")
 
+    near = sweep = 0.0
     out, width = np.where(o.body, o.rho.max(1) - o.r, 0.0), np.gradient(o.z)
     if out.max() > 0.25 * top:
-        centre = float(np.average(o.z, weights=out * width))
-        score -= 3.0 * (centre - middle) / half
+        near = 3.0 * (middle - float(np.average(o.z, weights=out * width))) / half
         # The sweep is that of the tallest fins; there may be others elsewhere.
         tallest, clear = int(out.argmax()), np.flatnonzero(out < 0.1 * out.max())
         fin = slice(clear[clear < tallest].max(initial=-1) + 1, clear[clear > tallest].min(initial=len(out)))
         tip, root = (float(np.average(o.z[fin], weights=width[fin] * (out[fin] > share * out.max()))) for share in (0.9, 0.0))
-        score -= 10.0 * (tip - root) / half
-        reasons.append("fins sit near the other end and sweep toward it" if (centre - middle) * (tip - root) > 0 else "fins sit near the other end")
-    for at in hints:
-        score += 3.0 * np.clip((at - middle) / half, -1.0, 1.0)
-        reasons.append("a part there is called nose")
-    return float(score), list(dict.fromkeys(reasons))
+        sweep = 10.0 * (root - tip) / half
+    named = sum(3.0 * float(np.clip((at - middle) / half, -1.0, 1.0)) for at in hints)
+    score = float(score + near + sweep + named)
+
+    if near or sweep:
+        reasons.append({
+            (True, True): "fins sit near the other end and sweep toward it", (True, False): "fins sit near the other end",
+            (False, True): "fins sweep toward the other end", (False, False): "although the fins suggest the opposite",
+        }[near * score > 0.0, sweep * score > 0.0])
+    if hints:
+        reasons.append("a part there is called nose" if named * score > 0.0 else "although a part at the other end is called nose")
+    return score, reasons
 
 
 def _end_shape(x: np.ndarray, r: np.ndarray) -> tuple[float, float]:

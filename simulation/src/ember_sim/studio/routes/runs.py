@@ -27,10 +27,10 @@ from ...runs import json_safe
 from ...sim.result import Flight
 from ...spec.base import Spec
 from .. import container
-from ..configs import SUFFIXES, ConfigError, absolute_paths, validate
+from ..configs import ConfigError
 from ..deps import IndexDep, JobsDep, RunDep, StoreDep, WorkspaceDep
 from ..ensemble import ensemble
-from ..workspace import NotFound, Workspace
+from ..workspace import Workspace
 
 router = APIRouter(prefix="/runs")
 
@@ -67,18 +67,7 @@ def _job_config(body: NewRun, workspace: Workspace) -> Spec:
     """The validated configuration with its vehicle inline, so that the run stays as it is when the vehicle file changes."""
     if body.kind not in JOBS:
         raise ConfigError.at("kind", f"{body.kind!r} is not one of {', '.join(JOBS)}")
-    config = dict(body.config)
-    if isinstance(vehicle_id := config.get("vehicle"), str):
-        for suffix in SUFFIXES:
-            vehicle_id = vehicle_id.removesuffix(suffix)
-        try:
-            config["vehicle"] = workspace.read_vehicle(vehicle_id).model_dump(mode="json", by_alias=True)
-        except NotFound as e:
-            raise ConfigError.at("vehicle", str(e)) from None
-    spec = validate(JOBS[body.kind][0], config)
-    absolute_paths(spec.vehicle, [workspace.folder("vehicles")])
-    absolute_paths(spec, [workspace.root])
-    return spec
+    return workspace.complete(JOBS[body.kind][0], body.config)
 
 
 @router.get("/{run_id}")

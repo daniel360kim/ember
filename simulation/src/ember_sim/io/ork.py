@@ -527,8 +527,6 @@ class _Importer:
         for el in _descendants(self.rocket):
             if self._optional(el, "overridecd") is not None:
                 self._warn(el, "has a drag coefficient override, which was not imported")
-            if el.tag == "launchlug" or (el.tag == "railbutton" and self._copies(el) == 2):
-                self.warnings["launch lugs and pairs of rail buttons sit halfway between the first two fins here, not at their own roll position"] = None
         simulations = self.document.findall("simulations/simulation")
         if simulations:
             self.warnings[f"{_count(len(simulations), 'stored simulation')} with launch conditions and results not imported"] = None
@@ -886,7 +884,7 @@ class _Importer:
         step = self._number(el, "instanceseparation")
         return [
             LaunchLug(diameter=2 * outer, wall_thickness=min(max(self._number(el, "thickness"), THIN), outer), length=length, material=self._material(el)[0],
-                      **self._weight(el, frame, x, fore + length, share=count), **self._attached(el, frame, fore, length))
+                      angle_deg=self._side(el), **self._weight(el, frame, x, fore + length, share=count), **self._attached(el, frame, fore, length))
             for fore in (x + i * step for i in range(count))
         ]
 
@@ -900,10 +898,10 @@ class _Importer:
         count, spacing = self._copies(el), self._number(el, "instanceseparation")
         x = self._fore_x(el, 0.0, frame, "middle")
         if count == 2 and spacing > 0:
-            return [RailButtons(diameter=outer, height=height, spacing=spacing, mass=2 * mass, parent=frame.body.name,
+            return [RailButtons(diameter=outer, height=height, spacing=spacing, mass=2 * mass, angle_deg=self._side(el), parent=frame.body.name,
                                 placement=self._centred(frame.body, x + spacing / 2), **self._weight(el, frame, x, x + spacing + outer / 2), **self._identity(el))]
         return [
-            Protuberance(frontal_area=outer * height, length=outer, angle_deg=0.0 - self._roll(el, 180.0), mass=mass, parent=frame.body.name,
+            Protuberance(frontal_area=outer * height, length=outer, angle_deg=self._side(el), mass=mass, parent=frame.body.name,
                          placement=self._centred(frame.body, at), **self._weight(el, frame, x, at + outer / 2, share=count), **self._identity(el))
             for at in (x + i * spacing for i in range(count))
         ]
@@ -1119,7 +1117,7 @@ class _Importer:
             case "ejection":
                 first = self._first(el, charges, ejection=True)
                 if first is not None:
-                    return RecoveryTrigger(event="burnout", delay=first.delay + delay)
+                    return RecoveryTrigger(event="burnout", after=first.mount, delay=first.delay + delay)
                 self._warn(el, f"waits for an ejection charge, but its stage has {'a plugged motor' if charges else 'no motor'}, so it never opens")
                 return RecoveryTrigger(event="never")
             case "lowerstageseparation":
@@ -1234,6 +1232,10 @@ class _Importer:
         """Roll position in the file's sense, degrees."""
         tag = next((t for t in ("angleoffset", "rotation", "radialdirection") if el.find(t) is not None), None)
         return default if tag is None else self._number(el, tag)
+
+    def _side(self, el: ET.Element) -> float:
+        """Roll position of a launch lug or rail button, degrees from body +x."""
+        return 0.0 - self._roll(el, 180.0)
 
     def _finish(self, el: ET.Element) -> Finish:
         name = _text(el, "finish", "normal")

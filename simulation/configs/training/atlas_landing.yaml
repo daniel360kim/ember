@@ -1,5 +1,9 @@
 # Fall tail first from about 20 m, light the motor and touch down softly near the pad.
 #
+# UNSOLVED. No policy trained with this file has landed reliably yet, and the full run of 39 million steps has not
+# been tried. In short trials shac and whole-episode bptt learned to light the motor too early and ended up worse
+# than the untrained policy. Take it as a challenge, not as an example that works.
+#
 # Hard on purpose. A finless rocket tumbles when it falls tail first, and nothing can steer it before
 # the motor lights, so the starts are close to upright and not far above the ignition height. A solid
 # motor cannot be throttled: lit 6 cm too high it stops the rocket in the air and lifts it again, lit

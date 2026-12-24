@@ -49,6 +49,8 @@ class _Surface:
 def read_meshes(path: Path, fmt: str, tree: TreeBuilder) -> tuple[list[CadPart], float | None, list[str]]:
     """Parts in metres (assuming millimetres when the file has no unit), its unit or None, warnings."""
     read, unit = read_3mf(path) if fmt == "3mf" else _read_with_trimesh(path, fmt)
+    if any(len(s.faces) and not 0 <= s.faces.min() <= s.faces.max() < len(s.vertices) for s in read):
+        raise ValueError(f"{path.name} is damaged: a triangle has a corner that is not in the file")
     shapes = [(s, whole) for s, whole in map(_without_lost_corners, read) if len(s.faces)]
     if not shapes:
         raise ValueError(f"{path.name} contains no triangles")

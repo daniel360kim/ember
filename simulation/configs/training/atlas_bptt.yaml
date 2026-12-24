@@ -1,0 +1,25 @@
+# The one to start with: learn to hold the Atlas upright from ignition to burnout, in about a minute.
+#
+# Backpropagation through the simulator knows how every command changes how the rocket turns and what the
+# sensors see, and needs the fewest flights of all methods here. Its gradients reach back 32 control steps,
+# a third of a second, which is as long as it takes to see what a command does.
+#
+# Leaving out `randomization` keeps the usual spread of every parameter: motor, servo, mass, aerodynamics, wind and
+# sensors. The air here is a light, gusty breeze on top of that. The integral of the tilt lets the policy lean
+# against a crooked nozzle or a steady wind; without it the rocket flies a degree further off.
+#
+# atlas_shac.yaml and atlas_ppo.yaml learn the same task, so the runs can be compared.
+name: atlas bptt
+vehicle: atlas
+environment:
+  wind: {model: log, speed: 2.0, reference_height: 2.0}
+  turbulence: {model: dryden, intensity: 0.15}
+task: {type: ascent, start: mixed}
+estimator: {type: noisy}
+policy:
+  hidden: [64, 64]
+  observations: [attitude_error, body_rate, attitude_integral, previous_action]
+algorithm: {type: bptt, horizon: 32, learning_rate: 0.01}
+num_envs: 256
+iterations: 100
+eval_episodes: 256

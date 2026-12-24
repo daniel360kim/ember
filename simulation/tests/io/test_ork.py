@@ -195,6 +195,18 @@ def test_fins_keep_planform_sense_of_rotation_tabs_and_fillets(load):
     np.testing.assert_allclose(item.cg, [radius * math.cos(math.radians(30)), -radius * math.sin(math.radians(30)), 0.5 - x], atol=1e-6)
 
 
+def test_lugs_and_buttons_keep_their_roll_position(load):
+    """Turned like everything else, because roll angles run the other way; without one OpenRocket puts them opposite to the first fin."""
+    turned = lambda angle: f'<angleoffset method="relative">{angle}</angleoffset>'  # noqa: E731
+    lug = dict(length=0.03, radius=0.004, thickness=0.0005)
+    button = dict(instancecount=2, instanceseparation=0.2, outerdiameter=0.01, innerdiameter=0.008, height=0.01)
+    inside = comp("launchlug", turned(30.0), name="Lug", **lug) + comp("launchlug", "<radialdirection>-20</radialdirection>", name="Old lug", **lug)
+    inside += comp("launchlug", name="Plain lug", **lug) + comp("railbutton", turned(-75.0), name="Buttons", **button)
+    items = {i.name: i for i in build_geometry(load(nose() + tube(inside)).stages).geometry.drag_items}
+    angles = {name: math.degrees(math.atan2(i.lateral[1], i.lateral[0])) for name, i in items.items()}
+    assert {k: abs(v) if k == "Plain lug" else v for k, v in angles.items()} == pytest.approx({"Lug": -30.0, "Old lug": 20.0, "Plain lug": 180.0, "Buttons": 75.0})
+
+
 def test_freeform_fins(load):
     points = "<finpoints>" + "".join(f'<point x="{x}" y="{y}"/>' for x, y in ((0, 0), (0.02, 0.05), (0.06, 0.05), (0.08, 0))) + "</finpoints>"
     fin = load(nose() + tube(comp("freeformfinset", points, name="Fins", fincount=3, thickness=0.003))).stages[0].parts[0]
@@ -453,14 +465,16 @@ def test_recovery(load, settings, expected):
     (dict(delay="none"), dict(delay="3.0"), 3.0),                     # a plugged motor has no charge
     (dict(delay="5.0"), dict(delay="3.0"), 3.0),                      # both burn for 2 s
     (dict(delay="5.0"), dict(delay="3.0", digest="0ab2"), 5.0),       # 2 + 5 s come before 10 + 3 s
+    (dict(delay="10.0"), dict(delay="1.0", digest="0ab2"), 1.0),      # 10 + 1 s come before 2 + 10 s
 ])
 def test_first_ejection_charge_of_a_stage_opens_the_parachute(load, centre, outer, delay):
-    """OpenRocket's rule for several motors, whatever their order in the file."""
+    """OpenRocket's rule for several motors, whatever their order in the file. The motor has to be named: another one may burn out before."""
     for motors in ((centre, outer), (outer, centre)):
         tubes = "".join(comp("innertube", mount(motor(**m)), name=f"Mount {i}", length=0.2, outerradius=0.02, thickness=0.001) for i, m in enumerate(motors))
         spec = load(nose() + tube(comp("parachute", name="Chute", diameter=0.5) + tubes), curves={"0ab1": RSE, "0ab2": RSE.replace('t="2"', 't="10"')})
         trigger = spec.stages[0].parts[0].trigger
-        assert (trigger.event, trigger.delay) == ("burnout", delay)
+        first = next(i for i, m in enumerate(motors) if m["delay"] == f"{delay}")
+        assert (trigger.event, trigger.after, trigger.delay) == ("burnout", f"Mount {first} motor", delay)
         assert ("2 different motors" in warnings(spec)) == ("none" not in centre.values())
 
 
@@ -538,8 +552,7 @@ def test_what_cannot_be_represented_is_reported(load):
                 tail="<simulations><simulation><flightdata><databranch/></flightdata></simulation></simulations>")
     text = warnings(spec)
     for expected in ("Boosters is a set of strap-on boosters", "Tube fins is a tube fin set", "Lug has a drag coefficient override",
-                     "Engine is a component of unknown type <warpdrive>", "Nose has the finish 'finishpolished'", "1 stored simulation ",
-                     "launch lugs and pairs of rail buttons sit halfway between"):
+                     "Engine is a component of unknown type <warpdrive>", "Nose has the finish 'finishpolished'", "1 stored simulation "):
         assert expected in text
     fins = [p for p in spec.stages[0].parts if p.name.startswith("Tube fins")]
     r = fins[0].diameter / 2  # six touching tubes round a tube: 2 r = 2 (R + r) sin 30, so r = R

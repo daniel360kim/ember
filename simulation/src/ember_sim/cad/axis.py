@@ -218,9 +218,11 @@ def _patches(vertices: np.ndarray, faces: np.ndarray) -> tuple[np.ndarray, np.nd
     the side of a box, count as the flat strip they are and not as two points off its middle.
     """
     normals, areas = face_normals(vertices, faces)
-    if len(faces) > _MAX_FACES:
-        largest = np.argpartition(areas, -_MAX_FACES)[-_MAX_FACES:]
-        faces, normals, areas = faces[largest], normals[largest], areas[largest]
+    if len(faces) > _MAX_FACES:     # an even sample of the area, in which a triangle stands for the small ones next to it in the file
+        share = areas.sum() / _MAX_FACES
+        sample = np.searchsorted(np.cumsum(areas), share * (np.arange(_MAX_FACES) + 0.5))
+        sample, times = np.unique(sample, return_counts=True)
+        faces, normals, areas = faces[sample], normals[sample], share * times
     cuts = np.maximum(np.round(np.sqrt(areas / areas.sum() * _PATCHES)), 1).astype(int)
     centres, source = [], []
     for m in np.unique(cuts):

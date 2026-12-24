@@ -3,6 +3,7 @@ import { ApiError, api } from "../../api/client";
 import type { VehicleSpec } from "../../api/specs";
 import type { FieldError, JsonSchema } from "../../api/types";
 import { href, navigate, useRoute } from "../../app/router";
+import { changesBetween, changesText, type Change } from "../../domain/changes";
 import { NoVehicle } from "../../domain/NoVehicle";
 import { plural } from "../../lib/format";
 import { useMeta, useSchemas } from "../../state/catalog";
@@ -15,9 +16,8 @@ import { FlightList } from "./FlightList";
 import styles from "./fly.module.css";
 import { setMission, usePage, useSetup, type Setup } from "./page";
 import { RunView } from "./RunView";
-import { changesBetween, changesText, type Change } from "./setup/changes";
-import { forVehicle, problemsOf, suggestedName } from "./setup/mission";
 import { LaunchPreview } from "./setup/LaunchPreview";
+import { forVehicle, problemsOf, suggestedName } from "./setup/mission";
 import { SetupPane } from "./setup/SetupPane";
 
 /** Sets up a flight, flies it, and shows what happened. */

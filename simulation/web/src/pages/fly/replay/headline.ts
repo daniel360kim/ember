@@ -1,7 +1,7 @@
+import { azimuthOf, compassPoint } from "../../../domain/weather";
 import { formatNumber } from "../../../lib/format";
 import { displayUnit, unitLabel, type UnitMeta } from "../../../lib/units";
 import type { Tone } from "../../../ui";
-import { azimuthOf, compassPoint } from "../setup/weather";
 import { GENTLE, type FlightFacts, type Flown } from "./facts";
 
 /** A number a flight is judged by. */

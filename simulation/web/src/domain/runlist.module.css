@@ -1,0 +1,84 @@
+.list {
+  padding-bottom: var(--s4);
+}
+
+.note {
+  padding: var(--s3) var(--s4);
+  color: var(--text-dim);
+  line-height: 1.5;
+}
+
+.filter {
+  padding: var(--s2);
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.run {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  padding: 0 var(--s3) 0 var(--s4);
+}
+
+.run[data-comparing] {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+
+.run:hover {
+  background: var(--surface);
+}
+
+.run[data-selected] {
+  background: var(--accent-dim);
+}
+
+.run > a {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  justify-items: start;
+  gap: 1px 7px;
+  min-width: 0;
+  padding: 6px var(--s2) 6px 0;
+  color: var(--text);
+}
+
+.run[data-comparing] > a {
+  grid-template-columns: 10px minmax(0, 1fr);
+  padding-left: 7px;
+}
+
+.run > a:hover {
+  text-decoration: none;
+}
+
+.run > a > :global(.truncate),
+.result {
+  max-width: 100%;
+}
+
+.result {
+  grid-column: -2;
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+}
+
+.dot {
+  justify-self: center;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.state {
+  display: grid;
+  justify-items: end;
+  gap: 2px;
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+}
+
+.progress {
+  display: block;
+  width: 48px;
+}

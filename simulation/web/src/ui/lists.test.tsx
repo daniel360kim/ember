@@ -61,6 +61,18 @@ test("long tables draw only the rows in view", async () => {
   expect(container.querySelector("table")!.getAttribute("aria-rowcount")).toBe("5000");
 });
 
+test("a row that is selected elsewhere on the page comes into view", async () => {
+  const rows = Array.from({ length: 300 }, (_, i) => row(`f${i}`, i));
+  const table = (selected: string) => <DataTable label="Flights" columns={COLUMNS} rows={rows} rowKey={(r) => r.id} selected={selected} onSelect={() => {}} />;
+  const { container, rerender } = await render(table("f0"));
+  const shown = () => [...container.querySelectorAll("tbody tr[aria-selected]")].map((r) => r.firstChild!.textContent);
+  expect(shown()).not.toContain("f250");
+  await rerender(table("f250"));
+  await act(async () => container.querySelector("table")!.parentElement!.dispatchEvent(new Event("scroll"))); // jsdom does not send it by itself
+  expect(shown()).toContain("f250");
+  expect(container.querySelector('[aria-selected="true"]')!.textContent).toContain("f250");
+});
+
 const NODES: TreeNode[] = [
   { id: "stage", label: "Stage", children: [{ id: "nose", label: "Nose", movable: true }, { id: "tube", label: "Tube", movable: true, children: [{ id: "chute", label: "Chute" }] }] },
 ];

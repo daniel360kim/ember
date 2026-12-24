@@ -4,7 +4,7 @@ export { ColorBar } from "./ColorBar";
 export { bodyToWorld, gimbalRotation, heading, launchAttitude, NOSE, tunnelAttitude, UP, type Quat, type RocketPose, type Vec3 } from "./frames";
 export { LaunchSite } from "./LaunchSite";
 export { motorsOf, type MotorPlacement } from "./motors";
-export { Plume, plumeLength } from "./Plume";
+export { flameGeometry, flameMaterial, flameWidth, haloTexture, Plume, plumeLength } from "./Plume";
 export { POSE_CHANNELS, poseAt } from "./pose";
 export { frameMesh, RocketModel, useMeshFraming } from "./RocketModel";
 export { meshBox, RocketObject } from "./RocketObject";

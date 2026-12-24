@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { cx, useSize } from "../lib/dom";
 import { ChevronDownIcon, ChevronUpIcon } from "./icons";
 import styles from "./table.module.css";
@@ -45,6 +45,8 @@ interface DataTableProps<Row> {
 /** Tables longer than this draw only the rows in view. */
 const VIRTUAL_FROM = 150;
 const OVERSCAN = 8;
+/** px */
+const HEADER = 28;
 
 function compare(a: string | number | null | undefined, b: string | number | null | undefined): number {
   if (typeof a === "number" && typeof b === "number") return a - b;
@@ -84,15 +86,25 @@ export function DataTable<Row>({
   const changeSort = (column: string) =>
     setSort((s) => (s?.column !== column ? { column, descending: false } : s.descending ? null : { column, descending: true }));
 
+  /** Where the table was scrolled to for the selected row. */
+  const revealedAt = useRef(0);
+  const reveal = () => {
+    const element = scroll.current;
+    if (!element || cursor < 0) return;
+    const y = cursor * rowHeight;
+    if (y < element.scrollTop) element.scrollTop = y;
+    else if (y + rowHeight + HEADER > element.scrollTop + element.clientHeight) element.scrollTop = y + rowHeight + HEADER - element.clientHeight;
+    revealedAt.current = element.scrollTop;
+  };
+  // Whoever selects a row, with the keyboard or somewhere else on the page, wants to see it.
+  useLayoutEffect(reveal, [selected]);
+  // So it stays in view while the page around the table changes, unless somebody has scrolled on.
+  useLayoutEffect(() => {
+    if (scroll.current?.scrollTop === revealedAt.current) reveal();
+  }, [size?.height]);
   const go = (index: number) => {
     const row = sorted[index];
-    if (!row || !onSelect) return;
-    onSelect(rowKey(row), row);
-    const element = scroll.current!;
-    const header = 28;
-    const y = index * rowHeight;
-    if (y < element.scrollTop) element.scrollTop = y;
-    else if (y + rowHeight + header > element.scrollTop + element.clientHeight) element.scrollTop = y + rowHeight + header - element.clientHeight;
+    if (row) onSelect?.(rowKey(row), row);
   };
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.target !== scroll.current) return;

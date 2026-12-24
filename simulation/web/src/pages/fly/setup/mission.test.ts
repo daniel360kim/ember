@@ -3,8 +3,8 @@ import parameters from "../../../../mock/fixtures/parameters.json";
 import schemas from "../../../../mock/fixtures/schemas.json";
 import type { VehicleSpec } from "../../../api/specs";
 import type { JsonSchema, ParameterInfo } from "../../../api/types";
+import { compassPoint } from "../../../domain/weather";
 import { defaultMission, forVehicle, launchText, problemsOf, suggestedName, variableGroups, withFlights, type Mission } from "./mission";
-import { compassPoint } from "./weather";
 
 const schema = (schemas as unknown as Record<string, JsonSchema>).mission!;
 const list = parameters as unknown as ParameterInfo[];

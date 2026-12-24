@@ -25,7 +25,10 @@ from .triangles import compact, encloses, face_normals, joined
 
 OPENINGS = "openings"       # group of the faces that close holes in the side of the body
 _FACETS = 96                # of the plug; only its flat end is normally visible
-_CELLS = 8_000_000          # of the grid a broken mesh is wrapped on
+_CELLS = 8_000_000          # of the grid a broken mesh is wrapped on, unless
+_POINTS = 1_000_000         # marks on its surface or
+_LONGEST = 20_000           # cells along its longest side would be exceeded, by something flat or thin
+_SAMPLES = 300_000          # points on the skin at most, to look for parts that are not on it
 _CLEARANCE = 2.5e-3         # of the plug below the outer surface, over the body radius; walls have to be thicker
 _HAIRLINE = 0.01            # widest gap beside the body that is closed, over the body radius
 
@@ -80,7 +83,7 @@ def wrap_skin(meshes: dict[str, TriMesh], outline: Outline, aft: float) -> Skin:
     names = list(meshes)
     vertices, faces, owner = joined([meshes[n] for n in names])
     lo, hi = vertices.min(0), vertices.max(0)
-    h = float(np.prod(hi - lo) / _CELLS) ** (1 / 3)
+    h = _grid_spacing(vertices, faces)
     points, source = _scatter(vertices, faces, 0.5 * h)
     origin = lo - 5 * h
     shape = np.ceil((hi - lo) / h).astype(int) + 10
@@ -102,6 +105,27 @@ def wrap_skin(meshes: dict[str, TriMesh], outline: Outline, aft: float) -> Skin:
     for s in shells:
         s.owner = np.array(names, dtype=object)[owner[near(s.vertices[s.faces].mean(1))[2]]]
     return Skin(solid, _grouped(shells, outline, aft, 0.5 * h), {}, _detached(shells, outline), cell=h)
+
+
+def _grid_spacing(vertices: np.ndarray, faces: np.ndarray) -> float:
+    """Cell size that fills the box around a mesh with ``_CELLS``, or a larger one that keeps within the other limits, m."""
+    size, area = np.ptp(vertices, axis=0), float(face_normals(vertices, faces)[1].sum())
+    return max(float(np.prod(size) / _CELLS) ** (1 / 3), 2.0 * float(np.sqrt(area / _POINTS)), float(size.max()) / _LONGEST)
+
+
+def missing(meshes: dict[str, TriMesh], skin: Skin, outline: Outline) -> list[str]:
+    """Names of the meshes with corners well outside of the body that are not on the skin."""
+    if not meshes:
+        return []
+    v, f = skin.mesh.vertices, skin.mesh.faces
+    reach = 0.1 * float(outline.r.max()) + 3.0 * skin.cell
+    near = _Near(*_scatter(v, f, max(0.3 * reach, float(np.sqrt(face_normals(v, f)[1].sum() / _SAMPLES)))))
+    out = []
+    for name, m in meshes.items():
+        outside = m.vertices[np.hypot(m.vertices[:, 0], m.vertices[:, 1]) > outline.radius(m.vertices[:, 2]) + reach]
+        if np.isinf(near(outside, reach)[0]).any():
+            out.append(name)
+    return out
 
 
 class _Near:
@@ -217,12 +241,14 @@ def _shells(solid: Manifold, sources: dict[int, str], outline: Outline) -> list[
             v, f = compact(vertices, faces[label == k])
             height = np.hypot(v[:, 0], v[:, 1]) - outline.radius(v[:, 2])
             shells.append(_Shell(v, f, owner[label == k], float(height.min()), encloses(v, f, inside)))
+    if not shells:
+        raise ValueError("nothing solid is left of the outside")
     return shells
 
 
 def _detached(shells: list[_Shell], outline: Outline) -> int:
     """Number of pieces that float clear of the body."""
-    return sum(s.gap > _HAIRLINE * outline.r.max() for s in shells)
+    return sum(not s.core and s.gap > _HAIRLINE * outline.r.max() for s in shells)
 
 
 def _grouped(shells: list[_Shell], outline: Outline, aft: float, tolerance: float) -> TriMesh:

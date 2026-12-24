@@ -1,8 +1,8 @@
 import type { Parachute } from "../../../api/specs";
 import type { FlightEvent } from "../../../api/types";
+import { azimuthOf, compassPoint } from "../../../domain/weather";
 import { formatNumber, formatQuantity, sentence } from "../../../lib/format";
 import type { Tone } from "../../../ui";
-import { azimuthOf, compassPoint } from "../setup/weather";
 import { GENTLE, peakBetween, readAt, SOFT, type FlightFacts, type Flown } from "./facts";
 
 /** One line of the flight log: something that happened, and what to think of it where that is not obvious. */
