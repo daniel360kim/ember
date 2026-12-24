@@ -1,0 +1,33 @@
+.log {
+  padding: var(--s2) 0;
+  font: 12px / 1.55 var(--mono);
+}
+
+.row {
+  display: grid;
+  grid-template-columns: 72px 62px minmax(0, 1fr);
+  gap: var(--s2);
+  padding: 1px var(--s4);
+  overflow-wrap: anywhere;
+}
+
+.row time,
+.row span {
+  color: var(--text-dim);
+}
+
+.row[data-level="error"] span {
+  color: var(--danger);
+}
+
+.row[data-level="warning"] span {
+  color: var(--warn);
+}
+
+.row p {
+  white-space: pre-wrap;
+}
+
+.more {
+  padding: 4px var(--s4) var(--s2);
+}

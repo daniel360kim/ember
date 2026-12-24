@@ -1,6 +1,6 @@
 import type { ComponentType } from "react";
 import type { PageId } from "../app/router";
-import { AeroIcon, DesignIcon, FlyIcon, OverviewIcon, RunsIcon, type Icon } from "../ui/icons";
+import { AeroIcon, ControlIcon, DesignIcon, FlyIcon, OverviewIcon, RunsIcon, TrainIcon, type Icon } from "../ui/icons";
 
 export interface PageEntry {
   id: PageId;
@@ -16,6 +16,8 @@ export const PAGES: PageEntry[] = [
   { id: "design", label: "Design", icon: DesignIcon, load: () => import("./design") },
   { id: "aero", label: "Aero", icon: AeroIcon, load: () => import("./aero") },
   { id: "fly", label: "Fly", icon: FlyIcon, load: () => import("./fly") },
+  { id: "control", label: "Control", icon: ControlIcon, load: () => import("./control") },
+  { id: "train", label: "Train", icon: TrainIcon, load: () => import("./train") },
   { id: "runs", label: "Runs", icon: RunsIcon, load: () => import("./runs") },
 ];
 

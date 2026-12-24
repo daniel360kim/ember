@@ -124,6 +124,21 @@ def test_axis_survives_heavy_parts_beside_it():
     assert abs(axis.direction[2]) == pytest.approx(1.0, abs=1e-9) and np.hypot(*axis.point[:2]) < 1e-6
 
 
+def test_axis_when_the_fins_have_the_largest_triangles():
+    """A mesh with triangles of nearly one size: looking at the 20,000 largest only would show nothing but fins."""
+    body = pm.nose_on_tube(FAMILIES[1][2], L, R, 500.0, 128, 120)
+    fins = []
+    for roll in np.arange(8) * 45.0:
+        v, f = pm.fin(100, 100, 100, 0, 3, R, 0, roll)
+        for _ in range(5):
+            v, f = trimesh.remesh.subdivide(v, f)
+        fins.append((v, f))
+    axis = find_axis(*pm.joined([body, *fins]))
+    assert abs(axis.direction[2]) == pytest.approx(1.0, abs=1e-9) and np.hypot(*axis.point[:2]) < 1e-3 * R
+    outside = 2 * np.pi * R * (500.0 + 0.66 * L)
+    assert axis.support == pytest.approx(outside / (outside + 8 * 2 * (100 * 100 + 100 * 3)), abs=0.03), "the body's share of the area"
+
+
 def test_axis_of_a_mesh_full_of_holes():
     v, f = pm.joined([BODY, *FINS])
     rng = np.random.default_rng(1)
@@ -172,6 +187,14 @@ def test_a_thin_lower_stage_is_not_a_long_nose():
     assert nose_evidence(measure_outline(v * [1, 1, -1], f), [])[0] < -4
     canards = [pm.fin(60, 30, 50, -10, 3, R, 620, roll) for roll in (0, 90, 180, 270)]          # near the nose, and swept toward it
     assert nose_evidence(measure_outline(*pm.joined([(v, f), *canards])), [])[0] > 2
+
+
+def test_the_reasons_do_not_claim_what_speaks_against_the_choice():
+    canards = [pm.fin(60, 30, 50, -40, 3, R, 440, roll) for roll in (0, 90, 180, 270)]
+    outline = measure_outline(*pm.joined([BODY, *canards]))
+    score, reasons = nose_evidence(outline, [10.0])
+    assert score > 0 and reasons == ["one end is pointed and the other cut off flat", "although the fins suggest the opposite", "although a part at the other end is called nose"]
+    assert nose_evidence(outline, [690.0])[1][-1] == "a part there is called nose"
 
 
 def test_sweep_is_that_of_one_set_of_fins_not_the_distance_between_two():

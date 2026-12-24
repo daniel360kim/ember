@@ -75,6 +75,11 @@ plus gravity and a small drag term gives the impulse to a few percent:
 | `lince` | 5200 | 5700 |
 | `prometheus` | 7579 | 7470 |
 
+*Heights are too low while the rocket is fast.* Integrated back from the apogee, the accelerometers of five
+flights show their altimeters to read 100 to 400 m low around the largest speed, for three of them in
+proportion to its square: the vents do not see the pressure of the air at rest. The apogees are right.
+Do not fit drag to the height of a climb; use the acceleration. `docs/validation.md` has the evidence.
+
 *The drag curves are the teams' own.* They come from OpenRocket, RASAero or CFD. `genesis`, `ndrt` and
 `valkyrie` use one value at every speed. No curve was measured. Four flights have a second one for the time
 while the motor burns; `FlightCase` explains what is used when.

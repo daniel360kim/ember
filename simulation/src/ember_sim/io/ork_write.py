@@ -20,6 +20,7 @@ What else OpenRocket has no counterpart for is left out and described in the ret
 from __future__ import annotations
 
 import math
+import re
 import uuid
 import xml.etree.ElementTree as ET
 import zipfile
@@ -32,6 +33,7 @@ from ..core.constants import G0
 from ..environment import build_environment, profile_table
 from ..geometry.build import BuiltGeometry, build_geometry, component_names
 from ..geometry.fins import fin_outline
+from ..geometry.model import MassItem
 from ..geometry.parts import rail_side, streamer_cd
 from ..propulsion import MotorData, resolve_motor
 from ..spec.environment import EnvironmentSpec, LaunchSpec
@@ -53,6 +55,8 @@ SEPARATIONS = IGNITIONS | {"apogee": "apogee", "altitude": "altitudedescending"}
 CLOTH, CORD = 0.067, 0.0018             # kg/m^2 of ripstop nylon and kg/m of line; for display, the weight of a chute is given
 WIND_HEIGHTS = (0.0, 2.0, 5.0, 10.0, 20.0, 40.0, 80.0, 150.0, 300.0, 600.0)     # m, between which a boundary layer is close to linear
 STEEPEST_TILT = 60.0                    # degrees from the vertical that OpenRocket allows a rail
+LARGEST_HAACK = 1.0 / 3.0               # shape parameter that OpenRocket allows a Haack nose or transition
+NOT_XML = re.compile("[^\t\n\r\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")    # characters that no XML file may contain
 
 
 def save_ork(
@@ -98,7 +102,7 @@ def _add(parent: ET.Element, tag: str, value: str | float | bool | None = None, 
     """Append an element holding ``value``, spelled as OpenRocket reads it."""
     el = ET.SubElement(parent, tag, attributes)
     if value is not None:
-        el.text = str(value).lower() if isinstance(value, bool) else value if isinstance(value, str) else _number(value)
+        el.text = str(value).lower() if isinstance(value, bool) else NOT_XML.sub("", value) if isinstance(value, str) else _number(value)
     return el
 
 
@@ -155,6 +159,10 @@ class _StageWriter:
         """The name that ``built`` has for a component of this stage."""
         return self.all_names[self.i][component.name]
 
+    def _item(self, component: BodyComponent | Part) -> MassItem:
+        """Mass properties that ``built`` has for a component of this stage."""
+        return next(item for item in self.built.items if item.name == self._unique(component))
+
     def _measured(self, el: ET.Element) -> None:
         name, m = self.stage.name, self.stage.measured
         if m is None:
@@ -171,7 +179,12 @@ class _StageWriter:
     def _body(self, parent: ET.Element, c: BodyComponent) -> ET.Element:
         """An external component; returns the element for its parts."""
         el = _add(parent, {"nose_cone": "nosecone", "body_tube": "bodytube", "transition": "transition"}[c.type])
-        self._identity(el, c, fore=self.span(c)[1])
+        fore, weight = self.span(c)[1], {}
+        if c.type == "nose_cone" and c.tip_radius > 0:
+            item = self._item(c)
+            weight = {"mass": item.mass, "cg": fore - item.cg[2]}
+            self.lost.append(f"the tip of {c.name!r} is pointed instead of rounded; its mass and CG are those of the rounded one")
+        self._identity(el, c, fore, **weight)
         _add(el, "length", c.length)
         _add(el, "thickness", "filled" if c.wall_thickness is None else c.wall_thickness)
         match c.type:
@@ -185,8 +198,6 @@ class _StageWriter:
                     _add(el, "aftshoulderlength", c.shoulder_length)
                     _add(el, "aftshoulderthickness", c.shoulder_wall_thickness or c.wall_thickness or c.shoulder_diameter / 2)
                     _add(el, "aftshouldercapped", False)
-                if c.tip_radius > 0:
-                    self.lost.append(f"the tip of {c.name!r} is pointed instead of rounded")
             case "transition":
                 self._profile(el, c)
                 # These two families stand on the smaller radius here; OpenRocket calls that "not clipped".
@@ -195,11 +206,13 @@ class _StageWriter:
                 _add(el, "aftradius", c.aft_diameter / 2)
         return _add(el, "subcomponents")
 
-    @staticmethod
-    def _profile(el: ET.Element, c: BodyComponent) -> None:
+    def _profile(self, el: ET.Element, c: BodyComponent) -> None:
         _add(el, "shape", "ellipsoid" if c.shape == "elliptical" else c.shape)
         if c.shape_param is not None and c.shape not in ("conical", "elliptical"):
-            _add(el, "shapeparameter", c.shape_param)
+            largest = LARGEST_HAACK if c.shape == "haack" else 1.0
+            _add(el, "shapeparameter", min(c.shape_param, largest))
+            if c.shape_param > largest + 1e-3:
+                self.lost.append(f"the Haack parameter of {c.name!r} is {largest:.3f} instead of {c.shape_param:g}, the most that OpenRocket allows")
 
     # -- parts -------------------------------------------------------------------------------
 
@@ -263,15 +276,15 @@ class _StageWriter:
         _place(el, ANCHORS[part.placement.anchor], fore, length, self.span(parent))
         return el
 
-    def _identity(self, el: ET.Element, c: BodyComponent | Part, fore: float, mass: float | None = None) -> None:
-        """Name, weight and surface. ``fore`` is where OpenRocket measures the CG of the component from."""
+    def _identity(self, el: ET.Element, c: BodyComponent | Part, fore: float, mass: float | None = None, cg: float | None = None) -> None:
+        """Name, weight and surface. OpenRocket measures the CG from ``fore``; ``mass`` and ``cg`` are for what it would work out differently."""
         _add(el, "name", c.name)
         if c.color:
             red, green, blue = (str(int(c.color.lstrip("#")[i : i + 2], 16)) for i in (0, 2, 4))
             _add(_add(el, "appearance"), "paint", red=red, green=green, blue=blue, alpha="255")
         if c.comment:
             _add(el, "comment", c.comment)
-        cg = None if c.cg_override is None else fore - (self.span(c)[0] + c.cg_override)
+        cg = cg if c.cg_override is None else fore - (self.span(c)[0] + c.cg_override)
         _override(el, mass if c.mass_override is None else c.mass_override, cg)
         if hasattr(c, "finish"):
             _add(el, "finish", FINISHES[c.finish])
@@ -298,7 +311,7 @@ class _StageWriter:
     def _fins(self, holder: ET.Element, part: FinSet, parent: BodyComponent) -> None:
         aft, fore = self.span(part)
         # OpenRocket takes every airfoil for 0.85 of a plate. Only drawn fins may stand on a nose or a tail cone.
-        mass = None if part.section in ("square", "rounded") else next(item.mass for item in self.built.items if item.name == self._unique(part))
+        mass = None if part.section in ("square", "rounded") else self._item(part).mass
         drawn = part.shape == "freeform" or parent.type != "body_tube"
         el = self._start(holder, "freeformfinset" if drawn else "trapezoidfinset" if part.shape == "trapezoidal" else "ellipticalfinset", part, parent, mass=mass)
         _add(el, "instancecount", part.count)

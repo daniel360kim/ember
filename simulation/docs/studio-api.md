@@ -27,6 +27,7 @@ Offsets are 8-byte aligned.
 | Flight | `events, summary, parameters, warnings, channels` (everything recorded) | `time` (f8), one f4 array per requested channel; unknown names are left out |
 | Ensemble | `flights`, the numbers of the saved flights | `time` (f8), one f4 array `[flight][time]` or `[flight][time][component]` per channel, NaN after a flight has ended |
 | Snapshot | the snapshot's `meta` | the field names of `runs.Snapshot`, `c_<channel>` |
+| Policy | size, cost and gains | `time`, `tilt`, `rate`, `command`, `pid` |
 | Flow solution | coefficients, `ca_parts`, `info`, `slices: [{name, origin, du, dv, fields, stride}]` | `mesh_v`, `mesh_f`, `cp`, `s<i>_<field>`, `h_<history>` |
 | Meshes | `components` | `v<i>` (f4), `f<i>` (u4) |
 
@@ -88,6 +89,21 @@ in `<workspace>/configs/missions`.
 `description` is the comment at the top of the file, which survives saving. `vehicle` is the id of the vehicle it was
 made for, null when the file defines one of its own. Names of other files in `spec` are absolute as far as they exist.
 
+## Trainings
+
+A training is the task, the algorithm, the network and the budget of a policy, ready to be started as a run of kind `train`.
+Its id is the file stem in `<workspace>/configs/training`.
+
+| Method, path | Body | Returns |
+| --- | --- | --- |
+| `GET /api/trainings` | | `[{id, name, description, modified, vehicle, algorithm, task}]`, with `error` for files that cannot be read |
+| `GET`, `PUT`, `DELETE /api/trainings/{id}`, `POST /api/trainings` | as for missions | as for missions |
+| `POST /api/trainings/check` | `{spec}`, vehicle inline | builds everything the training needs without flying, in about a second: `{inputs, sizes, weights, period, cost, obstacle, episode: {steps, seconds}}`. Settings that do not go together are refused with 422, like invalid values |
+| `GET /api/algorithms` | | `{algorithm: [{id, vehicle, task}]}`, the training runs of this workspace by the algorithm they used, newest first |
+
+`inputs` names every number the network sees, `sizes` are the widths of its layers from the inputs to the outputs. `cost` is what
+an export would report (see Control and deployment), `obstacle` why the flight computer could not run the policy, else null.
+
 ## Aerodynamics
 
 | Method, path | Returns |
@@ -141,8 +157,17 @@ Every long computation is a run (see `runs.py`).
 | `GET /api/runs/{id}/flights/{n}?channels=` | *binary*: header `{events, summary, parameters, warnings, channels}`, arrays `time` and one per channel |
 | `GET /api/runs/{id}/ensemble?channels=&points=&end=` | *binary*: these channels of all saved flights at `points` common instants (200) from 0 to `end` seconds, by default the longest flight |
 | `GET /api/runs/{id}/snapshots/{iteration}` | *binary*: `Snapshot`, meta in the header |
+| `GET /api/runs/{id}/policy?checkpoint=` | *binary*: a checkpoint of a training, `best.pt` by default: its size and what it does, see below |
+| `POST /api/runs/{id}/resume` | goes on with a training that was stopped or has failed, from its last checkpoint; 409 without one |
 | `GET /api/runs/{id}/flow`, `/flow/{n}` | flow solutions: list, then *binary* `FlowSolution` |
 | `GET /api/runs/{id}/artifacts/{path}` | file |
+
+`/policy` answers with the header `{checkpoint, iteration, env_steps, minutes, inputs, sizes, weights, period, cost, obstacle, gimbal_limit,
+burn_time, gains, centre, pid_gains}` and the arrays `time` (s since ignition, five moments of the burn), `tilt` (rad), `rate` (rad/s),
+`command` `[moment][axis][rate][tilt]`, the nozzle angle in rad against a tilt toward body x and toward body y, and `pid`
+`[rate][tilt]`, the same for the PID of the flight computer. `gains` are Kp and Kd of the PD controller that comes closest to it near
+upright, `[moment][axis][per tilt, per rate]`, and `centre` `[moment][axis]` is the tilt in rad at which it leaves the nozzle centred,
+null if it always deflects it.
 
 ## Previews
 

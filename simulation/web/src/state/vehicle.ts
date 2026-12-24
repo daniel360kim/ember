@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { create } from "zustand";
 import { ApiError, api, errorMessage } from "../api/client";
 import type { Container } from "../api/emb1";
@@ -218,6 +218,14 @@ function toVehicleMesh({ header, arrays }: Container<{ components: MeshComponent
       faces: Uint32Array.from(arrays[`f${i}`] ?? []),
     })),
   };
+}
+
+/** Shape and stations of a vehicle as a run was made with it. Runs with the same vehicle share them. */
+export function useRunVehicle(vehicle: VehicleSpec | null): { mesh: VehicleMesh | null; analysis: Analysis | null; error: Error | null } {
+  const key = useMemo(() => vehicle && JSON.stringify(vehicle.stages), [vehicle]);
+  const mesh = useQuery(key && `run-mesh:${key}`, () => loadMesh(vehicle!));
+  const analysis = useQuery(key && `run-analysis:${key}`, () => api.vehicles.analyze(vehicle!));
+  return { mesh: mesh.data, analysis: analysis.data, error: mesh.error ?? analysis.error };
 }
 
 const identities = new WeakMap<object, number>();

@@ -267,16 +267,26 @@ SHORT = '<object id="1"><mesh><vertices><vertex x="0" y="0" z="0"/></vertices><t
     ('<object id="1"><components><component objectid="1"/></components></object>', '<item objectid="1"/>', "contain each other"),
     (BOX + "".join(f'<object id="{k}"><components>{f"<component objectid='{k - 1}'/>" * 10}</components></object>' for k in range(2, 11)),
      '<item objectid="10"/>', "more than"),
-    (SHORT.format('v1="0" v2="1" v3="2"'), '<item objectid="1"/>', "corner that is not there"),
-    (SHORT.format('v1="0" v2="-1" v3="0"'), '<item objectid="1"/>', "corner that is not there"),
     (SHORT.format('v1="0" v2="0"'), '<item objectid="1"/>', "<triangle> .* 'v3'"),
     (SHORT.format('v1="0" v2="0" v3="first"'), '<item objectid="1"/>', "<triangle> .*'first'"),
     (BOX, '<item objectid="1" transform="1 0 0"/>', "transform"),
     (BOX, '<item objectid="7"/>', "object '7'"),
-], ids=["cycle", "ten to the ninth", "corner", "negative corner", "missing number", "no number", "transform", "no object"])
+], ids=["cycle", "ten to the ninth", "missing number", "no number", "transform", "no object"])
 def test_malformed_3mf_models_are_refused_in_words(tmp_path, resources, build, reason):
     with pytest.raises(ValueError, match=f"a.3mf cannot be read as 3MF: .*{reason}"):
         load_cad(write_3mf(tmp_path / "a.3mf", resources, build))
+
+
+def test_triangles_have_to_use_corners_of_the_file(tmp_path):
+    write_3mf(tmp_path / "a.3mf", SHORT.format('v1="0" v2="1" v3="2"'))
+    write_3mf(tmp_path / "b.3mf", SHORT.format('v1="0" v2="-1" v3="0"'))
+    v, f = pm.box(1, 1, 1)
+    data = trimesh.Trimesh(v, f, process=False).export(file_type="glb")
+    last = np.array([f.max()], np.uint32).tobytes()
+    (tmp_path / "c.glb").write_bytes(data.replace(last, np.array([900], np.uint32).tobytes()))
+    for name in ("a.3mf", "b.3mf", "c.glb"):
+        with pytest.raises(ValueError, match=f"{name} is damaged: a triangle has a corner that is not in the file"):
+            load_cad(tmp_path / name)
 
 
 def test_3mf_document_types_and_units_nobody_knows_are_refused(tmp_path):

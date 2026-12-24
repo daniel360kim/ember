@@ -1,0 +1,30 @@
+.presets {
+  display: grid;
+  gap: 6px;
+  padding: var(--s3) var(--s4);
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px;
+}
+
+.changes,
+.description {
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+}
+
+.changes {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+
+.changes > span {
+  padding-top: 3px;
+}

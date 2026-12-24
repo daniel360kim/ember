@@ -86,8 +86,6 @@ class _Model:
         name, color = obj.name or name, obj.color or color
         if obj.corners:
             vertices, faces = np.array(obj.points).reshape(-1, 3), np.array(obj.corners).reshape(-1, 3)
-            if faces.min() < 0 or faces.max() >= len(vertices):
-                raise ValueError(f"a triangle of object {key[1]!r} has a corner that is not there")
             out.append(PlacedMesh(name, color, vertices @ transform[:3] + transform[3], faces if np.linalg.det(transform[:3]) > 0 else faces[:, ::-1]))
         for child, inner in obj.components:
             self._place(child, np.vstack([inner[:3] @ transform[:3], inner[3] @ transform[:3] + transform[3]]), name, color, out, depth + 1)

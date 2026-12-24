@@ -146,42 +146,6 @@
   gap: var(--s3);
 }
 
-/* --- log ------------------------------------------------------------------------- */
-
-.log {
-  padding: var(--s2) 0;
-  font: 12px / 1.55 var(--mono);
-}
-
-.logRow {
-  display: grid;
-  grid-template-columns: 72px 62px minmax(0, 1fr);
-  gap: var(--s2);
-  padding: 1px var(--s4);
-  overflow-wrap: anywhere;
-}
-
-.logRow time,
-.logRow span {
-  color: var(--text-dim);
-}
-
-.logRow[data-level="error"] span {
-  color: var(--danger);
-}
-
-.logRow[data-level="warning"] span {
-  color: var(--warn);
-}
-
-.logRow p {
-  white-space: pre-wrap;
-}
-
-.more {
-  padding: 4px var(--s4) var(--s2);
-}
-
 /* --- configuration ------------------------------------------------------------------ */
 
 .tree {

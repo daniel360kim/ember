@@ -131,6 +131,15 @@ class JobRunner:
             if job.process is None and run.id in self._jobs:
                 run.update(progress_text=f"waiting for another job to finish ({self._limits[job.heavy]} at a time)")
 
+    def resume(self, run: Run) -> None:
+        """Start the job of a run that has ended once more. What that means is up to the job: a training goes on from its last checkpoint."""
+        with self._changed:
+            if run.info["status"] not in FINAL:
+                raise JobConflict(f"run {run.id} is still at work")
+            (run.path / "STOP").unlink(missing_ok=True)
+            run.update(status="queued", ended=None, error=None)
+            self.submit(run)
+
     def expect(self) -> None:
         """Somebody is about to start a job, by all appearances: have a process ready for it. Returns at once."""
         threading.Thread(target=lambda: self.spare.prepare(self._recipe()), daemon=True).start()

@@ -3,7 +3,7 @@
 ::
 
     <root>/
-        configs/vehicles, motors, missions, training, aero, logs
+        configs/vehicles, motors, missions, controllers, training, aero, logs
         runs/
         .trash/     what was deleted in the Studio
 
@@ -27,7 +27,7 @@ from .configs import SUFFIXES, ConfigError, S, absolute_paths, read_vehicle, val
 
 MOTOR_PATH = "EMBER_MOTOR_PATH"  # propulsion.library.MOTOR_PATH_VARIABLE, whose module loads torch
 
-Kind = Literal["vehicles", "motors", "missions", "training", "aero", "logs"]
+Kind = Literal["vehicles", "motors", "missions", "controllers", "training", "aero", "logs"]
 
 # A plain file name on every system: none of the characters Windows forbids, no leading dot
 # (hidden files, "..") and no trailing dot or space.

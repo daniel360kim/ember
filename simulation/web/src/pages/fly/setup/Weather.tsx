@@ -2,16 +2,16 @@ import { useState } from "react";
 import { api } from "../../../api/client";
 import type { EnvironmentSpec } from "../../../api/specs";
 import type { FieldError, ImportedWeather, JsonSchema } from "../../../api/types";
+import { byHand, groundMismatch, siteWith, sourceOf, withWeather, type WeatherSource } from "../../../domain/weather";
 import { SchemaForm, type WidgetProps, type Widgets } from "../../../form";
 import { Block } from "../../../form/Block";
 import { sentence } from "../../../lib/format";
 import { Button, Field, FileDrop, Notice, NumberField, Segmented, TextField, toast } from "../../../ui";
 import styles from "../fly.module.css";
 import { FromControl } from "./Compass";
+import { isUnder } from "./mission";
 import { useProfile } from "./profile";
 import { ProfileChart } from "./ProfileChart";
-import { isUnder } from "./mission";
-import { byHand, groundMismatch, siteWith, sourceOf, withWeather, type WeatherSource } from "./weather";
 
 interface WeatherProps {
   schema: JsonSchema;

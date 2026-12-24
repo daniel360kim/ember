@@ -1,10 +1,10 @@
 import type { LaunchSpec } from "../../../api/specs";
 import type { FieldError, JsonSchema } from "../../../api/types";
+import { compassPoint } from "../../../domain/weather";
 import { SchemaForm, type Widgets } from "../../../form";
 import { Button } from "../../../ui";
 import styles from "../fly.module.css";
 import { TowardsControl } from "./Compass";
-import { compassPoint } from "./weather";
 
 interface LaunchProps {
   schema: JsonSchema;

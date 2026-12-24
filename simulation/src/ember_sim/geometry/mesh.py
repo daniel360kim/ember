@@ -11,12 +11,16 @@ from typing import NamedTuple, Sequence
 
 import numpy as np
 
-from .fins import bands, buried_planform, fin_poses, half_thickness
+from .fins import bands, buried_planform, fin_poses, half_thickness, whole_chords
 from .model import BodySegment, FinGeometry, TriMesh, VehicleGeometry
 from .shapes import resample
 
 BASE = "base"        # face group of the flat aft end
 UNNAMED = "unnamed"  # faces of an exact mesh that are in none of its groups
+
+# Most rows of triangles along a segment of the body and across a fin. Only lengths in the wrong unit need more.
+_MOST_RINGS = 2000
+_MOST_STRIPS = 200
 
 Profile = tuple[np.ndarray, np.ndarray]  # stations from tail to nose, radii
 
@@ -98,7 +102,7 @@ def _body(segments: Sequence[BodySegment], groups: list[int], base: int, step: f
     for s, group in zip(segments, groups):
         arc = np.hypot(np.diff(s.z), np.diff(s.r)).sum()
         turning = np.abs(np.diff(np.arctan2(np.diff(s.r), np.diff(s.z)))).sum()
-        z, r = resample(s.z, s.r, 2 + int(arc / step + turning * n_theta / 2.5))
+        z, r = resample(s.z, s.r, 2 + min(int(arc / step + turning * n_theta / 2.5), _MOST_RINGS))
         rings.append((z, r, np.full(len(z), group)))
     rings.append((segments[-1].z[-1:], np.zeros(1), rings[-1][2][:1]))
     z, r, owner = (np.concatenate(a) for a in zip(*rings))
@@ -154,13 +158,15 @@ def fin_solids(fin: FinGeometry, polygon: np.ndarray, step: float, group: int = 
     ``step`` (m) limits the size of the triangles.
     """
     turns, pivot = fin_poses(fin)
+    step = max(step, float(np.ptp(polygon, axis=0).max()) / _MOST_STRIPS)
     solids = []
-    for y, le, te in _runs(bands(polygon)):
+    strips = bands(polygon)
+    for y, *edges in _runs(np.hstack([strips, whole_chords(fin, strips)])):
         rows = np.concatenate([np.linspace(a, b, 1 + math.ceil((b - a) / step))[:-1] for a, b in zip(y, y[1:])] + [y[-1:]])
-        le, te = (np.interp(rows, y, edge)[:, None] for edge in (le, te))
+        le, te, fore, aft = (np.interp(rows, y, edge)[:, None] for edge in edges)
         x = le + _chord_stations(fin, te - le, step)
         y = np.repeat(rows[:, None], x.shape[1], axis=1)
-        side = np.stack([fin.body_radius + y, -half_thickness(fin, x, y, le, te), fin.z_root_le - x], axis=-1)
+        side = np.stack([fin.body_radius + y, -half_thickness(fin, x, y, fore, aft), fin.z_root_le - x], axis=-1)
         around = np.concatenate([side, side[:, ::-1] * [1.0, -1.0, 1.0]], axis=1)  # aft along one side, forward along the other
         n = around.shape[1]
         k = np.arange(x.shape[1] - 1)
@@ -171,14 +177,15 @@ def fin_solids(fin: FinGeometry, polygon: np.ndarray, step: float, group: int = 
     return solids
 
 
-def _runs(trapezoids: np.ndarray) -> list[np.ndarray]:
-    """Trapezoids that continue each other joined into (3, L) rows of height, leading and trailing edge."""
+def _runs(strips: np.ndarray) -> list[np.ndarray]:
+    """Trapezoids that continue each other joined into (5, L) rows: height, edges of the strip, edges of the whole section."""
     runs: list[list[tuple]] = []
-    for y0, y1, le0, te0, le1, te1 in trapezoids:
-        run = next((r for r in runs if np.allclose(r[-1], (y0, le0, te0), rtol=0.0, atol=1e-9)), None)
+    for y0, y1, le0, te0, le1, te1, fore0, aft0, fore1, aft1 in strips:
+        lower = y0, le0, te0, fore0, aft0
+        run = next((r for r in runs if np.allclose(r[-1], lower, rtol=0.0, atol=1e-9)), None)
         if run is None:
-            runs.append(run := [(y0, le0, te0)])
-        run.append((y1, le1, te1))
+            runs.append(run := [lower])
+        run.append((y1, le1, te1, fore1, aft1))
     return [np.array(r).T for r in runs]
 
 

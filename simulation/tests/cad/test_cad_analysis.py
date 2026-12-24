@@ -258,6 +258,51 @@ def test_a_torn_mesh_is_wrapped(read, monkeypatch):
     assert any("no mass, because the surface encloses no volume" in w for w in result.report.warnings)
 
 
+@pytest.mark.parametrize("facets", [10, 12, 14])
+def test_a_body_of_few_facets_needs_no_wrapping(read, facets):
+    """Its volume is well below that of the circles through its corners, but nothing is missing."""
+    x = np.linspace(0, NOSE, 8)[::-1]
+    result = read({"nose": pm.lathe(LENGTH - x, R * np.sqrt(x / NOSE), facets), "tube": tube(R, R - 1.5, 0, TUBE, facets)})
+    assert result.report.warnings == [] and result.geometry.ref_diameter == pytest.approx(2e-3 * R)
+
+
+@pytest.mark.parametrize("whole", [True, False], ids=["closed body", "open body"])
+def test_fins_without_thickness_are_missed_aloud(read, whole):
+    """Flat sheets have no place in a closed mesh, but a rocket must not lose its fins in silence."""
+    sheet = np.array([[R, 0, 10], [R, 0, 110], [R + 60, 0, 70], [R + 60, 0, 20]], float), np.array([[0, 1, 2], [0, 2, 3]])
+    parts = airframe() | {f"fin {k}": turned(sheet, 120 * k + 7) for k in range(3)}
+    if not whole:
+        v, f = parts["tube"]
+        parts["tube"] = v, np.delete(f, np.arange(0, len(f), 9), axis=0)
+    result = read(parts)
+    assert result.geometry.fins == [] and [s.kind for s in result.geometry.segments] == ["tube", "nose"]
+    assert "fin_0, fin_1, fin_2: missing from the outer mesh, because the surface has no thickness; give it one in the CAD model or add the fins to the stage" in result.report.warnings
+
+
+@pytest.mark.parametrize("far", [1e12, -1e34])
+def test_a_corner_that_is_out_of_this_world_is_no_crash(read, far):
+    """One damaged number in the file. There is no telling what was meant, but the unit check points at it."""
+    v, f = pm.joined(list(airframe().values()))
+    v[60, 2] = far
+    try:
+        result = read({"scan": (v, f)})
+    except ValueError as e:
+        assert "rocket.obj: " in str(e)
+    else:
+        assert any("check the unit" in w for w in result.report.warnings) and np.isfinite(result.geometry.length)
+
+
+def test_the_grid_for_wrapping_fits_into_memory(monkeypatch):
+    """Cells that fill the little volume around a flat lid or a wire would be so small that marks on its surface take all memory."""
+    monkeypatch.setattr(skin, "_CELLS", 8_000_000)
+    area = lambda v, f: skin.face_normals(v, f)[1].sum()  # noqa: E731
+    rocket, lid, wire = pm.joined(list((airframe() | fins(3)).values())), pm.box(1.0, 1.0, 1e-5), pm.box(1e-4, 1e-4, 100.0)
+    assert skin._grid_spacing(*rocket) == pytest.approx((np.prod(np.ptp(rocket[0], axis=0)) / 8e6) ** (1 / 3))
+    for mesh in (rocket, lid, wire):
+        h = skin._grid_spacing(*mesh)
+        assert area(*mesh) / (0.5 * h) ** 2 < 1.1e6 and np.ptp(mesh[0], axis=0).max() / h < 20_001
+
+
 def test_a_square_hull_keeps_its_mesh_and_says_that_the_profile_is_approximate(read):
     hull = {"hull": moved(pm.box(60, 60, 400), 0, 0, 200), "nose": pm.lathe(np.array([400.0, 500.0]), np.array([30.0, 0.0]))}
     result = read(hull)
@@ -270,6 +315,9 @@ def test_a_square_hull_keeps_its_mesh_and_says_that_the_profile_is_approximate(r
 def test_something_that_is_no_rocket_is_refused_or_kept_as_a_mesh(read):
     plate = read({"plate": pm.box(100, 5, 80)})
     assert plate.geometry.mesh is not None and min(f.confidence for f in plate.report.findings) < 0.2
+    assert not any("do not touch the body" in w for w in plate.report.warnings), "the only piece is the body"
     v, f = pm.box(100, 100, 100)
     with pytest.raises(ValueError, match="rocket.obj: no closed outline around any axis, so this does not look like a rocket"):
         read({"corner": (v, f[:2])})
+    with pytest.raises(ValueError, match="rocket.obj: its surfaces have no area"):
+        read({"line": (np.array([[0, 0, 0], [1, 0, 0], [2, 0, 0]], float), np.array([[0, 1, 2]]))})

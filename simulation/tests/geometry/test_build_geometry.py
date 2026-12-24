@@ -5,6 +5,7 @@ import re
 import numpy as np
 import pytest
 import trimesh
+from pydantic import ValidationError
 
 from ember_sim.aero.database import geometry_key
 from ember_sim.geometry import build_geometry, combine_mass, component_meshes, component_names
@@ -230,6 +231,42 @@ def test_streamer_drag_matches_the_published_estimates(width, length, density, m
     assert area == pytest.approx(measured, rel=0.28)
 
 
+# --- mistakes -----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("wrong", [float("nan"), float("inf")])
+def test_numbers_that_are_not_finite_are_refused(wrong):
+    """YAML has both (.nan, .inf), and one of them would turn the whole vehicle into NaN."""
+    with pytest.raises(ValidationError, match="finite"):
+        Placement(offset=wrong)
+    with pytest.raises(ValidationError, match="finite"):
+        MassPart(mass=0.1, cg_override=wrong)
+    with pytest.raises(ValidationError, match="finite"):
+        BodyTube(length=wrong if wrong > 0 else 0.1, diameter=wrong)
+
+
+@pytest.mark.parametrize("color, valid", [("#F80A1b", True), ("red", False), ("#f80", False)])
+def test_colours_are_given_as_six_digits(color, valid):
+    """The writers of STEP and OpenRocket files take them apart."""
+    if valid:
+        assert BodyTube(length=0.1, diameter=0.1, color=color).color == color
+    else:
+        with pytest.raises(ValidationError, match="color"):
+            BodyTube(length=0.1, diameter=0.1, color=color)
+
+
+@pytest.mark.parametrize("part, text", [
+    (dict(placement=Placement(offset=-3.0)), "'box': its CG is 2950.0 mm behind the tail"),
+    (dict(placement=Placement(anchor="fore", offset=3.0)), "'box': its CG is 2950.0 mm ahead of the nose"),
+    (dict(cg_override=250.0), "'box': its CG is 249120.0 mm ahead of the nose"),
+    (dict(placement=Placement(offset=-0.05)), None),
+])
+def test_a_part_that_is_nowhere_near_the_rocket_is_pointed_out(part, text):
+    """Most often a length typed in millimetres."""
+    b = build(MassPart(name="box", parent="nose" if "fore" in str(part) else "tail", mass=0.1, length=0.1, **part))
+    assert [w for w in b.warnings if "its CG" in w] == ([] if text is None else [text + "; check its placement and cg_override, which are in metres"])
+
+
 # --- warnings -----------------------------------------------------------------------------
 
 
@@ -250,7 +287,17 @@ TUBE = BodyTube(name="tube", length=0.3, diameter=0.06)
     (dict(parts=[FinSet(name="fins", root_chord=0.1)]), r"'fins': the root chord \(100.0 mm\) is longer than 'tail' \(80.0 mm\)"),
     (dict(parts=[FinSet(name="fins", root_chord=0.05, placement=Placement(offset=-0.02))]), "'fins': the root chord reaches 20.0 mm past the end of 'tail'"),
     (dict(parts=[Bulkhead(name="ring", parent="tube", thickness=0.003, diameter=0.07)]), "'ring': reaches 35.0 mm from the axis, .* only 30.0 mm"),
+    (dict(parts=[Bulkhead(name="rings", parent="tube", thickness=0.003, diameter=0.05, count=2)]), "'rings': its 2 rings are in the same place; set 'spacing'"),
 ])
 def test_warnings(stage, text):
     warnings = build_geometry([Stage(**{"body": body(), **stage})]).warnings
     assert any(re.search(text, w) for w in warnings), warnings
+
+
+@pytest.mark.parametrize("centre, diameter, fits", [
+    (0.0305, 0.003, True), (0.042, 0.024, True), (0.02, 0.03, False), (0.1, 0.03, False),
+], ids=["fin fillet", "tube fin", "through the wall", "clear of the rocket"])
+def test_a_part_may_lie_against_the_outside(centre, diameter, fits):
+    """Fillets and tube fins of an OpenRocket design become such parts."""
+    b = build(MassPart(name="part", parent="tube", mass=0.01, length=0.1, diameter=diameter, offset_xy=(0.0, centre)))
+    assert (not b.warnings) == fits, b.warnings

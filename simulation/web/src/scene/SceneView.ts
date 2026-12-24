@@ -34,12 +34,16 @@ export class SceneView {
   readonly controls: OrbitControls;
   readonly sun = new DirectionalLight("#FFF4E3", 2.3);
   private readonly listeners: Record<FramePart, Set<FrameListener>> = { camera: new Set(), scene: new Set() };
+  private readonly shadows: boolean;
+  private size = { width: 0, height: 0, pixelRatio: 1 };
+  private thrifty = false;
   private frame = 0;
   private disposed = false;
 
   constructor(container: HTMLElement, shadows: boolean) {
     this.renderer = new WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
     this.renderer.toneMapping = NoToneMapping; // colour maps have to look like their legend
+    this.shadows = shadows;
     this.renderer.shadowMap.enabled = shadows;
     this.renderer.shadowMap.type = PCFShadowMap;
     container.append(this.renderer.domElement);
@@ -77,9 +81,18 @@ export class SceneView {
     };
   }
 
+  /** Does without shadows and extra pixels for the time being, where a scene is too much for this computer. */
+  economise(on: boolean): void {
+    if (on === this.thrifty) return;
+    this.thrifty = on;
+    this.sun.castShadow = this.shadows && !on;
+    this.resize(this.size.width, this.size.height, this.size.pixelRatio);
+  }
+
   resize(width: number, height: number, pixelRatio: number): void {
     if (width === 0 || height === 0) return;
-    this.renderer.setPixelRatio(pixelRatio);
+    this.size = { width, height, pixelRatio };
+    this.renderer.setPixelRatio(this.thrifty ? 1 : pixelRatio);
     this.renderer.setSize(width, height);
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();

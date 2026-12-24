@@ -1,0 +1,20 @@
+# The task of atlas_bptt.yaml, learned from a teacher: the time-varying LQR shows a small network what it would do.
+#
+# The teacher knows the true state of the rocket, its nominal thrust and mass at every moment and where the servo is.
+# The network sees only what the flight computer has, and three observations in a row stand in for the servo. In
+# half a minute it flies as well as the LQR, and it needs neither gradients of the simulator nor a reward.
+name: atlas imitation
+vehicle: atlas
+environment:
+  wind: {model: log, speed: 2.0, reference_height: 2.0}
+  turbulence: {model: dryden, intensity: 0.15}
+task: {type: ascent, start: mixed}
+estimator: {type: noisy}
+policy:
+  hidden: [64, 64]
+  observations: [attitude_error, body_rate, attitude_integral, previous_action, burn_fraction]
+  history: 3
+algorithm: {type: imitation, expert: {type: lqr}}
+num_envs: 256
+iterations: 30
+eval_every: 5
