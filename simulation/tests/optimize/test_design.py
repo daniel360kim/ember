@@ -112,7 +112,7 @@ def test_the_strongest_wind_it_can_stand(sparrow, monkeypatch, lean, limit):
     bench = Bench(study_of(sparrow, {SPAN: (0.03, 0.1)}, objective="maximize_wind", environment={"wind": {"model": "constant", "speed": 4.0, "from_deg": 90.0}, "turbulence": {"model": "dryden"}}))
     monkeypatch.setattr(bench, "_simulator", lambda vehicle, stop: Simulator())
     assert bench.wind_limit(bench.built(sparrow)) == pytest.approx(limit, abs=0.02)
-    assert (bench.storm.wind.speed, bench.storm.wind.from_deg, bench.storm.turbulence.model) == (1.0, 90.0, "none")
+    assert (bench.storm.wind.speed, bench.storm.wind.from_deg, bench.storm.turbulence.model) == (1.0, pytest.approx(90.0), "none")
 
 
 def test_what_a_study_cannot_see_is_said(sparrow):

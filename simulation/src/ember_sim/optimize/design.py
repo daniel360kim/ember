@@ -61,6 +61,7 @@ from scipy.optimize import nnls
 
 from ..core.constants import G0
 from ..core.params import EpisodeParams
+from ..environment.wind import mean_wind
 from ..files import replace_file
 from ..runs import Run, json_safe
 from ..sim.flight import FlightSimulator
@@ -68,7 +69,7 @@ from ..sim.result import Flight
 from ..sim.statistics import outcome, summary_row
 from ..sim.vehicle import Vehicle, compile_vehicle, find_vehicle, relocate
 from ..spec.control import EstimatorSpec, GuidanceSpec, LqrSpec
-from ..spec.environment import Turbulence, Wind
+from ..spec.environment import EnvironmentSpec, Turbulence, Wind
 from ..spec.jobs import DesignVariable, OptimizationSpec
 from ..spec.simulation import SimulationSpec
 from ..spec.vehicle import VehicleSpec
@@ -164,10 +165,7 @@ class Bench:
 
     def __init__(self, spec: OptimizationSpec, base_dir: str | Path | None = None):
         self.original, self.folder = find_vehicle(spec.vehicle, base_dir)
-        self.environment, self.launch = spec.environment, spec.launch
-        # The same place in a steady wind over open land, of 1 m/s at the height at which people measure it, to be multiplied.
-        wind = Wind(model="power_law", speed=1.0, from_deg=spec.environment.wind.from_deg)
-        self.storm = spec.environment.model_copy(update={"wind": wind, "turbulence": Turbulence(), "gusts": []})
+        self.environment, self.storm, self.launch = spec.environment, _storm(spec.environment), spec.launch
         self.variables = [Variable.of(self.original, v) for v in spec.variables]
         self.asked = {OBJECTIVES[spec.objective], *(c.metric for c in spec.constraints)}
         before = self.built(self.original)
@@ -251,6 +249,15 @@ class Bench:
         if any(m.gimbal for stage in self.original.stages for m in stage.motors):
             notes.append("an ideal autopilot steers every design; fly the result with the real controller")
         return notes
+
+
+def _storm(weather: EnvironmentSpec) -> EnvironmentSpec:
+    """The same place in a steady wind over open land from the same direction, 1 m/s at the height at which people measure it."""
+    wind = Wind(model="power_law", speed=1.0)
+    east, north, _ = mean_wind(weather, np.array([wind.reference_height]))[0]
+    if east or north:
+        wind.from_deg = math.degrees(math.atan2(-east, -north)) % 360.0
+    return weather.model_copy(update={"wind": wind, "turbulence": Turbulence(), "gusts": []})
 
 
 def _tails(vehicle: Vehicle) -> dict[str, float]:
