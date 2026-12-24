@@ -8,6 +8,7 @@ import torch
 
 from ember_sim.core.params import EpisodeParams
 from ember_sim.core.state import S
+from ember_sim.dynamics.actuators import GimbalServo
 from ember_sim.sim.vehicle import compile_vehicle
 from ember_sim.spec import VehicleSpec
 from ember_sim.spec.vehicle import Gimbal, ThrustCurve
@@ -75,6 +76,18 @@ def test_a_nozzle_that_turns_less_far_than_it_is_told_needs_more_gain(atlas, tmp
     atlas.stages[0].motors[0].gimbal.travel = (1.1, 0.8)
     answer = steer(atlas, tmp_path)
     assert answer["min_gain"] == pytest.approx(plain["min_gain"] / 0.8) and answer["max_incidence_deg"] == pytest.approx(0.8 * plain["max_incidence_deg"])
+
+
+def test_a_nozzle_that_stands_off_the_middle_reaches_less_far_to_one_side(atlas, tmp_path):
+    """With its servos at their stops the thrust leans by 5.0 and 6.0 degrees in x, by 3.0 and 5.0 in y, as in the flight model."""
+    plain = steer(atlas, tmp_path)
+    gimbal = atlas.stages[0].motors[0].gimbal
+    gimbal.zero_deg, gimbal.travel = (0.5, -1.0), (1.1, 0.8)
+    stops = torch.deg2rad(torch.tensor([[5.0, 5.0], [-5.0, -5.0]], dtype=torch.float64))
+    weakest = float(torch.rad2deg(GimbalServo(gimbal).nozzle(stops, EpisodeParams.nominal(2, dtype=torch.float64))).abs().min())
+    answer = steer(atlas, tmp_path)
+    assert weakest == pytest.approx(3.0) and answer["reach_deg"] == pytest.approx(weakest / 0.8) and plain["reach_deg"] == 5.0
+    assert answer["max_incidence_deg"] == pytest.approx(weakest / 5.0 * plain["max_incidence_deg"])
 
 
 def test_when_the_answer_is_no(atlas, tmp_path):

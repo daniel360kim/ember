@@ -65,7 +65,7 @@ A vehicle id is the file stem in `<workspace>/configs/vehicles`.
 
 `computed` is the mass of a weighed component by its size and material, else null. `steering` is null without a
 gimbal, else what the gimbal has to overcome (`studio/steering.py` has the theory): `{mount, pivot, speed, aero, gimbal,
-top_speed, balance_speed, min_gain, max_incidence_deg, growth_rate}`. `aero` and `gimbal` are the moments about the
+reach_deg, top_speed, balance_speed, min_gain, max_incidence_deg, growth_rate}`. `aero` and `gimbal` are the moments about the
 CG in N m per degree, of angle of attack and of deflection, at each airspeed in `speed`; `aero` is positive when it
 turns the rocket over. `min_gain` is the smallest proportional gain that holds it up to `top_speed`, the end of the burn.
 
