@@ -286,9 +286,17 @@ class RocketVecEnv:
 
     @property
     def state(self) -> EnvState:
+        """All that the rockets are and remember. Set it to go on from somewhere else, for example with some of them in several copies:
+        ``env.state = env.state.rows(index)``."""
         if self._state is None:
             raise RuntimeError("call reset() before using the environment")
         return self._state
+
+    @state.setter
+    def state(self, state: EnvState) -> None:
+        if len(state.t) != self.num_envs:
+            raise ValueError(f"the environment flies {self.num_envs} rockets, and this is the state of {len(state.t)}")
+        self._state = state
 
     def reset(self, generator: torch.Generator | None = None) -> Tensor:
         """Start a new episode in every row and return the observations (N, obs_dim).
