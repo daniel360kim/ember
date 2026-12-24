@@ -308,6 +308,11 @@ def test_help_is_fast_because_nothing_heavy_is_imported():
     assert r.stdout.strip() == "[]", r.stderr
 
 
+def test_the_package_is_the_command():
+    r = subprocess.run([sys.executable, "-m", "ember_sim", "--help"], capture_output=True, text=True, env={**os.environ, "PYTHONPATH": str(TESTS.parent / "src")})
+    assert r.returncode == 0 and r.stdout.startswith("usage: ember ")
+
+
 def test_studio_passes_its_options_on(monkeypatch, ember, folder):
     from ember_sim.studio import server
 
