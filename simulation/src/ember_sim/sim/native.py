@@ -304,7 +304,7 @@ class NativeLeg:
     def _random_numbers(self, run: _Run) -> tuple[np.ndarray, np.ndarray]:
         """Where those for the next ticks of each row are, and for how many ticks they last."""
         self.numbers = self.host.random_numbers(run.t, run.ctx)     # kept because the driver reads them where they are
-        return np.array([v.ctypes.data for v in self.numbers]), np.array([len(v) for v in self.numbers])
+        return np.array([v.ctypes.data for v in self.numbers], np.int64), np.array([len(v) for v in self.numbers], np.int64)
 
     @staticmethod
     def _collect(library: ctypes.CDLL, records: int, widths: Sequence[int], dtype: torch.dtype) -> tuple[tuple[Tensor, ...], tuple[Tensor, ...]]:
