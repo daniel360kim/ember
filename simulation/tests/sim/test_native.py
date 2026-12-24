@@ -48,7 +48,7 @@ class Carried:
 
 
 class Waves(nn.Module):
-    """Laws of which every consequence is known: the event functions are sines of the time, the stops are given."""
+    """Laws of which every consequence is known: the event functions are sines of the time or jump at a stop, and the stops are given."""
 
     DIRECTIONS, LAST = (1, -1, 0, 1), 3       # of the crossings that count; the last wave ends the flight
 
@@ -60,7 +60,9 @@ class Waves(nn.Module):
 
     def events(self, kind):
         wave = lambda t, x, ctx, k: torch.sin(self.waves[k, 0] * t + self.waves[k, 1]) - self.waves[k, 2]  # noqa: E731
-        return [Event(f"wave {k}", partial(wave, k=k), way, terminal=k == self.LAST) for k, way in enumerate(self.DIRECTIONS)]
+        passed = lambda t, x, ctx, k: ctx.passed[:, k:k + 1].to(t.dtype) - 0.5  # noqa: E731
+        return [*(Event(f"wave {k}", partial(wave, k=k), way, terminal=k == self.LAST) for k, way in enumerate(self.DIRECTIONS)),
+                *(Event(f"mark {k}", partial(passed, k=k), 1) for k in range(3)), Event("tick 6", lambda t, x, ctx: ctx.ticks - 5.5, 1)]
 
     def stops(self, t, ctx):
         return torch.cat([self.marks.expand(len(t), -1), next_tick(t, self.period)], dim=-1)
@@ -163,6 +165,9 @@ def test_everything_that_happens_is_known_beforehand(seed, shortcut, cache):
         assert result.ctx.passed[row].tolist() == passed.tolist()
         np.testing.assert_allclose(noted[row], marks[1:2][passed[1:2]], atol=1e-12)
         first, last = math.floor(begin / period) + 1, math.ceil(over / period - 1e-9) - 1       # numbers of the control ticks
+        jumps = [*(marks[k:k + 1][passed[k:k + 1]] for k in range(3)), period * np.arange(first + 5, last + 1)[:1]]
+        for k, exact in enumerate(jumps, len(Waves.DIRECTIONS)):
+            np.testing.assert_allclose(result.events.time[(result.events.row == row) & (result.events.index == k)], exact, atol=1e-12)
         assert int(result.ctx.ticks[row]) == last - first + 1 and int(result.ctx.calls[row]) == (last - first + 1) // 7
         assert float(result.ctx.noise[row]) == pytest.approx(float(bench.numbers[row, first:last + 1].sum()), abs=1e-12)
         there = result.samples.alive[:, row]
@@ -177,7 +182,7 @@ def same_to_the_last_bit(a, b):
     in_order = lambda s: np.lexsort((s.index.numpy(), s.row.numpy()))  # noqa: E731
     pairs = [(a.t, b.t), (a.x, b.x), (a.steps, b.steps), *((getattr(a.ctx, k), getattr(b.ctx, k)) for k in ("passed", "ticks", "noise", "calls")),
              *((getattr(a.samples, k)[in_order(a.samples)], getattr(b.samples, k)[in_order(b.samples)]) for k in ("row", "index", "states", "extras")),
-             *((s[0].events.time[pick(s[0].events)], s[1].events.time[pick(s[1].events)]) for s in [(a, b)] for row in range(len(a.t)) for k in range(4)
+             *((s[0].events.time[pick(s[0].events)], s[1].events.time[pick(s[1].events)]) for s in [(a, b)] for row in range(len(a.t)) for k in range(8)
                for pick in [lambda e, row=row, k=k: (e.row == row) & (e.index == k)])]
     return all(torch.equal(x, y) for x, y in pairs)
 

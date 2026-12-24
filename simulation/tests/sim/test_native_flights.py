@@ -3,6 +3,7 @@
 import math
 import shutil
 import threading
+import time
 from functools import partial
 
 import numpy as np
@@ -310,6 +311,22 @@ def test_a_controller_that_only_python_can_run(cache):
     assert_native(fast, ticks=False)
     assert "branch on the state" in str(fast.bodies[0].legs.ticks.failure)
     assert_agree(ours, theirs, 1e-6, 1e-5)
+
+
+@pytest.mark.slow
+def test_the_first_flights_of_a_new_vehicle(steered, tmp_path):
+    """They start at once, in Python. The compiler works on the plant alone, then on the rest, and at some time flights are native."""
+    _, ep, together = steered
+    fast, one = simulator(rhs=partial(CompiledPlant, cache_dir=tmp_path), **OPTIONS, **finless()), ep.index([0])
+    body, kinds = fast.bodies[0], lambda: {path.name.split("-")[0] for path in tmp_path.iterdir()}
+    until = time.monotonic() + 100.0
+    while not body.legs._plans:
+        assert time.monotonic() < until
+        if body.legs.functions is None:
+            assert kinds() <= {"plant"}
+        assert_agree(fast.fly(one, seed=3, numbers=[5]), together[:1], 1e-6, 1e-5)
+    assert body.legs.ticks.wait() and body.charted.wait()
+    assert_same_flight(fast.fly(one, seed=3, numbers=[5])[0], together[0])
 
 
 def test_native_code_takes_over_in_the_middle_of_a_flight(steered, monkeypatch):

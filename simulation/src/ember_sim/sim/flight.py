@@ -391,7 +391,7 @@ class _Body:
 
     def tick(self, *now: Any) -> tuple[Tensor, _Context]:
         """What the flight computer makes of these arguments."""
-        if self.legs is None:
+        if self.legs is None or not self.legs.wanted:
             return self.computer(*now)
         self.legs.ask_for_ticks(*now)
         return self.legs.ticks("tick", *now)
@@ -618,6 +618,8 @@ class _LegRun:
         self.batch, self.sim, self.kind = batch, batch.sim, leg.kind
         self.body = self.sim.bodies[leg.stage]
         self.body.last = None
+        if self.body.legs is not None:
+            self.body.legs.begin()
         self.laws, self.loop = self.body.laws, self.sim.loop if self.body.watched else None
         self.rows = leg.rows
         self.marks: list[_Mark] = []
@@ -827,8 +829,9 @@ class _LegRun:
         """Flies the leg from one switch with consequences to the next, if the plant is native code."""
         if self.body.legs is None:
             return None
-        self.body.legs.ask(leg.t, leg.x, leg.ctx)
-        self.body.ask(leg.t, leg.x, leg.ctx)
+        if self.body.legs.wanted:
+            self.body.legs.ask(leg.t, leg.x, leg.ctx)
+            self.body.ask(leg.t, leg.x, leg.ctx)
         return NativeLeg(self.body.legs, self.kind, self)
 
     def random_numbers(self, t: Tensor, ctx: _Context) -> list[np.ndarray]:

@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import ctypes
 import hashlib
+import time
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -34,6 +35,7 @@ from ..dynamics.compiled import CompiledFunctions, CompiledPlant, CompiledSource
 from .adaptive import _EVENT_TOL, _INNER_NODES, Event, Landing, Method, _ahead, _between, _clear_of_zero, _Run, _stride
 
 _PATIENCE = 0.25        # s after which the driver comes back in any case, for a look at the time or the stop button
+_POLL = 0.05            # s between looks for code that is being built
 _MOST_EVENTS = 64       # in one leg
 # The end of a rocket's line and the beginning of its flags, in the order of native.cpp.
 _SCALARS = ("wanted", "last_ratio", "t_end", "rtol", "atol", "dt_max", "first_sample", "taken", "steps", "tries", "stale")
@@ -177,10 +179,16 @@ class NativeLegs:
     def __init__(self, plant: CompiledPlant, laws: Laws, computer: nn.Module | None, stops: Sequence[int], passed: Callable[[Any], Tensor]):
         self.plant, self.laws, self.computer, self.stops, self.passed = plant, laws, computer, np.array(stops, np.int8), passed
         self._stops_without_ticks = np.where(self.stops == TICK, FOR_PYTHON, self.stops).astype(np.int8)
+        self.wanted, self.look_again = False, 0.0       # and when, on the clock of time.monotonic, if code was missing
         self.functions: CompiledFunctions | None = None
         self.ticks: CompiledFunctions | None = None
         self._ticks_fit = False     # to the memory that the flight computer has in this flight
         self._plans: dict[tuple[str, Method, tuple[int, ...]], _Plan] = {}
+
+    def begin(self) -> None:
+        """A leg begins. If the plant is there as native code by now, the rest is asked for from here on. Not before, because the first
+        flight of a new vehicle is over sooner if compiler and interpreter have nothing else to do than the plant and the flight."""
+        self.wanted = self.wanted or self.plant.native() is not None
 
     def refresh(self) -> None:
         """Take note of what has been changed since the last flight, such as the gains of the controller."""
@@ -235,8 +243,6 @@ class NativeLegs:
         if any(a is not b for a, b in zip(context, held(u, ctx))) or len(events) > _MOST_EVENTS:
             raise ValueError("the driver needs a context that begins with what the plant takes, and cannot look out for so many events")
         plant = self.plant.native()
-        if plant is None or self.functions is None:
-            return None
         soon = torch.minimum(run.t_end, _ahead(run.t, self.laws.stops(run.t, run.ctx))[1])
         tried = run.t, run.x, self.plant(run.t, run.x, u, ctx), soon, run.wanted, run.last_ratio, run.active, *run.limits
         stride = self.plant.native(_stride, tried, u, ctx, **run.structure)
@@ -263,10 +269,12 @@ class NativeLeg:
         self.legs, self.kind, self.host = legs, kind, host
 
     def fly(self, run: _Run) -> Landing | None:
-        driver = _driver(run.t.dtype, **self.legs.plant.build_options).library
-        context = flatten(run.ctx)
-        plan = self.legs.plan(self.kind, run, context) if driver is not None else None
-        if plan is None:
+        if not self.legs.wanted or time.monotonic() < self.legs.look_again:
+            return None
+        driver, context = _driver(run.t.dtype, **self.legs.plant.build_options).library, flatten(run.ctx)
+        plan = self.legs.plan(self.kind, run, context)
+        if driver is None or plan is None:
+            self.legs.look_again = time.monotonic() + _POLL
             return None
         rows, leg, library, lanes = len(run.t), plan.leg, _prepared(driver), 64 // run.t.element_size()
         stale = run.stale if run.stale is not None else torch.zeros_like(run.done)
