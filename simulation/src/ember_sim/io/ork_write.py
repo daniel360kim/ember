@@ -8,8 +8,9 @@ x axis points aft from the nose tip and roll angles run the other way round, so 
 
   * A measured airframe becomes an override of mass and CG on the whole stage.
   * Every motor brings its thrust curve along, with the nozzle exit that Ember flies it with, so that
-    both programs burn the same motor. OpenRocket before 26.11 looks for neither. It takes a motor of the
-    same maker and designation from its own database, and says of both when it opens the file.
+    both programs burn the same motor. OpenRocket before 26.11 looks for neither: it takes a motor of the
+    same maker and designation from its own database, and remarks when it opens the file that the curve
+    differs and that it does not know the nozzle.
   * Every motor sits in an inner tube: the vehicle's own motor tube if one fits, else a weightless
     one made for it.
   * Site, weather and rail become a simulation that is ready to run. Its aerodynamics are those of
