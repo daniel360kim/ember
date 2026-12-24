@@ -19,7 +19,7 @@ export interface AeroRunSpec {
   name: string;
   /** Vehicle file or an inline definition */
   vehicle: string | VehicleSpec;
-  /** Panel method, built-in lattice-Boltzmann (low speed) or Euler (transonic up), 'auto' picks the built-in one by Mach, or external SU2 */
+  /** Panel method, built-in CFD ('auto' is the Euler solver, lattice Boltzmann an alternative up to Mach 0.3), or external SU2 */
   solver: "panel" | "lbm" | "euler" | "auto" | "su2_axisymmetric" | "su2_3d";
   /** Mach numbers */
   machs: number[];

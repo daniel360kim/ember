@@ -13,7 +13,7 @@ import numpy as np
 
 from .gmsh_session import gmsh_session
 from .meridian import BASE, FAR, Layers
-from .meshfile import Mesh
+from .meshfile import Mesh, MeshingError
 from .prisms import grid_lines, prisms
 from .surface import Surface
 
@@ -218,9 +218,9 @@ def _fill(points: np.ndarray, shells: list[np.ndarray], spread: Spread) -> tuple
 
 
 def _check(tetrahedra: np.ndarray, boundary: np.ndarray) -> None:
-    """Raise ValueError unless the outer faces of the tetrahedra are exactly the triangles of the boundary."""
+    """Raise MeshingError unless the outer faces of the tetrahedra are exactly the triangles of the boundary."""
     faces = np.sort(np.concatenate([tetrahedra[:, k] for k in ([0, 1, 2], [0, 1, 3], [0, 2, 3], [1, 2, 3])]), axis=1)
     single, times = np.unique(faces, axis=0, return_counts=True)
     single = single[times == 1]
     if single.shape != boundary.shape or (single != np.unique(np.sort(boundary, axis=1), axis=0)).any():
-        raise ValueError("gmsh could not fill the space around the vehicle; its skin probably intersects or touches itself")
+        raise MeshingError("gmsh could not fill the space around the vehicle; its skin probably intersects or touches itself")

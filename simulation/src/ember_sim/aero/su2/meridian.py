@@ -16,7 +16,7 @@ from scipy.interpolate import CubicHermiteSpline
 
 from ...geometry.model import VehicleGeometry
 from .gmsh_session import gmsh_session
-from .meshfile import Mesh
+from .meshfile import Mesh, MeshingError
 
 AXIS, FAR, BASE, STING = "axis", "far", "base", "sting"
 
@@ -387,7 +387,7 @@ def meridian_mesh(pieces: list[WallPiece], diameter: float, layers: Layers, *, r
 
 
 def _check(mesh: Mesh, outline: np.ndarray) -> None:
-    """Raise ValueError unless all cells are convex and cover the polygon ``outline`` exactly once."""
+    """Raise MeshingError unless all cells are convex and cover the polygon ``outline`` exactly once."""
     area, convex = 0.0, True
     for cells in mesh.cells:
         p = mesh.points[cells]
@@ -397,7 +397,7 @@ def _check(mesh: Mesh, outline: np.ndarray) -> None:
         area += np.abs(_area(p)).sum()
     whole = abs(_area(mesh.points[outline]))
     if not convex or abs(area - whole) > 1e-9 * whole:
-        raise ValueError(
+        raise MeshingError(
             "the cells on the skin overlap: the outline of the body has a groove, step or kink that they do not fit into. "
             "Simplify the outline there"
         )

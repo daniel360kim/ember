@@ -18,7 +18,7 @@ import { topMach } from "./curves";
 import type { FlowRun } from "./data";
 import { setPage, usePage } from "./page";
 import {
-  CFD_METHODS, conditionCount, conditionProblems, firstConditions, INSTALLATION, missingTools, runConfig, solverInfo, SOLVERS, suggestedName, switchSolver, type RunSetup, type SolverInfo,
+  CFD_METHODS, conditionCount, conditionProblems, firstConditions, INSTALLATION, methodOf, missingTools, runConfig, solverInfo, SOLVERS, suggestedName, switchSolver, type RunSetup, type SolverId, type SolverInfo,
 } from "./solvers";
 
 const LABELS = {
@@ -98,8 +98,8 @@ function Setup({ schema, top, start, runs }: SetupProps) {
         <h2>Solve the flow around {draft.name}</h2>
         <SolverPicker value={solver} meta={meta} onChange={(next) => change(switchSolver(setup, next, top))} />
         {solver.id === "auto" && (
-          <Field label="Method" help="Lattice Boltzmann suits low speeds, Euler transonic ones and above. The Mach number decides unless you do.">
-            {() => <Segmented label="Method" className={styles.method} options={CFD_METHODS} value={setup.solver} onChange={(id) => change({ ...setup, solver: id })} />}
+          <Field label="Method" help="Euler works at any speed. Lattice Boltzmann, up to Mach 0.3, takes about ten times as long and does better on bodies without fins.">
+            {() => <Segmented label="Method" className={styles.method} options={CFD_METHODS} value={methodOf(setup.solver)} onChange={(id) => change({ ...setup, solver: id })} />}
           </Field>
         )}
         {missing.map((tool) => (
@@ -117,7 +117,7 @@ function Setup({ schema, top, start, runs }: SetupProps) {
             </span>
           ) : (
             <>
-              {plural(conditionCount(config), "flow")} to solve, around the design as it is on screen{dirty && ", unsaved changes included"}. <span className="dim">{lastTime(runs, solver)}</span>
+              {plural(conditionCount(config), "flow")} to solve, around the design as it is on screen{dirty && ", unsaved changes included"}. <span className="dim">{lastTime(runs, setup.solver)}</span>
             </>
           )}
         </div>
@@ -133,8 +133,8 @@ function Setup({ schema, top, start, runs }: SetupProps) {
 }
 
 /** How long the last complete run with a solver took. */
-function lastTime(runs: readonly FlowRun[], solver: SolverInfo): string {
-  const last = runs.find(({ info, found }) => found?.solver && solverInfo(found.solver) === solver && !isActive(info) && info.status === "done" && found.solutions.length > 0);
+function lastTime(runs: readonly FlowRun[], solver: SolverId): string {
+  const last = runs.find(({ info, found }) => found?.solver && methodOf(found.solver) === methodOf(solver) && !isActive(info) && info.status === "done" && found.solutions.length > 0);
   return last ? `Last time this solver took ${formatDuration(runDuration(last.info))} for ${last.found!.solutions.length}.` : "";
 }
 

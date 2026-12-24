@@ -90,6 +90,21 @@ def test_half_the_body_gives_the_loads_of_the_whole():
     assert abs(whole.cy) < 0.01 * whole.cn
 
 
+@pytest.mark.parametrize("decay", [0.1, 0.5, 0.8])
+def test_forces_have_settled_when_little_is_to_come(decay):
+    """What each window of ten steps still changes shrinks by the same factor. The slower that is, the more a small change leaves to come."""
+    windows, k = run_module._Windows(10, 0.02), 0
+    while not windows.add(np.zeros((1, 1)), 1.0 + 0.5 * decay ** (k * np.ones(3) / 10)):
+        k += 1
+        assert k < 400
+    assert 0.5 * decay ** (k / 10) < 0.02
+
+
+def test_forces_that_only_tremble_have_settled():
+    windows, noise = run_module._Windows(10, 0.02), np.random.default_rng(3).normal(size=(200, 3))
+    assert next(k for k in range(200) if windows.add(np.zeros((1, 1)), 1.0 + 0.01 * noise[k])) < 60
+
+
 def test_a_run_can_be_watched_and_stopped():
     seen = []
     s = run_cfd(finned_rocket(body=1.0), replace(FAST, cells_per_diameter=6), seen.append, lambda: len(seen) >= 2)
@@ -101,13 +116,13 @@ def test_a_run_can_be_watched_and_stopped():
 
 def test_a_grid_that_does_not_fit_is_refused_before_it_is_built(monkeypatch):
     monkeypatch.setattr(problem, "available_memory", lambda device: 5 * 2**20)
-    for case in (FAST, CfdCase(mach=0.1, cells_per_diameter=16)):
+    for case in (FAST, CfdCase(mach=0.1, cells_per_diameter=16, solver="lbm")):
         with pytest.raises(MemoryError, match=r"million cells need about .* GB .* cells per diameter"):
             run_cfd(finned_rocket(), case)
 
 
 @pytest.mark.parametrize("change, message", [
-    (dict(alpha=-0.1), "phi instead of a negative angle"), (dict(mach=0.05), "covers Mach"), (dict(solver="lbm", mach=0.5), "lattice Boltzmann"),
+    (dict(alpha=-0.1), "phi instead of a negative angle"), (dict(mach=0.0), "outside the range"), (dict(solver="lbm", mach=0.5), "lattice Boltzmann"),
     (dict(solver="auto", mach=9.0), "outside the range"), (dict(cells_per_diameter=2), "at least 12"), (dict(reynolds=0.0), "reynolds must be positive"),
 ])
 def test_impossible_cases_say_what_to_change(change, message):
@@ -120,9 +135,14 @@ def test_symmetry_cannot_be_forced_on_a_shape_without_it():
         run_cfd(finned_rocket(rotation=0.3), replace(FAST, symmetric=True))
 
 
-def test_the_solver_follows_the_mach_number():
-    assert CfdCase(mach=0.1).method == "lbm"
-    assert CfdCase(mach=0.8).method == "euler"
+def test_a_slow_flow_is_that_at_a_moderate_speed():
+    """The Euler solver would take ever longer to settle. Coefficients and pictures are those of the speed asked for."""
+    slow, moderate = (run_cfd(finned_rocket(body=1.0), replace(FAST, mach=m)) for m in (0.05, 0.17))
+    assert slow.mach == 0.05 and slow.cn == pytest.approx(moderate.cn, rel=0.01) and slow.reynolds < 0.5 * moderate.reynolds
+    np.testing.assert_allclose(slow.cp, moderate.cp, rtol=1e-6)
+    a, b = (s.slices[0].fields["mach"] for s in (slow, moderate))
+    np.testing.assert_allclose(a, b * 0.05 / 0.17, rtol=1e-6)
+    assert np.nanmedian(a) == pytest.approx(0.05, rel=0.1)
 
 
 def test_bare_mesh_has_no_base_drag_to_offer():
@@ -213,15 +233,15 @@ def test_basic_finner_flies_as_measured(mach, slope, centre):
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("mach, cells", [(0.2, 8), (0.3, 12)])
-def test_slow_finned_rocket_against_the_engineering_model(mach, cells):
+@pytest.mark.parametrize("solver, mach, cells", [("lbm", 0.2, 8), ("euler", 0.3, 12)])
+def test_slow_finned_rocket_against_the_engineering_model(solver, mach, cells):
     """Both solvers where they meet, at 4 degrees, against the build-up of the package, which was tested
     against wind tunnels. On its own Barrowman's method gives a slope of 7.6 and slender-body theory with
     the lift that fins and body induce on each other 9.9 per rad."""
     from ember_sim.aero import build_aero, static_coefficients
 
     g = finned_rocket()
-    s = run_cfd(g, CfdCase(mach=mach, alpha=np.radians(4.0), cells_per_diameter=cells))
+    s = run_cfd(g, CfdCase(mach=mach, alpha=np.radians(4.0), cells_per_diameter=cells, solver=solver))
     model = static_coefficients(build_aero(g), mach, s.alpha)
     assert s.info["converged"]
     assert s.cn == pytest.approx(float(model["cn"]), rel=0.15)

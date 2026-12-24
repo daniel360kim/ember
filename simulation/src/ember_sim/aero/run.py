@@ -7,8 +7,8 @@ In its directory it leaves
     artifacts/flow.json       what became of every condition so far, see :meth:`_Results.keep` and :meth:`_Results.lose`
     artifacts/database.json   database.AeroDatabase of the solutions that have converged
     artifacts/su2/            the files of SU2, if it is the solver
-    metrics.jsonl             iteration, residual, ca, cn and cm of solvers that iterate; the iterations start
-                              again with every condition
+    metrics.jsonl             iteration, residual, ca, cn and cm of solvers that iterate, and the condition they
+                              belong to; the iterations count on from one condition to the next
 
 and :meth:`_Results.summary` as its summary.
 """
@@ -181,25 +181,30 @@ class _Pace:
 
     def __init__(self, run: Run, count: int):
         self._run, self._count = run, count
-        self._done = 0
+        self._done = self._before = 0           # flows, and the steps that they took
         self._share: float | None = None        # of the steps allowed that a flow takes
-        self._text, self._reached, self._last = "", 0.0, 0.0
+        self._condition, self._steps, self._reached, self._last = "", 0, 0.0, 0.0
 
     def begin(self, condition: Condition) -> None:
-        self._text, self._reached = f"{condition}, {self._done + 1} of {self._count}", 0.0
+        self._condition, self._steps, self._reached = str(condition), 0, 0.0
         self._run.progress(self._done / self._count, self._text)
 
+    @property
+    def _text(self) -> str:
+        return f"{self._condition}, {self._done + 1} of {self._count}"
+
     def step(self, p: "CfdProgress | Su2Progress") -> None:
-        now, self._reached = time.monotonic(), p.fraction
+        now, self._steps, self._reached = time.monotonic(), p.steps, p.fraction
         if now - self._last < _OFTEN:
             return
         self._last = now
         here = min(p.fraction / (self._share or _FIRST_GUESS), 0.95)
-        self._run.log(iteration=p.steps, residual=p.residual, ca=p.ca, cn=p.cn, cm=p.cm)
+        self._run.log(iteration=self._before + p.steps, condition=self._condition, residual=p.residual, ca=p.ca, cn=p.cn, cm=p.cm)
         self._run.progress((self._done + here) / self._count, f"{self._text}: step {p.steps} of at most {round(p.steps / p.fraction)}")
 
     def end(self) -> None:
         self._done += 1
+        self._before += self._steps
         self._share = max(self._share or 0.0, self._reached) or None
 
 
@@ -248,8 +253,8 @@ class _Results:
         errors = [e["error"] for e in self._entries if "error" in e]
         if errors and not self._table:
             raise RuntimeError(errors[0])
-        return {"conditions": self._count, "converged": len(self._database.points), "solutions": self._table,
-                "advice": advice(self._geometry, self._database.points)}
+        known = advice(self._geometry, self._database.points)
+        return {"conditions": self._count, "converged": len(self._database.points), "solutions": self._table, **({"advice": known} if known else {})}
 
     def _numbers(self, p: AeroPoint) -> dict[str, float | None]:
         """Coefficients and the centre of pressure (m) next to those of the built-in model, without what rounding leaves of a zero."""

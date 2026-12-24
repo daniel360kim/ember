@@ -1,4 +1,4 @@
-import type { AeroRun, AeroSolution } from "../../api/types";
+import type { AeroRun, AeroSolution, MetricsRow } from "../../api/types";
 import { formatNumber, plural } from "../../lib/format";
 import { DEG, distinct } from "./curves";
 
@@ -58,18 +58,13 @@ export function failuresByReason(failures: AeroRun["failures"]): { reason: strin
   return [...reasons].map(([reason, all]) => ({ reason, where: all.length > 1 ? plural(all.length, "condition") : conditionName(all[0]!) }));
 }
 
-/**
- * Rows of a job that solves one condition after another, cut where the iterations start again.
- * The last part belongs to the condition being solved.
- */
-export function splitRestarts<Row extends Record<string, unknown>>(rows: readonly Row[]): Row[][] {
-  const parts: Row[][] = [];
-  let before = -Infinity;
-  for (const row of rows) {
-    const iteration = typeof row.iteration === "number" ? row.iteration : Infinity;
-    if (parts.length === 0 || iteration <= before) parts.push([]);
-    parts.at(-1)!.push(row);
-    if (iteration < Infinity) before = iteration;
-  }
-  return parts;
+/** The same rows without the forces of the first fifth, which are many times the final ones and would flatten the curves. */
+export const withoutStart = (rows: readonly MetricsRow[]): MetricsRow[] =>
+  rows.map((row, i) => (i < rows.length / 5 ? { iteration: row.iteration!, residual: row.residual! } : row));
+
+/** Rows of the condition that is being solved. The iterations of a run count on from one condition to the next; here they start with it. */
+export function latestCondition(rows: readonly MetricsRow[]): MetricsRow[] {
+  const first = rows.findIndex((row) => row.condition === rows.at(-1)!.condition);
+  const before = first > 0 ? Number(rows[first - 1]!.iteration) : 0;
+  return first < 0 ? [] : rows.slice(first).map((row) => ({ ...row, iteration: Number(row.iteration) - before }));
 }

@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { AeroSolution } from "../../api/types";
-import { conditionName, conditionsOf, failuresByReason, neighbour, solutionAt, splitRestarts } from "./conditions";
+import { conditionName, conditionsOf, failuresByReason, latestCondition, neighbour, solutionAt, withoutStart } from "./conditions";
 import { DEG } from "./curves";
 
 const solved = (n: number, mach: number, alpha: number, phi = 0) => ({ n, mach, alpha: alpha / DEG, phi: phi / DEG }) as AeroSolution;
@@ -44,9 +44,17 @@ test("what could not be solved is told once for every reason", () => {
   ]);
 });
 
-test("a new condition begins where the iterations start again", () => {
-  const rows = [0, 10, 20, 0, 10, 0].map((iteration, i) => ({ iteration, i }));
-  expect(splitRestarts(rows).map((part) => part.map((r) => r.i))).toEqual([[0, 1, 2], [3, 4], [5]]);
-  expect(splitRestarts([{ loss: 1 }, { loss: 2 }])).toHaveLength(1);
-  expect(splitRestarts([])).toEqual([]);
+test("the convergence of the condition at work starts with it", () => {
+  const rows = [10, 20, 30, 40, 50].map((iteration) => ({ iteration, condition: iteration > 30 ? "second" : "first", cn: iteration / 10 }));
+  expect(latestCondition(rows)).toEqual([{ iteration: 10, condition: "second", cn: 4 }, { iteration: 20, condition: "second", cn: 5 }]);
+  expect(latestCondition(rows.slice(0, 3))).toEqual(rows.slice(0, 3));
+  expect(latestCondition([])).toEqual([]);
+});
+
+test("the forces of the first steps do not set the scale", () => {
+  const rows = Array.from({ length: 10 }, (_, i) => ({ iteration: i, residual: 1 / (i + 1), ca: i < 2 ? 20 : 0.3 }));
+  const shown = withoutStart(rows);
+  expect(shown).toHaveLength(10);
+  expect(shown[1]).toEqual({ iteration: 1, residual: 0.5 });
+  expect(Math.max(...shown.map((row) => Number(row.ca ?? 0)))).toBe(0.3);
 });
