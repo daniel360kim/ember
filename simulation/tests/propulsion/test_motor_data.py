@@ -64,17 +64,26 @@ def test_thrust_curve_spec_uses_its_documented_defaults():
     assert m.prop_cg[0] == pytest.approx(0.06)
 
 
-@pytest.mark.parametrize("motor", ["Estes F15", "Cesaroni M1670-BS", "own"])
+def on_a_test_stand():
+    """A curve as a load cell records it a thousand times per second: up in a millisecond, then a slow swell without any corner."""
+    time = np.arange(0.0, 3.0005, 0.001)
+    thrust = 20.0 + 15.0 * np.sin(np.pi * time / 3.0) - 20.0 * (time / 3.0) ** 6
+    return motor_from_curve("bench", "own", time, thrust, propellant_mass=0.05, total_mass=0.1, diameter=0.029, length=0.12)
+
+
+@pytest.mark.parametrize("motor", ["Estes F15", "Cesaroni M1670-BS", "own", "test stand"])
 def test_a_motor_can_be_written_into_a_vehicle_file(motor):
     """As a thrust curve from which the same motor comes back, grain and nozzle included, without the samples in between."""
-    known = make(port=0.008, case_cg=0.05, case_inertia=(1e-5, 2e-6)) if motor == "own" else MotorLibrary.default().find(motor)
+    own = {"own": lambda: make(port=0.008, case_cg=0.05, case_inertia=(1e-5, 2e-6)), "test stand": on_a_test_stand}
+    known = own[motor]() if motor in own else MotorLibrary.default().find(motor)
     curve = curve_of(known)
     again = motor_from_spec(ThrustCurve.model_validate(curve.model_dump(mode="json")))
     assert len(curve.time) < len(known.time)
-    for name in ("thrust", "mass_flow", "prop_mass", "prop_cg", "prop_inertia"):
+    # The flow has a corner of its own where the jet begins to fill the nozzle, and that may lie between two of the samples left.
+    for name, close in (("thrust", 2e-5), ("mass_flow", 5e-4), ("prop_mass", 1e-4), ("prop_cg", 1e-4), ("prop_inertia", 1e-4)):
         before, after = getattr(known, name), getattr(again, name)
         at = [np.column_stack([np.interp(known.time, m.time, column) for column in np.atleast_2d(value.T)]) for m, value in ((known, before), (again, after))]
-        np.testing.assert_allclose(at[1], at[0], atol=1e-4 * np.abs(before).max(), err_msg=name)
+        np.testing.assert_allclose(at[1], at[0], atol=close * np.abs(before).max(), err_msg=name)
     assert (again.case_cg, again.case_mass, again.exit_diameter) == pytest.approx((known.case_cg, known.case_mass, known.exit_diameter))
     np.testing.assert_allclose(again.case_inertia, known.case_inertia)
 

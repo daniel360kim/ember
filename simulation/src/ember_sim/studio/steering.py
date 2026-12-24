@@ -46,7 +46,9 @@ def steering(design: "Design", aero: "AeroForces") -> dict[str, Any] | None:
         the burn ends; None for a motor that is not lit on the pad. Up to there, ``min_gain`` is the smallest
         proportional gain that holds the rocket, degree per degree, ``max_incidence_deg`` the angle of attack
         it can come back from, and ``growth_rate`` (1/s) how fast it falls over without control.
-        ``balance_speed`` is where both moments are equal, None when that is far beyond the top speed.
+        ``balance_speed`` is where both moments are equal, None when that is far beyond the top speed. ``reach_deg`` is
+        the deflection that is left before a stop: less than the limit for a nozzle that leans while its servos stand in
+        the middle.
     """
     from ..aero import static_coefficients
     from ..aero.flow import standard_air
@@ -87,16 +89,17 @@ def steering(design: "Design", aero: "AeroForces") -> dict[str, Any] | None:
     if top:
         speed = np.union1d(speed, [top])
     turning, holding, inertia = moments(speed)
-    degree = math.radians(1.0)
+    degree, gimbal = math.radians(1.0), mount.mount.gimbal
+    reach = max(0.0, min(gimbal.limit_deg * travel - abs(zero) for zero, travel in zip(gimbal.zero_deg, gimbal.travel)) / min(gimbal.travel))
     answer = {
-        "mount": mount.name, "pivot": pivot, "speed": speed, "aero": turning * degree, "gimbal": holding * degree,
+        "mount": mount.name, "pivot": pivot, "speed": speed, "aero": turning * degree, "gimbal": holding * degree, "reach_deg": reach,
         "top_speed": top, "balance_speed": balance, "min_gain": None, "max_incidence_deg": None, "growth_rate": None,
     }
     if top and (holding > 0.0).all():
         flown = speed <= top
         gain = max(0.0, float((turning / holding)[flown].max()))
         answer["min_gain"] = gain
-        answer["max_incidence_deg"] = mount.mount.gimbal.limit_deg / gain if gain else None
+        answer["max_incidence_deg"] = reach / gain if gain else None
         answer["growth_rate"] = math.sqrt(max(0.0, float((turning / inertia)[flown].max())))
     return answer
 
