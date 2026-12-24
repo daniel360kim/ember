@@ -29,7 +29,7 @@ import torch
 from torch import Tensor, nn
 
 from ..core.state import StateLayout
-from ..dynamics.compiled import CompiledFunctions, CompiledPlant, CompiledSource, assembler, flatten, held
+from ..dynamics.compiled import CompiledFunctions, CompiledPlant, CompiledSource, assembler, flatten, held, threads
 from .adaptive import _EVENT_TOL, _INNER_NODES, Event, Landing, _ahead, _between, _clear_of_zero, _Run, _stride
 
 _PATIENCE = 0.25        # s after which the driver comes back in any case, for a look at the time or the stop button
@@ -141,8 +141,8 @@ def _prepared(library: ctypes.CDLL) -> ctypes.CDLL:
 class Host(Protocol):
     """Whoever flies a leg. The driver leaves some things to it."""
 
-    def random_numbers(self, t: Tensor, ctx: Any) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """Those for the coming control ticks (flights, ticks, draws), and for every row (B,) which flight and which tick it goes on with."""
+    def random_numbers(self, t: Tensor, ctx: Any) -> Sequence[np.ndarray]:
+        """Those for the next control ticks of every row, (ticks, draws) in one piece of memory. A row comes back for more when it has used them up."""
 
     def catch_up(self, t: Tensor, x: Tensor, ctx: Any, marks: tuple[Tensor, ...]) -> None:
         """Called after every stretch. ``marks`` are rows (N,), times (N, 1), states and observations at the marked stops that were passed."""
@@ -261,8 +261,7 @@ class NativeLeg:
         flags[:, _FLAGS.index("active")] = ~run.done[:, 0]
         numbers, ticks = self._random_numbers(run) if leg.tick.block else (np.zeros(rows, np.int64),) * 2
         flights = _Flights(line=line.data_ptr(), flags=flags.data_ptr(), numbers=numbers.ctypes.data, ticks=ticks.ctypes.data, rows=rows)
-        threads = max(1, min(torch.get_num_threads(), -(-int((~run.done).sum()) // lanes)))
-        records = library.fly(ctypes.byref(leg), ctypes.byref(flights), threads, _PATIENCE)
+        records = library.fly(ctypes.byref(leg), ctypes.byref(flights), max(1, min(threads(), -(-int((~run.done).sum()) // lanes))), _PATIENCE)
 
         tries = run.tries
         t, x, *context, k1, values, wanted, last_ratio, _, _, _, _, _, count, run.steps, run.tries, stale = line.split(plan.widths, dim=1)
@@ -276,10 +275,9 @@ class NativeLeg:
         return Landing(landed, hit, fired, ended, odd)
 
     def _random_numbers(self, run: _Run) -> tuple[np.ndarray, np.ndarray]:
-        """Where those for the next ticks of each row are, and how many ticks they cover."""
-        self.table, flights, ticks = self.host.random_numbers(run.t, run.ctx)        # kept because the driver reads it where it is
-        _, covered, draws = self.table.shape
-        return self.table.ctypes.data + (flights * covered + ticks) * draws * self.table.itemsize, covered - ticks
+        """Where those for the next ticks of each row are, and for how many ticks they last."""
+        self.numbers = self.host.random_numbers(run.t, run.ctx)     # kept because the driver reads them where they are
+        return np.array([v.ctypes.data for v in self.numbers]), np.array([len(v) for v in self.numbers])
 
     @staticmethod
     def _collect(library: ctypes.CDLL, records: int, widths: Sequence[int], dtype: torch.dtype) -> tuple[tuple[Tensor, ...], tuple[Tensor, ...]]:

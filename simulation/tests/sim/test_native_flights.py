@@ -214,10 +214,11 @@ def test_a_flight_is_the_same_whoever_flies_next_to_it(steered):
 @pytest.mark.parametrize("threads, patience", [(1, 0.25), (3, 0.25), (3, 0.0)])
 def test_neither_threads_nor_pauses_change_a_flight(steered, monkeypatch, threads, patience):
     fast, ep, before = steered
-    monkeypatch.setattr(torch, "get_num_threads", lambda: threads)
     monkeypatch.setattr(native, "_PATIENCE", patience)
-    for a, b in zip(fast.fly(ep, seed=3, numbers=range(5, 16)), before):
-        assert_same_flight(a, b)
+    monkeypatch.setattr("ember_sim.sim.flight._INSTANTS", 1000)         # or all flights would be charted in one thread
+    with compiled.native_threads_only(threads):
+        for a, b in zip(fast.fly(ep, seed=3, numbers=range(5, 16)), before):
+            assert_same_flight(a, b)
 
 
 def test_a_rocket_that_cannot_be_integrated_does_not_stop_the_others(steered):

@@ -177,3 +177,20 @@ def test_threads_share_the_work(tmp_path):
         seen = torch.zeros(threads, dtype=torch.long)
         library.mark(threads, seen.data_ptr())
         assert seen.tolist() == list(range(1, threads + 1))
+
+
+def test_native_code_may_have_all_threads():
+    """Torch gets its own back afterwards, whatever happens."""
+    before = torch.get_num_threads()
+    torch.set_num_threads(3)
+    try:
+        assert compiled.threads() == 3
+        with pytest.raises(ZeroDivisionError), compiled.native_threads_only():
+            assert (compiled.threads(), torch.get_num_threads()) == (3, 1)
+            with compiled.native_threads_only(2):
+                assert (compiled.threads(), torch.get_num_threads()) == (2, 1)
+            assert compiled.threads() == 3
+            1 / 0
+        assert (compiled.threads(), torch.get_num_threads()) == (3, 3)
+    finally:
+        torch.set_num_threads(before)

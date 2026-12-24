@@ -33,6 +33,8 @@ from __future__ import annotations
 
 import math
 import time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from enum import IntEnum
 from typing import Any, Callable, Literal, Sequence
@@ -47,7 +49,7 @@ from ..core.math3d import cross, matvec, quat_error, quat_exp, quat_from_two_vec
 from ..core.params import EpisodeParams
 from ..core.state import S
 from ..core.types import PlantOutput
-from ..dynamics.compiled import CompiledFunctions
+from ..dynamics.compiled import CompiledFunctions, native_threads_only, threads
 from ..dynamics.interfaces import NEVER, EpisodeContext
 from ..dynamics.plant import LaunchGuide, Plant
 from ..dynamics.recovery import RecoveryModule
@@ -309,7 +311,7 @@ class FlightSimulator:
         Raises:
             FlightStopped: ``should_stop`` returned true.
         """
-        with torch.inference_mode():
+        with torch.inference_mode(), native_threads_only() if self.bodies[0].legs is not None else nullcontext():
             for body in self.bodies:
                 body.refresh(self)
             batch = _Batch(self, ep, seed, range(ep.batch) if numbers is None else numbers, progress, should_stop)
@@ -829,7 +831,7 @@ class _LegRun:
         self.body.ask(leg.t, leg.x, leg.ctx)
         return NativeLeg(self.body.legs, self.kind, self)
 
-    def random_numbers(self, t: Tensor, ctx: _Context) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    def random_numbers(self, t: Tensor, ctx: _Context) -> list[np.ndarray]:
         return self.batch.coming_noise(self.rows, self.laws.stops(t, ctx)[:, -1])
 
     def catch_up(self, t: Tensor, x: Tensor, ctx: _Context, marks: tuple[Tensor, ...]) -> None:
@@ -963,15 +965,10 @@ class _Batch:
         ticks = (t[:, 0] / self.sim.loop.dt).round().long()
         return torch.as_tensor(self._noise.at(rows.cpu().numpy(), ticks.cpu().numpy())).to(t)
 
-    def coming_noise(self, rows: Tensor, tick: Tensor) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """The same for native code: numbers for many ticks, which of the flights in there these are, and which place their next tick has, that at
-        the time ``tick`` (b,). Where this is NEVER any place will do."""
-        due, places = tick < NEVER, torch.zeros_like(tick, dtype=torch.long)
-        if not bool(due.any()):
-            return np.zeros((self.ep.batch, 1, self._noise.draws), self._noise.dtype), rows.numpy(), places.numpy()
-        places[due] = (tick[due] / self.sim.loop.dt).round().long()
-        first, numbers = self._noise.window(int(places[due].min()), int(places.max()))
-        return numbers, rows.numpy(), (places - first).clamp_min(0).numpy()
+    def coming_noise(self, rows: Tensor, tick: Tensor) -> list[np.ndarray]:
+        """The same for many ticks of each of these flights, (T, n), from the one at the time ``tick`` (b,) on. Where that is NEVER any numbers will do."""
+        nothing, dt = np.zeros((1, self._noise.draws), self._noise.dtype), self.sim.loop.dt
+        return [self._noise.coming(row, round(t / dt)) if t < NEVER else nothing for row, t in zip(rows.tolist(), tick.tolist())]
 
     def note(self, rows: Tensor, text: str) -> None:
         """Add a warning to these flights."""
@@ -1044,22 +1041,23 @@ class _Batch:
     def flights(self) -> list[Flight]:
         """Put the pieces of every flight together."""
         legs = [[piece for piece in self.pieces if piece.body is body] for body in self.sim.bodies]
-        records, parameters, flights = [_Records(pieces) for pieces in legs if pieces], self.ep.differing(), []
+        records = [_Records(pieces) for pieces in legs if pieces]
         if not records:     # nobody got through the first leg
-            return [self._flight(row, np.zeros(0), {}, parameters[row]) for row in range(self.ep.batch)]
+            return [self._flight(row, np.zeros(0), {}, given) for row, given in enumerate(self.ep.differing())]
         rows, times = np.concatenate([r.rows.cpu().numpy() for r in records]), np.concatenate([r.t[:, 0].cpu().double().numpy() for r in records])
         order = np.lexsort((times, rows))       # stable: samples at one instant stay in the order in which they were recorded
         # Of these the last one shows what holds from that instant on.
         same = (np.diff(rows[order]) == 0) & (np.diff(times[order]) < 1e-9 + 32.0 * torch.finfo(self.ep.data.dtype).eps * times[order][1:])
         order = order[np.append(~same, True)]
         times, starts = times[order], np.searchsorted(rows[order], np.arange(self.ep.batch + 1))
-        while (first := len(flights)) < self.ep.batch:
-            last = max(first + 1, int(np.searchsorted(starts, starts[first] + _INSTANTS, side="right")) - 1)       # flights charted together
-            data = _charted(records, order[starts[first]:starts[last]], self.ep)
-            for row, (a, b) in enumerate(zip(starts[first:last], starts[first + 1:last + 1]), first):
-                own = slice(a - starts[first], b - starts[first])
-                flights.append(self._flight(row, times[a:b].copy(), {k: v[own].copy() for k, v in data.items()}, parameters[row]))
-        return flights
+
+        def chart(some: range) -> list[dict[str, np.ndarray]]:
+            first = starts[some.start]
+            data = _charted(records, order[first:starts[some.stop]], self.ep)
+            return [{k: v[starts[row] - first:starts[row + 1] - first].copy() for k, v in data.items()} for row in some]
+
+        columns = [data for some in _in_threads(chart, _together(starts, _INSTANTS)) for data in some]
+        return [self._flight(row, times[starts[row]:starts[row + 1]].copy(), *given) for row, given in enumerate(zip(columns, self.ep.differing()))]
 
     def _flight(self, row: int, times: np.ndarray, data: dict[str, np.ndarray], parameters: dict[str, float | list[float]]) -> Flight:
         events, notes = self.events[row], self.notes[row]
@@ -1136,6 +1134,29 @@ def _settling_time(plant: Plant) -> float:
         return _SETTLED * slowest
     travel = 2.0 * plant.servo.limit / plant.servo.rate_limit
     return _SETTLED * max(slowest, plant.servo.spec.time_constant) + 2.0 * travel
+
+
+def _together(starts: np.ndarray, limit: int) -> list[range]:
+    """Successive rows, of which row k has the elements from ``starts[k]`` to ``starts[k + 1]``, in groups with at most
+    ``limit`` elements or only one row."""
+    groups, rows = [], len(starts) - 1
+    while (first := groups[-1].stop if groups else 0) < rows:
+        groups.append(range(first, max(first + 1, int(np.searchsorted(starts, starts[first] + limit, side="right")) - 1)))
+    return groups
+
+
+def _in_threads(function: Callable[[range], list], tasks: list[range]) -> list[list]:
+    """The results of ``function`` for every task, for which as many threads work side by side as native code may use."""
+    workers = min(threads(), len(tasks))
+    if workers <= 1:
+        return [function(task) for task in tasks]
+
+    def work(task: range) -> list:
+        with torch.inference_mode(), native_threads_only(1):
+            return function(task)
+
+    with ThreadPoolExecutor(workers) as pool:
+        return list(pool.map(work, tasks))
 
 
 class _Records:

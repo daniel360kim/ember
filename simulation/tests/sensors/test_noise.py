@@ -11,15 +11,16 @@ def test_the_numbers_follow_from_seed_flight_and_tick():
     alone = FlightNoise(5, [17], 3).at(np.zeros(4, int), ticks)
     np.testing.assert_array_equal(batch.at(np.full(4, 17), ticks), alone)
     np.testing.assert_array_equal(np.concatenate([batch.at(np.array([17]), ticks[i:i + 1]) for i in (3, 1, 0, 2)]), alone[[3, 1, 0, 2]])
-    first, window = batch.window(250, 260)
-    np.testing.assert_array_equal(window[17, ticks[1:3] - first], alone[1:3])
+    np.testing.assert_array_equal(batch.coming(17, 254)[1], alone[1])
+    np.testing.assert_array_equal(batch.coming(17, 256)[0], alone[2])
     for other in (FlightNoise(6, [17], 3), FlightNoise(5, [16], 3)):
         assert (other.at(np.zeros(4, int), ticks) != alone).all()
     assert np.isfinite(FlightNoise(-1, [0], 2).at(np.zeros(1, int), np.zeros(1, int))).all(), "any seed will do"
 
 
 def test_the_numbers_are_normal_and_independent():
-    numbers = FlightNoise(0, range(40), 4).window(0, 1023)[1]          # flights, ticks, draws
+    noise = FlightNoise(0, range(40), 4)
+    numbers = np.concatenate([[noise.coming(row, tick) for row in range(40)] for tick in range(0, 1024, noise_module._TICKS)], axis=1)     # flights, ticks, draws
     n = numbers.size
     assert abs(numbers.mean()) < 4 / np.sqrt(n) and abs(numbers.var() - 1.0) < 4 * np.sqrt(2 / n)
     for axis in range(3):       # neighbours along each axis have nothing to do with each other

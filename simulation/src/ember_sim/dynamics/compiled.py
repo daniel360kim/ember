@@ -1434,6 +1434,29 @@ class _Library:
 
 _FEW = 32           # rows up to which the outputs share an array, which is faster to allocate and slower to use
 _MANY_ROWS = 256    # rows from which it pays to start other threads
+_local = threading.local()
+
+
+def threads() -> int:
+    """How many threads native code may use: as many as torch, unless :func:`native_threads_only` has taken them away from torch."""
+    return getattr(_local, "threads", None) or torch.get_num_threads()
+
+
+@contextlib.contextmanager
+def native_threads_only(count: int | None = None) -> Iterator[None]:
+    """Lets native code have all threads, or ``count``, and torch only one, in the Python thread that calls this.
+
+    A batch of flights is full of operators on tensors of medium size. For each of them torch would wake its
+    threads and let them wait for one another, which takes several times as long as the work if the
+    processor has other things to do as well.
+    """
+    before, _local.threads, of_torch = getattr(_local, "threads", None), count or threads(), torch.get_num_threads()
+    torch.set_num_threads(1)
+    try:
+        yield
+    finally:
+        torch.set_num_threads(of_torch)
+        _local.threads = before
 
 
 def _open(path: Path) -> ctypes.CDLL:
@@ -1488,8 +1511,7 @@ class _Loaded:
             arrays = [torch.empty(rows, sum(self.outputs), dtype=self.dtype)]
         else:
             arrays = [torch.empty(rows, w, dtype=self.dtype) if wish else None for wish, w in zip(wanted, self.outputs)]
-        threads = torch.get_num_threads() if rows >= _MANY_ROWS else 1
-        self._run(self._block, self._layout, rows, threads, _pointers(inputs), self._data, _pointers(arrays), joined)
+        self._run(self._block, self._layout, rows, threads() if rows >= _MANY_ROWS else 1, _pointers(inputs), self._data, _pointers(arrays), joined)
         return list(arrays[0].split_with_sizes(self.outputs, 1)) if joined else arrays
 
 

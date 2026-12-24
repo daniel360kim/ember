@@ -13,7 +13,7 @@ from torch import Tensor, nn
 
 from ember_sim.core.params import EpisodeParams
 from ember_sim.core.state import S
-from ember_sim.dynamics.compiled import CompiledPlant
+from ember_sim.dynamics.compiled import CompiledPlant, native_threads_only
 from ember_sim.dynamics.interfaces import EpisodeContext
 from ember_sim.dynamics.mass import MassModel
 from ember_sim.dynamics.plant import Plant
@@ -99,8 +99,7 @@ class Bench:
 
     def random_numbers(self, t, ctx):
         ticks = (self.laws.stops(t, ctx)[:, 3] / self.laws.period).round().long()
-        first = int(ticks.min())
-        return self.numbers[:, first:int(ticks.max()) + 9].contiguous().numpy(), np.arange(len(t)), (ticks - first).numpy()     # for nine ticks more at least
+        return [self.numbers[row, tick:tick + 9].numpy() for row, tick in enumerate(ticks.tolist())]
 
     def catch_up(self, t, x, ctx, marks):
         self.marks += list(zip(marks[0].tolist(), marks[1][:, 0].tolist()))
@@ -184,14 +183,14 @@ def same_to_the_last_bit(a, b):
 
 
 def test_threads_and_pauses_change_nothing(cache, monkeypatch):
-    """Rows go to whichever thread is free, and after a while the driver comes back to Python in the middle of a step."""
+    """Rows go to whichever thread is free, and after a while the driver comes back to Python in the middle of a leg."""
     bench, start, end, speed = random_bench(1, cache)
     first = bench.throw(start, end, speed)
     assert len(start) > 8 and same_to_the_last_bit(first, bench.throw(start, end, speed))
-    monkeypatch.setattr(torch, "get_num_threads", lambda: 3)
-    assert same_to_the_last_bit(first, bench.throw(start, end, speed))
-    monkeypatch.setattr(native, "_PATIENCE", 0.0)
-    assert same_to_the_last_bit(first, bench.throw(start, end, speed))
+    with native_threads_only(3):
+        assert same_to_the_last_bit(first, bench.throw(start, end, speed))
+        monkeypatch.setattr(native, "_PATIENCE", 0.0)
+        assert same_to_the_last_bit(first, bench.throw(start, end, speed))
 
 
 @pytest.mark.slow

@@ -26,13 +26,11 @@ class FlightNoise:
 
     def at(self, rows: np.ndarray, ticks: np.ndarray) -> np.ndarray:
         """(N, draws) numbers for tick number ``ticks[i]`` of the flight in row ``rows[i]`` of the batch."""
-        first, numbers = self.window(int(ticks.min()), int(ticks.max()))
-        return numbers[rows, ticks - first]
+        return np.stack([self.coming(row, tick)[0] for row, tick in zip(rows.tolist(), ticks.tolist())])
 
-    def window(self, first: int, last: int) -> tuple[int, np.ndarray]:
-        """The numbers (flights, T, draws) of the ticks from ``first`` to ``last`` and of some around them, and which tick comes first in there."""
-        blocks = [self._block(k) for k in range(first // _TICKS, last // _TICKS + 1)]
-        return first // _TICKS * _TICKS, blocks[0] if len(blocks) == 1 else np.concatenate(blocks, axis=1)
+    def coming(self, row: int, tick: int) -> np.ndarray:
+        """(T, draws) numbers for the ticks of one flight from this one on, as many as lie together in memory."""
+        return self._block(tick // _TICKS)[row, tick % _TICKS:]
 
     def _block(self, k: int) -> np.ndarray:
         if k not in self._blocks:
