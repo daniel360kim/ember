@@ -208,6 +208,11 @@
   min-width: 0;
 }
 
+/* "16 to 24 m": the second one has the unit for both. */
+.tuple[data-range] > div:last-child {
+  flex: 1.7 1 72px;
+}
+
 /* Three numbers with units do not fit next to each other in an inspector. */
 .tuple[data-many] > div {
   flex-basis: 100%;

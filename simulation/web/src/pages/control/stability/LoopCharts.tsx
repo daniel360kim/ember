@@ -48,14 +48,14 @@ export function BodeChart({ loops }: { loops: readonly AnalysedLoop[] }) {
 
 const NONE: number[] = [];
 
-/** What the rocket and its nozzle do when another attitude is asked for. */
+/** What the rocket and its nozzle do when another attitude is asked for; of several loops only the rocket. */
 export function StepChart({ loops }: { loops: readonly AnalysedLoop[] }) {
   const several = loops.length > 1;
   const series = useMemo(
     () =>
       loops.flatMap(({ drawn, analysis: { step_time: x, step_tilt, step_nozzle } }): LineSeries[] => [
         { id: `${drawn.id} tilt`, label: several ? drawn.name : "Tilt", x, y: step_tilt.map((v) => v[0]), color: drawn.color },
-        { id: `${drawn.id} nozzle`, label: several ? `${drawn.name}, nozzle` : "Nozzle", x, y: step_nozzle.map((v) => v[0]), color: several ? drawn.color : theme.ember, dashed: several },
+        ...(several ? [] : [{ id: `${drawn.id} nozzle`, label: "Nozzle", x, y: step_nozzle.map((v) => v[0]), color: theme.ember }]),
       ]),
     [loops, several],
   );
@@ -76,7 +76,7 @@ export function PoleChart({ loops }: { loops: readonly AnalysedLoop[] }) {
     return [
       ...loops.slice(0, 3).map(({ drawn, analysis }) => {
         const poles = slow(analysis.closed_loop_poles);
-        return { id: drawn.id, label: loops.length > 1 ? drawn.name : "With control", x: poles.map((p) => p[0]), y: poles.map((p) => p[1]), color: drawn.color };
+        return { id: drawn.id, label: loops.length > 1 ? drawn.name : "With control", unnamed: loops.length > 1, x: poles.map((p) => p[0]), y: poles.map((p) => p[1]), color: drawn.color };
       }),
       { id: "open", label: "Without", x: open.map((p) => p[0]), y: open.map((p) => p[1]), color: theme.textDim, marker: "cross" as const },
     ];

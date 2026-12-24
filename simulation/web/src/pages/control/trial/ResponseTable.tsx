@@ -5,11 +5,11 @@ import styles from "../control.module.css";
 import { canSteer, type Trial } from "../data";
 import type { Kick } from "./kick";
 import { CALM, type Response } from "./response";
-import type { Tried } from "./TrialView";
+import type { Judged } from "./TrialView";
 
 interface ResponseTableProps {
   trials: readonly Trial[];
-  tried: readonly Tried[];
+  judged: readonly Judged[];
   kick: Kick;
   /** Of the nozzle, deg. */
   limit: number;
@@ -41,7 +41,7 @@ function columnsFor({ tiltDeg, gust }: Kick, limit: number): Column[] {
 }
 
 /** What the kick did under each controller on screen, or why that is not known yet. */
-export function ResponseTable({ trials, tried, kick, limit }: ResponseTableProps) {
+export function ResponseTable({ trials, judged, kick, limit }: ResponseTableProps) {
   const columns = columnsFor(kick, limit);
   return (
     <div className={styles.results}>
@@ -59,7 +59,7 @@ export function ResponseTable({ trials, tried, kick, limit }: ResponseTableProps
         </thead>
         <tbody>
           {trials.map((trial) => {
-            const response = tried.find((t) => t.drawn.id === trial.drawn.id)?.response;
+            const response = judged.find((j) => j.drawn.id === trial.drawn.id)?.response;
             return (
               <tr key={trial.drawn.id} data-stale={trial.stale || undefined}>
                 <th scope="row">

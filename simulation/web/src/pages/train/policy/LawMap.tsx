@@ -46,7 +46,8 @@ export function LawMap({ title, law, limit, against, dots, pointed, onPoint }: L
 
   useEffect(() => {
     if (!dots || width === 0) return;
-    const draw = () => drawDots(prepared(layer.current!, width, height), frame, dots.read());
+    // The clock may tick once more for a picture that has just gone.
+    const draw = () => layer.current && drawDots(prepared(layer.current, width, height), frame, dots.read());
     draw();
     return dots.onChange(draw);
   }, [dots, width, height, law.tilt, law.rate]);

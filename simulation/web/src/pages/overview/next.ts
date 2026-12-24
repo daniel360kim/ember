@@ -49,7 +49,7 @@ export function nextSteps({ vehicle, errors, runs, hasPage }: Situation): Step[]
     else if (!flown) steps.push({ id: "fly", title: `Fly ${vehicle.name}`, text: "One nominal flight shows apogee, rail exit speed and whether it is stable.", page: "fly" });
     if (steered && flown && !finished("tune")) steps.push({ id: "tune", title: "Tune the controller", text: "Check the margins of the loop and search better gains.", page: "control" });
     if (steered && flown && !trained) steps.push({ id: "train", title: "Train a policy", text: "Learn a controller through the simulator or by reinforcement learning.", page: "train" });
-    if (steered && trained && !finished("evaluate")) steps.push({ id: "compare", title: "Compare the policy with the classical controller", text: `Fly ${trained.name} and a PID through the same dispersed flights.`, page: "control" });
+    if (steered && trained && !finished("evaluate")) steps.push({ id: "compare", title: "Compare the policy with the classical controller", text: `Fly ${trained.name} and a PID through the same dispersed flights.`, page: "control", query: { view: "compare" } });
     if (finished("evaluate")) steps.push({ id: "deploy", title: "Put the controller on the flight computer", text: "Export it as C++ and check that it computes the same.", page: "deploy" });
     if (flown && !finished("aero")) steps.push({ id: "aero", title: "Check the aerodynamics", text: "Solve the flow around the actual shape and correct the built-in model with it.", page: "aero" });
     if (flown && !finished("calibrate")) steps.push({ id: "calibrate", title: "Compare with a real flight", text: "Load a flight log and fit thrust, drag and wind to it.", page: "calibrate" });

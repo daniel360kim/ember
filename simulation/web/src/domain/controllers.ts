@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { api } from "../api/client";
-import type { EstimatorSpec, VehicleSpec } from "../api/specs";
+import type { EstimatorSpec, GuidanceSpec, VehicleSpec } from "../api/specs";
 import type { ControllerSpec, ControllerSummary } from "../api/types";
 import { formatNumber } from "../lib/format";
 import { useQuery } from "../state/query";
@@ -63,6 +63,12 @@ export function useSavedDesigns(): SavedDesign[] {
 export const MAIN_SETTINGS: Partial<Record<ControllerType, string[]>> = {
   pid: ["kp", "ki", "kd"], firmware: ["kp", "ki", "kd"], lqr: ["tilt_max_deg", "rate_max_deg_s", "gimbal_max_deg"], indi: ["attitude_bandwidth", "rate_bandwidth"], mpc: ["horizon", "tilt_max_deg", "gimbal_max_deg"],
   mppi: ["samples", "horizon"], policy: ["checkpoint"],
+};
+
+/** Settings of the guidance for the way back to the pad, and those that each kind of guidance has no use for. */
+export const RETURN_SETTINGS = ["position_gain", "velocity_gain", "max_lean_deg"];
+export const UNUSED_GUIDANCE: Record<GuidanceSpec["type"], string[]> = {
+  vertical: ["profile", ...RETURN_SETTINGS], launch_attitude: ["profile", ...RETURN_SETTINGS], attitude_profile: RETURN_SETTINGS, return_to_pad: ["profile"],
 };
 
 export const CONTROL_LABELS = {

@@ -102,7 +102,7 @@ Its id is the file stem in `<workspace>/configs/training`.
 | `GET /api/algorithms` | | `{algorithm: [{id, vehicle, task}]}`, the training runs of this workspace by the algorithm they used, newest first |
 
 `inputs` names every number the network sees, `sizes` are the widths of its layers from the inputs to the outputs. `cost` is what
-an export would report (see Control and deployment), `obstacle` why the flight computer could not run the policy, else null.
+an export would report (see Deployment), `obstacle` why the flight computer could not run the policy, else null.
 
 ## Aerodynamics
 
@@ -169,12 +169,48 @@ burn_time, gains, centre, pid_gains}` and the arrays `time` (s since ignition, f
 upright, `[moment][axis][per tilt, per rate]`, and `centre` `[moment][axis]` is the tilt in rad at which it leaves the nozzle centred,
 null if it always deflects it.
 
-## Control and deployment
+## Control
 
 | Method, path | Returns |
 | --- | --- |
-| `POST /api/control/analyze` | body `{vehicle, environment, controller, estimator, time}`; open- and closed-loop poles, gain and phase margins, Bode arrays, step response, disc margin |
-| `POST /api/control/gains` | gain schedule over the burn for LQR and scheduled PID |
+| `POST /api/control/analyze` | body `{vehicle, controller, estimator?, environment?, time?}`; how stable the loop is all along the burn, and everything about one instant of it, see below |
+| `POST /api/control/gains` | the same body; `{time, gains: {kp, ki, kd, ...}}` over the burn for a PID and an LQR, empty for the others |
+| `POST /api/control/try` | body `MissionSpec` with one flight; *binary*: the flight as from a run, but at once and without leaving one. About a second for a vehicle that has flown before, some ten times that with MPPI |
+| `GET /api/controllers` | `[{id, name, description, modified, vehicle, controller, estimator}]`, with `error` for files that cannot be read |
+| `GET`, `PUT`, `DELETE /api/controllers/{id}`, `POST /api/controllers` | as for missions |
+
+A saved controller is a `SavedController` in `<workspace>/configs/controllers`: a controller and the attitude filter it was tuned
+with. `vehicle` is the id of the vehicle it was tuned for, or null. A vehicle that has no file yet is left out when it is saved.
+
+```
+analysis = {
+  time, stable,                                                     s, the instant in detail: the one asked for rounded to one of the sweep, by default the worst one
+  worst, growth,                                                    s, that worst one; by how much a tilt grows during all unstable times together
+  sweep: {time, steers, stable, gain_margin_db, gain_reduction_db, phase_margin_deg, crossover, delay_margin, disc_margin,
+          growth_rate, least_gain, most_gain},                      each a list over 33 instants from liftoff to burnout
+  burn: {time, thrust, speed, altitude, authority, tipping},        lists over the same instants: the nominal climb, and what nozzle and air do to the rocket
+  open_loop_poles, closed_loop_poles,                               [[real, imaginary]], rad/s
+  frequency, gain_db, phase_deg,                                    of the open loop; the last two [[about x, about y]]
+  step_time, step_tilt, step_nozzle,                                after a jump of the wanted attitude, per unit of it, [[about x, about y]]
+  phase: {frequency, margin, controller, servo, delay, sampling, airframe}
+}
+```
+
+`ember_sim/control/analysis.py` and `limits.py` describe the numbers. A margin is null in an unstable loop and where nothing limits it.
+`steers` is false while the controller gives no commands, like the firmware before it has noticed the launch; that does not count
+for `worst`. `least_gain` and `most_gain` are the factors on all gains between which the loop is stable, or for an unstable loop
+those of the nearest stable range, null if there is none. `phase` says in degrees who adds to the phase margin and who takes from
+it, null if the loop gain never is one. The first analysis of a vehicle takes about a second and other gains a tenth of one.
+Both are kept, so that the page can ask while somebody drags a gain. Like everywhere, a policy is named by the id of its run or
+by a file.
+
+The jobs `tune` and `evaluate` write `artifacts/comparison.json`, which grows while an evaluation is under way, and `tune` also
+`artifacts/controller.yaml`; `ember_sim/control/evaluate.py` and `tune.py` describe the contents.
+
+## Deployment
+
+| Method, path | Returns |
+| --- | --- |
 | `POST /api/deploy/export` | body `{run?, checkpoint?, target: "cpp"\|"onnx"\|"torchscript", class_name?}`; `{files: [{name, text or base64}], report}` |
 | `GET /api/deploy/firmware` | whether the flight computer's own code can fly here: `{source, compiler, problem}`; `problem` is null if it can |
 | `POST /api/deploy/rehearsal` | body `{run, flight?}`; that flight once more with the flight computer in charge, parachute included: `{moments: [{state, time, altitude, speed}], problems, events, summary}` |

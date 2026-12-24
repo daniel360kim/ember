@@ -1,11 +1,12 @@
-import type { TuneSpec } from "../../../api/specs";
+import type { TuneSpec, VehicleSpec } from "../../../api/specs";
 import type { ControllerSpec, JsonSchema, ParameterInfo } from "../../../api/types";
-import { controllerText } from "../../../domain/controllers";
 import { modelShape } from "../../../form/schema";
 import { formatNumber } from "../../../lib/format";
 import type { UnitMeta } from "../../../lib/units";
 import type { Range } from "../../../ui/number";
+import { judged, percent, SURE, type Against } from "../compare/ranking";
 import { dispersionsOf, environmentOf, type Conditions } from "../conditions";
+import { designText } from "../design/kinds";
 import type { Design } from "../page";
 
 /** A search of gains: what it is asked for, and what it found. */
@@ -37,8 +38,11 @@ export interface TuneSettings {
 
 export const FIRST_TUNING: TuneSettings = { bounds: {}, method: "cma", robustness: 0.5, flights: 32, iterations: 20, name: "" };
 
-/** Candidates that fly at the same time; mirrors control/tune.py. */
-export const CANDIDATES = 16;
+/** Candidates that fly at the same time in a search by evolution; mirrors control/tune.py. */
+const CANDIDATES = 16;
+
+/** Flights of a search, without those of its final test. */
+export const burnsOf = ({ method, flights, iterations }: Pick<TuneSpec, "method" | "flights" | "iterations">): number => (method === "cma" ? CANDIDATES : 1) * flights * iterations;
 
 export interface TunedField extends Bound {
   name: string;
@@ -83,7 +87,10 @@ export function tuneConfig(settings: TuneSettings, fields: readonly TunedField[]
   };
 }
 
-export const suggestedName = ({ controller }: Design): string => `Search from ${controllerText(controller)}`;
+export const suggestedName = ({ controller }: Design): string => `Search from ${designText(controller)}`;
+
+/** What a search was started with. */
+export type TuneConfig = TuneSpec & { vehicle: VehicleSpec };
 
 // --- what it found ----------------------------------------------------------------------------------------
 
@@ -103,6 +110,10 @@ export const tuneSummary = (summary: Record<string, unknown>): TuneSummary | nul
 /** "Kp 0.47, Ki 0.15, Kd 0.12" */
 export const gainsText = (gains: TuneSummary["gains"], label: (field: string) => string): string => Object.entries(gains).map(([field, { after }]) => `${label(field)} ${formatNumber(after, 2)}`).join(", ");
 
+/** Names of the contenders of the final test, in which the gains of the start and the ones found fly the same flights. */
+export const OLD = "before";
+export const NEW = "after";
+
 /** One number before and after a search. */
 export interface Row {
   id: string;
@@ -111,46 +122,68 @@ export interface Row {
   unit: UnitMeta;
   before: number | null;
   after: number | null;
+  /** Null if the difference says nothing. */
+  verdict: "better" | "worse" | "chance" | null;
+}
+
+type Kind = Omit<Row, "before" | "after" | "verdict"> & {
   /** 1 if more is better, -1 if less is. */
   better: 1 | -1;
-}
+};
 
 const DEGREES: UnitMeta = { unit: "deg" };
 const PERCENT: UnitMeta = { unit: "", display_unit: "%", display_scale: 100 };
 
-const FLOWN: Omit<Row, "before" | "after">[] = [
-  { id: "success_rate", label: "Held until burnout", unit: PERCENT, better: 1, hint: "Share of the 200 flights of the final test in which the rocket did not turn over" },
+const FLOWN: Kind[] = [
+  { id: "success_rate", label: "Held until burnout", unit: PERCENT, better: 1, hint: "Share of the flights of the final test in which the rocket did not turn over" },
   { id: "tilt_rms_deg", label: "RMS tilt, usual flight", unit: DEGREES, better: -1, hint: "Half of the flights had less" },
   { id: "tilt_rms_p95_deg", label: "RMS tilt, bad flight", unit: DEGREES, better: -1, hint: "One flight in twenty had more" },
   { id: "gimbal_speed_deg_s", label: "Work of the servos", unit: { unit: "deg/s" }, better: -1, hint: "Mean speed of the nozzle in the usual flight. Less saves battery and gears." },
 ];
 
-const MARGIN_ROWS: Omit<Row, "before" | "after">[] = [
-  { id: "stable_share", label: "Burn with a stable loop", unit: PERCENT, better: 1, hint: "Share of the burn in which the loop of the nominal rocket is stable" },
+const MARGINS: Kind[] = [
+  { id: "stable_share", label: "Loop is stable for", unit: PERCENT, better: 1, hint: "Share of the burn in which the loop of the nominal rocket is stable" },
   { id: "gain_margin_db", label: "Least gain up", unit: { unit: "dB" }, better: 1, hint: "Smallest margin over the burn while the loop is stable" },
   { id: "gain_reduction_db", label: "Least gain down", unit: { unit: "dB" }, better: 1, hint: "Smallest margin over the burn while the loop is stable" },
   { id: "phase_margin_deg", label: "Least phase margin", unit: DEGREES, better: 1, hint: "Smallest margin over the burn while the loop is stable" },
 ];
 
-export function comparisonRows({ contenders, margins }: TuneSummary): { flown: Row[]; margins: Row[] } {
-  const rows = (list: Omit<Row, "before" | "after">[], from: Partial<Record<When, Record<string, number | null>>>) => list.map((row) => ({ ...row, before: from.before?.[row.id] ?? null, after: from.after?.[row.id] ?? null }));
-  return { flown: contenders.before ? rows(FLOWN, contenders) : [], margins: rows(MARGIN_ROWS, margins) };
+/** Differences below this share are not worth a word. */
+const SLIGHT = 0.02;
+
+/** The numbers of a search side by side. `versus`: the new gains against the old ones in the final test, once that is known. */
+export function comparisonRows({ contenders, margins }: TuneSummary, versus: Against | null): { flown: Row[]; margins: Row[] } {
+  const rows = (kinds: Kind[], from: Partial<Record<When, Record<string, number | null>>>, isChance: (id: string) => boolean) =>
+    kinds.map(({ better, ...kind }): Row => {
+      const [before, after] = [from.before?.[kind.id] ?? null, from.after?.[kind.id] ?? null];
+      const change = before === null || after === null ? 0 : (after - before) * better;
+      const verdict = Math.abs(change) <= (kind.id === "success_rate" ? 0 : SLIGHT * Math.abs(before ?? 0)) ? null : isChance(kind.id) ? "chance" : change > 0 ? "better" : "worse";
+      return { ...kind, before, after, verdict };
+    });
+  return { flown: contenders.before ? rows(FLOWN, contenders, (id) => versus !== null && byChance(versus, id)) : [], margins: rows(MARGINS, margins, () => false) };
 }
 
-/** What a search came to, in a sentence. */
-export function outcomeText({ gains, contenders: { before, after }, margins }: TuneSummary): { better: boolean; text: string } {
-  const same = Object.values(gains).every((g) => g.before === g.after);
-  if (same) return { better: false, text: "The search found nothing better than the gains it started from." };
-  if (!before || !after) return { better: true, text: "The search was stopped before its result was tested." };
-  const [held, was] = [after.success_rate ?? 0, before.success_rate ?? 0];
-  const [tilt, tilted] = [after.tilt_rms_deg ?? NaN, before.tilt_rms_deg ?? NaN];
-  const percent = (share: number) => `${formatNumber(100 * share, 3)} %`;
-  const flights = held === was ? `Both hold ${percent(held)} of the flights` : `The new gains hold ${percent(held)} of the flights, the old ones ${percent(was)}`;
-  const better = held > was || (held === was && tilt < tilted);
-  // The search looks at flights only, so it may well trade away a margin that people care about.
-  const [firm, firmer] = [margins.after.stable_share ?? 1, margins.before.stable_share ?? 1];
-  const loop = firm < firmer ? ` For the nominal rocket, though, the loop is stable over less of the burn: ${percent(firm)} against ${percent(firmer)}.` : "";
-  return { better, text: `${flights}, with a usual tilt of ${formatNumber(tilt, 2)}° against ${formatNumber(tilted, 2)}°.${loop}` };
+/** Whether luck would do as an explanation: a test on the flights that only one held, or on those in which one was better than the other. */
+function byChance(versus: Against, id: string): boolean {
+  if (id === "success_rate") return versus.chance >= SURE;
+  const difference = versus.difference(id);
+  return difference !== null && Math.abs(difference.betterShare - 0.5) < 0.98 / Math.sqrt(versus.both);
+}
+
+/** What a search came to, in a few sentences. */
+export function outcomeText({ gains, contenders: { before, after }, margins }: TuneSummary, versus: Against | null): { tone: "ok" | "warn" | "neutral"; title: string; text: string } {
+  if (Object.values(gains).every((g) => g.before === g.after)) return { tone: "neutral", title: "The old gains stay", text: "The search found nothing better than the gains it started from." };
+  if (!before || !after || !versus) return { tone: "neutral", title: "New gains, not tested", text: "The search was stopped before it could compare its result with the old gains." };
+  const [holds, held] = [after.success_rate ?? 0, before.success_rate ?? 0];
+  const flights = holds === held ? `Both hold ${percent(holds)} of the flights.` : `The new gains hold ${percent(holds)} of the flights, the old ones ${percent(held)}${versus.chance < SURE ? "" : ", which could be chance"}.`;
+  const tilt = versus.difference("tilt_rms_deg");
+  const calm = !tilt ? "" : tilt.low <= 0 && tilt.high >= 0 ? " Where both hold, the tilt is about the same." : ` Where both hold, the new ones tilt ${formatNumber(Math.abs(tilt.mean), 2)}° ${tilt.mean < 0 ? "less" : "more"} on average.`;
+  // The search looks at flights only. A loop that is unstable for a moment may well hold them all, but people should know.
+  const [now, then] = [margins.after, margins.before].map((m) => 1 - (m.stable_share ?? 1)) as [number, number];
+  const loop = now > then ? ` The loop of the nominal rocket is unstable for longer, though: ${percent(now)} of the burn instead of ${percent(then)}.` : "";
+  const verdict = judged(versus);
+  const title = { better: "Better gains found", worse: "The old gains are better", equal: "New gains, about as good as the old ones" }[verdict];
+  return { tone: verdict === "better" ? "ok" : verdict === "worse" ? "warn" : "neutral", title, text: flights + calm + loop };
 }
 
 /** Gains that would perhaps have gone further; mirrors Tuned.at_the_edge. */

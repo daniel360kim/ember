@@ -17,7 +17,7 @@ export interface Build {
   nozzleRadius: number;
 }
 
-/** All rockets of a crowd in four draw calls, however many there are. */
+/** All rockets of a crowd in four draw calls, however many there are. They are invisible until `wear` gives them a body. */
 export class CrowdObject extends Group {
   private readonly rockets: number;
   private readonly build: Build;
@@ -28,13 +28,13 @@ export class CrowdObject extends Group {
   private readonly tint: InstancedBufferAttribute;
   private readonly state: RocketState = blankState();
 
-  constructor(body: BufferGeometry, count: number, build: Build, { shadows, glow }: { shadows: boolean; glow: boolean }) {
+  /** `redraw` asks for another frame. */
+  constructor(count: number, build: Build, shadows: boolean, redraw: () => void) {
     super();
     this.rockets = count;
     this.build = build;
     this.tint = new InstancedBufferAttribute(new Float32Array(4 * count), 4).setUsage(DynamicDrawUsage);
-    body.setAttribute("tint", this.tint);
-    this.bodies = instances(body, tinted(new MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.05, side: DoubleSide })), count);
+    this.bodies = instances(new BufferGeometry(), tinted(new MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.05, side: DoubleSide })), count);
     this.bodies.castShadow = shadows;
     // The narrow end is the throat, which lies on the origin.
     const cone = new ConeGeometry(1, 1, 10, 1, true).rotateX(Math.PI / 2).translate(0, 0, -0.35);
@@ -49,8 +49,16 @@ export class CrowdObject extends Group {
     this.glows.onBeforeRender = (renderer) => this.glows.material.uniforms.screen!.value.set(renderer.getPixelRatio(), renderer.domElement.height);
     this.glows.frustumCulled = false;
     this.glows.renderOrder = 6;
-    this.glows.visible = glow;
     this.add(this.bodies, this.nozzles, this.flames, this.glows);
+    this.visible = false;
+    for (const mesh of [this.bodies, this.nozzles, this.flames]) beginWithOne(mesh, redraw);
+  }
+
+  /** Gives all rockets this body, as `simplified` makes it. */
+  wear(body: BufferGeometry): void {
+    this.bodies.geometry.dispose();
+    this.bodies.geometry = body.setAttribute("tint", this.tint);
+    this.visible = true;
   }
 
   /** Puts every rocket where it is at a time of the common clock. `hidden` is drawn by somebody else. */
@@ -121,6 +129,21 @@ function instances<G extends BufferGeometry, M extends Material>(geometry: G, ma
 }
 
 /**
+ * Draws one instance in the first frame, and all of them from then on. The first use of a material makes the driver
+ * translate its shaders. A computer that draws without a graphics card is so slow until that is done that a thousand
+ * rockets would stop everything for a minute.
+ */
+function beginWithOne(mesh: InstancedMesh, redraw: () => void): void {
+  const { count, onAfterRender } = mesh;
+  mesh.count = 1;
+  mesh.onAfterRender = () => {
+    mesh.count = count;
+    mesh.onAfterRender = onAfterRender;
+    redraw();
+  };
+}
+
+/**
  * The light around the flames. Close up it is a bright spot at the nozzle. From far away, where a flame is thinner than
  * a pixel, it stays large enough to be seen.
  */
@@ -171,13 +194,14 @@ function tinted(material: MeshStandardMaterial): MeshStandardMaterial {
 // --- what stands and lies around ---------------------------------------------------------------------------
 
 /** A launch pad for every place, like the one of the launch site. */
-export function padsAt(places: Float32Array): InstancedMesh {
+export function padsAt(places: Float32Array, redraw: () => void): InstancedMesh {
   const count = places.length / 2;
   const pads = new InstancedMesh(new BoxGeometry(0.4, 0.4, 0.016), new MeshStandardMaterial({ color: "#2A313E", roughness: 0.8, metalness: 0.2 }), count);
   const matrix = new Matrix4();
   for (let n = 0; n < count; n++) pads.setMatrixAt(n, matrix.makeTranslation(places[2 * n]!, places[2 * n + 1]!, -0.006));
   pads.receiveShadow = true;
   pads.frustumCulled = false;
+  beginWithOne(pads, redraw);
   return pads;
 }
 

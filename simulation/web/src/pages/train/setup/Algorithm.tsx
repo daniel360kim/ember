@@ -1,8 +1,7 @@
-import { Button, Notice } from "../../../ui";
 import styles from "../train.module.css";
 import { ALGORITHM_TYPES, ALGORITHMS, type AlgorithmType } from "./algorithms";
 import type { PartOfSetup } from "./Task";
-import { withAlgorithm, type Advice } from "./training";
+import { withAlgorithm } from "./training";
 import { Variant } from "./Variant";
 
 const OPTIONS = ALGORITHM_TYPES.map((value) => ({ value, label: ALGORITHMS[value].name, hint: ALGORITHMS[value].hint }));
@@ -21,25 +20,13 @@ const CHOICES = {
   variant: [{ value: "cma", label: "CMA-ES", hint: "up to 1000 weights" }, { value: "openai", label: "OpenAI-ES", hint: "any size" }],
 };
 
-interface AlgorithmProps extends PartOfSetup {
-  advice: Advice | null;
-}
-
 /** How it learns. */
-export function Algorithm({ advice, ...props }: AlgorithmProps) {
+export function Algorithm(props: PartOfSetup) {
   const { schema, training, usual, onChange } = props;
   const { type } = training.algorithm;
   return (
     <div className={styles.fields}>
       <Variant {...props} field="algorithm" options={OPTIONS} model={ALGORITHMS[type].model} main={MAIN[type]} labels={LABELS} choices={CHOICES} onType={(next) => onChange(withAlgorithm(schema, training, usual, next))} />
-      {advice && <AdviceNotice advice={advice} onTake={() => onChange(advice.apply(training))} />}
     </div>
   );
 }
-
-/** Something that would work better, and a button that does it. */
-export const AdviceNotice = ({ advice, onTake }: { advice: Advice; onTake: () => void }) => (
-  <Notice tone="warn" actions={<Button size="sm" onClick={onTake}>{advice.label}</Button>}>
-    {advice.text}
-  </Notice>
-);

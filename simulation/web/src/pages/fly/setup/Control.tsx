@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import type { Analysis, FieldError, JsonSchema } from "../../../api/types";
 import { href } from "../../../app/router";
-import { CONTROL_CHOICES, CONTROL_LABELS, CONTROLLERS, MAIN_SETTINGS, useSavedDesigns, type ControllerType } from "../../../domain/controllers";
+import { CONTROL_CHOICES, CONTROL_LABELS, CONTROLLERS, type ControllerType, MAIN_SETTINGS, RETURN_SETTINGS, UNUSED_GUIDANCE, useSavedDesigns } from "../../../domain/controllers";
 import { SchemaForm, type WidgetProps, type Widgets } from "../../../form";
 import { Block } from "../../../form/Block";
 import { emptyValue, switchVariant } from "../../../form/schema";
@@ -47,8 +47,7 @@ function TypeControl({ value, onChange, shape, id, invalid }: WidgetProps<Missio
 
 const TYPE_WIDGET: Widgets = { "MissionSpec.controller": { component: TypeControl } };
 
-const RETURN = ["position_gain", "velocity_gain", "max_lean_deg"];
-const GUIDANCE_OMIT: Record<Mission["guidance"]["type"], string[]> = { vertical: ["profile", ...RETURN], launch_attitude: ["profile", ...RETURN], attitude_profile: RETURN, return_to_pad: ["profile"] };
+const GUIDANCE_LEAD = ["type", ...RETURN_SETTINGS];
 
 /** The flight computer: what moves the nozzle, what it knows, and what it is after. */
 export function Control({ schema, mission, usual, errors, onChange, steering }: ControlProps) {
@@ -88,7 +87,7 @@ export function Control({ schema, mission, usual, errors, onChange, steering }: 
       {controller.type !== "none" && (
         <>
           <SchemaForm schema={schema} model="EstimatorSpec" at="estimator" value={estimator} defaults={usual.estimator} errors={errors} omit={estimator.type === "truth" || estimator.type === "noisy" ? ["rate"] : []} labels={CONTROL_LABELS} choices={CONTROL_CHOICES} onChange={(next) => onChange({ ...mission, estimator: next })} />
-          <SchemaForm schema={schema} model="GuidanceSpec" at="guidance" value={guidance} defaults={usual.guidance} errors={errors} omit={GUIDANCE_OMIT[guidance.type]} lead={["type", ...RETURN]} labels={CONTROL_LABELS} choices={CONTROL_CHOICES} onChange={(next) => onChange({ ...mission, guidance: { ...next, profile: timed(next.profile) } })} />
+          <SchemaForm schema={schema} model="GuidanceSpec" at="guidance" value={guidance} defaults={usual.guidance} errors={errors} omit={UNUSED_GUIDANCE[guidance.type]} lead={GUIDANCE_LEAD} labels={CONTROL_LABELS} choices={CONTROL_CHOICES} onChange={(next) => onChange({ ...mission, guidance: { ...next, profile: timed(next.profile) } })} />
         </>
       )}
     </div>

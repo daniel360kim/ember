@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import type { BurnFacts, ControllerSpec, LoopAnalysis, LoopSweep, PhaseBudget } from "../../../api/types";
+import { MARGINS, shortfall } from "./margins";
 import { unstableSpans, verdictOf } from "./verdict";
 
 const PID = { type: "pid", kp: 0.8, ki: 0.1, kd: 0.15, integral_limit_deg: 2, schedule: "none" } as ControllerSpec;
@@ -38,6 +39,11 @@ test("gains that are too high are brought to the middle", () => {
   expect(remedy!.apply(PID)).toMatchObject({ kp: 0.568, ki: 0.071, kd: 0.106 });
 });
 
+test("gains that are nearly too low are measured against the air", () => {
+  const { text } = verdictOf(analysis(() => 12, (i) => (i === N - 1 ? 2 : 9)), PID);
+  expect(text).toBe("Least to spare at burnout: the gains may fall by 21 %. At 34 m/s it takes 0.58° of nozzle to hold each degree of tilt against the air."); // 5 * 3.4^2 against 100
+});
+
 test("a brief loss of stability at the thrust peak is no disaster, and following the thrust ends it", () => {
   const peak = (i: number) => i === 2;
   const { tone, title, text, remedy } = verdictOf(analysis((i) => (peak(i) ? -0.8 : 4), (i) => (peak(i) ? 30 : 4), { growth: 1.06 }), PID);
@@ -55,6 +61,12 @@ test("a rocket that the air turns over is lost", () => {
   expect(text).toMatch(/too low.*at least 7.9 times/);
 });
 
+test("a policy has no gains to change, and small tilts are not all there is to it", () => {
+  const { tone, text, remedy } = verdictOf(analysis(() => -3.7, () => 30, { growth: 3 }), { type: "policy", checkpoint: "some-run" });
+  expect([tone, remedy]).toEqual(["warn", undefined]);
+  expect(text).toMatch(/It answers a tilt too strongly: servo and delay allow 65 % of that\..*may still hold the rocket/);
+});
+
 test("instants without steering do not count", () => {
   const late = (i: number) => i >= 3;
   const firmware = { type: "firmware", source: null, kp: 0.8, ki: 0.1, kd: 0.15 } as ControllerSpec;
@@ -65,4 +77,17 @@ test("instants without steering do not count", () => {
 test("spans join instants that follow each other", () => {
   const { sweep } = analysis((i) => ([1, 2, 5].includes(i) ? -1 : 5), () => 5);
   expect(unstableSpans(sweep)).toEqual([[1, 2], [5, 5]]);
+});
+
+test("an unstable loop shows what it lacks, and only that", () => {
+  const lacks = (loop: LoopAnalysis) => Object.fromEntries(Object.values(MARGINS).map((m) => [m.id, shortfall(loop, m, 0)]));
+  const strong = lacks(analysis(() => -0.8, () => 30, { phase: { ...phase, margin: -3.5 } }));
+  expect(strong.up).toBeCloseTo(-0.8);
+  expect([strong.down, strong.phase, strong.disc]).toEqual([expect.closeTo(30), -3.5, 0]);
+  expect(strong.delay).toBeCloseTo((-3.5 * Math.PI) / 180 / 14);
+  // The phase margin of a loop that is too weak is that of a slow drift, and a delay made up for it would be of seconds.
+  const weak = lacks(analysis(() => 8, () => -1.7, { phase: { ...phase, frequency: 0.4, margin: -34 } }));
+  expect(weak.down).toBeCloseTo(-1.7);
+  expect([weak.phase, weak.delay]).toEqual([NaN, NaN]);
+  expect(lacks(analysis(() => 8, () => 9))).toEqual({ up: null, down: null, phase: null, delay: null, disc: null });
 });

@@ -51,9 +51,13 @@ export function marginAt(sweep: LoopSweep, { from }: MarginInfo, i: number): num
   return (sweep[from][i] as number | null) ?? Infinity;
 }
 
-/** What an unstable loop lacks at the instant in detail, as a negative margin; null for a stable one. */
+/** Whether a loop is unstable because the nozzle answers too weakly. Phase and delay have nothing to do with that. */
+export const isWeak = ({ stable, least_gain: least }: LoopSweep, i: number): boolean => !stable[i] && (least[i] ?? 0) > 1;
+
+/** What an unstable loop lacks at the instant in detail, as a negative margin, NaN if this margin has no part in it; null for a stable loop. */
 export function shortfall({ sweep, phase }: LoopAnalysis, { id }: MarginInfo, i: number): number | null {
   if (sweep.stable[i]) return null;
+  if (isWeak(sweep, i) && (id === "phase" || id === "delay")) return NaN;
   const [least, most] = [sweep.least_gain[i], sweep.most_gain[i]];
   switch (id) {
     case "up":

@@ -17,7 +17,7 @@ export const AXES: { value: Axis; label: string; hint: string }[] = [
   { value: "wall_time", label: "Time", hint: "Time on the computer it ran on" },
 ];
 
-export interface Curve {
+interface Curve {
   x: number[];
   y: number[];
 }
@@ -34,6 +34,12 @@ export function curveOf(table: MetricsTable, axis: Axis, key: string): Curve {
   });
   return curve;
 }
+
+/** How far a training has got on an axis. */
+export const lastOf = (table: MetricsTable, axis: Axis): number => {
+  const at = axis === "wall_time" ? timeSpent(table).at(-1) : table.rows.at(-1)?.[axis];
+  return typeof at === "number" && Number.isFinite(at) ? at : 0;
+};
 
 // --- the usual charts ---------------------------------------------------------------------------------
 
@@ -59,7 +65,7 @@ const DEGREES: UnitMeta = { unit: "deg" };
 export const plansFor = (landing: boolean): CurvePlan[] => [
   { id: "cost", title: "Cost of a flight", evaluated: "eval_cost", flown: "cost", figure: "cost", log: true },
   { id: "success", title: landing ? "Landed" : "Held to burnout", unit: PERCENT, evaluated: "eval_success_rate", flown: "success_rate", figure: "success_rate", range: [0, 1] },
-  { id: "tilt", title: "Largest tilt of 19 in 20", unit: DEGREES, evaluated: "eval_tilt_p95", figure: "tilt_p95", range: [0, null] },
+  { id: "tilt", title: "Tilt of 19 in 20", unit: DEGREES, evaluated: "eval_tilt_p95", figure: "tilt_p95", range: [0, null] },
 ];
 
 /** Training and evaluations of one run. */

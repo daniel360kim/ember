@@ -44,10 +44,10 @@ export function SetupPane({ schema, setup, changes, errors, suggestion, check, a
         <Task {...common} />
       </Part>
       <Part id="algorithm" title="Algorithm" summary={algorithmText(training)} errors={under("algorithm")}>
-        <Algorithm {...common} advice={advice} />
+        <Algorithm {...common} />
       </Part>
       <Part id="policy" title="Policy" summary={policyText(training)} errors={under("policy")}>
-        <Network {...common} check={check} />
+        <Network {...common} check={check} advice={advice} />
       </Part>
       <Part id="spread" title="Rockets and air" summary={spreadText(training)} errors={under("randomization", "randomization_ramp", "environment", "estimator")}>
         <Spread {...common} />

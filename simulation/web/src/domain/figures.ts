@@ -16,10 +16,12 @@ const UNITS: Record<string, UnitMeta> = {
   learning_rate: PLAIN, // not a percentage, unlike other rates
   max_dynamic_pressure: { unit: "Pa" }, max_tilt: DEGREES, max_alpha: DEGREES, cp: { unit: "m" }, mass: { unit: "kg" }, seconds: { unit: "s" }, wall_time: { unit: "s" },
 };
-const SUFFIXES: [RegExp, UnitMeta][] = [[/_deg$/, { unit: "deg" }], [/_deg_s$/, { unit: "deg/s" }], [/_(rate|fraction)$/, PERCENT], [/_seconds$/, { unit: "s" }]];
+const SUFFIXES: [RegExp, UnitMeta][] = [[/_deg$|^eval_tilt_/, { unit: "deg" }], [/_deg_s$/, { unit: "deg/s" }], [/_(rate|fraction)$/, PERCENT], [/_seconds$/, { unit: "s" }]];
 
 /** Names that the key does not spell out. */
-const LABELS: Record<string, string> = { ca: "Axial force", cn: "Normal force", cm: "Pitching moment" };
+const LABELS: Record<string, string> = {
+  ca: "Axial force", cn: "Normal force", cm: "Pitching moment", eval_tilt_mean: "Evaluation: mean of the largest tilts", eval_tilt_p95: "Evaluation: tilt of 19 in 20", eval_tilt_final: "Evaluation: tilt at the end",
+};
 
 export function figureOf(key: string): Figure {
   const meta = UNITS[key] ?? SUFFIXES.find(([suffix]) => suffix.test(key))?.[1] ?? PLAIN;

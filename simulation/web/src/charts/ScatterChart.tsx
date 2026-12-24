@@ -17,6 +17,8 @@ export interface ScatterGroup {
   x: ArrayLike<number>;
   y: ArrayLike<number>;
   color?: string;
+  /** Leaves the name to the tooltip of the legend, where the page shows it next to the same colour elsewhere. */
+  unnamed?: boolean;
   /** Colours every point by a third quantity instead. */
   value?: { data: ArrayLike<number>; scale: ColorScale; label: string; unit?: UnitMeta };
   marker?: "dot" | "cross";
@@ -188,7 +190,7 @@ export function ScatterChart(props: ScatterChartProps) {
       onResetZoom={zoom ? () => setZoom(null) : null}
       legend={
         <>
-          {groups.length > 1 && groups.map((g) => <LegendEntry key={g.id} label={g.label} shape="dot" color={color(g)} shown={!hidden.has(g.id)} onToggle={() => toggle(g.id)} />)}
+          {groups.length > 1 && groups.map((g) => <LegendEntry key={g.id} label={g.label} compact={g.unnamed} shape="dot" color={color(g)} shown={!hidden.has(g.id)} onToggle={() => toggle(g.id)} />)}
           {curves.map((c) => <LegendEntry key={c.label} label={c.label} color={c.color ?? theme.textDim} dashed={c.dashed} />)}
           {colored && (
             <span className={styles.entry}>

@@ -41,6 +41,12 @@ export function withAlgorithm(schema: JsonSchema, training: TrainingSetup, usual
   return next.algorithm.type === "es" && next.policy.type !== "linear" ? { ...next, algorithm: { ...next.algorithm, variant: "openai", sigma: 0.1 } } : next;
 }
 
+/** Another task. It brings its own weights and limits, because what is good in one is wrong in the other. */
+export function withTask(schema: JsonSchema, training: TrainingSetup, usual: TrainingSetup, type: TrainingSetup["task"]["type"]): TrainingSetup {
+  if (type === training.task.type) return training;
+  return { ...training, task: type === usual.task.type ? usual.task : (emptyValue(modelShape(schema, type === "landing" ? "LandingTask" : "AscentTask")) as TrainingSetup["task"]) };
+}
+
 export interface Advice {
   text: string;
   /** Says what `apply` does. */
@@ -48,8 +54,16 @@ export interface Advice {
   apply: (training: TrainingSetup) => TrainingSetup;
 }
 
-/** What the algorithm would get along with better. `weights`: of the network; null while nobody knows. */
-export function adviceOn({ algorithm, policy }: TrainingSetup, weights: number | null): Advice | null {
+const HEIGHT: readonly string[] = ["altitude", "position"];
+
+/** What the task and the algorithm would get along with better. `weights`: of the network; null while nobody knows. */
+export function adviceOn({ task, algorithm, policy }: TrainingSetup, weights: number | null): Advice | null {
+  if (task.type === "landing" && !policy.observations.some((name) => HEIGHT.includes(name))) {
+    return {
+      text: "To land, it should know how high it is and how fast it falls. The barometer tells both.", label: "Let it see them",
+      apply: (t) => ({ ...t, policy: { ...t.policy, observations: [...t.policy.observations, "altitude", "vertical_speed"] } }),
+    };
+  }
   if (algorithm.type === "es" && policy.type !== "linear" && (weights === null || weights > 300)) {
     return {
       text: "An evolution strategy takes very long to find the weights of a network this large.", label: "Make it linear",

@@ -1,3 +1,4 @@
+import { formatNumber } from "../../../lib/format";
 import { SERIES } from "../../../lib/theme";
 import type { Comparison, Contender, Measure, Pair } from "./comparison";
 
@@ -56,26 +57,43 @@ export function against(pairs: readonly Pair[], name: string): Against[] {
 /** Below this, a difference in flights held is not taken for chance. */
 export const SURE = 0.05;
 
+/** Whether one is better than the other beyond chance: by the flights it holds, else by the tilt where both do. */
+export function judged(versus: Against): "better" | "worse" | "equal" {
+  if (versus.chance < SURE) return versus.onlyThis > versus.onlyOther ? "better" : "worse";
+  const tilt = versus.difference("tilt_rms_deg");
+  return !tilt || (tilt.low <= 0 && tilt.high >= 0) ? "equal" : tilt.mean < 0 ? "better" : "worse";
+}
+
+export const percent = (share: number): string => `${formatNumber(100 * share, 3)} %`;
+const degrees = (value: number): string => `${formatNumber(Math.abs(value), 2)}°`;
+
 /** The headline: who wins, and whether that is certain. */
 export function headline(comparison: Comparison): { sure: boolean; title: string; text: string } {
   const [first, second] = ranked(comparison);
   if (!first) return { sure: false, title: "No flights yet", text: "" };
   const { name, held } = first.contender;
-  const percent = (share: number) => `${Number((100 * share).toPrecision(3))} %`;
   if (!second) return { sure: true, title: `${name} holds ${percent(held.rate)} of the flights`, text: `With ${comparison.flights} flights the true share is ${percent(held.interval[0])} or more.` };
-  const versus = against(comparison.pairs, name).find((a) => a.other === second.contender.name)!;
-  const tilt = versus.difference("tilt_rms_deg");
-  const [gained, lost] = [versus.onlyThis, versus.onlyOther];
   const other = second.contender.name;
-  if (gained !== lost && versus.chance < SURE) return { sure: true, title: `${name} is the best`, text: `It holds ${gained - lost} more of ${comparison.flights} flights than ${other}. That is not chance.` };
-  const calmer = tilt && tilt.high < 0;
-  const flights = gained === lost ? `It holds as many flights as ${other}` : `It holds ${gained - lost} more ${gained - lost === 1 ? "flight" : "flights"} than ${other}, which could be chance`;
-  if (calmer) return { sure: true, title: `${name} is the best`, text: `${flights}, and tilts ${Number((-tilt.mean).toPrecision(2))}° less where both hold.` };
-  return { sure: false, title: `${name} and ${other} are about equal`, text: `${flights}, and the tilt does not tell them apart. More flights might.` };
+  const versus = against(comparison.pairs, name).find((a) => a.other === other)!;
+  const tilt = versus.difference("tilt_rms_deg");
+  const lead = versus.onlyThis - versus.onlyOther;
+  const more = `${lead} more ${lead === 1 ? "flight" : "flights"}`;
+  if (versus.chance < SURE) return { sure: true, title: `${name} is the best`, text: `It holds ${more} of ${comparison.flights} than ${other}. That is not chance.` };
+  const [holds, both] = lead === 0 ? [`as many flights as ${other}`, "It holds as many flights as the other"] : [`${more} than ${other}, which could be chance`, `${name} holds ${more}, which could be chance`];
+  switch (judged(versus)) {
+    case "better":
+      return { sure: true, title: `${name} is the best`, text: `It holds ${holds}, and tilts ${degrees(tilt!.mean)} less where both hold.` };
+    case "worse":
+      return { sure: true, title: `${other} is calmer than ${name}`, text: `${both}. Where both hold, ${other} tilts ${degrees(tilt!.mean)} less.` };
+    case "equal":
+      return { sure: false, title: `${name} and ${other} are about equal`, text: `${name} holds ${holds}. The tilt does not tell them apart. More flights might.` };
+  }
 }
 
-/** Share of the flights below a value, for a chart: a step at every flight. Lost flights count as well. */
-export function cumulative(values: readonly (number | null)[]): { x: number[]; y: number[] } {
+/** Share of the flights below a value, from none at zero to `end`. A flight without a number counts as one that is never below. */
+export function cumulative(values: readonly (number | null)[], end: number): { x: number[]; y: number[] } {
   const known = values.filter((v): v is number => v !== null).sort((a, b) => a - b);
-  return { x: known, y: known.map((_, i) => (i + 1) / values.length) };
+  const share = (n: number) => n / Math.max(1, values.length);
+  const rest = end > (known.at(-1) ?? 0) ? [end] : [];
+  return { x: [0, ...known, ...rest], y: [0, ...known.map((_, i) => share(i + 1)), ...rest.map(() => share(known.length))] };
 }

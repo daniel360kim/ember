@@ -104,14 +104,15 @@ export function useLasting<T, Q extends Query<T>>(query: Q & Query<T>, owner: st
  * time, always for the newest, and keeps the last answer of the same `owner` meanwhile. `stale`: it answers an earlier key.
  */
 export function useInStep<T>(key: string | null, load: () => Promise<T>, owner: string): Query<T> & { stale: boolean; reload: () => void } {
-  const [asked, ask] = useState({ key, load });
+  const [asked, ask] = useState({ key, load, owner });
   const query = useQuery(asked.key, asked.load);
   const { loading } = query;
   useEffect(() => {
-    if (key !== asked.key && !loading) ask({ key, load });
+    if (key !== asked.key && !loading) ask({ key, load, owner });
   }, [key, asked, loading]);
-  const { data, ...rest } = useLasting(query, owner);
-  return { ...rest, data: key === null ? null : data, stale: key !== asked.key || loading };
+  const { data, error, ...rest } = useLasting(query, asked.owner);
+  const mine = key !== null && asked.owner === owner;
+  return { ...rest, data: mine ? data : null, error: mine ? error : null, stale: key !== asked.key || loading };
 }
 
 /** Marks everything whose key starts with `prefix` as out of date. */

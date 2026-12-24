@@ -7,6 +7,7 @@ test("known figures have units, others are guessed from their name", () => {
   expect(formatFigure("success_rate", 0.972)).toBe("97.2 %");
   expect(formatFigure("tilt_rms_deg", 1.25)).toBe("1.25°");
   expect(figureOf("tilt_rms_deg").label).toBe("Tilt RMS");
+  expect(formatFigure("eval_tilt_p95", 12.45)).toBe("12.45°");
   expect(formatFigure("cost", 0.41234)).toBe("0.4123");
   expect(formatFigure("learning_rate", 0.0003)).toBe("0.0003");
   expect(formatFigure("apogee", null)).toBe("—");

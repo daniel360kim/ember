@@ -7,7 +7,9 @@ import { formatNumber } from "../../../lib/format";
 import { Notice, tip } from "../../../ui";
 import { ACTIONS, FEATURES, sizeProblem, type Feature } from "../network";
 import styles from "../train.module.css";
+import { AdviceNotice } from "./AdviceNotice";
 import type { PartOfSetup } from "./Task";
+import type { Advice } from "./training";
 
 const LEAD = ["type", "hidden", "activation", "observations", "history", "action", "residual_base", "residual_scale"];
 const LABELS = { type: "Network", hidden: "Hidden layers", activation: "Activation", observations: "Sees", history: "Control steps seen", action: "Says", residual_base: "Corrects", residual_scale: "By up to" };
@@ -42,10 +44,11 @@ const WIDGETS: Widgets = { "PolicyNetSpec.observations": { component: SeesContro
 
 interface NetworkProps extends PartOfSetup {
   check: TrainingCheck | null;
+  advice: Advice | null;
 }
 
 /** The network: its size, what goes in and what comes out. */
-export function Network({ schema, training, usual, errors, onChange, check }: NetworkProps) {
+export function Network({ schema, training, usual, errors, onChange, check, advice }: NetworkProps) {
   const { policy } = training;
   const omit = useMemo(() => [...(policy.type === "linear" ? ["hidden", "activation"] : policy.type === "gru" && policy.hidden.length < 2 ? ["activation"] : []), ...(policy.action === "residual" ? [] : ["residual_base", "residual_scale"])], [policy.type, policy.action, policy.hidden.length]);
   const missing = policy.observations.filter((name) => FEATURES[name].missing);
@@ -64,6 +67,7 @@ export function Network({ schema, training, usual, errors, onChange, check }: Ne
         </Notice>
       )}
       {big && <Notice tone="warn">{big.text}</Notice>}
+      {advice && <AdviceNotice advice={advice} training={training} onChange={onChange} />}
     </div>
   );
 }

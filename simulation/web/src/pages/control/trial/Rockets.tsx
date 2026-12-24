@@ -5,13 +5,15 @@ import type { Flight } from "../../../state/flights";
 import { useVehicle, useVehicleMesh } from "../../../state/vehicle";
 import { EmptyState } from "../../../ui";
 import styles from "../control.module.css";
-import type { Drawn } from "../data";
+import type { Tried } from "../data";
 
 /** Distance between two rockets, over their length. */
 const APART = 0.62;
+/** With more rockets there is no room for names, and the colours have to do. The table below explains them. */
+const NAMED = 2;
 
 interface RocketsProps {
-  tried: readonly { drawn: Drawn; flight: Flight }[];
+  tried: readonly Tried[];
   playback: Playback;
   /** There is any. It comes from the left. */
   wind: boolean;
@@ -44,7 +46,7 @@ export function Rockets({ tried, playback, wind }: RocketsProps) {
       {count > 1 &&
         tried.map(({ drawn }, i) => (
           <SceneLabel key={drawn.id} at={() => [place(i), 0, 1.09 * length]}>
-            <span style={{ color: drawn.color }}>●</span> {drawn.name}
+            <span style={{ color: drawn.color }}>●</span> {count <= NAMED && drawn.name}
           </SceneLabel>
         ))}
       {wind && <span className={styles.wind}>Wind →</span>}

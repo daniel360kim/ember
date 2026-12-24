@@ -1,12 +1,11 @@
-import { useEffect, useMemo } from "react";
+import { useMemo } from "react";
 import { api } from "../../api/client";
 import type { Container } from "../../api/emb1";
 import type { TrainingSpec, VehicleSpec } from "../../api/specs";
 import type { AlgorithmSpec, NetworkCost, RunInfo, TrainingCheck } from "../../api/types";
 import { useSettled } from "../../lib/dom";
-import { Snapshot } from "../../state/flights";
 import type { MetricsTable } from "../../state/metrics";
-import { fetchQuery, useInStep, useLasting, useQuery, type Query } from "../../state/query";
+import { useLasting, useQuery, type Query } from "../../state/query";
 import { useRuns } from "../../state/runs";
 import { identity } from "../../state/vehicle";
 import type { TrainingSetup } from "./setup/training";
@@ -75,29 +74,6 @@ export function evaluationsOf(table: MetricsTable): Evaluation[] {
 /** Whether a stopped or failed training has some of its budget left. One without a budget in time and steps ends with its iterations. */
 export function hasBudgetLeft(training: Pick<TrainingSpec, "iterations" | "max_env_steps" | "max_minutes">, { iterations = 0, env_steps = 0, minutes = 0 }: TrainingResult): boolean {
   return iterations < training.iterations && !(training.max_env_steps && env_steps >= training.max_env_steps) && !(training.max_minutes && minutes >= training.max_minutes);
-}
-
-// --- recorded flights --------------------------------------------------------------------------------
-
-/** The flights of the evaluation after an iteration, and which one it is. */
-export interface Flights {
-  iteration: number;
-  snapshot: Snapshot;
-}
-
-const flightsKey = (run: string, iteration: number): string => `flights:${run}/${iteration}`;
-const loadFlights = async (run: string, iteration: number): Promise<Flights> => ({ iteration, snapshot: new Snapshot(await api.runs.snapshot(run, iteration)) });
-
-/** The flights after an iteration. Those shown last stay until the next ones are there. */
-export function useFlights(run: string, iteration: number | null): Query<Flights> & { stale: boolean } {
-  return useInStep(iteration === null ? null : flightsKey(run, iteration), () => loadFlights(run, iteration!), run);
-}
-
-/** Asks for flights that will probably be looked at next. */
-export function usePrefetch(run: string, iteration: number | null): void {
-  useEffect(() => {
-    if (iteration !== null) void fetchQuery(flightsKey(run, iteration), () => loadFlights(run, iteration)).catch(() => {}); // it says so when it is asked for
-  }, [run, iteration]);
 }
 
 // --- policies --------------------------------------------------------------------------------------------
