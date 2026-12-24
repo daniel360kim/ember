@@ -37,6 +37,18 @@ def test_a_finned_rocket_with_an_altimeter(tmp_path):
     assert result.experiment.whole_flights(draggy)[0].event("deploy") is not None
 
 
+@pytest.mark.parametrize("seed", [1, 3, 8])
+def test_nothing_is_called_different_that_is_not(tmp_path, seed):
+    """Sparrow as in its file, but with mass, wind, lean and sensors off by as much as they usually are, and gusts. A joint test of all
+    parameters was alarmed by each of these flights."""
+    drift, rng = mission("sparrow-drift"), np.random.default_rng(seed)
+    draw = rng.standard_normal
+    other = {"dry_mass_scale": math.exp(0.0305 * draw()), "wind_offset": [3.0 * draw(), 3.0 * draw(), 0.0], "launch_tilt": [0.0175 * draw(), 0.0175 * draw()]}
+    path = altimeter_csv(tmp_path / "sparrow.csv", fly(simulator("sparrow-drift"), other, rate=50.0), rng, accelerometer=0.05)
+    result = calibrate(CalibrationSpec(vehicle=drift.vehicle, environment=drift.environment, launch=drift.launch, log=str(path), parameters=["thrust_scale", "ca_scale"]))
+    assert all(e.interval[0] < 1.0 < e.interval[1] for e in result.estimates) and result.chance > 0.05
+
+
 def test_the_nozzle_of_atlas_from_the_log_of_its_flight_computer(tmp_path):
     """A nozzle that is mounted half a degree askew and turns 15 percent further than commanded about one axis. Noisy sensors, the
     attitude filter of the firmware, a breeze and gusts are between that and the record."""

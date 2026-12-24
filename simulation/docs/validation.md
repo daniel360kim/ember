@@ -298,6 +298,10 @@ flights](../src/ember_sim/validation/data/README.md)).
 All values are fractions of those in the vehicle file. Those that can be compared differ by less than one standard
 deviation, with 0.04 for the accelerometer's own errors (`tests/sysid/test_whole_flights.py`).
 
+Nor does it find differences where there are none: in 24 simulated flights of Sparrow, half of them without an accelerometer, only
+mass, wind, lean and sensors differed from what the calibration was told, by their usual amounts. It called neither thrust nor
+drag different in any of them.
+
 The original files of 13 flights, which RocketPy has under `data/rockets`, were also dropped as they are on the
 Calibrate page of the Studio. It reads them all without help. Heights whose title has no unit are taken to be in
 metres, which is right for these, and the page says so. Six flights have no accelerometer. Calibrated, they
