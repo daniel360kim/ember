@@ -15,8 +15,8 @@ const vehicle = {
 const mission = (controller: string) => ({ controller: { type: controller }, guidance: { type: "vertical" }, launch: { mode: "rail" } }) as unknown as MissionSpec;
 
 /** Ten samples a second: a burn of 3 s, the top at 5 s, a landing at 10 s. */
-function flown({ controller = "pid", command = () => 0, alpha = () => 0, wind = 0, sink = 5, chute = true, margins = -2, lost = false, computer = [], opens = 5.5 }: {
-  controller?: string; command?: (t: number) => number; alpha?: (t: number) => number; wind?: number; sink?: number; chute?: boolean; margins?: number; lost?: boolean;
+function flown({ controller = "pid", command = () => 0, alpha = () => 0, wind = 0, sink = 5, chute = true, margins = -2, stability = margins, lost = false, computer = [], opens = 5.5 }: {
+  controller?: string; command?: (t: number) => number; alpha?: (t: number) => number; wind?: number; sink?: number; chute?: boolean; margins?: number; stability?: number; lost?: boolean;
   computer?: [string, number, string?][]; opens?: number;
 } = {}): Flown {
   const time = Array.from({ length: 101 }, (_, i) => i / 10);
@@ -26,7 +26,7 @@ function flown({ controller = "pid", command = () => 0, alpha = () => 0, wind = 
     time,
     channels: {
       altitude: time.map((t) => Math.max(0, t <= 5 ? 12 * t : 60 - 12 * (t - 5))), speed, vertical_speed: speed.map((v, i) => (time[i]! > 5 ? -v : v)), tilt: time.map(() => 0.1),
-      alpha: time.map(alpha), dynamic_pressure: speed.map((v) => 0.6 * v * v), load_factor: time.map(() => 10), wind: time.map(() => [wind, 0, 0]), ...(controller !== "none" && steering),
+      alpha: time.map(alpha), dynamic_pressure: speed.map((v) => 0.6 * v * v), load_factor: time.map(() => 10), wind: time.map(() => [wind, 0, 0]), stability: time.map(() => stability), ...(controller !== "none" && steering),
     },
     events: [
       ...computer, ["ignition", 0, "main"], ["liftoff", 0.1], ["rail_exit", 0.8], ["max_q", 3], ["max_speed", 3], ...(lost ? ([["lost_control", 2]] as [string, number][]) : []), ["burnout", 3.01, "main"], ["apogee", 5],
@@ -103,6 +103,8 @@ test("tumbling after burnout is normal without fins and a fault with them", () =
   expect(entry(flown({ alpha: sideways }), "Tumbles")).toMatchObject({ tone: "neutral" });
   expect(entry(flown({ alpha: sideways }), "Tumbles")!.time).toBeCloseTo(3.6);
   expect(entry(flown({ alpha: sideways, controller: "none", margins: 1.5 }), "Turns sideways")).toMatchObject({ tone: "warn" });
+  // One with fins that had no rod to start from was unstable at first, in the wind from its side.
+  expect(entry(flown({ alpha: sideways, controller: "none", margins: -1.2, stability: 1.5 }), "Turns sideways")).toBeDefined();
   expect(entry(flown({ alpha: (t) => (t > 5 ? 2 : 0) }), "Tumbles")).toBeUndefined(); // under the canopy
 });
 

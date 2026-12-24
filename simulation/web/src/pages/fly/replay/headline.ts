@@ -43,7 +43,7 @@ export function headlineOf({ flight, mission }: Flown, facts: FlightFacts): Figu
         ]
       : [
           figure("max_acceleration", "Acceleration", s.max_acceleration, GRAVITIES, 2, { hint: "Largest one on the way up" }),
-          figure("min_stability", "Static margin", s.min_stability, PLAIN, 2, { unit: "cal", hint: "Smallest one under power, in diameters. One to two are usual.", status: s.min_stability != null && s.min_stability < 1 ? "warn" : undefined }),
+          figure("min_stability", "Static margin", s.min_stability, PLAIN, 2, { unit: "cal", hint: "Smallest one from leaving the rail, rod or pad to burnout, in diameters. One to two are usual.", status: s.min_stability != null && s.min_stability < 1 ? "warn" : undefined }),
         ]),
     ...(s.deployment_speed != null && s.deployment_speed > GENTLE && s.deployment_delay != null
       ? [figure("deployment_speed", "Opens at", s.deployment_speed, SPEED, 2, { beside: `${formatNumber(Math.abs(s.deployment_delay), 2)} s ${s.deployment_delay < 0 ? "early" : "late"}`, hint: `Speed when the first recovery device opens, and how far that is from the apogee. A thin canopy may tear from ${GENTLE} m/s on.`, status: "warn" })]

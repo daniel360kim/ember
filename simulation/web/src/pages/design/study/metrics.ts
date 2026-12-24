@@ -28,8 +28,8 @@ export const METRICS: Record<Metric, MetricInfo> = {
   wind_limit: { label: "Wind it withstands", meta: { unit: "m/s" }, step: 1, hint: "The strongest steady wind, 2 m above the ground, in which it stays within 30° of the vertical until burnout. With gusts and everything else that varies it is less" },
   max_tilt: { label: "Largest tilt", meta: { unit: "rad", display_unit: "deg", display_scale: 1 / RAD }, step: RAD, hint: "Until burnout, in the wind of this study" },
   nozzle_use: { label: "Nozzle travel used", meta: { display_unit: "%", display_scale: 100 }, step: 0.1, hint: "What the nozzle needs of its travel at most, in the wind of this study. The rest is there for gusts" },
-  min_stability: { label: "Least stability", meta: { unit: "cal" }, step: 0.1, hint: "How far the CG lies ahead of the CP in flight at least, in diameters" },
-  max_stability: { label: "Largest stability", meta: { unit: "cal" }, step: 0.1, hint: "How far the CG lies ahead of the CP in flight at most, in diameters" },
+  min_stability: { label: "Least stability", meta: { unit: "cal" }, step: 0.1, hint: "How far the CG lies ahead of the CP at least, in diameters, from leaving the rail or rod to burnout" },
+  max_stability: { label: "Largest stability", meta: { unit: "cal" }, step: 0.1, hint: "How far the CG lies ahead of the CP at most, in diameters, from leaving the rail or rod to burnout" },
   rail_exit_speed: { label: "Speed off the rail or rod", meta: { unit: "m/s" }, step: 1 },
   landing_speed: { label: "Landing speed", meta: { unit: "m/s" }, step: 0.1 },
   max_acceleration: { label: "Largest acceleration", meta: { unit: "m/s^2", display_unit: "g", display_scale: 1 / G }, step: G },
@@ -81,7 +81,7 @@ const limit = (metric: DesignConstraint["metric"], side: Side, label: string, fi
  * can take depends on the rocket, so there the limit starts where the rocket is now.
  */
 export const LIMITS: LimitKind[] = [
-  limit("min_stability", "low", "Stability", (now, steered) => (steered ? now?.stability.loaded : 1.5), "How far the CG lies ahead of the CP, in diameters, at every instant from the rail or rod to the top. One to two are usual. A rocket with a gimbal can fly with less than zero"),
+  limit("min_stability", "low", "Stability", (now, steered) => (steered ? now?.stability.loaded : 1.5), "How far the CG lies ahead of the CP, in diameters, at every instant from leaving the rail or rod to burnout. One to two are usual. A rocket with a gimbal can fly with less than zero"),
   limit("rail_exit_speed", "low", "Speed off the rail or rod", () => 15, "Fins need air flowing past them to steer. 15 m/s is a common rule"),
   limit("max_acceleration", "high", "Acceleration", () => 16 * G, "What everything on board has to stand. Common accelerometers reach 16 g"),
   limit("landing_speed", "high", "Landing speed", () => 6, "4 to 6 m/s are usual for a rocket that shall fly again"),

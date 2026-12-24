@@ -254,7 +254,7 @@ def test_the_best_fins_against_trying_them_all(sparrow):
     spec = study_of(sparrow, {SPAN: (0.03, 0.10), SWEEP: (0.0, 0.09)}, constraints=STABLE)
     study = optimize(spec, base_dir=CONFIGS / "missions")
     best, bench = study.best, study.bench
-    assert study.usable(best) and best.metrics["apogee"] > study.designs[0].metrics["apogee"] + 20.0
+    assert study.usable(best) and best.metrics["apogee"] > study.designs[0].metrics["apogee"] + 15.0
 
     grid = [bench.measure((span, sweep))[0] for span in np.linspace(0.03, 0.10, 6) for sweep in np.linspace(0.0, 0.09, 4)]
     assert max(m["apogee"] for m in grid if m["min_stability"] >= 1.5) < best.metrics["apogee"]

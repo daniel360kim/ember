@@ -68,7 +68,7 @@ export function logOf(flown: Flown, facts: FlightFacts): LogEntry[] {
   });
   if (facts.nozzle?.since != null) entries.push(extra("limit", facts.nozzle.since, "Nozzle at its limit", limitRemark(facts)));
   if (facts.tumbles !== null) {
-    const stable = (flight.summary.min_stability ?? -1) > 0;
+    const stable = readAt(flight, "stability", facts.burnout!) > 0;
     entries.push(extra("tumbles", facts.tumbles, stable ? "Turns sideways" : "Tumbles", stable ? SIDEWAYS : TUMBLING));
   }
   return entries.sort((a, b) => a.time - b.time);

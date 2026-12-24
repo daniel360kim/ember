@@ -24,6 +24,8 @@ SUCCESSFUL = ("landed", "ended")
 GENTLE = 15.0
 #: Speed, m/s, up to which a touchdown is a landing without any canopy: on a motor, as ``LandingTask.touchdown_speed`` asks in training.
 SOFT = 2.0
+#: Seconds by which the sample at an event may miss it, because of rounding.
+_AT_ONCE = 1e-6
 
 #: The numbers a flight is judged by, in the order in which they are shown.
 HEADLINES = (
@@ -85,10 +87,11 @@ def headline_numbers(times: np.ndarray, data: Mapping[str, np.ndarray], events: 
     max_dynamic_pressure            over the whole flight
     max_acceleration                until apogee, so without the jerk of the parachute
     burnout_time, burnout_altitude  of the last motor to burn out before apogee
-    max_tilt                        from leaving the pad or rail to that burnout, rad
-    max_alpha, min_stability,
-    max_stability                   likewise, while dynamic pressure is above a tenth of its maximum:
-                                    angle of attack in rad, static margin in calibres
+    max_tilt                        angle between the long axis of the rocket and the vertical, rad, while it is
+                                    :func:`under_power`
+    min_stability, max_stability    likewise, static margin in calibres
+    max_alpha                       likewise, angle of attack in rad. A rocket leaves a pad at no speed, and any wind comes
+                                    from the side then, so there it counts from a tenth of the highest dynamic pressure on
     rail_exit_speed                 when the rail lets go
     deployment_speed                when the first recovery device opens
     deployment_delay                from the apogee until then, negative before it
@@ -109,12 +112,10 @@ def headline_numbers(times: np.ndarray, data: Mapping[str, np.ndarray], events: 
         if channel in data:
             out[name] = float(data[channel].max())
     out["max_acceleration"] = float(np.linalg.norm(data["acceleration"][times <= times[top]], axis=-1).max())
-    burnouts = [e for e in events if e.name == "burnout" and e.time <= times[top]]
-    if burnouts:
-        out["burnout_time"], out["burnout_altitude"] = burnouts[-1].time, burnouts[-1].altitude
+    if (burnout := _last_burnout(events, times[top])) is not None:
+        out["burnout_time"], out["burnout_altitude"] = burnout.time, burnout.altitude
     if "no_liftoff" not in first:
-        released = max((first[n].time for n in ("liftoff", "rail_exit") if n in first), default=times[0])
-        out.update(_boost_numbers(data, (times >= released) & (times <= (burnouts[-1].time if burnouts else times[top]))))
+        out.update(_boost_numbers(data, under_power(times, data, events), guided="rail_exit" in first))
     for name, event in (("rail_exit_speed", "rail_exit"), ("deployment_speed", "deploy"), ("landing_speed", "landing")):
         if event in first:
             out[name] = first[event].speed
@@ -133,14 +134,28 @@ def hard_opening(event: FlightEvent, apogee_time: float) -> str:
             f"a thin canopy may tear from {GENTLE:.0f} m/s on")
 
 
-def _boost_numbers(data: Mapping[str, np.ndarray], boost: np.ndarray) -> dict[str, float]:
+def under_power(times: np.ndarray, data: Mapping[str, np.ndarray], events: Sequence[FlightEvent]) -> np.ndarray:
+    """(T,) bool, the samples from leaving the pad or rail to the last burnout on the way up, both included. Without a burnout, up to the top."""
+    top = times[np.argmax(data["altitude"])]
+    start = max((e.time for e in events if e.name in ("liftoff", "rail_exit")), default=times[0])
+    end = top if (burnout := _last_burnout(events, top)) is None else burnout.time
+    return (times >= start - _AT_ONCE) & (times <= end + _AT_ONCE)
+
+
+def _last_burnout(events: Sequence[FlightEvent], top: float) -> FlightEvent | None:
+    """The last one before the rocket is at its highest point."""
+    return max((e for e in events if e.name == "burnout" and e.time <= top), key=lambda e: e.time, default=None)
+
+
+def _boost_numbers(data: Mapping[str, np.ndarray], boost: np.ndarray, *, guided: bool) -> dict[str, float]:
+    """``guided``: by a rail, which it left at some speed."""
     if not boost.any():
         return {}
     out = {"max_tilt": float(data["tilt"][boost].max())}
     if "alpha" in data:
-        felt = boost & (data["dynamic_pressure"] >= 0.1 * data["dynamic_pressure"][boost].max())
-        alpha, margin = data["alpha"][felt], data["stability"][felt]
-        out.update(max_alpha=float(alpha.max()), min_stability=float(margin.min()), max_stability=float(margin.max()))
+        margin, pressure = data["stability"][boost], data["dynamic_pressure"]
+        felt = boost if guided else boost & (pressure >= 0.1 * pressure[boost].max())
+        out.update(max_alpha=float(data["alpha"][felt].max()), min_stability=float(margin.min()), max_stability=float(margin.max()))
     return out
 
 

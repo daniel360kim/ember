@@ -56,13 +56,28 @@ def test_headline_numbers_look_at_the_right_part_of_the_flight():
         burnout_time=3.0, burnout_altitude=40 * math.sin(0.3 * math.pi) + 1,
         max_acceleration=20.0,      # the 92 m/s^2 come with the parachute
         max_tilt=0.3,               # only under thrust
-        max_alpha=0.15,             # the 1.5 rad come off the rail, with no dynamic pressure to speak of
-        max_stability=1.3, rail_exit_speed=12.0, deployment_speed=26.0, deployment_delay=1.0, landing_speed=22.0, flight_time=10.0, landing_east=3.0,
-        landing_north=4.0, drift=5.0)
+        max_alpha=1.5,              # as it leaves the rail, slowly in the wind
+        min_stability=1.05, max_stability=1.3, rail_exit_speed=12.0, deployment_speed=26.0, deployment_delay=1.0, landing_speed=22.0, flight_time=10.0,
+        landing_east=3.0, landing_north=4.0, drift=5.0)
     for name, value in expected.items():
         assert out[name] == pytest.approx(value, abs=1e-9), name
-    felt = 2.5 - math.sqrt(math.log(10))    # where dynamic pressure reaches a tenth of its maximum
-    assert out["min_stability"] == pytest.approx(1.0 + 0.1 * felt, abs=1e-3)
+
+
+def test_what_counts_begins_as_the_rocket_leaves_its_guide_and_ends_with_the_burnout():
+    """Both instants included, also when the sample that was kept there is a rounding error late."""
+    t, data, events = hop()
+    t[300] += 1e-9
+    data["stability"] = np.select([np.isclose(t, 0.5), np.isclose(t, 3.0), np.isclose(t, 0.49) | np.isclose(t, 3.01)], [1.1, 1.9, 0.0], 1.5)
+    out = headline_numbers(t, data, events)
+    assert (out["min_stability"], out["max_stability"]) == (1.1, 1.9)
+
+
+def test_air_from_the_side_of_a_rocket_that_still_stands_is_no_angle_of_attack():
+    """From a pad it leaves at no speed, and any wind comes from the side at first. That says nothing, but its margin counts."""
+    t, data, events = hop()
+    out = headline_numbers(t, data, [e for e in events if e.name != "rail_exit"])
+    assert out["max_alpha"] == pytest.approx(0.15), "with a tenth of the highest dynamic pressure and more"
+    assert out["min_stability"] == pytest.approx(1.01) and out["max_tilt"] == pytest.approx(0.3)
 
 
 def test_what_did_not_happen_is_nan():
