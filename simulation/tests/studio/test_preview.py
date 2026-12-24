@@ -4,6 +4,7 @@ import contextlib
 import copy
 import http.client
 import json
+import os
 import sys
 import threading
 import time
@@ -88,6 +89,12 @@ def test_long_flights_are_thinned_but_keep_their_events(client, mission, monkeyp
     assert {e["time"] for e in header["events"]} <= set(arrays["time"])
 
 
+def test_no_setting_can_fill_the_memory_of_the_server(client, mission, monkeypatch):
+    monkeypatch.setattr(preview, "RECORDED", 200)
+    arrays = fly(client, changed(mission, "simulation.output_rate", 1e4))[1]
+    assert 200 <= len(arrays["time"]) < 230, "of 4000 in a run"
+
+
 def test_only_what_depends_on_a_change_is_made_again(client, mission, parts):
     mission["simulation"]["t_max"] = 0.3
     first = fly(client, mission)[0]["summary"]
@@ -145,7 +152,8 @@ def test_mistakes_are_named(client, mission):
     assert refused(changed(mission, "environment.wind.speed", -1.0))["errors"][0]["path"] == "environment.wind.speed"
     assert refused({**mission, "vehicle": "nope"})["errors"][0]["path"] == "vehicle"
     assert "no motor named 'X1000'" in refused(changed(mission, "vehicle.stages.0.motors.0.motor", "X1000"))["detail"]
-    assert refused({**mission, "controller": {"type": "policy", "checkpoint": "20260101-000000-gone-0000"}})["errors"][0]["path"] == "controller.checkpoint"
+    for controller, field in (("policy", "checkpoint"), ("firmware", "policy")):
+        assert refused({**mission, "controller": {"type": controller, field: "20260101-000000-gone-0000"}})["errors"][0]["path"] == f"controller.{field}"
     fly(client, mission)  # and the next one is computed as ever
 
 
@@ -154,6 +162,15 @@ def test_whoever_looks_at_previews_finds_a_process_ready_to_fly(client, app, wor
     assert app.state.jobs.spare.pid is None
     fly(client, mission)
     assert until(lambda: app.state.jobs.spare.pid)
+
+
+def test_that_process_knows_motors_that_have_just_appeared(client, app, workspace, mission, monkeypatch):
+    """It would be of no use for the flight otherwise."""
+    paths = []
+    monkeypatch.setattr(app.state.jobs, "expect", lambda: paths.append(os.environ["EMBER_MOTOR_PATH"]))
+    workspace.folder("motors").mkdir(parents=True)
+    fly(client, mission)
+    assert paths == [str(workspace.folder("motors"))]
 
 
 # --- timing, with a flight that lasts as long as it is allowed to -----------------------------------------

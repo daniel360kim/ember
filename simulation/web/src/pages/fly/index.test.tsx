@@ -70,3 +70,13 @@ test("settings can be changed while a flight is computed", async () => {
   await vi.waitFor(() => expect(currentRoute().args).toEqual(["hop"]));
   expect(setup().mission.seed).toBe(7);
 });
+
+test("they can be changed before the server has answered, too", async () => {
+  let answer = (_: RunInfo) => {};
+  vi.spyOn(api.runs, "create").mockReturnValue(new Promise((resolve) => (answer = resolve)));
+  const page = await render(<FlyPage />);
+  await click([...page.container.querySelectorAll("button")].find((b) => b.textContent === "Fly")!);
+  await act(async () => setMission(setup(), { ...setup().mission, seed: 7 }));
+  await act(async () => answer({ id: "hop" } as RunInfo));
+  expect(setup().mission).toMatchObject({ name: "", seed: 7 });
+});

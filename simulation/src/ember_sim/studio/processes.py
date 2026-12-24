@@ -234,7 +234,8 @@ class JobRunner:
         if process is None:
             with open(output, "wb") as file:
                 process = subprocess.Popen([*recipe.command, str(run.path)], stdin=subprocess.DEVNULL, stdout=file, **recipe.options)
-        threading.Thread(target=self._replace, args=(run.id,), daemon=True).start()
+        if not heavy:
+            threading.Thread(target=self._replace, args=(run.id,), daemon=True).start()
         return process
 
     def _replace(self, run_id: str) -> None:

@@ -162,7 +162,12 @@ def located(controller: ControllerSpec, store: RunStore) -> ControllerSpec:
 
     field = {"policy": "checkpoint", "firmware": "policy"}.get(controller.type)
     name = field and getattr(controller, field)
-    return controller.model_copy(update={field: str(checkpoint_path(name, store))}) if name else controller
+    if not name:
+        return controller
+    try:
+        return controller.model_copy(update={field: str(checkpoint_path(name, store))})
+    except FileNotFoundError as e:
+        raise ConfigError.at(f"controller.{field}", str(e)) from None
 
 
 # --- answers ---------------------------------------------------------------------------------------------
