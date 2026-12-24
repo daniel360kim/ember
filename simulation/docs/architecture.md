@@ -84,7 +84,8 @@ that somebody waits for should start with it:
 - `studio/spare.py` keeps one process ahead that has loaded everything, flown a rehearsal and
   waits to be told its run. Whatever a flight loads late or works out once per process belongs
   into `sim.mission.prepare`. A process is only used if neither the code nor the environment
-  has changed since it was started.
+  has changed since it was started. It is for flights and has one core (`studio/threads.py`);
+  batches and other heavy jobs start a process of their own with all of them.
 - `studio/preview.py` flies the nominal flight in the server while the settings change, in one
   thread, and `studio/simulators.py` keeps the compiled vehicles. What a new model of the plant
   needs to know about the vehicle must therefore come from its specification or from the files

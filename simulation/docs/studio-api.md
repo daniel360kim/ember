@@ -175,10 +175,11 @@ null if it always deflects it.
 | --- | --- |
 | `POST /api/preview` | body: a mission, like the `config` of a run; *binary*: its nominal flight, in the format of the flights of a run |
 
-What a flight would be while somebody is still at its settings. No run is made and nothing is written. The numbers in
-`summary` are those that the first flight of a run would have, `flights` and `dispersions` are ignored, and the arrays
-are thinned to what a drawing needs: `time`, `position`, `speed` and `tilt` at up to a thousand instants and at every
-event.
+What a flight would be while somebody is still at its settings. No run is made and nothing is written. `flights` and
+`dispersions` are ignored, and the numbers in `summary` are to the last digit those of a run of one flight. (In a batch
+the noise of the sensors is drawn for all flights together, so the nominal one there differs by as much as noise does.)
+The arrays are thinned to what a drawing needs: `time`, `position`, `speed` and `tilt` at up to a thousand instants and at
+every event.
 
 The server computes one preview at a time, on one core. It keeps the last vehicles it has compiled, so another wind,
 launch or gain costs little more than the flight itself, and it keeps the last answers. Files that a vehicle refers to

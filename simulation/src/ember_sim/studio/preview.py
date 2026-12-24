@@ -1,9 +1,9 @@
 """What a flight would be, while somebody is still at its settings.
 
-A preview is the nominal flight of a mission, the same to the last digit as the first one of a run,
-but computed in the server and without a trace on the disk. All previews share one thread, so they
-never take more than one core and leave the others to the browser and to jobs. A request whose
-client has hung up, because it has a newer one, is dropped.
+A preview is the nominal flight of a mission, the same to the last digit as that of a run with one
+flight, but computed in the server and without a trace on the disk. All previews share one thread,
+so they never take more than one core and leave the others to the browser and to jobs. A request
+whose client has hung up, because it has a newer one, is dropped.
 """
 
 from __future__ import annotations

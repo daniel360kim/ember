@@ -14,7 +14,7 @@ from studio_support import serving, until
 from ember_sim.dynamics import compiled
 from ember_sim.sim import vehicle as vehicle_module
 from ember_sim.sim.mission import run_mission
-from ember_sim.spec import MissionSpec
+from ember_sim.spec import MissionSpec, VehicleSpec
 from ember_sim.studio import container, preview, simulators
 from ember_sim.studio.memo import Memo
 
@@ -116,6 +116,20 @@ def test_a_new_version_of_a_file_makes_another_flight(client, workspace, mission
     (motors / "f1.eng").write_text(ENG.format(thrust=35.0))
     parts.clear()
     assert fly(client, mission)[0]["summary"]["max_speed"] > 1.2 * slow and parts == ["vehicle", "plant"]
+
+
+def test_the_key_of_a_vehicle_follows_its_files_and_nothing_else(vehicle, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    key = lambda: simulators.vehicle_key(VehicleSpec.model_validate(vehicle))  # noqa: E731
+    first = key()
+    (tmp_path / "notes.txt").touch()
+    assert key() == first
+    database = tmp_path / "aero.json"
+    database.write_text("{}")
+    vehicle["aero"] = {"database": str(database)}
+    second = key()
+    database.write_text("{ }")
+    assert len({first, second, key()}) == 3
 
 
 def test_mistakes_are_named(client, mission):

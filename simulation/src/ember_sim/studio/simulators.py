@@ -63,9 +63,10 @@ def vehicle_key(vehicle: VehicleSpec) -> str:
     from ..propulsion import resolve_motor
 
     motors = [resolve_motor(m.motor) for stage in vehicle.stages for m in stage.motors if isinstance(m.motor, (str, MotorFile))]
+    files = [stage.cad.file for stage in vehicle.stages if stage.cad] + [vehicle.aero.database] * (vehicle.aero.database is not None)
     versions = []
-    for file in (*(stage.cad.file for stage in vehicle.stages if stage.cad), vehicle.aero.database):
+    for file in files:
         with suppress(OSError):  # compiling will say what is wrong with it
-            state = Path(file or "").stat()
+            state = Path(file).stat()
             versions.append((state.st_mtime_ns, state.st_size))
     return hashlib.sha256(pickle.dumps((vehicle.model_dump_json(), motors, versions))).hexdigest()
