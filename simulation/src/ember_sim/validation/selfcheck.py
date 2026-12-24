@@ -25,13 +25,13 @@ from ..deploy.native import find_compiler
 from ..dynamics.compiled import CompiledPlant
 from ..dynamics.interfaces import EpisodeContext
 from ..environment import build_environment
-from ..sim.dispersion import sample_dispersions
+from ..sim.dispersion import sample_dispersions, usual_dispersions
 from ..sim.flight import FlightSimulator
 from ..sim.mission import simulator_for
 from ..sim.result import Flight
 from ..sim.vehicle import Vehicle, compile_vehicle
-from ..spec import (BodyTube, DispersionSpec, EnvironmentSpec, EstimatorSpec, Gimbal, LaunchSpec, MissionSpec, MotorMount, NoseCone, Parachute,
-                    PhysicsOptions, PidSpec, SimulationSpec, Stage, Turbulence, VehicleSpec, Wind)
+from ..spec import (BodyTube, EnvironmentSpec, EstimatorSpec, Gimbal, LaunchSpec, MissionSpec, MotorMount, NoseCone, Parachute, PhysicsOptions, PidSpec,
+                    SimulationSpec, Stage, Turbulence, VehicleSpec, Wind)
 from ..spec.vehicle import AeroOptions, MassPart, RecoveryTrigger, ThrustCurve
 
 F64 = torch.float64
@@ -181,7 +181,7 @@ def _native_code() -> Iterator[Check]:
 
 def _batch() -> Iterator[Check]:
     mission = _steered().model_copy(update={"estimator": EstimatorSpec(type="truth")})      # sensor noise is drawn for all flights together
-    many = sample_dispersions(DispersionSpec.typical(), 6, seed=3)
+    many = sample_dispersions(usual_dispersions(_vehicle(mission).configurations[0].built.geometry), 6, seed=3)
     together, alone = _fly_mission(mission, many)[-1], _fly_mission(mission, many.index(slice(5, 6)))[0]
     yield Check("apogee of a flight among others", alone.summary["apogee"], together.summary["apogee"], "m", "the same flight alone", 1e-6)
 
