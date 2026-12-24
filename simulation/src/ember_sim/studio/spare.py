@@ -14,7 +14,6 @@ from __future__ import annotations
 import json
 import math
 import os
-import re
 import signal
 import subprocess
 import sys
@@ -25,6 +24,8 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Mapping
+
+from ..core import memory
 
 SOURCES = Path(__file__).parents[1]
 ROOM = 1.5e9  # bytes of memory that have to be free for a process that nobody has asked for; it takes 0.6e9 of them
@@ -49,14 +50,6 @@ def _code_on_disk() -> int:
         with suppress(OSError):
             versions.append((path, os.stat(path).st_mtime_ns))
     return hash(tuple(versions))
-
-
-def _free_memory() -> float:
-    """Bytes to be had without swapping. Where it takes more than a look into a file to know, there is enough."""
-    try:
-        return 1024.0 * int(re.search(r"MemAvailable:\s*(\d+)", Path("/proc/meminfo").read_text())[1])
-    except (OSError, TypeError):
-        return math.inf
 
 
 @dataclass(frozen=True)
@@ -116,7 +109,7 @@ class Spare:
             if self._closed or (self._process and self._process.fits(recipe)):
                 return
             self._end()
-            if _free_memory() > ROOM:
+            if memory.free() > ROOM:
                 with suppress(OSError):  # the job will not start either, and that says why
                     self._process = WaitingProcess(recipe)
 

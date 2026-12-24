@@ -1,12 +1,13 @@
 """What the server tests share."""
 
 import contextlib
-import os
 import socket
 import threading
 import time
 
 import uvicorn
+
+from ember_sim.core import memory
 
 ADDRESS = "http://127.0.0.1:8000"
 
@@ -37,12 +38,8 @@ def until(condition, timeout=20.0):
 
 
 def alive(pid):
-    try:
-        os.kill(pid, 0)
-        with open(f"/proc/{pid}/stat") as f:
-            return f.read().rpartition(")")[2].split()[0] != "Z"
-    except (ProcessLookupError, FileNotFoundError):
-        return False
+    """A process that has ended takes no memory, whether or not somebody has taken notice."""
+    return memory.taken_by(pid) > 0
 
 
 @contextlib.contextmanager

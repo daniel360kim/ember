@@ -13,6 +13,7 @@ import pytest
 import toy_readers
 from studio_support import alive, until
 
+from ember_sim.core import memory
 from ember_sim.geometry import build
 from ember_sim.spec import CadModel
 from ember_sim.studio import cad_reader
@@ -64,7 +65,7 @@ def test_a_file_can_take_down_nothing_but_the_process(reader, monkeypatch, name,
     before = read(reader, "fine.step")["pid"]
     for limit, value in limits.items():
         monkeypatch.setattr(cad_reader, limit, value)
-    if "MEMORY" in limits and not cad_reader._memory(before):
+    if "MEMORY" in limits and not memory.taken_by(before):
         pytest.skip("nobody says here how much memory a process takes")
     with pytest.raises(error, match=said):
         read(reader, name)

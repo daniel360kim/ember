@@ -10,9 +10,7 @@ The process stays for the next file, because loading a geometry kernel takes as 
 from __future__ import annotations
 
 import math
-import os
 import signal
-import subprocess
 import threading
 import time
 import traceback
@@ -21,6 +19,7 @@ from multiprocessing import get_context
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
+from ..core import memory
 from ..spec.vehicle import CadModel
 from .spare import SIGKILL
 
@@ -119,11 +118,11 @@ class CadReader:
             self._process = self._pipe = None
 
     def _answer(self, model: CadModel, folder: Path) -> "CadResult | Exception":
-        file, end, room = Path(model.file).name, time.monotonic() + PATIENCE, _room()
+        file, end, room = Path(model.file).name, time.monotonic() + PATIENCE, min(MEMORY, 0.5 * memory.installed())
         try:
             self._pipe.send((model, folder))
             while not self._pipe.poll(LOOK):
-                late, large = time.monotonic() > end, _memory(self._process.pid) > room
+                late, large = time.monotonic() > end, memory.taken_by(self._process.pid) > room
                 if late or large:
                     self._end()
                     error, limit = (TimeoutError, f"{PATIENCE / 60:.0f} minutes") if late else (ValueError, f"{room / 1e9:.0f} GB of memory")
@@ -135,23 +134,6 @@ class CadReader:
             if code == -SIGKILL:        # no fault of its own does that to a process
                 return OSError(f"{file} was not read: the program for CAD files was ended from outside, probably because the computer ran out of memory. Close other programs and try again")
             return ValueError(f"{file} cannot be read: the geometry kernel crashed on it ({_last_words(code)}). Perhaps another export is sound, for instance as STL")
-
-
-def _room() -> float:
-    """Bytes of memory that reading a file may take."""
-    try:
-        return min(MEMORY, 0.5 * os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE"))
-    except (AttributeError, ValueError, OSError):
-        return MEMORY
-
-
-def _memory(pid: int) -> float:
-    """Bytes of memory that a process takes, zero where nobody says so."""
-    with suppress(OSError):
-        return int(Path(f"/proc/{pid}/statm").read_text().split()[1]) * os.sysconf("SC_PAGE_SIZE")
-    with suppress(OSError, ValueError):     # macOS
-        return 1024.0 * int(subprocess.run(["ps", "-o", "rss=", "-p", str(pid)], capture_output=True, text=True).stdout)
-    return 0.0
 
 
 def _last_words(code: int) -> str:

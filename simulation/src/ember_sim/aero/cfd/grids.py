@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import os
-
 import numpy as np
 import torch
 from scipy.optimize import brentq
 
+from ...core import memory
 from ...geometry.model import TriMesh
 
 GROWTH = 1.2                # largest ratio of neighbouring cells away from the body
@@ -73,18 +72,10 @@ def _axial(mesh: TriMesh, spacing: float) -> np.ndarray:
     return np.interp(np.arange(cells + 1) * count[-1] / cells, count, z)
 
 
-def available_memory(device: torch.device) -> int | None:
-    """Bytes that can still be allocated on a device, or None where that cannot be found out."""
+def available_memory(device: torch.device) -> float:
+    """Bytes that can still be allocated on a device, infinite where that cannot be found out."""
     if device.type == "cuda":
         return torch.cuda.mem_get_info(device)[0]
     if device.type == "mps":
         return torch.mps.recommended_max_memory() - torch.mps.driver_allocated_memory()
-    try:
-        with open("/proc/meminfo", encoding="ascii") as f:
-            return next(1024 * int(line.split()[1]) for line in f if line.startswith("MemAvailable"))
-    except (OSError, StopIteration):
-        pass
-    try:
-        return os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") // 2        # macOS: assume half of it is free
-    except (AttributeError, ValueError, OSError):
-        return None
+    return memory.free()

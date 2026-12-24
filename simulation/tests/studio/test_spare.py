@@ -113,7 +113,7 @@ def test_a_process_that_dies_with_its_job_leaves_its_last_words(runner, store, m
 
 
 def test_none_waits_without_a_reason(runner, store, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(spare, "_free_memory", lambda: 1e9)
+    monkeypatch.setattr(spare.memory, "free", lambda: 1e9)
     runner.cwd.mkdir()
     runner.spare.prepare(runner._recipe(heavy=False))
     assert runner.spare.pid is None, "memory is short"

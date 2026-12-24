@@ -99,7 +99,7 @@ class Problem:
     def require(self, cells: float, bytes_per_cell: float) -> None:
         """Refuses a grid that does not fit into memory."""
         needed, free = cells * bytes_per_cell, available_memory(self.device)
-        if free is not None and needed > 0.9 * free:
+        if needed > 0.9 * free:
             fits = int(self.case.cells_per_diameter * (0.8 * free / needed) ** (1.0 / 3.0))
             advice = "" if self.symmetric else ", or a roll angle at which the vehicle is symmetric about the pitch plane"
             raise MemoryError(
