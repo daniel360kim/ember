@@ -127,8 +127,12 @@ def test_noise_density_and_bandwidth_are_those_of_the_data_sheet():
 
 
 def test_a_sample_is_noisy_and_the_mean_over_a_tick_is_not():
-    """RMS of a sample is density x sqrt(pi/2 bandwidth); the integrated angle walks with density x sqrt(t/2)."""
-    imu = Imu(rate=6660, gyro_bias_instability=0.0)
+    """RMS of a sample is density x sqrt(pi/2 bandwidth); the integrated angle walks with density x sqrt(t/2).
+
+    Sampling folds what the low-pass lets through above half the sample rate back into the band. These formulas leave that out,
+    so the bandwidth has to be far below it.
+    """
+    imu = Imu(rate=6660, bandwidth=200.0, gyro_bias_instability=0.0)
     seen = noise_only(imu, nominal(4000, sensor_noise_scale=2.0), 40, dt=0.01)
     sample = 2.0 * imu.gyro_noise_density * math.sqrt(math.pi / 2 * imu.bandwidth)
     assert float(seen[-1].gyro.std()) == pytest.approx(math.hypot(sample, math.radians(2000) / 2**15 / math.sqrt(12)), rel=0.03)
@@ -149,7 +153,7 @@ def test_allan_deviation():
 
     The curve of a Gauss-Markov process is the textbook one (IEEE Std 952, annex C).
     """
-    imu, dt, tc = Imu(rate=6660), 2.0, DRIFT_TIME
+    imu, dt, tc = Imu(rate=6660, bandwidth=200.0), 2.0, DRIFT_TIME
     seen = noise_only(imu, nominal(250), 1350, dt=dt)[150:]
     rate = torch.stack([m.gyro_mean for m in seen]).flatten(1).numpy()
     for m in (1, 3, 10, 30, 95, 250):
