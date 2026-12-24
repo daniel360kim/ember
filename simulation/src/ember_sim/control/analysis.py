@@ -23,12 +23,12 @@ from __future__ import annotations
 import copy
 import math
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import scipy.linalg
 import torch
-from torch import Tensor
+from torch import Tensor, nn
 
 from ..core.math3d import quat_conj, quat_exp, quat_mul
 from ..core.state import S
@@ -228,15 +228,50 @@ class RoundTrip:
 
 def linearize_loop(vehicle: "Vehicle", loop: "ClosedLoop", times: np.ndarray, *, drift: bool = False) -> LoopModel:
     """The model of ``loop`` steering ``vehicle`` near its nominal flight, at ``times`` rounded to ticks."""
-    tensors = [t for t in [*loop.parameters(), *loop.buffers()] if t.is_floating_point()]
-    if any(t.dtype != torch.float64 or t.device.type != "cpu" for t in tensors):
-        loop = copy.deepcopy(loop).to("cpu", torch.float64)
-    plant = reference_plant(vehicle)
-    flight, memory = _along_nominal(vehicle, plant, loop, np.round(np.atleast_1d(times) / loop.dt).astype(int))
-    rocket = linearize(plant, flight).without(AXIAL if drift else AXIAL + DRIFT).discrete(loop.dt)
+    return surroundings(vehicle, loop, times, drift=drift).closed_by(loop.controller)
+
+
+@dataclass(frozen=True)
+class Surroundings:
+    """All of a control loop but the controller, near N instants of the nominal flight: the rocket with its servo,
+    sensors, estimator and guidance.
+
+    Finding it takes much longer than closing the loop, so it is worth keeping while gains are tried.
+    """
+
+    flight: NominalFlight       # the instants
+    rocket: LinearModel         # continuous, with its servo
+    step: LinearModel           # the same over a tick, without the delay
+    delay: float                # s, of the command
+    names: tuple[str, ...]      # states of the plant
+    navigation: list[np.ndarray]                        # see :func:`_navigation_slopes`
+    seen: tuple[NavState, Reference]                    # what the controller sees when nothing is off
+    before: list[tuple[NavState, Reference]]            # and what it has seen in the ticks before, oldest first
+
+    def closed_by(self, controller: Controller) -> LoopModel:
+        controller = _precise(controller)
+        memory = controller.initial_memory(len(self.step.time), dtype=torch.float64)
+        with torch.no_grad():
+            for nav, ref in self.before:
+                memory = controller(nav, ref, memory)[1]
+        return _joined(self.step, self.delay, self.names, self.navigation, _controller_slopes(controller, *self.seen, memory))
+
+
+def surroundings(vehicle: "Vehicle", loop: "ClosedLoop", times: np.ndarray, *, drift: bool = False) -> Surroundings:
+    """What surrounds the controller of ``loop``, if it has one, at ``times`` rounded to ticks."""
+    loop, plant = _precise(loop), reference_plant(vehicle)
+    flight, memory, before = _along_nominal(vehicle, plant, loop, np.round(np.atleast_1d(times) / loop.dt).astype(int))
+    rocket = linearize(plant, flight).without(AXIAL if drift else AXIAL + DRIFT)
     *navigation, nav, ref = _navigation_slopes(plant, loop, flight, memory)
-    controller = _controller_slopes(loop.controller, nav, ref, memory.controller)
-    return _joined(rocket, loop.chain.delay, state_names(plant), navigation, controller)
+    return Surroundings(flight, rocket, rocket.discrete(loop.dt), loop.chain.delay, state_names(plant), navigation, (nav, ref), before)
+
+
+def _precise(module: nn.Module) -> Any:
+    """The module in float64 on the CPU, where the analysis takes place."""
+    tensors = [t for t in [*module.parameters(), *module.buffers()] if t.is_floating_point()]
+    if any(t.dtype != torch.float64 or t.device.type != "cpu" for t in tensors):
+        return copy.deepcopy(module).to("cpu", torch.float64)
+    return module
 
 
 def _joined(rocket: LinearModel, delay: float, names: tuple[str, ...], navigation: list[np.ndarray], controller: tuple[np.ndarray, np.ndarray]) -> LoopModel:
@@ -291,9 +326,9 @@ def _connected(m: LoopModel) -> LoopModel:
     return replace(m, states=tuple(m.states[k] for k in i), a=m.a[:, i][:, :, i], b=m.b[:, i], c=m.c[:, :, i], e=m.e[:, i])
 
 
-def _along_nominal(vehicle: "Vehicle", plant: "Plant", loop: "ClosedLoop", ticks: np.ndarray) -> tuple[NominalFlight, "LoopMemory"]:
-    """The rocket in its nominal flight when the given ticks begin, and what the flight computer remembers
-    then, after it has flown the half second before."""
+def _along_nominal(vehicle: "Vehicle", plant: "Plant", loop: "ClosedLoop", ticks: np.ndarray) -> tuple[NominalFlight, "LoopMemory", list[tuple[NavState, Reference]]]:
+    """The rocket in its nominal flight when the given ticks begin, what sensors and estimator remember then, after
+    half a second of flight, and what the controller has seen during that time."""
     flight = vertical_flight(vehicle, loop.dt * np.arange(ticks.max() + 1))
     before = np.maximum(ticks - np.arange(round(_WARM_UP / loop.dt), 0, -1)[:, None], 0)
     with torch.no_grad():
@@ -301,11 +336,12 @@ def _along_nominal(vehicle: "Vehicle", plant: "Plant", loop: "ClosedLoop", ticks
         # The nominal flight is off the pad from the start, but until it climbs the accelerometer feels the pad.
         standing = flight.state[:, S.VEL.stop - 1:S.VEL.stop] <= 0.0
         out = replace(out, specific_force_b=torch.where(standing, -out.air.gravity_w, out.specific_force_b))
-        everything = flight.time, out, flight.state, flight.ctx
+        everything, seen = (flight.time, out, flight.state, flight.ctx), []
         memory = loop.initial_memory(*rows(everything, torch.as_tensor(before[0])))
         for now in torch.as_tensor(before):
-            memory = loop.tick(*rows(everything, now), memory)[-1]
-    return rows(flight, torch.as_tensor(ticks)), memory
+            nav, ref, memory = loop.observe(*rows(everything, now), memory)
+            seen.append((nav, ref))
+    return rows(flight, torch.as_tensor(ticks)), memory, seen
 
 
 def _navigation_slopes(plant: "Plant", loop: "ClosedLoop", flight: NominalFlight, memory: "LoopMemory"):
@@ -434,8 +470,10 @@ def disc_margin(loop: np.ndarray) -> float:
     the result is on the safe side, and exact when the channels do not interact.
     """
     loop = loop[np.isfinite(loop).all(axis=(1, 2))]
-    sensitivity = np.linalg.inv(np.eye(2) + loop)
-    return 1.0 / np.linalg.norm(sensitivity - 0.5 * np.eye(2), ord=2, axis=(1, 2)).max()
+    m = np.linalg.inv(np.eye(2) + loop) - 0.5 * np.eye(2)
+    # The largest singular value of a 2 x 2 matrix in closed form, ten times faster than by decomposition.
+    squares, det = (np.abs(m) ** 2).sum(axis=(1, 2)), np.abs(m[:, 0, 0] * m[:, 1, 1] - m[:, 0, 1] * m[:, 1, 0])
+    return 1.0 / math.sqrt(0.5 * (squares + np.sqrt(np.maximum(squares**2 - 4.0 * det**2, 0.0))).max())
 
 
 def _db(factor):
