@@ -678,10 +678,10 @@ print(any(library.loaded for library in fast._libraries.values()))
 
 @pytest.mark.slow
 def test_the_benchmark_shows_a_table_and_the_same_flight_twice():
-    tool = [sys.executable, str(SIMULATION / "tools" / "benchmark.py"), "--batches", "2", "--seconds", "0.01", "--threads", "1"]
+    tool = [sys.executable, str(SIMULATION / "tools" / "benchmark.py"), "--batches", "2", "--seconds", "0.01", "--threads", "1", "--flights", "3"]
     shown = subprocess.run(tool, capture_output=True, text=True, check=True).stdout
     assert "cannot be used" not in shown
     speed_ups = [int(n) for n in re.findall(r"/s +(\d+)x$", shown, re.MULTILINE)]
     assert len(speed_ups) == 4 and min(speed_ups) > 3
     apogees = [float(h) for h in re.findall(r"apogee ([\d.]+) m", shown)]
-    assert len(apogees) == 2 and abs(apogees[0] - apogees[1]) < 0.01
+    assert len(apogees) == 2 and abs(apogees[0] - apogees[1]) < 0.01 and "3 dispersed flights" in shown

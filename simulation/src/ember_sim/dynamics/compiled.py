@@ -31,8 +31,10 @@ notices, and the value of that float becomes part of the structure.
 conditions, in case the hash has missed a change or the compiler has made a mistake. Whatever goes
 wrong, the eager plant takes over, with one warning that says why.
 
-The integrators benefit from the same machinery: :meth:`CompiledPlant.run` turns any function of the
-state derivative, such as a Runge-Kutta step, into native code that calls the plant's.
+The same machinery serves others. :meth:`CompiledPlant.run` turns any function of the state
+derivative, such as a Runge-Kutta step, into native code that calls the plant's.
+:class:`CompiledFunctions` does the same with functions of other objects, such as a flight computer.
+``sim.native`` puts whole flights together from these.
 
 Two things to know when changing the physics. An operator that has not been used before may need a
 rule in ``_RULES``; the warning names it. And in rows that are not finite, more numbers may be NaN in the

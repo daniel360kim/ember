@@ -19,6 +19,7 @@ import os
 import sys
 import tempfile
 import time
+from functools import partial
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
@@ -35,10 +36,11 @@ from ember_sim.dynamics.interfaces import EpisodeContext  # noqa: E402
 from ember_sim.dynamics.plant import Plant  # noqa: E402
 from ember_sim.io.v1_yaml import load_vehicle  # noqa: E402
 from ember_sim.learn.env import Dynamics, GraphDynamics  # noqa: E402
+from ember_sim.sim.dispersion import sample_dispersions  # noqa: E402
 from ember_sim.sim.flight import FlightSimulator  # noqa: E402
 from ember_sim.sim.mission import build_simulator  # noqa: E402
 from ember_sim.sim.vehicle import compile_vehicle  # noqa: E402
-from ember_sim.spec import LaunchSpec, MissionSpec, VehicleSpec  # noqa: E402
+from ember_sim.spec import DispersionSpec, EnvironmentSpec, LaunchSpec, MissionSpec, Turbulence, VehicleSpec  # noqa: E402
 from ember_sim.spec.control import PidSpec  # noqa: E402
 
 CPU = torch.device("cpu")
@@ -135,19 +137,30 @@ def throughput(plant: Plant, device: torch.device, dtype: torch.dtype, batches: 
             print(f"{rockets if k == 0 else '':>8}  {name:18}{rate(before):>12}{rate(after):>12}{after / before:>9.0f}x", flush=True)
 
 
-def flight(vehicle: VehicleSpec, folder: Path) -> None:
-    """One nominal flight in still air, under the default PID controller if there is a gimbal."""
+def flights(vehicle: VehicleSpec, folder: Path, batch: int) -> None:
+    """One nominal flight in still air, and a batch of dispersed ones in gusts, under the default PID controller if there is a gimbal."""
     steered = any(mount.gimbal is not None for stage in vehicle.stages for mount in stage.motors)
-    mission = MissionSpec(vehicle=vehicle, launch=LaunchSpec(mode="pad" if steered else "rail"), **({"controller": PidSpec()} if steered else {}))
-    sim, ep = build_simulator(mission, base_dir=folder), EpisodeParams.nominal(1, dtype=torch.float64)
+    calm = MissionSpec(vehicle=vehicle, launch=LaunchSpec(mode="pad" if steered else "rail"), **({"controller": PidSpec()} if steered else {}))
+    gusty = calm.model_copy(update={"environment": EnvironmentSpec(turbulence=Turbulence(model="dryden", intensity=0.1))})
+    native = partial(CompiledPlant, background=False)
+
+    def simulator(mission: MissionSpec, rhs: Any) -> FlightSimulator:
+        sim = build_simulator(mission, base_dir=folder, native=False)
+        return FlightSimulator(sim.vehicle, sim.settings, sim.launch, sim.loop, rhs=rhs)
+
     print("\none flight, float64")
-    for name, rhs, budget in (("compiled", lambda plant: CompiledPlant(plant, background=False), 3.0), ("eager", None, 0.0)):
-        simulator, flown = FlightSimulator(sim.vehicle, sim.settings, sim.launch, sim.loop, rhs=rhs), []
+    nominal = EpisodeParams.nominal(1, dtype=torch.float64)
+    for name, rhs, budget in (("compiled", native, 1.0), ("eager", None, 0.0)):
+        sim, flown = simulator(calm, rhs), []
         if rhs is not None:
-            simulator.fly(ep)       # not on the clock: it waits for the code of the integrator's steps
-        seconds = seconds_per_call(lambda: flown.append(simulator.fly(ep)[0]), CPU, budget)
+            sim.fly(nominal)        # not on the clock: it waits for the code
+        seconds = seconds_per_call(lambda: flown.append(sim.fly(nominal)[0]), CPU, budget)  # noqa: B023
         summary = flown[-1].summary
-        print(f"  {name:10}{seconds:7.2f} s   apogee {summary['apogee']:.3f} m, {summary['flight_time']:.3f} s in the air", flush=True)
+        print(f"  {name:10}{seconds:7.3f} s   apogee {summary['apogee']:.3f} m, {summary['flight_time']:.3f} s in the air", flush=True)
+    sim, ep = simulator(gusty, native), sample_dispersions(DispersionSpec.typical(), batch, 0, dtype=torch.float64)
+    sim.fly(nominal)
+    seconds = seconds_per_call(lambda: sim.fly(ep), CPU, 1.0)
+    print(f"\n{batch} dispersed flights in gusts, float64\n  compiled  {seconds:7.3f} s   {1e3 * seconds / batch:.1f} ms each", flush=True)
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -157,6 +170,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--dtype", choices=("float32", "float64"), default="float32", help="precision of the throughput table (default: float32, as in training)")
     parser.add_argument("--threads", type=int, help="CPU threads (default: what torch chooses)")
     parser.add_argument("--seconds", type=float, default=0.5, help="time spent on each number (default: 0.5)")
+    parser.add_argument("--flights", type=int, default=256, metavar="N", help="whole flights in the batch at the end (default: 256)")
     args = parser.parse_args(argv)
     if args.threads:
         torch.set_num_threads(args.threads)
@@ -168,7 +182,7 @@ def main(argv: list[str] | None = None) -> None:
         for device in devices(dtype):
             print(f"\n{vehicle.name}, {args.dtype}, {device}" + (f", {torch.get_num_threads()} threads" if device == CPU else ""))
             throughput(plant, device, dtype, args.batches, args.seconds)
-        flight(vehicle, folder)
+        flights(vehicle, folder, args.flights)
 
 
 if __name__ == "__main__":
