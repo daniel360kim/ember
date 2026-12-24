@@ -33,7 +33,7 @@ export function usePaced<T>(value: T, delay: number): T {
     if (!waiting) return;
     const timer = setTimeout(() => setPaced(latest.current), delay);
     return () => clearTimeout(timer);
-  }, [waiting, delay, latest]);
+  }, [waiting, paced, delay, latest]); // `paced`, because the next change may come before the last one has been drawn
   return paced;
 }
 
