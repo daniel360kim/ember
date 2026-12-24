@@ -154,13 +154,19 @@ def _studio(args: argparse.Namespace) -> int:
 
 
 def _job(args: argparse.Namespace) -> int:
+    from .studio.threads import use_all_cores, use_one_core
+
+    if args.kind == "flight":
+        use_one_core()  # before the next imports, which load numpy
     from .jobs import create_job, execute
     from .runs import FINAL
     from .studio.configs import load_job
-    from .studio.processes import claim
+    from .studio.processes import claim, is_heavy
 
     with _explained():
         spec = load_job(args.kind, args.config, args.overrides)
+    if is_heavy(args.kind, spec.model_dump()):
+        use_all_cores()  # for torch, which has not been loaded yet
     _use_motors_of(args.config)
     store = _store(args)
     os.environ["EMBER_RUNS"] = str(store.root)  # where the job looks up run ids in its configuration
@@ -363,6 +369,9 @@ def _runs_delete(args: argparse.Namespace) -> int:
 
 
 def _vehicle_info(args: argparse.Namespace) -> int:
+    from .studio.threads import use_one_core
+
+    use_one_core()  # before the next imports, which load numpy
     from .studio.analysis import Design
     from .studio.configs import buildable, read_vehicle
 

@@ -141,8 +141,8 @@ class JobRunner:
             self.submit(run)
 
     def expect(self) -> None:
-        """Somebody is about to start a job, by all appearances: have a process ready for it. Returns at once."""
-        threading.Thread(target=lambda: self.spare.prepare(self._recipe()), daemon=True).start()
+        """Somebody is about to fly, by all appearances: have a process ready for it. Returns at once."""
+        threading.Thread(target=lambda: self.spare.prepare(self._recipe(heavy=False)), daemon=True).start()
 
     def stop(self, run: Run) -> None:
         """Ask the job to finish cleanly; when asked again, end it."""
@@ -197,22 +197,22 @@ class JobRunner:
             busy = sum(j.heavy == job.heavy and j.process is not None for j in self._jobs.values())
             if job.process is None and busy < self._limits[job.heavy]:
                 try:
-                    job.process = self._spawn(job.run)
+                    job.process = self._spawn(job.run, job.heavy)
                 except OSError as e:
                     del self._jobs[run_id]
                     job.run.fail(f"cannot start a process for this job: {e}")
                     continue
                 threading.Thread(target=self._watch, args=(job, job.process), daemon=True).start()
 
-    def _recipe(self) -> Recipe:
+    def _recipe(self, *, heavy: bool) -> Recipe:
         import_path = [str(Path(__file__).parents[2]), os.environ.get("PYTHONPATH", "")]  # the child must run this very code
-        env = {**environment_for_jobs(), "PYTHONPATH": os.pathsep.join(filter(None, import_path)), "PYTHONUNBUFFERED": "1", "EMBER_RUNS": str(self.store.root)}
+        env = {**environment_for_jobs(heavy=heavy), "PYTHONPATH": os.pathsep.join(filter(None, import_path)), "PYTHONUNBUFFERED": "1", "EMBER_RUNS": str(self.store.root)}
         return Recipe(JOB_COMMAND, self.cwd, env)
 
-    def _spawn(self, run: Run) -> subprocess.Popen:
+    def _spawn(self, run: Run, heavy: bool) -> subprocess.Popen:
         self.cwd.mkdir(parents=True, exist_ok=True)
         run.update(progress_text="")
-        recipe, output = self._recipe(), run.file("artifacts", OUTPUT)
+        recipe, output = self._recipe(heavy=heavy), run.file("artifacts", OUTPUT)
         process = self.spare.take(recipe, run.path, output)
         if process is None:
             with open(output, "wb") as file:
