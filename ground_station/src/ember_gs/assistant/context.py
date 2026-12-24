@@ -125,8 +125,9 @@ class AssistantContext(QObject):
                 f"altitude AGL: {f.alt_dm / 10.0:.1f} m",
                 f"attitude quat (w,x,y,z): ({w:.3f}, {qx:.3f}, {qy:.3f}, {qz:.3f})"
                 f"  tilt from vertical: {tilt:.1f} deg",
-                f"gyro (dps): x={f.gyro[0] * 0.061:+.1f} y={f.gyro[1] * 0.061:+.1f}"
-                f" z={f.gyro[2] * 0.061:+.1f}",
+                f"gyro (dps): x={f.gyro[0] * m.GYRO_LSB_DPS:+.1f}"
+                f" y={f.gyro[1] * m.GYRO_LSB_DPS:+.1f}"
+                f" z={f.gyro[2] * m.GYRO_LSB_DPS:+.1f}",
                 f"gimbal (deg): x={f.gimbal_x / 100.0:+.2f} y={f.gimbal_y / 100.0:+.2f}",
                 f"vehicle time: {f.t_ms} ms since boot",
             ]
@@ -172,7 +173,7 @@ class AssistantContext(QObject):
             if field == "gyro_mag":
                 if s.fast is None:
                     return None
-                gx, gy, gz = (v * 0.061 for v in s.fast.gyro)
+                gx, gy, gz = (v * m.GYRO_LSB_DPS for v in s.fast.gyro)
                 return math.sqrt(gx * gx + gy * gy + gz * gz)
             if field == "accel_mag":
                 if s.imu is None:
