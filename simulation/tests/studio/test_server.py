@@ -5,6 +5,7 @@ import re
 import signal
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import httpx
@@ -49,6 +50,17 @@ def studio(tmp_path):
         if process.poll() is None:
             process.kill()
         process.communicate()
+
+
+def test_the_first_requests_may_come_all_at_once(studio, vehicle):
+    """They come in many threads while another one loads the physics, and Python gives up threads that wait for each other's modules."""
+    process, text = studio()
+    address = re.search(r"http://127\.0\.0\.1:\d+/", text)[0] + "api/"
+    asked = [("GET", path, None) for path in ("meta", "vehicles", "motors", "schemas", "runs", "deploy/firmware", "logs", "algorithms")]
+    asked += [("POST", "vehicles/analyze", {"spec": vehicle}), ("POST", "motors/resolve", {"motor": "Estes F15"})]
+    with ThreadPoolExecutor(len(asked)) as threads:
+        answers = list(threads.map(lambda what: httpx.request(what[0], address + what[1], json=what[2], timeout=60), asked))
+    assert [r.status_code < 500 or r.status_code == 501 for r in answers] == [True] * len(asked), [r.text[:200] for r in answers]
 
 
 @pytest.mark.skipif(os.name == "nt", reason="signals")

@@ -16,12 +16,13 @@ from pydantic import BaseModel, Field
 
 from ...spec.environment import EnvironmentSpec
 from ..configs import ConfigError, buildable, validate
+from ..deps import Physics
 from ..uploads import stored
 
 if TYPE_CHECKING:
     from ...environment.weather import Weather
 
-router = APIRouter(prefix="/environment")
+router = APIRouter(prefix="/environment", dependencies=[Physics])
 
 #: Heights above the site at which a profile is given: close together at the ground, where wind shear is strong.
 HEIGHTS = 10_000.0 * np.linspace(0.0, 1.0, 161) ** 2

@@ -14,7 +14,7 @@ from ...core.param_defs import PARAMS
 from ...jobs import JOBS
 from ...sim.result import CHANNELS
 from ...spec import FINISHES, MATERIALS, VehicleSpec
-from ..deps import StoreDep, WorkspaceDep
+from ..deps import Physics, StoreDep, WorkspaceDep
 from ..tools import TOOLS, torch_info
 
 router = APIRouter()
@@ -32,7 +32,7 @@ class _WithComputedDefaults(GenerateJsonSchema):
         return super().get_default_value(schema)
 
 
-@router.get("/meta")
+@router.get("/meta", dependencies=[Physics])
 def meta(workspace: WorkspaceDep, store: StoreDep) -> dict[str, Any]:
     torch = torch_info()
     return {

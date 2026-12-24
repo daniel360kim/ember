@@ -39,6 +39,12 @@ def _cad_reader(connection: HTTPConnection) -> CadReader:
     return connection.app.state.cad_reader
 
 
+def _physics(connection: HTTPConnection) -> None:
+    connection.app.state.previews.wait()
+
+
+#: For routes that use the physics. The server begins to load it when it starts, and two threads must not do that at once.
+Physics = Depends(_physics)
 WorkspaceDep = Annotated[Workspace, Depends(_workspace)]
 StoreDep = Annotated[RunStore, Depends(_store)]
 IndexDep = Annotated[RunIndex, Depends(_index)]

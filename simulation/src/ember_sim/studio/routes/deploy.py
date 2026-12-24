@@ -17,11 +17,11 @@ from ...spec import FirmwareSpec, LaunchSpec, MissionSpec, VehicleSpec
 from ...spec.base import F, Spec
 from .. import container
 from ..configs import ConfigError, buildable
-from ..deps import StoreDep, WorkspaceDep
+from ..deps import Physics, StoreDep, WorkspaceDep
 from ..loops import located
 from ..workspace import Workspace
 
-router = APIRouter(prefix="/deploy")
+router = APIRouter(prefix="/deploy", dependencies=[Physics])
 
 
 class ExportRequest(BaseModel):

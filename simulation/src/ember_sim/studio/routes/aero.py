@@ -9,9 +9,9 @@ from pydantic import BaseModel
 
 from ...runs import Run, json_safe
 from ..aerodata import SUFFIXES, describe_database, describe_run, run_database
-from ..deps import IndexDep, StoreDep, WorkspaceDep
+from ..deps import IndexDep, Physics, StoreDep, WorkspaceDep
 
-router = APIRouter(prefix="/aero")
+router = APIRouter(prefix="/aero", dependencies=[Physics])
 
 
 class FromRun(BaseModel):

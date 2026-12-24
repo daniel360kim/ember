@@ -17,11 +17,11 @@ from ...runs import Run, RunStore
 from ...spec import EnvironmentSpec, PidSpec, PolicySpec, TrainingSpec
 from .. import container
 from ..configs import ConfigError, absolute_paths, reason, validate
-from ..deps import IndexDep, JobsDep, RunDep, StoreDep, WorkspaceDep
+from ..deps import IndexDep, JobsDep, Physics, RunDep, StoreDep, WorkspaceDep
 from ..documents import DocumentBody, document_router
 from ..processes import JobConflict
 
-router = APIRouter()
+router = APIRouter(dependencies=[Physics])
 router.include_router(document_router("/trainings", "training", TrainingSpec, {"algorithm": lambda t: t.algorithm.type, "task": lambda t: t.task.type}))
 
 

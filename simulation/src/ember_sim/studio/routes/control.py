@@ -11,9 +11,9 @@ from fastapi.responses import JSONResponse, Response
 from ...spec import MissionSpec
 from .. import container, loops
 from ..configs import ConfigError, buildable
-from ..deps import StoreDep, WorkspaceDep
+from ..deps import Physics, StoreDep, WorkspaceDep
 
-router = APIRouter(prefix="/control")
+router = APIRouter(prefix="/control", dependencies=[Physics])
 
 
 @router.post("/analyze")

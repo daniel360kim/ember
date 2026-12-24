@@ -17,7 +17,7 @@ from ...spec import VehicleSpec
 from .. import container
 from ..aerodata import database_file
 from ..configs import ConfigError, buildable, read_vehicle, validate
-from ..deps import CadReaderDep, StoreDep, WorkspaceDep
+from ..deps import CadReaderDep, Physics, StoreDep, WorkspaceDep
 from ..exchange import IMPORT_SUFFIXES, cad_report, export_vehicle, import_vehicle
 from ..uploads import stored
 from ..workspace import Workspace, modified, slug
@@ -25,7 +25,7 @@ from ..workspace import Workspace, modified, slug
 if TYPE_CHECKING:
     from ..analysis import Design
 
-router = APIRouter(prefix="/vehicles")
+router = APIRouter(prefix="/vehicles", dependencies=[Physics])
 
 
 class VehicleBody(BaseModel):

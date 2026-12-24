@@ -9,6 +9,7 @@ import sys
 import threading
 import time
 import types
+from concurrent.futures import ThreadPoolExecutor
 
 import httpx
 import numpy as np
@@ -277,6 +278,18 @@ def test_the_server_stops_with_a_preview_under_way(app, mission, endless):
     assert endless.flying == 0
     flying.close()
     waiting.close()
+
+
+def test_nobody_uses_the_physics_before_it_is_loaded(app, client):
+    loaded = threading.Event()
+    app.state.previews._loading = threading.Thread(target=loaded.wait, daemon=True)
+    app.state.previews._loading.start()
+    with ThreadPoolExecutor(1) as other:
+        waiting = other.submit(client.get, "/api/motors")
+        assert client.get("/api/schemas").status_code == 200, "what needs no physics is answered at once"
+        assert not waiting.done()
+        loaded.set()
+        assert waiting.result(20).status_code == 200
 
 
 def test_a_server_that_is_ended_while_it_loads_does_without_the_rehearsal(tmp_path, monkeypatch):

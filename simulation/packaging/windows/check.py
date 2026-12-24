@@ -90,9 +90,11 @@ def fly(name: str, flights: int = 1) -> tuple[dict, float]:
     mission = {"name": name, "flights": flights, "vehicle": spec, "launch": {"mode": "rail", "rail_length": 1.8}, "controller": {"type": "pid"}, "estimator": {"type": "mahony"}}
     run = ask("runs", {"kind": "flight", "config": mission})["id"]
     info = wait(lambda: (i := ask(f"runs/{run}")["info"])["status"] in ("done", "failed", "stopped") and i, 240)
+    seconds = time.monotonic() - begun
+    print(f"--- output of {name!r}\n" + call(f"runs/{run}/artifacts/output.txt").decode(errors="replace")[-3000:], flush=True)
     if info["status"] != "done":
         raise RuntimeError(f"{info['status']}: {info.get('error')}")
-    return info["summary"], time.monotonic() - begun
+    return info["summary"], seconds
 
 
 def main(setup: Path, pictures: Path) -> int:
@@ -152,6 +154,16 @@ def main(setup: Path, pictures: Path) -> int:
         found = wait(lambda: folder.exists() and [f.name for f in folder.glob("*.so")], 420, 2.0)
         summary, seconds = fly("second")
         return f"{len(found)} libraries; the next flight took {seconds:.1f} s"
+
+    @step("what the doctor says")
+    def _():
+        compiler = next(APP.rglob("ziglang/zig.exe"))
+        said = subprocess.run([APP / "python" / "python.exe", "-m", "ember_sim", "doctor"], env={**os.environ, "CXX": f'"{compiler.as_posix()}" c++'},
+                              capture_output=True, text=True, timeout=900, check=False)
+        print(said.stdout, said.stderr[-3000:], flush=True)
+        line = next(line for line in said.stdout.splitlines() if line.startswith("compiled"))
+        assert "works" in line, line
+        return line.partition(" ")[2].strip()
 
     @step("two hundred flights")
     def _():

@@ -8,11 +8,13 @@ whose client has hung up, because it has a newer one, is dropped.
 
 from __future__ import annotations
 
+import pkgutil
 import threading
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import replace
+from importlib import import_module
 from typing import TYPE_CHECKING, Callable
 
 import numpy as np
@@ -48,15 +50,21 @@ class Previews:
         self._answers: Memo[bytes] = Memo(64)
 
     def get_ready(self) -> None:
-        """Load what flights need, which takes seconds, in the background. A server that is ended meanwhile does not wait for it."""
+        """Load the physics, which takes seconds, in the background. A server that is ended meanwhile does not wait for it."""
         def load() -> None:
             with loading():
                 from ..sim.mission import prepare
+                _load_all_packages()
             with suppress(RuntimeError):  # it has been ended
                 self._thread.submit(prepare)
 
         self._loading = threading.Thread(target=load, daemon=True)
         self._loading.start()
+
+    def wait(self) -> None:
+        """Until the physics is loaded, if somebody has begun with it."""
+        if self._loading:
+            self._loading.join()
 
     def fly(self, mission: MissionSpec, hung_up: Callable[[], bool]) -> "Future[bytes | None]":
         """The flight as an EMB1 message, or None if nobody wants it any more.
@@ -107,6 +115,15 @@ class Previews:
                 if dropped():
                     raise
                 raise TooSlow(f"this flight takes more than {PATIENCE:.0f} s to compute, too long for a preview") from None
+
+
+def _load_all_packages() -> None:
+    """Of this program. While one thread loads a package and another one a module in it, each waits for the other, and Python
+    ends that with an error. Requests are answered in many threads, which load what they need when they first need it."""
+    top = __package__.partition(".")[0]
+    for module in pkgutil.walk_packages(import_module(top).__path__, f"{top}."):
+        if module.ispkg:
+            import_module(module.name)
 
 
 def _is_all_said(mission: MissionSpec) -> bool:

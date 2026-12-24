@@ -15,7 +15,7 @@ from pydantic import BaseModel
 from ...runs import json_safe
 from ...spec.vehicle import GrainMotor, MotorMount
 from ..configs import ConfigError, buildable, validate
-from ..deps import WorkspaceDep
+from ..deps import Physics, WorkspaceDep
 from ..uploads import stored
 from ..workspace import NotFound, Workspace
 
@@ -23,7 +23,7 @@ if TYPE_CHECKING:
     from ...propulsion import MotorData, MotorLibrary, MotorListing
     from ...spec.vehicle import Grain
 
-router = APIRouter(prefix="/motors")
+router = APIRouter(prefix="/motors", dependencies=[Physics])
 
 _COMMON_NAME = re.compile(r"(?i)[A-O]\d+")
 

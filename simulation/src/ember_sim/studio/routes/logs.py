@@ -30,12 +30,12 @@ from pydantic import BaseModel, Field
 from ...core.notes import Note
 from ...runs import json_safe
 from ..configs import buildable
-from ..deps import WorkspaceDep
+from ..deps import Physics, WorkspaceDep
 from ..example_log import ExampleSpec, example_log, simulated
 from ..uploads import stored
 from ..workspace import NotFound, Workspace, modified
 
-router = APIRouter(prefix="/logs")
+router = APIRouter(prefix="/logs", dependencies=[Physics])
 
 _POINTS = 600           # of a signal in a plot
 _BEFORE = 5.0           # s before liftoff that are shown

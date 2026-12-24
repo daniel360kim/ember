@@ -28,7 +28,7 @@ from ...sim.result import Flight
 from ...spec.base import Spec
 from .. import container
 from ..configs import ConfigError
-from ..deps import IndexDep, JobsDep, RunDep, StoreDep, WorkspaceDep
+from ..deps import IndexDep, JobsDep, Physics, RunDep, StoreDep, WorkspaceDep
 from ..ensemble import ensemble
 from ..workspace import Workspace
 
@@ -152,7 +152,7 @@ def list_flow(run: RunDep) -> list[Any]:
     return _read_json(run, "flow.json", [])
 
 
-@router.get("/{run_id}/flow/{n}")
+@router.get("/{run_id}/flow/{n}", dependencies=[Physics])
 def get_flow(run: RunDep, n: int) -> Response:
     from ...aero.solution import FlowSolution
 
