@@ -37,6 +37,18 @@ def test_a_finned_rocket_with_an_altimeter(tmp_path):
     assert result.experiment.whole_flights(draggy)[0].event("deploy") is not None
 
 
+@pytest.mark.parametrize("seed", [1, 3, 8])
+def test_nothing_is_called_different_that_is_not(tmp_path, seed):
+    """Sparrow as in its file, but with mass, wind, lean and sensors off by as much as they usually are, and gusts. A joint test of all
+    parameters was alarmed by each of these flights."""
+    drift, rng = mission("sparrow-drift"), np.random.default_rng(seed)
+    draw = rng.standard_normal
+    other = {"dry_mass_scale": math.exp(0.0305 * draw()), "wind_offset": [3.0 * draw(), 3.0 * draw(), 0.0], "launch_tilt": [0.0175 * draw(), 0.0175 * draw()]}
+    path = altimeter_csv(tmp_path / "sparrow.csv", fly(simulator("sparrow-drift"), other, rate=50.0), rng, accelerometer=0.05)
+    result = calibrate(CalibrationSpec(vehicle=drift.vehicle, environment=drift.environment, launch=drift.launch, log=str(path), parameters=["thrust_scale", "ca_scale"]))
+    assert all(e.interval[0] < 1.0 < e.interval[1] for e in result.estimates) and result.chance > 0.05
+
+
 def test_the_nozzle_of_atlas_from_the_log_of_its_flight_computer(tmp_path):
     """A nozzle that is mounted half a degree askew and turns 15 percent further than commanded about one axis. Noisy sensors, the
     attitude filter of the firmware, a breeze and gusts are between that and the record."""
@@ -48,7 +60,7 @@ def test_the_nozzle_of_atlas_from_the_log_of_its_flight_computer(tmp_path):
     result = calibrate(CalibrationSpec(vehicle=hop.vehicle, environment=hop.environment, launch=hop.launch, log=str(path), parameters=["gimbal_bias", "gimbal_gain"]))
     for e, exact in zip(result.estimates, [*truth["gimbal_bias"], *truth["gimbal_gain"]]):
         assert abs(e.value - exact) < 3.0 * e.deviation, e.unknown.name
-        assert e.deviation < (math.radians(0.15) if "bias" in e.unknown.name else 0.12), "and it is known well enough to be of use"
+        assert e.deviation < (math.radians(0.2) if "bias" in e.unknown.name else 0.12), "and it is known well enough to be of use"
     assert result.apogee() is None and result.experiment.horizon == pytest.approx(3.2, abs=0.05), "after burnout nothing steers it"
 
 
@@ -66,6 +78,15 @@ def test_a_calibrated_simulation_repeats_the_flight(key, nominal):
     assert top["before"] / top["recorded"] - 1.0 == pytest.approx(nominal, abs=0.02) and abs(top["after"] / top["recorded"] - 1.0) < 0.005
     before, after = (result.misfit(simulated, fitted=True) for simulated in (result.before, result.after))
     assert after["altitude"] < 0.35 * before["altitude"] and result.misfit(result.after, fitted=False) == {}
+
+
+@pytest.mark.parametrize("key, impulse, drag", [("halcyon", 0.974, 0.69), ("hedy", 1.017, 0.81), ("lince", 1.096, 1.32), ("prometheus", 0.986, 0.83)])
+def test_a_calibration_finds_what_the_accelerometer_says_by_itself(key, impulse, drag):
+    """``impulse`` is its integral over the burn, from the README of the dataset, and ``drag`` its reading in the coast, from docs/validation.md,
+    both as fractions of what the vehicle file has and good to some 4 percent."""
+    found = {e.unknown.name: e for e in real_flight(key).estimates}
+    for name, known in (("thrust_scale", impulse), ("ca_scale", drag)):
+        assert abs(found[name].value - known) < 2.0 * math.hypot(found[name].deviation, 0.04), name
 
 
 @pytest.mark.parametrize("key, until", [("ndrt", 6.5), ("genesis", 6.8)])

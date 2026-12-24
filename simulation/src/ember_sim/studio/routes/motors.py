@@ -33,6 +33,9 @@ _listings: dict[str, "MotorListing"] = {}
 #: Points across a drawn grain section
 _SECTION = 81
 
+#: Bytes of a motor file. Those in the library have 550 on average, so this has room for every motor there is.
+_LARGEST_FILE = 10_000_000
+
 
 class MotorBody(BaseModel):
     motor: Any
@@ -67,7 +70,7 @@ def list_motors(workspace: WorkspaceDep, q: str = "", diameter: float | None = N
 def import_motors(file: UploadFile, workspace: WorkspaceDep) -> list[dict[str, Any]]:
     from ...propulsion import load_motor_file
 
-    with stored(file, (".eng", ".rse", ".csv")) as path:
+    with stored(file, (".eng", ".rse", ".csv"), limit=_LARGEST_FILE) as path:
         with buildable():
             motors = load_motor_file(path)
         workspace.add_motor_file(path)

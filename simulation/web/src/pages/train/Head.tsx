@@ -6,7 +6,6 @@ import { resultOf, type Training } from "../../domain/training";
 import { isActive } from "../../state/runs";
 import { Button, FlyIcon, IconButton, Menu, MoreIcon, PlayIcon, RunsIcon, SlidersIcon, StopIcon, TrainIcon, TrashIcon, type MenuEntry } from "../../ui";
 import { deleteTraining, flyPolicy, resumeTraining, stopTraining } from "./actions";
-import { hasBudgetLeft } from "./data";
 import { startFrom, usePage, withoutVehicle } from "./page";
 import styles from "./train.module.css";
 
@@ -15,7 +14,7 @@ export function Head({ info, training }: { info: RunInfo; training: Training }) 
   const result = resultOf(info);
   const [busy, setBusy] = useState(false);
   const active = isActive(info);
-  const unfinished = (info.status === "stopped" || info.status === "failed") && result.best !== undefined && hasBudgetLeft(training, result);
+  const unfinished = (info.status === "stopped" || info.status === "failed") && result.best !== undefined;
   const settings = (from: string | null) => {
     const { init_from: before, ...own } = withoutVehicle(training);
     startFrom({ preset: null, name: info.name, training: { ...own, init_from: from ?? before, name: "" } });

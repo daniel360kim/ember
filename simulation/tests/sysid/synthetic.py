@@ -120,10 +120,10 @@ def flight_computer_readings(flight: Flight, rng: np.random.Generator, *, gyro_b
 
 def sd_log(readings: dict[str, np.ndarray]) -> bytes:
     """The readings as records of sd_logger.h."""
-    from ember_sim.sysid.ember_records import _SD_RECORD
+    from ember_sim.sysid.ember_records import SD_RECORD
 
     n = len(readings["time"])
-    records = np.zeros(n, _SD_RECORD)
+    records = np.zeros(n, SD_RECORD)
     records["magic"], records["seq"] = 0x4C45, np.arange(n) % 65536
     records["t_us"] = np.round((readings["time"] + 60.0) * 1e6)
     records["accel"] = np.round(readings["accel"] / (0.488e-3 * G0))

@@ -7,12 +7,13 @@ z = 0. Every station below is a body-frame z in that assembled stack.
 from __future__ import annotations
 
 import itertools
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from hashlib import file_digest
 from pathlib import Path
 from threading import Lock
-from typing import TYPE_CHECKING, Iterable, NamedTuple, Sequence
+from typing import TYPE_CHECKING, Callable, Iterable, Iterator, NamedTuple, Sequence
 
 import numpy as np
 
@@ -337,7 +338,25 @@ class _CadSource:
     folder: Path = field(compare=False)
 
 
+def _read_here(model: CadModel, folder: Path) -> CadResult:
+    from ..cad import cad_geometry  # loads a geometry kernel
+
+    return cad_geometry(model, base_dir=folder)
+
+
 _reading_cad = Lock()
+_reader: Callable[[CadModel, Path], CadResult] = _read_here
+
+
+@contextmanager
+def cad_read_by(reader: Callable[[CadModel, Path], CadResult]) -> Iterator[None]:
+    """Let somebody else do the work of ``cad.cad_geometry`` in this program for a while: a file can take down whoever reads it."""
+    global _reader
+    before, _reader = _reader, reader
+    try:
+        yield
+    finally:
+        _reader = before
 
 
 def read_cad(model: CadModel, base_dir: Path | None = None) -> CadResult:
@@ -353,14 +372,19 @@ def read_cad(model: CadModel, base_dir: Path | None = None) -> CadResult:
             content = file_digest(f, "sha256").digest()
     source = _CadSource(model.model_copy(update={"file": path.name}).model_dump_json(), content, path.parent)
     with _reading_cad:
-        return _read_cad(source)
+        result = _read_cad(source)
+    if isinstance(result, str):
+        raise ValueError(result)
+    return result
 
 
 @lru_cache(maxsize=4)
-def _read_cad(source: _CadSource) -> CadResult:
-    from ..cad import cad_geometry  # loads a geometry kernel
-
-    return cad_geometry(CadModel.model_validate_json(source.model), base_dir=source.folder)
+def _read_cad(source: _CadSource) -> CadResult | str:
+    """What is in the file, or what is wrong with it. To find that out can take minutes, too, so it is also remembered."""
+    try:
+        return _reader(CadModel.model_validate_json(source.model), source.folder)
+    except ValueError as e:
+        return str(e)
 
 
 def _segment(c: BodyComponent, name: str, z: np.ndarray, r: np.ndarray) -> BodySegment:

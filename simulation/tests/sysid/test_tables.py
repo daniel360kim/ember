@@ -60,7 +60,7 @@ def test_an_altitude_without_unit_is_checked_against_the_pressure(tmp_path):
     metres = guess_columns(read_table(write(tmp_path, "time,altitude,pressure\n" + rows(1.0))))
     feet = guess_columns(read_table(write(tmp_path, "time,altitude,pressure\n" + rows(0.3048))))
     assert metres.columns == feet.columns == {"time": "time", "altitude": "altitude"}, "the pressure says the same as the altitude"
-    assert metres.scales == {} and feet.scales == {"altitude": 0.3048} and any("feet" in note for note in feet.notes)
+    assert metres.scales == {} and feet.scales == {"altitude": 0.3048} and any("feet" in note.text for note in feet.notes)
 
 
 @pytest.mark.parametrize("text", [

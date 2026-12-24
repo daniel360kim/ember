@@ -20,6 +20,7 @@ from pathlib import Path
 import numpy as np
 
 from ..core.constants import G0, P_SL
+from ..core.notes import Note
 from .quantities import CLOCK, QUANTITIES, NotALog
 
 _SEPARATORS = (",", ";", "\t", " ")     # the last one stands for any white space
@@ -196,7 +197,7 @@ _FROM_SATELLITES = re.compile(r"\b(sat\w*|nsat|horzv|hdop|pdop|fix)\b")
 class Guess:
     columns: dict[str, str] = field(default_factory=dict)       # quantity to title, as in CalibrationSpec.columns
     scales: dict[str, float] = field(default_factory=dict)      # quantity to factor, those that are not 1
-    notes: list[str] = field(default_factory=list)              # what was assumed without a hint in the file
+    notes: list[Note] = field(default_factory=list)             # what was assumed without a hint in the file
 
 
 def guess_columns(table: Table) -> Guess:
@@ -209,10 +210,10 @@ def guess_columns(table: Table) -> Guess:
         found = {name: place for name, place in found.items() if name not in ("pressure", "vertical_speed")}
     guess = Guess()
     if not found:
-        guess.notes.append("no column has a title that says what it is")
+        guess.notes.append(Note("titles", "no column has a title that says what it is"))
         return guess
     if not clocks:
-        guess.notes.append("no column looks like a clock")
+        guess.notes.append(Note("clock", "no column looks like a clock"))
         return guess
     clock_of = {name: max((c for c in clocks if c < k), default=clocks[0]) for name, (k, _) in found.items()}
     main = clock_of.get("altitude", next(iter(clock_of.values())))
@@ -220,7 +221,7 @@ def guess_columns(table: Table) -> Guess:
     for name, (k, sign) in chosen.items():
         guess.columns[name] = table.titles[k]
         if name == "altitude" and in_feet:
-            guess.notes.append(f"{table.titles[k]!r} has no unit; next to the pressure in the same table it must be in feet")
+            guess.notes.append(Note("unit", f"{table.titles[k]!r} has no unit; next to the pressure in the same table it must be in feet"))
             scale = FOOT
         else:
             scale = sign * _scale(name, table, k, guess.notes)
@@ -271,7 +272,7 @@ def _match(table: Table, names: dict[int, str]) -> dict[str, tuple[int, float]]:
     return found
 
 
-def _scale(name: str, table: Table, k: int, notes: list[str]) -> float:
+def _scale(name: str, table: Table, k: int, notes: list[Note]) -> float:
     title, values = table.titles[k], table.values[:, k]
     if (known := scale_from_title(name, title)) is not None:
         return known
@@ -279,7 +280,7 @@ def _scale(name: str, table: Table, k: int, notes: list[str]) -> float:
     if unit is None:
         return 1.0
     dimension = QUANTITIES["time" if name.startswith(CLOCK) else name].unit
-    notes.append(f"{title!r} has no unit and is taken to be in {unit}")
+    notes.append(Note("unit", f"{title!r} has no unit and is taken to be in {unit}"))
     return UNITS[dimension][_plain(unit)]
 
 

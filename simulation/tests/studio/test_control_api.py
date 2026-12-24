@@ -143,6 +143,8 @@ def test_a_flight_without_a_run(client, workspace, atlas, monkeypatch):
         tilt = np.degrees(channels["tilt"])
         assert tilt[0] == pytest.approx(3.0, abs=0.01) and tilt[-1] < 3.0 and math.isfinite(tilt.sum())
     assert not np.allclose(flown["pid"][1]["tilt"], flown["lqr"][1]["tilt"], atol=1e-3)
+    weak = client.post("/api/control/try", json={**mission, "controller": {"type": "pid"}, "dispersions": {"parameters": {"thrust_scale": {"distribution": "fixed", "low": 0.9}}}})
+    assert container.decode(weak.content)[0]["summary"]["max_speed"] < 0.9 * flown["pid"][0]["summary"]["max_speed"], "a rocket that was calibrated"
     assert client.get("/api/runs").json() == []
 
 

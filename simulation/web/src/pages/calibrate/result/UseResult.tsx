@@ -3,11 +3,13 @@ import { api } from "../../../api/client";
 import type { VehicleSpec } from "../../../api/specs";
 import type { RunInfo } from "../../../api/types";
 import { href, navigate } from "../../../app/router";
+import { isSteered } from "../../../domain/controllers";
 import { setIn } from "../../../lib/path";
 import { useParameters } from "../../../state/catalog";
 import { useRun } from "../../../state/runs";
 import { useVehicle, vehicle } from "../../../state/vehicle";
 import { Button, CheckIcon, Dialog, tip, toast, useCommands } from "../../../ui";
+import { usePage as useControl } from "../../control/page";
 import { startFrom, useSetup as useFlight } from "../../fly/page";
 import styles from "../calibrate.module.css";
 import { useCalibration, type Calibration, type CalibrationConfig, type ParameterEstimate } from "../calibration";
@@ -63,6 +65,11 @@ function Ways({ run, result, onClose }: { run: RunInfo; result: Calibration; onC
         <Way title="See what is still uncertain" action={<Button disabled={!ready} onClick={() => fly(true)}>Vary around them</Button>}>
           A batch of flights that vary around these values by as much as this log leaves open, and by the usual spreads in everything else.
         </Way>
+        {isSteered(draft) && (
+          <Way title="Try a controller on it" action={<Button onClick={() => (useControl.setState({ calibration: run.id }), navigate("control", [], { view: "try" }))}>Open the quick flights</Button>}>
+            The quick flights of the Control page are corrected in the same way. The gains there were made for the rocket in the file, and here you see what they do to this one.
+          </Way>
+        )}
         {motor.length > 0 && (
           <Way title="Change the motor in the vehicle" action={<ChangeMotor draft={draft} estimates={motor} onDone={onClose} />}>
             The motor of {draft.name} becomes a thrust curve with {inShort(motor)}. That is true of this one motor; the next one may be different. Do not correct the thrust of flights as well, or it counts twice.

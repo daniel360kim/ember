@@ -304,6 +304,10 @@
   border-bottom: 1px solid var(--border-soft);
 }
 
+.kick[data-rockets] {
+  grid-template-columns: minmax(96px, 176px) repeat(5, minmax(56px, 112px)) minmax(56px, 1fr);
+}
+
 .kickState {
   align-self: end;
   padding-bottom: 3px;

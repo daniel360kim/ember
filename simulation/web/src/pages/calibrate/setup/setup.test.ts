@@ -35,7 +35,8 @@ test("a calibration can be set up again from its configuration", () => {
 test("why a calibration cannot start", () => {
   const log = { problem: null } as LogReading;
   expect(problemOf(null, [])).toContain("Open a flight log");
-  expect(problemOf({ ...log, problem: "no launch found" }, ["thrust_scale"])).toContain("cannot be read");
+  expect(problemOf({ ...log, problem: { key: "columns", text: "which column is the time?" } }, ["thrust_scale"])).toContain("cannot be read");
+  expect(problemOf({ ...log, problem: { key: "launch", text: "no launch found" } }, ["thrust_scale"])).toContain("Set when the rocket left");
   expect(problemOf(log, [])).toContain("Choose something");
   expect(problemOf(log, ["thrust_scale"])).toBeNull();
 });

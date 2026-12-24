@@ -92,8 +92,8 @@ def test_what_a_study_cannot_see_is_said(sparrow):
     document = sparrow.model_dump(mode="json", by_alias=True)
     document["stages"][0]["measured"] = {"mass": 0.1, "cg": [0, 0, 0.3]}
     notes = Bench(study_of(VehicleSpec.model_validate(document), {SPAN: (0.03, 0.1)}, objective="minimize_mass")).remarks()
-    assert len(notes) == 1 and "the mass of 'sustainer' is the measured one" in notes[0]
-    assert "ideal autopilot" in Bench(study_of(VehicleSpec.from_yaml(CONFIGS / "vehicles" / "atlas.yaml"), {TUBE: (0.7, 0.9)})).remarks()[0]
+    assert [note.key for note in notes] == ["fixed"] and "the mass of 'sustainer' is the measured one" in notes[0].text
+    assert [note.key for note in Bench(study_of(VehicleSpec.from_yaml(CONFIGS / "vehicles" / "atlas.yaml"), {TUBE: (0.7, 0.9)})).remarks()] == ["autopilot"]
 
 
 # --- what comes out -------------------------------------------------------------------------
@@ -111,7 +111,7 @@ def test_the_lightest_rocket_by_hand(sparrow):
     diameter, density = sparrow.stages[0].body[1].diameter, 680.0
     gram_per_metre = np.pi * (diameter - thickness) * thickness * density
     assert study.slopes["mass"][0] == pytest.approx(gram_per_metre, rel=0.02) and study.prices()[0] == pytest.approx(gram_per_metre, rel=0.02)
-    assert any("tube wall thickness ended at the lower end of its range, 0.4 mm" in note for note in study.notes())
+    assert any(note.key == "edge" and "tube wall thickness ended at the lower end of its range, 0.4 mm" in note.text for note in study.notes())
 
 
 @pytest.fixture
@@ -135,7 +135,7 @@ BOUNDS, STABLE, BEST_SPAN = {SPAN: (0.02, 0.10), SWEEP: (0.0, 0.05)}, [{"metric"
 
 def test_the_best_design_and_the_price_of_a_limit(sparrow, formula):
     study = optimize(study_of(sparrow, BOUNDS, constraints=STABLE))
-    assert study.best.values == pytest.approx((BEST_SPAN, 0.05), abs=1e-5) and study.usable(study.best) and study.finished == "nothing better is to be found"
+    assert study.best.values == pytest.approx((BEST_SPAN, 0.05), abs=1e-5) and study.usable(study.best) and study.finished == "settled"
     assert study.designs[0].values == (0.06, 0.045) and study.designs[0].iteration == 0
     report = study.report()
     assert report["designs"][report["best"]]["metrics"]["apogee"] == pytest.approx(700 - 4000 * BEST_SPAN, abs=0.05)
@@ -143,7 +143,7 @@ def test_the_best_design_and_the_price_of_a_limit(sparrow, formula):
     assert report["limits"] == [{"metric": "min_stability", "low": 1.5, "price": pytest.approx(4000 / 21.5, rel=1e-3)}], "metres of apogee for one calibre"
     looser = optimize(study_of(sparrow, BOUNDS, constraints=[{"metric": "min_stability", "low": 1.4}]))
     assert looser.best.metrics["apogee"] - study.best.metrics["apogee"] == pytest.approx(0.1 * 4000 / 21.5, abs=0.1)
-    assert any("were out of the question, most of them because of this: fins of" in note for note in study.notes())
+    assert any(note.key == "problems" and "most of them because of this: fins of" in note.text for note in study.notes())
     # Along the front more stability is only to be had for less apogee.
     front = [study.designs[k].metrics for k in report["front"]]
     order = np.argsort([m["min_stability"] for m in front])
@@ -152,14 +152,14 @@ def test_the_best_design_and_the_price_of_a_limit(sparrow, formula):
 
 def test_a_target_is_met_and_then_the_search_stops(sparrow, formula):
     study = optimize(study_of(sparrow, BOUNDS, objective="target_apogee", target=450.0, constraints=STABLE))
-    assert study.best.metrics["apogee"] == pytest.approx(450.0, abs=0.05) and study.usable(study.best) and study.finished == "the target is met"
+    assert study.best.metrics["apogee"] == pytest.approx(450.0, abs=0.05) and study.usable(study.best) and study.finished == "target"
     assert np.isnan(study.prices()).all(), "a target that is met has no price"
 
 
 def test_limits_that_cannot_be_kept(sparrow, formula):
     study = optimize(study_of(sparrow, BOUNDS, constraints=[{"metric": "min_stability", "low": 5.0}]))
     assert not study.usable(study.best) and study.best.values[0] == pytest.approx(0.09, abs=0.004) and study.best.values[1] == pytest.approx(0.05, abs=1e-3)
-    assert any("no design keeps all limits. In the closest one min_stability is 2." in note for note in study.notes())
+    assert any(note.key == "limits" and "In the closest one min_stability is 2." in note.text for note in study.notes())
 
 
 def test_the_job_leaves_its_results_in_the_run(sparrow, formula, tmp_path):

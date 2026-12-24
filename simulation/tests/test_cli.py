@@ -2,6 +2,7 @@ import json
 import math
 import os
 import platform
+import re
 import signal
 import subprocess
 import sys
@@ -13,6 +14,7 @@ import yaml
 
 from ember_sim import cli, jobs
 from ember_sim.runs import RunStore
+from ember_sim.studio import tools
 
 TESTS = Path(__file__).parent
 VEHICLE = {
@@ -217,11 +219,12 @@ def store(folder):
 
 def test_runs_list_and_show(ember, store):
     assert "no runs in" in ember("runs", "list")[1]
-    hop, policy = store.create("flight", "Hop", {}), store.create("train", "Policy", {})
+    hop, policy = store.create("flight", "Hop", {"vehicle": {"name": "Atlas"}}), store.create("train", "Policy", {})
     hop.message("off we go")
     hop.finish({"apogee": 120.5})
     out = ember("runs", "list")[1].splitlines()
-    assert len(out) == 3 and out[0].split() == ["id", "kind", "name", "status", "progress", "created"]
+    assert len(out) == 3 and out[0].split() == ["id", "kind", "name", "vehicle", "status", "progress", "created"]
+    assert out[2].split()[1:5] == ["flight", "Hop", "Atlas", "done"]
     assert ember("runs", "list", "--kind", "train")[1].count("\n") == 2 and ember("runs", "list", "-n", "1")[1].count("\n") == 2
 
     code, out, _ = ember("runs", "show", hop.id[-4:])  # the random end of an id is enough
@@ -290,9 +293,21 @@ def test_vehicle_import_and_export(ember, folder):
 # --- the rest --------------------------------------------------------------------------------
 
 
-def test_doctor(ember):
+def test_doctor(ember, monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    monkeypatch.setenv("CXX", f'"{Path(sys.executable).as_posix()}" --no-such-option')
     code, out, _ = ember("doctor")
-    assert code == 0 and sys.executable in out and "torch" in out and "gymnasium" in out
+    assert code == 0 and sys.executable in out and "torch" in out and "gymnasium" in out and "flights and trainings many times faster" in out
+    assert "compiled   does not work: " in out and " failed: " in out, "a compiler that does not compile"
+    monkeypatch.setenv("CXX", "")
+    monkeypatch.setenv("PATH", str(tmp_path))
+    out = ember("doctor")[1]
+    assert "compiled" not in out and "missing; install g++ or clang++" in out
+
+
+@pytest.mark.slow
+def test_native_code_pays():
+    assert (said := re.fullmatch(r"works, and makes the flight of an example rocket (.*) times as fast", tools.native_code())) and float(said[1]) > 2.0
 
 
 def test_without_a_command_the_choices_are_shown(ember):

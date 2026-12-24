@@ -32,12 +32,9 @@ measures were fixed beforehand.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import math
 import re
 import tempfile
-import xml.etree.ElementTree as ET
-import zipfile
 from dataclasses import dataclass, field, replace
 from functools import partial
 from importlib.util import find_spec
@@ -56,7 +53,7 @@ from ..dynamics.compiled import CompiledPlant
 from ..environment import build_environment, profile_table
 from ..geometry.build import build_geometry
 from ..io.ork_write import save_ork
-from ..propulsion import MotorData, resolve_motor
+from ..propulsion import resolve_motor
 from ..sim.assemble import build_loop
 from ..sim.flight import FlightSimulator
 from ..sim.result import Flight
@@ -337,52 +334,15 @@ def ask_openrocket(cases: Sequence[FlightCase], openrocket: OpenRocket, *, bare:
 
 
 def write_design(case: FlightCase, path: Path, *, bare: bool = False) -> list[str]:
-    """The case as an OpenRocket design that brings its motor along. Returns what gets lost, a sentence each.
+    """The case as an OpenRocket design. Returns what gets lost, a sentence each.
 
-    If ``bare``, OpenRocket is not told the size of the nozzle and leaves out what depends on it.
+    If ``bare``, the nozzle is next to nothing, and so is all that depends on it.
     """
-    spec = case.vehicle.model_copy(deep=True)
-    mount = spec.stages[0].motors[0]
-    motor = resolve_motor(mount.motor)
-    mount.nozzle_exit_diameter = None if bare else motor.exit_diameter
-    lost = save_ork(spec, path, environment=case.environment, launch=case.launch)
-    _embed(motor, path)
-    return [sentence for sentence in lost if "takes the thrust curve" not in sentence]
-
-
-def _embed(motor: MotorData, path: Path) -> None:
-    """Put the thrust curve into the design, where OpenRocket looks for a motor that its own database lacks.
-
-    It goes by a checksum of the curve, counted in milliseconds, tenths of a gram, millimetres and
-    millinewtons, so the curve is rounded to these.
-    """
-    time, first = np.unique(np.round(motor.time, 3), return_index=True)
-    thrust, left = np.round(motor.thrust[first], 3), motor.prop_mass[first]
-    mass = np.round(motor.case_mass + left, 4)
-    moment = motor.case_mass * motor.case_cg + left * motor.prop_cg[first]
-    from_front = np.round(motor.length - np.divide(moment, mass, out=np.full(len(mass), motor.case_cg), where=mass > 0.0), 3)
-
-    checksum = hashlib.md5()
-    for kind, scale, values in ((0, 1e3, time), (2, 1e4, mass), (4, 1e3, from_front), (5, 1e3, thrust)):
-        checksum.update(np.array([kind, len(values), *np.round(values * scale)], ">i4").tobytes())
-    key = checksum.hexdigest()
-
-    database = ET.Element("engine-database")
-    engine = ET.SubElement(ET.SubElement(database, "engine-list"), "engine", {
-        "mfg": motor.manufacturer, "code": motor.designation, "dia": f"{motor.diameter * 1e3:g}", "len": f"{motor.length * 1e3:g}",
-        "initWt": f"{motor.total_mass * 1e3:.4f}", "propWt": f"{motor.propellant_mass * 1e3:.4f}", "Type": "unknown", "delays": "P",
-        "auto-calc-mass": "0", "auto-calc-cg": "0"})
-    data = ET.SubElement(engine, "data")
-    for t, f, m, cg in zip(time, thrust, mass, from_front):
-        ET.SubElement(data, "eng-data", t=f"{t:.3f}", f=f"{f:.3f}", m=f"{m * 1e3:.1f}", cg=f"{cg * 1e3:.0f}")
-
-    with zipfile.ZipFile(path) as z:
-        design = ET.fromstring(z.read("rocket.ork"))
-    for mounted in design.iter("motor"):
-        ET.SubElement(mounted, "digest").text = key
-    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("rocket.ork", ET.tostring(design, encoding="utf-8", xml_declaration=True))
-        z.writestr(f"thrustcurves/{key}.rse", ET.tostring(database, encoding="utf-8", xml_declaration=True))
+    spec = case.vehicle
+    if bare:
+        spec = spec.model_copy(deep=True)
+        spec.stages[0].motors[0].nozzle_exit_diameter = 1e-6
+    return save_ork(spec, path, environment=case.environment, launch=case.launch)
 
 
 # --- drag curves and surfaces ---------------------------------------------------------------------
@@ -751,7 +711,7 @@ def _rocketpy_coefficients(t: Tunnel | Steep) -> Coefficients:
     g = built.geometry
     rocket = rocketpy.Rocket(radius=0.5 * g.ref_diameter, mass=1.0, inertia=(1.0, 1.0, 1.0), power_off_drag=0.0, power_on_drag=0.0,
                              center_of_mass_without_motor=0.0, coordinate_system_orientation="tail_to_nose")
-    rocketpy_oracle._add_surfaces(rocket, stages[0], built)      # as for its flights
+    rocketpy_oracle.add_surfaces(rocket, stages[0], built)      # as for its flights
     slope, station = (np.array([float(f(m)) for m in np.atleast_1d(t.mach)]) for f in (rocket.total_lift_coeff_der, rocket.cp_position))
     return {"slope": slope, "centre": (g.length - station) / g.ref_diameter}
 

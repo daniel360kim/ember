@@ -82,6 +82,15 @@ def test_a_preview_is_the_first_flight_of_a_run(client, workspace, mission):
     assert not (workspace.root / "runs").exists(), "nothing is written"
 
 
+def test_what_is_known_of_the_rocket_counts_in_its_preview(client, mission):
+    """A correction applies to every flight of a batch, the nominal one included. What only varies does not."""
+    corrected = {**mission, "dispersions": {"parameters": {"thrust_scale": {"distribution": "fixed", "low": 1.1}, "ca_scale": {"low": 0.5, "high": 1.5}}}}
+    header, _ = fly(client, {**corrected, "flights": 20})
+    assert header["summary"]["apogee"] == run_mission(MissionSpec.model_validate({**corrected, "flights": 1})).nominal.summary["apogee"]
+    assert header["summary"]["apogee"] > 1.1 * fly(client, mission)[0]["summary"]["apogee"]
+    assert header["parameters"] == {"thrust_scale": 1.1}
+
+
 def test_long_flights_are_thinned_but_keep_their_events(client, mission, monkeypatch):
     monkeypatch.setattr(preview, "SAMPLES", 10)
     header, arrays = fly(client, mission)

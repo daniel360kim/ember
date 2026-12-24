@@ -36,6 +36,11 @@ class DispersionSpec(Spec):
                 raise ValueError(f"unknown episode parameter {name!r}; known: {', '.join(PARAM_INDEX)}")
         return v
 
+    @property
+    def corrections(self) -> "DispersionSpec":
+        """What holds for every flight, the nominal one included."""
+        return DispersionSpec(parameters={name: d for name, d in self.parameters.items() if self.enabled and d.distribution == "fixed"})
+
     @classmethod
     def typical(cls, *groups: str) -> "DispersionSpec":
         """Uniform over the suggested spread of every parameter (optionally only some groups)."""

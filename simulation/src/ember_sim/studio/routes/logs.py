@@ -9,8 +9,9 @@ The id of a log is its file name with the suffix. Every answer about one is
     signals         by quantity {label, unit, display_unit, display_scale, group, source, rate, noise, time, value}, in SI units and
                     thinned out for a plot, the way down more than the climb, from shortly before liftoff on; time is that of the log
     liftoff, apogee {time, uncertainty, method}, and the time of the highest point; null if there is no launch in it
-    notes           what was assumed on the way
-    problem         why there are no signals, null if there are
+    notes           what was assumed on the way, [{key, text}]
+    problem         {key, text}, why nobody can calibrate with it yet, null if one can. "launch": there are signals, all of them and as the
+                    instruments show them, but no launch in them. "columns": the titles do not say what is what. Else "other"
     quantities      what a column can be assigned to, {name: {label, unit, group}}
     simulated       {vehicle, parameters} of a log that ``example_log`` has made, null for any other: the episode parameters that a
                     calibration should find
@@ -20,12 +21,13 @@ from __future__ import annotations
 
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 
 import numpy as np
 from fastapi import APIRouter, UploadFile
 from pydantic import BaseModel, Field
 
+from ...core.notes import Note
 from ...runs import json_safe
 from ..configs import buildable
 from ..deps import WorkspaceDep
@@ -110,7 +112,7 @@ def _relative(path: Path, workspace: Workspace) -> str:
 def _describe(path: Path, how: Reading) -> dict[str, Any]:
     """Raises NotALog if there is no way to read the file. A log without a launch, or with wrong columns, is described as far as possible."""
     from ...sysid import flightlog
-    from ...sysid.quantities import QUANTITIES, NotALog
+    from ...sysid.quantities import QUANTITIES, NoLaunch, NotALog, UnclearColumns
     from ...sysid.tables import guess_columns, read_table
 
     quantities = {name: {"label": q.label, "unit": q.unit, "group": q.group} for name, q in QUANTITIES.items()}
@@ -119,18 +121,27 @@ def _describe(path: Path, how: Reading) -> dict[str, Any]:
     if not flightlog.is_recording(path):
         table = read_table(path)
         guess = guess_columns(table)
-        answer.update(columns=table.titles, preview=table.preview, guesses=guess.columns, scales=guess.scales, notes=guess.notes)
+        answer.update(columns=table.titles, preview=table.preview, guesses=guess.columns, scales=guess.scales, notes=_plain(guess.notes))
     try:
-        log = flightlog.read_log(path, how.columns, how.scales, how.time_offset)
+        log = flightlog.read_signals(path, how.columns, how.scales)
     except NotALog:
         raise
     except ValueError as e:
-        return {**answer, "problem": str(e)}
-    apogee = flightlog.apogee_time(log.signals)
-    climbed = log.liftoff.time + _CLIMB * (apogee - log.liftoff.time)
-    signals = {name: _signal(s.between(log.liftoff.time - _BEFORE, np.inf), name, climbed) for name, s in log.signals.items()}
-    return json_safe({**answer, "columns": answer["columns"] or list(log.signals), "signals": signals, "liftoff": asdict(log.liftoff),
-                      "apogee": apogee, "notes": log.notes})
+        return {**answer, "problem": asdict(Note("columns" if isinstance(e, UnclearColumns) else "other", str(e)))}
+    begin, climbed = -np.inf, np.inf
+    try:
+        flightlog.count_from_liftoff(log, how.time_offset)
+        liftoff, apogee = log.liftoff.time, flightlog.apogee_time(log.signals)
+        begin, climbed = liftoff - _BEFORE, liftoff + _CLIMB * (apogee - liftoff)
+        answer.update(liftoff=asdict(log.liftoff), apogee=apogee)
+    except NoLaunch as e:
+        answer.update(problem=asdict(Note("launch", str(e))))
+    signals = {name: _signal(s.between(begin, np.inf), name, climbed) for name, s in log.signals.items()}
+    return json_safe({**answer, "columns": answer["columns"] or list(log.signals), "signals": signals, "notes": _plain(log.notes)})
+
+
+def _plain(notes: Sequence[Note]) -> list[dict[str, str]]:
+    return [asdict(note) for note in notes]
 
 
 def _signal(signal: Any, name: str, climbed: float) -> dict[str, Any]:

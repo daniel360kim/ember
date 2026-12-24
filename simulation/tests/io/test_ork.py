@@ -326,6 +326,22 @@ def test_embedded_thrust_curve_and_library_name(load):
         load(stage, configuration="medium")
 
 
+@pytest.mark.parametrize("cg, found", [
+    # mm from the front, of the loaded, the half burnt and the empty motor
+    ((86.7, 84, 80), {"case_cg": 0.12, "propellant_offset": 0.1, "propellant_length": 0.2, "burn": "core"}),
+    ((60, 64, 80), {"case_cg": 0.12, "propellant_offset": 0.18, "propellant_length": 0.04, "burn": "core"}),
+    ((86.7, 70, 80), {"case_cg": 0.12, "propellant_offset": 0.1, "propellant_length": 0.2, "burn": "end"}),
+    ((100, 100, 100), {"case_cg": None, "propellant_offset": None, "propellant_length": None, "burn": "core"}), (("", "", ""), {"case_cg": None, "burn": "core"}),
+])
+def test_the_balance_of_an_embedded_motor(load, cg, found):
+    """A case of 100 g and 50 g of propellant."""
+    rse = '<engine-database><engine-list><engine mfg="Acme" code="H100" dia="38" len="200" initWt="150" propWt="50" auto-calc-mass="0" auto-calc-cg="0"><data>'
+    rse += "".join(f'<eng-data t="{t}" f="{f}" m="{m}" cg="{z}"/>' for t, f, m, z in zip((0, 1, 2), (0, 100, 0), (150, 125, 100), cg)) + "</data></engine></engine-list></engine-database>"
+    inner = comp("innertube", at("bottom", 0.0), mount(motor()), name="Mount", length=0.2, outerradius=0.02, thickness=0.001)
+    curve = load(nose() + tube(inner), curves={"0ab1": rse}).stages[0].motors[0].motor
+    assert {name: getattr(curve, name) for name in found} == {name: value if value is None or isinstance(value, str) else pytest.approx(value, abs=5e-4) for name, value in found.items()}
+
+
 def test_configurations_are_labelled_by_their_motors(load):
     """The label OpenRocket shows: stages by ";", counts of clusters and pods, P for plugged."""
     cluster = comp("innertube", mount(motor(delay="none"), motor("bbb", delay="3.5", designation="C6")), name="Cluster", length=0.1, outerradius=0.01,
@@ -609,7 +625,8 @@ def test_designs_that_multiply_are_refused(load):
         nested = comp("innertube", name=f"T{i}", length=0.01, outerradius=0.001, thickness=0.0001, clusterconfiguration="6-star", inside=nested)
     with pytest.raises(OrkError, match="parts"):
         load(nose() + tube(nested))
-    for xml in ("<x>" * 1000 + "</x>" * 1000, "<x/>" * 50_000):
+    tag = lambda attributes: "<x " + " ".join(f'a{k}=""' for k in range(attributes)) + "/>"  # noqa: E731
+    for xml in ("<x>" * 1000 + "</x>" * 1000, "<x/>" * 100_000, tag(100_000), tag(600_000)):
         with pytest.raises(OrkError, match="more elements or deeper nesting"):
             load(xml)
 

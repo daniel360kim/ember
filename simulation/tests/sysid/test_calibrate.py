@@ -5,6 +5,7 @@ tests at the end use the simulator and real flights.
 """
 
 import json
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -20,7 +21,7 @@ from ember_sim.sim.dispersion import sample_dispersions
 from ember_sim.sim.result import Flight
 from ember_sim.sim.vehicle import compile_vehicle
 from ember_sim.spec import CalibrationSpec, MissionSpec, VehicleSpec
-from ember_sim.sysid.calibrate import calibrate
+from ember_sim.sysid.calibrate import _chance, _remarks, calibrate
 from ember_sim.sysid.experiment import Experiment
 from ember_sim.sysid.unknowns import episode_unknowns, given_unknowns
 
@@ -115,7 +116,7 @@ def test_what_cannot_be_told_apart_is_named(rocket, tmp_path):
 def test_a_direction_that_the_altitude_does_not_show(rocket, tmp_path):
     result = calibrate(rocket(tmp_path, {"launch_tilt": [0.13, 0.0]}, noise=0.1)(["launch_tilt.x"], prior_strength=0.01, environment=WEATHER))
     assert abs(by_name(result)["launch_tilt.x"].value) == pytest.approx(0.13, abs=0.04)
-    assert any("the opposite value explains the record as well: launch_tilt.x" in note for note in result.notes)
+    assert any(note.key == "opposite" and "launch_tilt.x" in note.text for note in result.notes)
 
 
 def test_a_thrust_curve_of_another_shape_widens_the_uncertainty(rocket, tmp_path):
@@ -129,12 +130,37 @@ def test_a_strong_prior_keeps_the_usual_values(rocket, tmp_path):
     ask, gusty = rocket(tmp_path, {"thrust_scale": 1.07}), {"turbulence": {"model": "dryden", "sigma": 1.0}}
     free, held = (calibrate(ask(["thrust_scale"], prior_strength=s, environment=gusty)) for s in (0.0, 1e6))
     assert by_name(free)["thrust_scale"].value == pytest.approx(1.07, abs=0.02) and by_name(held)["thrust_scale"].value == pytest.approx(1.0, abs=1e-3)
-    assert any("turbulence is switched off" in note for note in free.notes)
+    assert "turbulence" in [note.key for note in free.notes]
+
+
+def test_how_likely_a_height_is():
+    """Five percent more than expected is nothing for a rocket that the days make differ by four, and a lot for one that they make differ by one."""
+    record = np.array([0.0, 50.0, 105.0, 7.0])
+    experiment = SimpleNamespace(record=record, sampled=[SimpleNamespace(name="altitude", value=record[:3]), SimpleNamespace(name="speed", value=record[3:])])
+    days = lambda spread: np.outer(1.0 + spread * np.linspace(-3**0.5, 3**0.5, 50), [0.0, 60.0, 100.0, 9.0])  # noqa: E731
+    assert _chance(experiment, days(0.04)) == pytest.approx(0.22, abs=0.02) and _chance(experiment, days(0.01)) < 1e-3
+    failed = days(0.04)
+    failed[::2] = np.nan
+    assert _chance(experiment, failed) > 0.1 and _chance(experiment, np.full((50, 4), np.nan)) is None
+    experiment.sampled.pop(0)
+    assert _chance(experiment, days(0.04)) is None, "nothing in the record shows the height"
+
+
+def test_forces_that_nothing_explains(rocket, tmp_path):
+    """An altimeter is a poor witness of a climb, so it is the first suspect, unless an accelerometer says the same."""
+    def notes(**instrument):
+        result = calibrate(rocket(tmp_path, {}, **instrument)(["thrust_scale"]))
+        result.fit.errors = SimpleNamespace(settings={"force": (0.4, 1.0), "force east": (0.5, 3.0)})
+        return {note.key: note.text for note in _remarks(result)}
+
+    alone, both = notes(), notes(accelerometer=0.05)
+    assert "Altimeters misread" in alone["contradiction"] and "Altimeters" not in both["contradiction"] and "40%" in both["contradiction"]
+    assert "lose the satellites" in alone["position"]
 
 
 def test_unlikely_values_are_pointed_out(rocket, tmp_path):
     result = calibrate(rocket(tmp_path, {"thrust_scale": 1.35})(["thrust_scale"]))
-    assert any("thrust_scale" in note and "times its usual spread" in note for note in result.notes)
+    assert [note.text.split()[0] for note in result.notes if note.key == "unusual"] == ["thrust_scale"]
 
 
 def test_the_job_leaves_its_results_in_the_run(rocket, tmp_path):
@@ -144,12 +170,14 @@ def test_the_job_leaves_its_results_in_the_run(rocket, tmp_path):
     assert run.info["status"] == "done" and summary["parameters"]["thrust_scale"]["value"] == pytest.approx(1.05, abs=0.03)
     assert summary["misfit"]["altitude"]["after"] < summary["misfit"]["altitude"]["before"]
 
+    written = {file.name: file.stat().st_mtime_ns for file in (run.path / "artifacts").rglob("*.*")}
+    assert written["calibration.json"] == max(written.values()), "the Studio takes it for the sign that all is there"
     report = json.loads((run.path / "artifacts" / "calibration.json").read_text())
     assert [p["name"] for p in report["parameters"]] == ["thrust_scale", "wind_offset.east"] and [p["of_the_day"] for p in report["parameters"]] == [False, True]
     channel, = report["channels"]
     n = len(channel["time"])
     assert channel["name"] == "altitude" and all(len(channel[k]) == n for k in ("recorded", "before", "after", "low", "high", "weight"))
-    assert channel["misfit"]["fitted"].keys() == {"before", "after"} and report["apogee"]["recorded"] > 100.0
+    assert channel["misfit"]["fitted"].keys() == {"before", "after"} and report["apogee"]["recorded"] > 100.0 and 0.0 < report["chance"] <= 1.0
 
     dispersions = yaml.safe_load((run.path / "artifacts" / "dispersions.yaml").read_text())
     mission = MissionSpec(vehicle="sparrow", flights=3, dispersions=dispersions)

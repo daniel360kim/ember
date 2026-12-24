@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import type { Calibration, Estimate, ParameterEstimate } from "./calibration";
+import type { CalibratedChannel, Calibration, Estimate, ParameterEstimate } from "./calibration";
 import { clauseOf, decimalsOf, differenceText, headline, intervalText, isSurprising, listed, putIn, readingText, saying, verdictOf } from "./words";
 
 /** An estimate `off` usual spreads away from the usual value. */
@@ -50,14 +50,23 @@ test("the sign of an estimate decides about the words", () => {
 });
 
 test("the headline names what is most unusual about the rocket, not the wind", () => {
-  const result = (parameters: ParameterEstimate[], more: Partial<Calibration> = {}) => headline({ parameters, errors: {}, converged: true, ...more });
+  const channels = [{ name: "altitude" }, { name: "specific_force.z" }] as CalibratedChannel[];
+  const result = (parameters: ParameterEstimate[], more: Partial<Calibration> = {}) => headline({ parameters, errors: {}, converged: true, apogee: null, channels, ...more });
   const thrust = estimate("thrust_scale", "x", 0.051, -1, 0.01);
   const drag = estimate("ca_scale", "x", 0.105, 2, 0.01);
   const wind = estimate("wind_offset.east", "m/s", 3, 2.5, 0.3, { of_the_day: true });
   const found = result([thrust, wind, drag]);
   expect([found.tone, found.title.startsWith("The drag"), found.others.map((e: Estimate) => e.name)]).toEqual(["accent", true, ["thrust_scale", "wind_offset.east"]]);
-  expect(result([estimate("thrust_scale", "x", 0.051, 0.1, 0.01)])).toEqual({ tone: "ok", title: "The vehicle file fits this flight", others: [] });
-  expect(result([thrust], { errors: { force: { strength: 0.4, time: 1 } } }).title).toContain("do not explain");
+  const usual = estimate("thrust_scale", "x", 0.051, 0.1, 0.01);
+  expect(result([usual])).toEqual({ tone: "ok", title: "The vehicle file fits this flight", others: [] });
+  // More thrust or less drag: something is off, but nobody can say what.
+  const apogee = { recorded: 5231, before: 4840, after: 5234, low: 5230, expected: 5231, high: 5232 };
+  expect(result([usual], { chance: 1e-4, apogee })).toMatchObject({ tone: "accent", title: "The rocket flew 8.1 % higher than its file says, and the log does not tell why" });
+  expect(result([usual], { chance: 1e-4 }).title).toBe("The rocket did not climb as its file says, and the log does not tell why");
+  expect(result([usual], { chance: null }).tone).toBe("ok");
+  const errors = { force: { strength: 0.4, time: 1 } };
+  expect(result([thrust], { errors }).title).toBe("These parameters do not explain the flight");
+  expect(result([thrust], { errors, channels: channels.slice(0, 1) }).title).toBe("These parameters do not explain the climb that the altimeter shows");
   expect(result([thrust], { converged: false }).tone).toBe("warn");
 });
 

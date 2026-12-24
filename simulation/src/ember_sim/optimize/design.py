@@ -31,14 +31,13 @@ share of this iteration's designs that keep all limits.
 from __future__ import annotations
 
 import copy
-import json
 import math
 import os
 import re
 import time
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from multiprocessing import get_context
 from pathlib import Path
 from typing import Any, Callable, Iterator, Sequence
@@ -49,8 +48,8 @@ from pydantic import BaseModel, ValidationError
 from scipy.optimize import nnls
 
 from ..core.constants import G0
+from ..core.notes import Note
 from ..core.params import EpisodeParams
-from ..files import replace_file
 from ..runs import Run, json_safe
 from ..sim.flight import FlightSimulator
 from ..sim.result import Flight
@@ -64,6 +63,9 @@ from .search import Search, best_of
 
 #: The metric that each objective is about.
 OBJECTIVES = {"maximize_apogee": "apogee", "target_apogee": "apogee", "minimize_mass": "mass", "minimize_drift": "drift"}
+
+#: Why a search ends.
+ENDS = {"settled": "nothing better is to be found", "target": "the target is met", "iterations": "all iterations are done", "stopped": "stopped"}
 
 _FROM_THE_DRAWING = {"mass", "length", "thrust_to_weight"}      # metrics that need no flight
 _FROM_THE_LANDING = {"landing_speed", "drift"}                  # and those that need all of it
@@ -195,16 +197,17 @@ class Bench:
     def built(self, vehicle: VehicleSpec) -> Vehicle:
         return compile_vehicle(vehicle, self.environment, self.launch, base_dir=self.folder)
 
-    def remarks(self) -> list[str]:
+    def remarks(self) -> list[Note]:
         """What in the vehicle may keep a study from seeing the effect of a change."""
         notes = []
         if self.original.aero.database:
-            notes.append(f"the aerodynamic coefficients come from {self.original.aero.database} and do not follow changes of the shape; remove 'aero.database' to have them computed")
+            notes.append(Note("fixed", f"the aerodynamic coefficients come from {self.original.aero.database} and do not follow changes of the shape; "
+                                       "remove 'aero.database' to have them computed"))
         for stage in self.original.stages:
             if stage.measured is not None:
-                notes.append(f"the mass of {stage.name!r} is the measured one and does not follow changes of its parts; remove 'measured' to have it computed")
+                notes.append(Note("fixed", f"the mass of {stage.name!r} is the measured one and does not follow changes of its parts; remove 'measured' to have it computed"))
         if any(m.gimbal for stage in self.original.stages for m in stage.motors):
-            notes.append("an ideal autopilot steers every design; fly the result with the real controller")
+            notes.append(Note("autopilot", "an ideal autopilot steers every design; fly the result with the real controller"))
         return notes
 
 
@@ -249,7 +252,7 @@ class Study:
         self.designs: list[Design] = []
         self.slopes: dict[str, list[float]] = {}        # of every metric by every variable at the best design, SI
         self._numbers: dict[tuple[float, ...], int] = {}
-        self.finished = ""                              # why the search ended
+        self.finished = ""                              # key in ENDS, once the search has ended
 
     # -- judging designs -------------------------------------------------------------------
 
@@ -340,23 +343,23 @@ class Study:
         beaten = [((scores <= s).all(axis=1) & (scores < s).any(axis=1)).any() for s in scores]
         return [k for k, b in zip(numbers, beaten) if not b]
 
-    def notes(self) -> list[str]:
+    def notes(self) -> list[Note]:
         """What the user should know about the result."""
         best, notes = self.best, self.bench.remarks()
         if best.problem:
-            return [*notes, "no design could be built and flown"]
+            return [*notes, Note("nothing", "no design could be built and flown")]
         if not self.usable(best):
             missed = [f"{name} is {best.metrics[name]:.4g} instead of {'at least' if sign < 0 else 'at most'} {bound:g}"
                       for (name, sign, bound), e in zip(self.limits, self.excess(best)) if e > 0.0]
-            notes.append(f"no design keeps all limits. In the closest one {', '.join(missed)}")
+            notes.append(Note("limits", f"no design keeps all limits. In the closest one {', '.join(missed)}"))
         for v, x in zip(self.bench.variables, best.values):
             if not v.whole and not _NUDGE / 10 < v.place(x) < 1.0 - _NUDGE / 10:
-                notes.append(f"{v.label} ended at the {'upper' if v.place(x) > 0.5 else 'lower'} end of its range, {v.shown(x)}; with more room the design may get better")
+                notes.append(Note("edge", f"{v.label} ended at the {'upper' if v.place(x) > 0.5 else 'lower'} end of its range, {v.shown(x)}; with more room the design may get better"))
         problems = Counter(_without_numbers(d.problem) for d in self.designs if d.problem)
         if problems:
             text, _ = problems.most_common(1)[0]
             example = next(d.problem for d in self.designs if _without_numbers(d.problem) == text)
-            notes.append(f"{sum(problems.values())} of {len(self.designs)} designs were out of the question, most of them because of this: {example}")
+            notes.append(Note("problems", f"{sum(problems.values())} of {len(self.designs)} designs were out of the question, most of them because of this: {example}"))
         return notes
 
     def report(self) -> dict[str, Any]:
@@ -376,7 +379,10 @@ class Study:
             Number of the best design, and of all that no other one beats in objective and limited metrics at once.
         ``slopes``
             ``{metric: [...]}``: change of the metric for each variable, per unit of the variable, at the best design.
-        ``finished``, ``notes``
+        ``finished``
+            Why the search ended, a key of ``ENDS``; empty while it goes on.
+        ``notes``
+            ``[{key, text}]``, what the user should know.
         """
         best = self.best
         return json_safe({
@@ -384,7 +390,8 @@ class Study:
             "variables": [{k: getattr(v, k) for k in ("path", "label", "unit", "display_unit", "display_scale", "low", "high")} for v in self.bench.variables],
             "limits": [{"metric": name, "low" if sign < 0 else "high": bound, "price": price} for (name, sign, bound), price in zip(self.limits, self.prices())],
             "designs": [{"iteration": d.iteration, "values": d.values, "metrics": d.metrics, "usable": self.usable(d), "problem": d.problem} for d in self.designs],
-            "best": self.designs.index(best), "front": self.front(), "slopes": self.slopes, "finished": self.finished, "notes": self.notes(),
+            "best": self.designs.index(best), "front": self.front(), "slopes": self.slopes, "finished": self.finished,
+            "notes": [asdict(note) for note in self.notes()],
         })
 
 
@@ -420,10 +427,10 @@ def optimize(spec: OptimizationSpec, *, base_dir: str | Path | None = None, repo
                     report(iteration, study)
                 on_target = spec.objective == "target_apogee" and study.usable(study.best) and study.cost(study.best) <= (_ON_TARGET * spec.target) ** 2
                 if on_target or search.settled:
-                    study.finished = "the target is met" if on_target else "nothing better is to be found"
+                    study.finished = "target" if on_target else "settled"
                     break
             else:
-                study.finished = "all iterations are done"
+                study.finished = "iterations"
             crew.left = 2 * len(variables)
             study.compare_neighbours(crew.measure)
         except _Stopped:
@@ -506,17 +513,17 @@ def run_job(run: Run) -> dict[str, Any]:
         run.log(iteration=iteration, designs=len(study.designs), usable=float(np.mean([study.usable(d) for d in latest])) if latest else 0.0,
                 **{name: best.metrics.get(name) for name in shown}, **{v.label: x for v, x in zip(study.bench.variables, best.values)})
         run.progress(0.95 * iteration / spec.iterations, f"iteration {iteration} of up to {spec.iterations}, {len(study.designs)} designs")
-        _write(run, "designs.json", study.report())
+        run.save_json("designs.json", study.report())
 
     study = optimize(spec, report=watch, should_stop=run.should_stop, processes=None)
     if all(d.problem for d in study.designs):       # stopped before there was anything
-        return {"finished": study.finished}
+        return {"finished": ENDS[study.finished]}
     run.progress(0.97, "flying the best design down to the ground")
-    run.message(f"{study.finished}, after {len(study.designs)} designs")
+    run.message(f"{ENDS[study.finished]}, after {len(study.designs)} designs")
     for note in study.notes():
-        run.message(note, "warning")
+        run.message(note.text, "warning")
     study.vehicle.to_yaml(run.file("artifacts", "vehicle.yaml"))
-    _write(run, "designs.json", study.report())
+    run.save_json("designs.json", study.report())
     _save_flights(run, study)
     return _summary(study)
 
@@ -532,7 +539,7 @@ def _save_flights(run: Run, study: Study) -> None:
         flight.save(run.file("artifacts", "flights", f"{n}.npz"))
         rows.append(summary_row(flight))
         saved.append(n)
-    _write(run, "flights.json", {"flights": rows, "statistics": {}, "saved": saved})
+    run.save_json("flights.json", {"flights": rows, "statistics": {}, "saved": saved})
 
 
 def _summary(study: Study) -> dict[str, Any]:
@@ -541,13 +548,5 @@ def _summary(study: Study) -> dict[str, Any]:
     return {
         "variables": {v.path: {"before": v.now, "after": x} for v, x in zip(study.bench.variables, best.values)},
         "metrics": {name: {"before": before.metrics.get(name), "after": best.metrics.get(name)} for name in names},
-        "usable": study.usable(best), "designs": len(study.designs), "finished": study.finished,
+        "usable": study.usable(best), "designs": len(study.designs), "finished": ENDS[study.finished],
     }
-
-
-def _write(run: Run, name: str, content: Any) -> None:
-    """In one step, because the Studio may be reading."""
-    path = run.file("artifacts", name)
-    draft = path.with_suffix(".tmp")
-    draft.write_text(json.dumps(json_safe(content)), encoding="utf-8")
-    replace_file(draft, path)

@@ -80,7 +80,7 @@ function Result({ run, study, config, active }: { run: RunInfo; study: Study; co
           <DesignChart study={study} active={active} picked={number} onPick={show} />
           <div className={styles.compared}>
             <Comparison study={study} number={number} onBest={() => show(study.best)} />
-            <p className={styles.pickHint}>Click a design in the chart to see it here instead of the best one.</p>
+            <p className={styles.pickHint}>Click a design in the chart to see it here instead of the best one, or go to it with the arrow keys and press Enter.</p>
           </div>
           <Shapes before={before} after={after} title={number === study.best ? "Best design" : `Design ${number}`} />
         </div>

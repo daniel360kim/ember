@@ -7,7 +7,7 @@ terminal shows up live in the browser and nothing is lost when the server restar
 ::
 
     runs/<id>/
-        run.json        status, kind, name, times, pid, progress, summary, versions
+        run.json        status, kind, name, name of the vehicle, times, pid, progress, summary, versions
         config.yaml     the resolved spec that reproduces the run
         metrics.jsonl   one JSON object per iteration
         log.jsonl       {"time", "level", "text"}
@@ -110,6 +110,12 @@ def _locked(path: Path, patience: float = 5.0) -> Iterator[None]:
         lock.unlink(missing_ok=True)
 
 
+def _vehicle_name(config: Mapping[str, Any]) -> str | None:
+    """Of the vehicle in a configuration, which is either there in full or the name of a file."""
+    vehicle = config.get("vehicle")
+    return vehicle.get("name") if isinstance(vehicle, Mapping) else vehicle and Path(vehicle).stem
+
+
 def _git_info(folder: Path = Path(__file__).parent) -> dict[str, Any]:
     """Which version of the source code this is; empty if it does not come from a repository."""
     try:
@@ -156,10 +162,13 @@ class Run:
         self.update(status="running", started=_now(), pid=os.getpid(), host=platform.node())
 
     def progress(self, fraction: float, text: str = "") -> None:
-        self.update(progress=round(min(max(fraction, 0.0), 1.0), 4), progress_text=text)
+        """How much of the work is done, from 0 to 1. It stays once somebody has asked to stop: what follows is not the work any more but its end."""
+        done = {} if self.should_stop() else {"progress": round(min(max(fraction, 0.0), 1.0), 4)}
+        self.update(**done, progress_text=text)
 
     def finish(self, summary: Mapping[str, Any] | None = None) -> None:
-        self.update(status="stopped" if self.should_stop() else "done", ended=_now(), progress=1.0, summary=dict(summary or {}))
+        ending = {"status": "stopped"} if self.should_stop() else {"status": "done", "progress": 1.0}
+        self.update(**ending, ended=_now(), summary=dict(summary or {}))
 
     def fail(self, error: BaseException | str) -> None:
         self.message(str(error), "error")
@@ -210,6 +219,10 @@ class Run:
         p.parent.mkdir(parents=True, exist_ok=True)
         return p
 
+    def save_json(self, name: str, content: Any) -> None:
+        """Leave a result in ``artifacts/<name>``, in one step because the Studio may be reading."""
+        _write_atomic(self.file("artifacts", name), json.dumps(json_safe(content)))
+
     def checkpoints(self) -> list[str]:
         d = self.path / "checkpoints"
         return sorted(p.name for p in d.glob("*.pt")) if d.exists() else []
@@ -234,7 +247,7 @@ class RunStore:
         plain = config.model_dump(mode="json", by_alias=True) if hasattr(config, "model_dump") else json_safe(config)
         (path / "config.yaml").write_text(yaml.dump(plain, Dumper=_YAML_DUMPER, sort_keys=False, allow_unicode=True), encoding="utf-8")
         info = {
-            "id": run_id, "kind": kind, "name": name, "status": "queued", "created": _now(), "progress": 0.0,
+            "id": run_id, "kind": kind, "name": name, "vehicle": _vehicle_name(plain), "status": "queued", "created": _now(), "progress": 0.0,
             "summary": json_safe(dict(summary or {})), "git": _git_info(),
             "versions": {"python": platform.python_version(), "torch": _torch_version(), "platform": platform.platform()},
         }

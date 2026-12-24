@@ -39,7 +39,7 @@ export function studyOf(config: OptimizationSpec, rounds: number): Study {
   const over = rounds >= iterations;
   const dimension = { unit: "m", display_unit: "mm", display_scale: 1000 };
   return {
-    objective: { name: objective, metric, target }, designs, best: best(), slopes: {}, finished: over ? "all iterations are done" : "", notes: [],
+    objective: { name: objective, metric, target }, designs, best: best(), slopes: {}, finished: over ? "iterations" : "", notes: [],
     variables: variables.map(({ path, low, high }) => ({ path, low, high, label: placeName(config.vehicle, path).replace(": ", " "), ...(path.endsWith("count") ? { unit: "" } : dimension) })),
     limits: limits.map((l) => ({ ...l, price: over && l.metric === "min_stability" ? (metric === "mass" ? 0.02 : 45) : null })),
   };

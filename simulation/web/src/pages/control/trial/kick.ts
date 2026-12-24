@@ -1,4 +1,4 @@
-import type { MissionSpec, VehicleSpec } from "../../../api/specs";
+import type { Dispersion, MissionSpec, VehicleSpec } from "../../../api/specs";
 import type { BurnFacts, JsonSchema } from "../../../api/types";
 import { emptyValue, shapeOf } from "../../../form/schema";
 import { interpolate, locate } from "../../../lib/sample";
@@ -24,8 +24,8 @@ const FROM = 270;
 /** m; the gust fills a layer of air this thick, which a model rocket crosses within half a second. */
 const LAYER = 10;
 
-/** The burn of a flight with this kick, as a mission that Fly can go on with. */
-export function kickMission(schema: JsonSchema, vehicle: string | VehicleSpec, design: Design, kick: Kick, burn: BurnFacts): MissionSpec {
+/** The burn of a flight with this kick, as a mission that Fly can go on with. `corrections`: what differs from the vehicle file. */
+export function kickMission(schema: JsonSchema, vehicle: string | VehicleSpec, design: Design, kick: Kick, burn: BurnFacts, corrections: Record<string, Dispersion> = {}): MissionSpec {
   const blank = emptyValue(shapeOf(schema)) as MissionSpec;
   const { tiltDeg, gust, gustTime, wind, turbulence } = kick;
   const { environment, launch, simulation } = blank;
@@ -39,6 +39,7 @@ export function kickMission(schema: JsonSchema, vehicle: string | VehicleSpec, d
     },
     launch: { ...launch, mode: "pad", elevation_deg: 90 - tiltDeg, azimuth_deg: FROM - 180 },
     simulation: { ...simulation, stop: "burnout", rtol: 1e-4, output_rate: 100 },
+    dispersions: { enabled: true, parameters: corrections },
   };
 }
 

@@ -127,6 +127,8 @@ export const api = {
     save: (vehicle: string, spec: VehicleSpec) => json<VehicleDocument>(`vehicles/${id(vehicle)}`, { method: "PUT", body: { spec } }),
     create: (spec: VehicleSpec, wanted?: string) => json<VehicleDocument>("vehicles", { method: "POST", body: { spec, id: wanted } }),
     remove: async (vehicle: string) => void (await request(`vehicles/${id(vehicle)}`, { method: "DELETE" })),
+    /** Somebody is choosing a file: the server loads what it takes to read a CAD model. */
+    expectImport: async () => void (await request("vehicles/import/expect", { method: "POST" })),
     /** `configuration`: one of the flight configurations an OpenRocket design lists in its report. */
     import: (file: File, configuration?: string) => json<VehicleImport>("vehicles/import", { method: "POST", body: upload(file, { configuration }) }),
     /** `notes`: what the format cannot represent, in sentences. */

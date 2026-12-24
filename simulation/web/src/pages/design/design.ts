@@ -27,6 +27,15 @@ export const openDialog = (dialog: DesignState["dialog"]): void => useDesign.set
 export const closeDialog = (): void => useDesign.setState({ dialog: null });
 export const askForName = (): void => useDesign.setState((s) => ({ renames: s.renames + 1 }));
 
+let expected = -Infinity;
+
+/** Tells the server, once a minute at most, that somebody is about to import a file. The first CAD model is read a second sooner that way. */
+export function expectImport(): void {
+  if (performance.now() - expected < 60_000) return;
+  expected = performance.now();
+  void api.vehicles.expectImport().catch(() => undefined);
+}
+
 /** Parts by file, also those that were left out of a later reading. */
 const found = new Map<string, readonly string[]>();
 

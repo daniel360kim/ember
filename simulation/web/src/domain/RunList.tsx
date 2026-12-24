@@ -7,7 +7,7 @@ import { score } from "../lib/search";
 import { isActive, useRuns } from "../state/runs";
 import { Checkbox, Progress, SearchField, tip } from "../ui";
 import { MAIN_COLOR, otherColors, useOverlay } from "./overlay";
-import { runKind, RunStatusLabel } from "./run";
+import { ofSeveralVehicles, runKind, RunStatusLabel } from "./run";
 import styles from "./runlist.module.css";
 
 /** Shown at once; older ones are found by their name. */
@@ -41,14 +41,15 @@ export function RunList({ kind, noun, empty, selected, main, result, badge, live
   const [text, setText] = useState("");
   const { slots, lay } = useOverlay();
   const colors = otherColors(slots);
-  const shown = runs.filter((r) => score(r.name, text) > 0);
+  const several = ofSeveralVehicles(runs);
+  const shown = runs.filter((r) => score(`${r.name} ${r.vehicle ?? ""}`, text) > 0);
   if (runs.length === 0) return <p className={styles.note}>{empty}</p>;
   return (
     <div className={styles.list}>
       {main && runs.length > 1 && <p className={styles.note}>Tick {noun}s to lay them over the one on screen.</p>}
       {runs.length > MANY && (
         <div className={styles.filter}>
-          <SearchField size="sm" value={text} onChange={setText} placeholder="Filter by name" aria-label={`Filter ${noun}s by name`} />
+          <SearchField size="sm" value={text} onChange={setText} placeholder={several ? "Filter by name or vehicle" : "Filter by name"} aria-label={`Filter ${noun}s`} />
         </div>
       )}
       <ul>
@@ -56,7 +57,7 @@ export function RunList({ kind, noun, empty, selected, main, result, badge, live
           const isMain = main === run.id;
           return (
             <Row
-              key={run.id} run={run} color={isMain ? MAIN_COLOR : colors.get(run.id)} selected={selected === run.id} comparing={main !== null}
+              key={run.id} run={run} vehicle={several ? run.vehicle : null} color={isMain ? MAIN_COLOR : colors.get(run.id)} selected={selected === run.id} comparing={main !== null}
               onCompare={isMain || !hasResult(run, live) || (isActive(run) && !live) ? null : (on) => lay(run.id, on)} result={result} badge={badge} live={live} page={page}
             />
           );
@@ -73,6 +74,8 @@ const hasResult = (run: RunInfo, live: boolean): boolean => (live || run.status 
 interface RowProps extends Pick<RunListProps, "result" | "badge" | "page"> {
   live: boolean;
   run: RunInfo;
+  /** Its name, where the list holds runs of several. */
+  vehicle: string | null | undefined;
   /** While it is drawn. */
   color: string | undefined;
   selected: boolean;
@@ -82,7 +85,7 @@ interface RowProps extends Pick<RunListProps, "result" | "badge" | "page"> {
   onCompare: ((on: boolean) => void) | null;
 }
 
-function Row({ run, color, selected, comparing, onCompare, result, badge, live, page = runKind(run).page ?? "runs" }: RowProps) {
+function Row({ run, vehicle, color, selected, comparing, onCompare, result, badge, live, page = runKind(run).page ?? "runs" }: RowProps) {
   const active = isActive(run);
   return (
     <li className={styles.run} data-selected={selected || undefined} data-comparing={comparing || undefined}>
@@ -90,7 +93,10 @@ function Row({ run, color, selected, comparing, onCompare, result, badge, live, 
       <a href={href(page, [run.id])} aria-current={selected ? "page" : undefined}>
         {comparing && <span className={styles.dot} style={{ background: color }} />}
         <span className="truncate" {...tip(run.name)}>{run.name}</span>
-        <span className={cx("truncate", styles.result)}>{active ? run.progress_text || "Waiting" : hasResult(run, live) ? result(run) : run.status === "failed" ? "Could not be computed" : "Stopped"}</span>
+        <span className={cx("truncate", styles.result)}>
+          {vehicle && <span className={styles.vehicle}>{vehicle}</span>}
+          {active ? run.progress_text || "Waiting" : hasResult(run, live) ? result(run) : run.status === "failed" ? "Could not be computed" : "Stopped"}
+        </span>
       </a>
       <span className={styles.state}>
         {run.status === "running" ? (

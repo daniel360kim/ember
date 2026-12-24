@@ -54,7 +54,7 @@ export function readLog({ id, path, simulated }: LogFile, how?: Partial<HowToRea
   const noise = random(3);
   const signal = (quantity: string, value: (t: number) => number, size: number): [string, LogSignal][] =>
     chosen[quantity] ? [[quantity, { ...quantities[quantity]!, display_unit: "", display_scale: 1, source: chosen[quantity], rate: 20, noise: size, time, value: time.map((t) => value(t - PAD) + size * noise.normal()) }]] : [];
-  const problem = !chosen.time ? `which column of ${id} is the time? Name it in 'columns'` : null;
+  const problem = chosen.time ? null : { key: "columns", text: `which column of ${id} is the time? Name it in 'columns'` };
   return {
     id, path, simulated, guesses, scales: SCALES, quantities, problem, columns: [...Object.values(TITLES), "Battery (V)"], notes: [],
     preview: [0, 1, 2].map((i) => [(0.05 * i).toFixed(2), "0.3", "1.00", "7.41"]),
