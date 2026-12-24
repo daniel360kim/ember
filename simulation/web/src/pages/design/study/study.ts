@@ -58,13 +58,17 @@ export interface Study {
 
 const FILE = "designs.json";
 
+/** Why a search ended, as version 2.0 beta 1 and older ones put it. */
+const OLDER_ENDS: Record<string, string> = { "nothing better is to be found": "settled", "the target is met": "target", "all iterations are done": "iterations" };
+
+/** A stored study, of whatever version. */
+export const studyFrom = (stored: Study): Study => ({ ...stored, finished: OLDER_ENDS[stored.finished] ?? stored.finished, notes: notesFrom(stored.notes) });
+
 /** What a study has found so far; null as long as there is nothing. */
 export const useStudy = (run: RunInfo): Query<Study | null> =>
   useGrowing(`study:${run.id}`, run, async () => {
     const { artifacts } = await api.runs.get(run.id); // to ask for a file that is not there yet would count as an error
-    if (!artifacts.includes(FILE)) return null;
-    const study = JSON.parse(await api.runs.artifactText(run.id, FILE)) as Study;
-    return { ...study, notes: notesFrom(study.notes) };
+    return artifacts.includes(FILE) ? studyFrom(JSON.parse(await api.runs.artifactText(run.id, FILE)) as Study) : null;
   });
 
 /** A design of a study as a vehicle, with a name that tells it from the one it was made of. */

@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { VehicleSpec } from "../../../api/specs";
-import { alike, axesOf, bestLine, limitText, outcomeOf, priceOf, remarksOf, ROUND, stateOf, summaryText, vehicleOf, type Design, type Study } from "./study";
+import { alike, axesOf, bestLine, limitText, outcomeOf, priceOf, remarksOf, ROUND, stateOf, studyFrom, summaryText, vehicleOf, type Design, type Study } from "./study";
 
 const plain = (text: string) => text.replaceAll("\u00a0", " ");
 const design = (iteration: number, span: number, apogee: number, stability: number, more: Partial<Design> = {}): Design => ({ iteration, values: [span], metrics: { apogee, min_stability: stability, mass: 0.2 }, usable: stability >= 1.5, problem: "", ...more });
@@ -19,6 +19,14 @@ test("what a study has come to, and what stops it", () => {
   expect(outcomeOf(study(), true).title).toBe("Apogee 661 m so far");
   expect(outcomeOf(study({ best: 0 }), false)).toMatchObject({ tone: "neutral", title: "The rocket as it is was the best" });
   expect(outcomeOf(study({ limits: [], finished: "iterations" }), false).text).toBe("6 designs were tried. More rounds may find a better one.");
+});
+
+test("a study of an older version, which gave its reasons in sentences, says the same", () => {
+  const ended = study({ designs: [design(0, 0.06, 607, 1.6), design(1, 0.03, 700, 1.9)], best: 1, limits: [], finished: "all iterations are done" });
+  const old = { ...ended, notes: ["fins span ended at the lower end of its range, 30 mm; with more room the design may get better"] } as unknown as Study;
+  expect(outcomeOf(studyFrom(old), false).text).toContain("More rounds may find a better one.");
+  expect(remarksOf(studyFrom(old))!.text).toBe("Fins span ended at the end of the range. With more room there the design may get better.");
+  expect(studyFrom(study())).toEqual(study());
 });
 
 test("a result that is none is not sold as one", () => {
