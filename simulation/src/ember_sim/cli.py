@@ -401,6 +401,8 @@ def _vehicle_info(args: argparse.Namespace) -> int:
         ])
     print()
     _print_table(["component", "kind", "mass, g", "CG, mm"], [[i["name"], i["kind"], f"{1e3 * i['mass']:.1f}", f"{1e3 * i['cg']:.1f}"] for i in a["items"]])
+    if measured := [stage.name for stage in spec.stages if stage.measured]:
+        print(f"\nFlights use the bench measurement of {' and '.join(measured)} instead of the sum of the parts.")
     _print_warnings(a["warnings"])
     return 0
 

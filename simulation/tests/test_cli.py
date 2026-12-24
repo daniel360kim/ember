@@ -265,6 +265,15 @@ def test_vehicle_info(ember, folder):
     assert code == 1 and "not a vehicle file" in err
 
 
+def test_vehicle_info_says_which_mass_flights_use(ember, folder):
+    """The components of a rocket that was weighed do not add up to what it weighs."""
+    assert "instead of the sum" not in ember("vehicle", "info", "hopper.yaml")[1]
+    stage = {**VEHICLE["stages"][0], "name": "airframe", "measured": {"mass": 1.5, "cg": [0, 0, 0.2]}}
+    (folder / "weighed.yaml").write_text(yaml.safe_dump({**VEHICLE, "stages": [stage]}))
+    out = ember("vehicle", "info", "weighed.yaml")[1]
+    assert "mass                1.6" in out and "Flights use the bench measurement of airframe instead of the sum of the parts." in out
+
+
 def test_motors_of_the_workspace_are_known(ember, folder):
     for name in ("motors", "vehicles"):
         (folder / "configs" / name).mkdir(parents=True)
