@@ -1496,14 +1496,19 @@ class _Library:
     def _build(self) -> Any:
         """Write, compile and check the library, and only then put it into the cache."""
         _tidy(self.folder)
-        with tempfile.TemporaryDirectory(dir=self.folder, prefix=f"{self.name}-") as scratch:
+        # Windows deletes nothing that is loaded. What stays behind is tidied up one day.
+        with tempfile.TemporaryDirectory(dir=self.folder, prefix=f"{self.name}-", ignore_cleanup_errors=True) as scratch:
             with self._writing:
                 source, numbers = self.write()
-            library = Path(scratch) / f"{self.name}-{_digest(json.dumps(numbers))[:16]}.so"
-            _compile(f'{source}extern "C" const char name[] = "{self.name}";\n', library)
+            built = Path(scratch) / "built.so"
+            _compile(f'{source}extern "C" const char name[] = "{self.name}";\n', built)
+            # Somebody else may be building the same at this moment, and no two builds are alike everywhere. With the
+            # contents in the name, neither library can end up with the note of the other.
+            digest = _digest(built.read_bytes())
+            library = built.rename(built.with_name(f"{self.name}-{digest[:16]}.so"))
             loaded = self.load(library, True)
             note = library.with_suffix(".json")
-            note.write_text(json.dumps({"numbers": numbers, "digest": _digest(library.read_bytes())}))
+            note.write_text(json.dumps({"numbers": numbers, "digest": digest}))
             for file in (library, note):        # in this order, because the note says that the library is complete
                 file.chmod(0o600)               # nobody else may change it, whatever the umask
                 add_file(file, self.folder / file.name)

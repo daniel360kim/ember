@@ -427,6 +427,7 @@ def assert_native_rod(folder, **kw):
 
 
 def test_the_compiler_runs_once_per_structure_and_source(filled, builds, monkeypatch):
+    before = files(filled)
     assert_native_rod(filled, thrust=50.0, prop_mass=0.8)
     assert len(builds) == 0
     umask = os.umask(0o002)
@@ -440,8 +441,38 @@ def test_the_compiler_runs_once_per_structure_and_source(filled, builds, monkeyp
     for _ in range(2):
         assert_native_rod(filled, modules=(Selective(),))
     assert len(builds) == 2
+    added = files(filled) - before
+    assert sorted(Path(name).suffix for name in added) == [".json", ".json", ".so", ".so"]
     if os.name != "nt":
-        assert all((filled / f"{Path(name).stem}{suffix}").stat().st_mode & 0o777 == 0o600 for name in builds for suffix in (".so", ".json")), "only the user may change them"
+        assert all((filled / name).stat().st_mode & 0o777 == 0o600 for name in added), "only the user may change them"
+
+
+def test_two_processes_that_build_the_same_do_not_spoil_it(tmp_path, monkeypatch):
+    """As on Windows, where no two builds are alike and nothing can take the place of a library that somebody has loaded."""
+    compile_, replace, find = compiled._compile, os.replace, compiled._Library._find
+
+    def never_alike(source, library):
+        compile_(source, library)
+        with library.open("ab") as file:
+            file.write(os.urandom(8))
+
+    def replace_what_is_free(source, target):
+        if Path(target).suffix == ".so" and Path(target).exists():
+            raise PermissionError(13, "in use")
+        replace(source, target)
+
+    monkeypatch.setattr(compiled, "_compile", never_alike)
+    monkeypatch.setattr("ember_sim.files.os.replace", replace_what_is_free)
+    with monkeypatch.context() as at_the_same_time:
+        at_the_same_time.setattr(compiled._Library, "_find", lambda self: (find(self), None)[1])
+        for _ in range(2):
+            assert_native_rod(tmp_path)
+
+    def refuse(source, library):
+        raise compiled._Unsupported("it is there already")
+
+    monkeypatch.setattr(compiled, "_compile", refuse)
+    assert_native_rod(tmp_path)
 
 
 def damaged(library, monkeypatch):
