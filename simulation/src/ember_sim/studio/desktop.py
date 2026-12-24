@@ -63,6 +63,7 @@ def _show(folder: Path) -> None:
 
     use_one_core()
     _use_the_bundled_compiler()
+    threading.Thread(target=_warm_up_the_compiler, daemon=True).start()
     sock = listen("127.0.0.1", None)
     app = create_app(workspace())
     server = uvicorn.Server(uvicorn.Config(app, lifespan="on", log_level="warning", access_log=False, timeout_graceful_shutdown=3, ws_max_size=2**16))
@@ -137,6 +138,15 @@ def _use_the_bundled_compiler() -> None:
             os.environ.setdefault("CXX", f'"{compiler.as_posix()}" c++')
 
 
+def _warm_up_the_compiler() -> None:
+    """The bundled compiler first makes its own libraries for this processor, which takes a minute or two. Better now,
+    while the user looks around, than when they wait for a flight. The next time everything is there."""
+    from ..deploy.native import BuildError, build_library
+
+    with suppress(BuildError, OSError):
+        build_library("warm-up", {"warm-up.cpp": '#include <cmath>\nextern "C" double f(double x) { return std::exp(x); }\n'}, flags=("-O3", "-march=native"))
+
+
 def _print_to(path: Path) -> Path:
     """From now on. The file of the last time is kept, in case that is what somebody wants to know about."""
     with suppress(OSError):
@@ -151,7 +161,7 @@ def _print_to(path: Path) -> Path:
 def _open(address: str, folder: Path) -> bool:
     """Show the page in a window of its own. Without a browser that can do that it becomes a tab, and this returns false."""
     if browser := _browser():
-        window = subprocess.Popen([browser, f"--app={address}", f"--user-data-dir={folder / 'window'}", "--window-size=1500,950", "--no-first-run",
+        window = subprocess.Popen([browser, f"--app={address}", f"--user-data-dir={folder / 'window'}", "--start-maximized", "--no-first-run",
                                    "--no-default-browser-check"])
         try:
             if window.wait(3.0) == 0:       # it has handed over to a browser that was there already

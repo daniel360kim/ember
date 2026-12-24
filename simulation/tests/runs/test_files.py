@@ -36,6 +36,19 @@ def test_a_folder_that_cannot_be_written_is_an_error(tmp_path, monkeypatch):
         files.replace_file("a", "b")
 
 
+def test_a_library_that_is_in_use_already_stays(tmp_path, monkeypatch):
+    (tmp_path / "mine").write_text("same")
+    (tmp_path / "there").write_text("same")
+
+    def refuse(source, target):
+        raise PermissionError(13, "in use")
+
+    monkeypatch.setattr(files.os, "replace", refuse)
+    files.add_file(tmp_path / "mine", tmp_path / "there")
+    with pytest.raises(PermissionError):
+        files.add_file(tmp_path / "mine", tmp_path / "nowhere")
+
+
 def test_a_file_that_is_just_being_replaced_is_read_a_moment_later(tmp_path, monkeypatch):
     (tmp_path / "a").write_bytes(b"new")
     refusals, real = [PermissionError(13, "being replaced")] * 2, files.Path.read_bytes

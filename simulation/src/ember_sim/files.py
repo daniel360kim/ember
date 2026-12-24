@@ -20,6 +20,15 @@ def replace_file(source: str | Path, target: str | Path) -> None:
     _patiently(lambda: os.replace(source, target))
 
 
+def add_file(source: str | Path, target: str | Path) -> None:
+    """The same for a file whose name says what is in it. If somebody was faster and uses it already, it stays: it is as good."""
+    try:
+        replace_file(source, target)
+    except PermissionError:
+        if not Path(target).exists():
+            raise
+
+
 def read_file(path: str | Path) -> bytes:
     return _patiently(Path(path).read_bytes)
 
