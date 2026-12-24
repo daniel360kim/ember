@@ -1,0 +1,49 @@
+# Runs the simulator's tests on Windows, where the packaged app has to work.
+name: Windows
+
+on:
+  push:
+    branches: [claude/serene-archimedes-w2aye8]
+    paths: [".github/workflows/windows.yml", "simulation/packaging/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part:
+          - "tests/studio tests/runs tests/test_cli.py"
+          - "tests/sim tests/dynamics tests/learn"
+          - "tests/cad tests/io tests/geometry tests/spec tests/core tests/deploy"
+          - "tests/aero tests/control tests/estimation tests/sensors tests/environment tests/propulsion tests/sysid tests/optimize"
+    defaults:
+      run:
+        working-directory: simulation
+    env:
+      OMP_NUM_THREADS: "1"
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv venv --python 3.12
+      - run: uv pip install -e ".[all]" "pytest>=7.4" "pytest-timeout" "httpx>=0.27" "shapely>=2.0"
+      - name: Test
+        shell: bash
+        run: |
+          .venv/Scripts/python -m pytest -q -m "not slow" --timeout 300 -p no:cacheprovider ${{ matrix.part }} 2>&1 | tee report.txt | tail -5
+          exit ${PIPESTATUS[0]}
+      - name: What failed
+        if: always()
+        shell: bash
+        run: |
+          grep -E "^(FAILED|ERROR) " report.txt | cut -c1-600 | while read -r line; do echo "::error title=${{ strategy.job-index }}::$line"; done
+          grep -E "passed|failed" report.txt | tail -1 | sed 's/^/::notice title=summary::/'
