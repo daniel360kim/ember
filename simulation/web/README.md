@@ -147,8 +147,9 @@ not write another conversion.
   key follows what somebody types, `useSettled(value, ms)` waits for a pause and `useLasting(query, owner)` keeps the
   last answer on screen until the next one is there.
 - For answers that should follow while a slider is still moving, `useInStep(key, load, owner)` asks for one thing at a time,
-  always the newest, and says with `stale` when the answer is about an earlier one. With a `patience` it also takes back a
-  request that has been overtaken. `usePaced(value, ms)` lets a change through now and then and the last one always. The
+  always the newest, and says with `stale` when the answer is about an earlier one; `useEnduring(stale, ms)` says when that has
+  gone on for so long that it is worth a word. With a `patience` it also takes back a request that has been overtaken.
+  `usePaced(value, ms)` lets a change through now and then and the last one always. The
   preview under the settings of the Fly page works with both: `api.preview(mission, signal)` returns the nominal flight, and
   an aborted request stops it on the server.
 - `useGrowing(key, run, load)` loads a result again and again to which a run is still adding.
