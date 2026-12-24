@@ -12,8 +12,9 @@ the event functions, the stops, the tick of the flight computer. Only the bookke
 of doing it take the same decisions, so results agree to rounding errors, which the integrator turns into something far
 below its tolerance.
 
-A leg is flown like this as soon as its code is there. Until then, and where something cannot be recorded, such as a
-controller that runs firmware or searches for a plan, the reference path does it, only the tick if it is only the tick.
+A leg is flown like this as soon as its code is there. Until then the reference path does it. If only the control tick cannot
+be recorded, because the controller searches for a plan, only that stays in Python. Software that is not made of torch, such
+as the firmware, is called from here (``dynamics.compiled.call_rows``).
 """
 
 from __future__ import annotations
