@@ -6,6 +6,7 @@ from functools import partial
 
 import numpy as np
 import pytest
+import torch
 from flight_vehicles import VACUUM, chute, motor, stage, vehicle
 
 import ember_sim.sim.mission as mission_module
@@ -65,6 +66,14 @@ def test_unsuccessful_flights_are_kept_beyond_the_limit(monkeypatch):
     stayed = [n for n, row in enumerate(r.rows) if row["outcome"] == "no_liftoff"]
     assert 2 < len(stayed) < 11 and set(r.flights) == {0, 1, *stayed}
     assert r.statistics["success_rate"] == pytest.approx(1 - len(stayed) / 12) and r.statistics["outcomes"]["no_liftoff"] == len(stayed)
+
+
+def test_getting_ready_leaves_no_trace():
+    """A job that draws unseeded random numbers has to draw the same ones whether or not its process was made ready before."""
+    state, threads, grad = torch.random.get_rng_state(), torch.get_num_threads(), torch.is_grad_enabled()
+    mission_module.prepare()
+    assert torch.equal(state, torch.random.get_rng_state()) and torch.get_default_dtype() == torch.float32
+    assert (threads, grad) == (torch.get_num_threads(), torch.is_grad_enabled())
 
 
 def test_the_job_leaves_its_results_in_the_run(tmp_path):

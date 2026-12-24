@@ -1,6 +1,7 @@
 """What the server tests share."""
 
 import contextlib
+import os
 import socket
 import threading
 import time
@@ -33,6 +34,15 @@ def until(condition, timeout=20.0):
             return value
         time.sleep(0.02)
     raise AssertionError("timed out")
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+        with open(f"/proc/{pid}/stat") as f:
+            return f.read().rpartition(")")[2].split()[0] != "Z"
+    except (ProcessLookupError, FileNotFoundError):
+        return False
 
 
 @contextlib.contextmanager

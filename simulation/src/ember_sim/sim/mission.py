@@ -25,7 +25,8 @@ import torch
 
 from ..core.params import EpisodeParams
 from ..runs import Run, json_safe
-from ..spec.mission import MissionSpec
+from ..spec import (BodyTube, EnvironmentSpec, EstimatorSpec, Gimbal, LaunchSpec, MissionSpec, MotorMount, NoseCone, Parachute, PidSpec, SimulationSpec, Stage,
+                    Turbulence, VehicleSpec)
 from .dispersion import sample_dispersions
 from .flight import FlightSimulator, FlightStopped, Progress
 from .loop import ClosedLoop
@@ -101,11 +102,28 @@ def run_summary(rows: list[dict[str, Any]], statistics: dict[str, Any]) -> dict[
     return out
 
 
-def build_simulator(mission: MissionSpec, *, base_dir: str | Path | None = None) -> FlightSimulator:
+def prepare() -> None:
+    """Fly a small rocket for a moment, so that the next flight in this process starts at once.
+
+    This loads the modules that are only imported on the way to a flight, and works out the tables that all vehicles share.
+    """
+    rocket = VehicleSpec(name="rehearsal", stages=[Stage(
+        body=[NoseCone(length=0.15, diameter=0.076), BodyTube(length=0.8, diameter=0.076)], parts=[Parachute(diameter=0.7)],
+        motors=[MotorMount(motor="Estes F15", gimbal=Gimbal(pivot=0.07))],
+    )])
+    mission = MissionSpec(
+        vehicle=rocket, environment=EnvironmentSpec(turbulence=Turbulence(model="dryden")), launch=LaunchSpec(mode="rail"),
+        controller=PidSpec(), estimator=EstimatorSpec(type="mahony"), simulation=SimulationSpec(t_max=0.05),
+    )
+    sim = build_simulator(mission, native=False)
+    sim.fly(EpisodeParams.nominal(1, dtype=torch.float64))
+
+
+def build_simulator(mission: MissionSpec, *, base_dir: str | Path | None = None, native: bool = True) -> FlightSimulator:
     """The vehicle of a mission, its flight computer, and the simulator that flies them.
 
     On the CPU the plant is translated into native code. For a new kind of vehicle that takes some
-    seconds, during which it already flies with the plant as it is.
+    seconds, during which it already flies with the plant as it is; ``native=False`` leaves it at that.
     """
     from ..dynamics.compiled import CompiledPlant
 
@@ -113,7 +131,7 @@ def build_simulator(mission: MissionSpec, *, base_dir: str | Path | None = None)
     spec, folder = find_vehicle(mission.vehicle, base_dir)
     vehicle = compile_vehicle(spec, mission.environment, mission.launch, physics=s.physics, base_dir=folder)
     vehicle = vehicle.to(device=device, dtype=getattr(torch, s.dtype))
-    return FlightSimulator(vehicle, s, mission.launch, _flight_computer(mission, vehicle, base_dir), rhs=CompiledPlant if device.type == "cpu" else None)
+    return FlightSimulator(vehicle, s, mission.launch, _flight_computer(mission, vehicle, base_dir), rhs=CompiledPlant if native and device.type == "cpu" else None)
 
 
 def _flight_computer(mission: MissionSpec, vehicle: Vehicle, base_dir: str | Path | None) -> ClosedLoop | None:

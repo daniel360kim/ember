@@ -10,6 +10,11 @@ import subprocess
 import sys
 import time
 
+if text := os.environ.get("TOY_GREETING"):
+    print(text, flush=True)
+    if text == "stay out":
+        raise SystemExit(3)
+
 from ember_sim import jobs
 
 
@@ -24,6 +29,13 @@ def succeed(run):
     run.message("three iterations")
     run.progress(1.0, "finished")
     return {"apogee": 123.0}
+
+
+def look_around(run):
+    """What a job can tell about the process it runs in."""
+    subprocess.run(["echo", "from a child"], check=True)
+    print("to stderr", file=sys.stderr)
+    return {"cwd": os.getcwd(), "input": sys.stdin.read(), "session": os.getsid(0) == os.getpid(), "env": dict(os.environ), "path": sys.path}
 
 
 def fail(run):
