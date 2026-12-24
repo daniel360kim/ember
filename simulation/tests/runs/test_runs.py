@@ -1,6 +1,7 @@
 import json
 import os
 import subprocess
+import sys
 import threading
 import time
 
@@ -40,6 +41,19 @@ def test_configurations_are_ordinary_yaml(store, name):
     config = {"name": name, "gain": 1e-05, "off": None, "nested": {"list": [1, 2.5, "x", True, []]}}
     run = store.create("flight", name, config)
     assert yaml.load((run.path / "config.yaml").read_text(encoding="utf-8"), Loader=yaml.SafeLoader) == config == run.config
+
+
+def test_a_run_is_made_without_loading_torch(tmp_path):
+    """A flight from the command line says at once where its results will be."""
+    program = f"""
+import sys
+from ember_sim.runs import RunStore
+run = RunStore({str(tmp_path)!r}).create("flight", "hop", {{}})
+assert "torch" not in sys.modules
+import torch
+assert run.info["versions"]["torch"] == torch.__version__
+"""
+    subprocess.run([sys.executable, "-c", program], check=True, env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)})
 
 
 def test_source_version_is_what_git_says(tmp_path, monkeypatch):

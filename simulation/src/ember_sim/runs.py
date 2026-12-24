@@ -26,11 +26,13 @@ terminal shows up live in the browser and nothing is lost when the server restar
 from __future__ import annotations
 
 import contextlib
+import importlib.util
 import json
 import math
 import os
 import platform
 import re
+import runpy
 import secrets
 import shutil
 import subprocess
@@ -111,6 +113,12 @@ def _git_info(folder: Path = Path(__file__).parent) -> dict[str, Any]:
     lines = status.splitlines()
     facts = dict(line.removeprefix("# branch.").split(" ", 1) for line in lines if line.startswith("# branch."))
     return {"commit": facts["oid"], "branch": facts["head"], "dirty": any(not line.startswith("#") for line in lines)}
+
+
+def _torch_version() -> str:
+    """Read from its file, because to load torch takes seconds in which nobody would know that a run has been made."""
+    folder = Path(importlib.util.find_spec("torch").origin).parent
+    return runpy.run_path(str(folder / "version.py"))["__version__"]
 
 
 class Run:
@@ -219,12 +227,10 @@ class RunStore:
         path.mkdir(parents=True)
         plain = config.model_dump(mode="json", by_alias=True) if hasattr(config, "model_dump") else json_safe(config)
         (path / "config.yaml").write_text(yaml.dump(plain, Dumper=_YAML_DUMPER, sort_keys=False, allow_unicode=True), encoding="utf-8")
-        import torch
-
         info = {
             "id": run_id, "kind": kind, "name": name, "status": "queued", "created": _now(), "progress": 0.0,
             "summary": json_safe(dict(summary or {})), "git": _git_info(),
-            "versions": {"python": platform.python_version(), "torch": torch.__version__, "platform": platform.platform()},
+            "versions": {"python": platform.python_version(), "torch": _torch_version(), "platform": platform.platform()},
         }
         _write_atomic(path / "run.json", json.dumps(info, indent=1))
         return Run(path)
