@@ -212,10 +212,11 @@ def ask_and_leave(port, body):
 
 def test_requests_that_nobody_waits_for_are_dropped(port, mission, endless):
     url = f"http://127.0.0.1:{port}/api"
-    flying, *queued = [ask_and_leave(port, changed(mission, "environment.wind.speed", speed)) for speed in (1.0, 2.0, 3.0)]
+    flying = ask_and_leave(port, changed(mission, "environment.wind.speed", 1.0))
     until(lambda: endless.flying)
+    waiting = [ask_and_leave(port, changed(mission, "environment.wind.speed", speed)) for speed in (2.0, 3.0)]
     assert httpx.get(url + "/runs", timeout=5).json() == [], "everything else is answered meanwhile"
-    for connection in (*queued, flying):
+    for connection in (*waiting, flying):
         connection.close()
     until(lambda: endless.stopped == 1)
     last = httpx.post(url + "/preview", json=changed(mission, "environment.wind.speed", 4.0), timeout=30)
