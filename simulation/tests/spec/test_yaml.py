@@ -17,7 +17,7 @@ def test_ordinary_documents_and_references_are_read():
 
 @pytest.mark.parametrize("text, why", [
     (REPEATED, "repeats its contents too often"), ("a: &a [*a, *a]", "repeats its contents too often"), ("[" * 20000, "nested too deeply"),
-    ("a: [1, 2", "expected"), ("!!python/object/apply:os.system ['true']", "could not determine a constructor"),
+    ("- a\n" * 300_000, "longer than 1000000 characters"), ("a: [1, 2", "expected"), ("!!python/object/apply:os.system ['true']", "could not determine a constructor"),
 ])
 def test_traps_and_mistakes_are_refused(text, why, tmp_path):
     with pytest.raises(yaml.YAMLError, match=why):

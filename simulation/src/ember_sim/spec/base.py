@@ -18,7 +18,8 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_serializer
 
 
-_LARGEST = 1_000_000        # values in a YAML document, counting what is repeated by reference each time
+_LONGEST = 1_000_000        # characters of a YAML document, which take up to ten seconds; vehicles have some thousand
+_LARGEST = 1_000_000        # values in it, counting what is repeated by reference each time
 
 
 class _Loader(yaml.SafeLoader):
@@ -47,6 +48,8 @@ class _Loader(yaml.SafeLoader):
 
 def read_yaml(text: str) -> Any:
     """The contents of a YAML document. Raises ``yaml.YAMLError`` for a document that is wrong or a trap."""
+    if len(text) > _LONGEST:
+        raise yaml.YAMLError(f"it is longer than {_LONGEST} characters")
     return yaml.load(text, _Loader)     # noqa: S506  a SafeLoader
 
 

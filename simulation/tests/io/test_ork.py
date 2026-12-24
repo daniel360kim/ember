@@ -609,7 +609,8 @@ def test_designs_that_multiply_are_refused(load):
         nested = comp("innertube", name=f"T{i}", length=0.01, outerradius=0.001, thickness=0.0001, clusterconfiguration="6-star", inside=nested)
     with pytest.raises(OrkError, match="parts"):
         load(nose() + tube(nested))
-    for xml in ("<x>" * 1000 + "</x>" * 1000, "<x/>" * 50_000):
+    tag = lambda attributes: "<x " + " ".join(f'a{k}=""' for k in range(attributes)) + "/>"  # noqa: E731
+    for xml in ("<x>" * 1000 + "</x>" * 1000, "<x/>" * 100_000, tag(100_000), tag(600_000)):
         with pytest.raises(OrkError, match="more elements or deeper nesting"):
             load(xml)
 

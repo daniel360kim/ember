@@ -51,9 +51,10 @@ from ..spec.vehicle import (
 )
 
 # The file may come from anywhere. No real design is near these limits: OpenRocket's own examples
-# unpack to 3 MB at most, with fewer than 1000 elements besides stored simulations.
+# unpack to 3 MB at most, with 1200 elements and attributes besides stored simulations, and tags of 1 kB.
 MAX_BYTES = 100_000_000
-MAX_ELEMENTS = 20_000
+MAX_MARKUP = 100_000      # elements and attributes, of the design and its motors together
+MAX_TAG = 1_000_000       # bytes
 MAX_DEPTH = 100
 MAX_COPIES = 100          # of one component
 MAX_PARTS = 5_000         # in the imported vehicle
@@ -132,6 +133,7 @@ class _Archive:
 
     def __init__(self, path: Path):
         self.path = path
+        self._markup = 0        # elements and attributes so far
         self._zip: zipfile.ZipFile | None = None
         self._members: dict[str, zipfile.ZipInfo] = {}
         with path.open("rb") as f:
@@ -148,7 +150,7 @@ class _Archive:
             self._zip.close()
 
     def design(self) -> ET.Element:
-        root = _parse_xml(self._design_xml(), self.path.name)
+        root = self._parse(self._design_xml(), self.path.name)
         if root.tag != "openrocket" or root.find("rocket") is None:
             found = "it holds no rocket" if root.tag == "openrocket" else f"its root element is <{root.tag}>"
             raise OrkError(f"{self.path.name} is not an OpenRocket design: {found}")
@@ -157,7 +159,7 @@ class _Archive:
     def thrust_curve(self, digest: str) -> ThrustCurve | None:
         """The motor OpenRocket embedded under this digest, if any."""
         name = f"thrustcurves/{digest}.rse"
-        return _thrust_curve(_parse_xml(self._member(name), name)) if name in self._members else None
+        return _thrust_curve(self._parse(self._member(name), name)) if name in self._members else None
 
     def _design_xml(self) -> bytes:
         if self._zip is not None:
@@ -181,51 +183,55 @@ class _Archive:
         if size > MAX_BYTES:
             raise OrkError(f"{self.path.name} unpacks to more than {MAX_BYTES // 10**6} MB; refusing to read it")
 
+    def _parse(self, data: bytes, name: str) -> ET.Element:
+        """Element tree of untrusted XML. Stored simulations, most of a typical file, are left empty.
 
-def _parse_xml(data: bytes, name: str) -> ET.Element:
-    """Element tree of untrusted XML. Stored simulations, most of a typical file, are left empty.
+        Document types are refused, which rules out entity expansion and external entities.
+        """
+        builder, parser = ET.TreeBuilder(), expat.ParserCreate()
+        depth = 0
+        simulation: int | None = None  # depth of the one being skipped
 
-    Document types are refused, which rules out entity expansion and external entities.
-    """
-    builder, parser = ET.TreeBuilder(), expat.ParserCreate()
-    depth = elements = 0
-    simulation: int | None = None  # depth of the one being skipped
+        def refuse(*_) -> NoReturn:
+            raise OrkError(f"{name} declares a document type, which OpenRocket never writes; refusing to read it")
 
-    def refuse(*_) -> NoReturn:
-        raise OrkError(f"{name} declares a document type, which OpenRocket never writes; refusing to read it")
+        def start(tag: str, attributes: dict[str, str]) -> None:
+            nonlocal depth, simulation
+            depth += 1
+            if simulation is None:
+                self._markup += 1 + len(attributes)
+                if self._markup > MAX_MARKUP or depth > MAX_DEPTH:
+                    raise too_much
+                builder.start(tag, attributes)
+                if tag == "simulation":
+                    simulation = depth
 
-    def start(tag: str, attributes: dict[str, str]) -> None:
-        nonlocal depth, elements, simulation
-        depth += 1
-        if simulation is None:
-            elements += 1
-            if elements > MAX_ELEMENTS or depth > MAX_DEPTH:
-                raise OrkError(f"{name} has more elements or deeper nesting than any real design; refusing to read it")
-            builder.start(tag, attributes)
-            if tag == "simulation":
-                simulation = depth
+        def end(tag: str) -> None:
+            nonlocal depth, simulation
+            if simulation in (None, depth):
+                builder.end(tag)
+                simulation = None
+            depth -= 1
 
-    def end(tag: str) -> None:
-        nonlocal depth, simulation
-        if simulation in (None, depth):
-            builder.end(tag)
-            simulation = None
-        depth -= 1
+        def text(content: str) -> None:
+            if simulation is None:
+                builder.data(content)
 
-    def text(content: str) -> None:
-        if simulation is None:
-            builder.data(content)
-
-    parser.buffer_text = True
-    parser.StartDoctypeDeclHandler, parser.StartElementHandler = refuse, start
-    parser.EndElementHandler, parser.CharacterDataHandler = end, text
-    try:
-        parser.Parse(data, True)
-    except OrkError:
-        raise
-    except (expat.ExpatError, LookupError, ValueError) as e:  # the last two for encodings that Python cannot read
-        raise OrkError(f"{name} is not valid XML: {e}") from e
-    return builder.close()
+        too_much = OrkError(f"{name} has more elements or deeper nesting than any real design; refusing to read it")
+        parser.buffer_text = True
+        parser.StartDoctypeDeclHandler, parser.StartElementHandler = refuse, start
+        parser.EndElementHandler, parser.CharacterDataHandler = end, text
+        try:
+            for fed in range(0, len(data), MAX_TAG):
+                if fed - parser.CurrentByteIndex > MAX_TAG:     # it still waits for the end of what began there
+                    raise too_much
+                parser.Parse(data[fed:fed + MAX_TAG])
+            parser.Parse(b"", True)
+        except OrkError:
+            raise
+        except (expat.ExpatError, LookupError, ValueError) as e:  # the last two for encodings that Python cannot read
+            raise OrkError(f"{name} is not valid XML: {e}") from e
+        return builder.close()
 
 
 def _thrust_curve(rse: ET.Element) -> ThrustCurve:
