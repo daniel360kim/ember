@@ -26,6 +26,7 @@ export function FlightTable({ flights, steered, selected, onSelect, onOpen }: Fl
       { id: "outcome", header: "Outcome", width: "116px", value: (f) => OUTCOMES[f.row.outcome].label, cell: (f) => <StatusDot tone={OUTCOMES[f.row.outcome].tone}>{OUTCOMES[f.row.outcome].label}</StatusDot> },
       figure("apogee", "Apogee", "m", "Greatest height above the pad"),
       steered ? figure("max_tilt", "Max tilt", "°", "Largest angle from vertical before burnout", DEG, 2) : figure("rail_exit_speed", "Leaves at", "m/s", "Speed at which it leaves the rail or rod"),
+      figure("deployment_speed", "Opens at", "m/s", "Speed when the first recovery device opens", 1, 2),
       figure("landing_speed", "Lands at", "m/s", "Speed at which it meets the ground", 1, 2),
       figure("drift", "From pad", "m", "Distance of the landing point from the pad"),
       { id: "replay", header: "", width: "36px", sortable: false, value: () => null, cell: (f) => f.saved && <IconButton icon={PlayIcon} size="sm" label={`Replay flight ${f.n}`} onClick={(event) => (event.stopPropagation(), onOpen(f.n))} /> },

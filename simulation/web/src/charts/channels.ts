@@ -19,4 +19,4 @@ export function channelSeries(flight: Flight, channels: Record<string, ChannelIn
 }
 
 /** Flight events as chart markers. */
-export const eventMarkers = (flight: Flight): Marker[] => flight.events.map((e) => ({ x: e.time, label: e.name.replaceAll("_", " ") }));
+export const eventMarkers = (flight: Flight): Marker[] => flight.happened.map((e) => ({ x: e.time, label: e.name.replaceAll("_", " ") }));

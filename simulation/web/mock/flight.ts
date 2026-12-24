@@ -130,6 +130,7 @@ export function simulateFlight(vehicle: Analysis, seed: number, stopAtBurnout = 
   const apogee = events.find((e) => e.name === "apogee");
   const data: MockFlight["data"] = {};
   for (const [name, values] of Object.entries(rows)) {
+    if (values.length === 0) continue; // the flight computer here has no states
     const size = values.length / time.length;
     data[name] = [Float32Array.from(values), size === 1 ? [time.length] : [time.length, size]];
   }

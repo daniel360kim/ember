@@ -13,13 +13,14 @@ const PERCENT: UnitMeta = { unit: "", display_unit: "%", display_scale: 100 };
 const UNITS: Record<string, UnitMeta> = {
   apogee: { unit: "m" }, apogee_time: { unit: "s" }, flight_time: { unit: "s" }, burnout_time: { unit: "s" }, burnout_altitude: { unit: "m" },
   max_speed: { unit: "m/s" }, max_acceleration: { unit: "m/s^2" }, rail_exit_speed: { unit: "m/s" }, landing_speed: { unit: "m/s" }, drift: { unit: "m" },
+  deployment_speed: { unit: "m/s" }, deployment_delay: { unit: "s" },
   learning_rate: PLAIN, // not a percentage, unlike other rates
   max_dynamic_pressure: { unit: "Pa" }, max_tilt: DEGREES, max_alpha: DEGREES, cp: { unit: "m" }, mass: { unit: "kg" }, seconds: { unit: "s" }, wall_time: { unit: "s" },
 };
 const SUFFIXES: [RegExp, UnitMeta][] = [[/_deg$/, { unit: "deg" }], [/_deg_s$/, { unit: "deg/s" }], [/_(rate|fraction)$/, PERCENT], [/_seconds$/, { unit: "s" }]];
 
 /** Names that the key does not spell out. */
-const LABELS: Record<string, string> = { ca: "Axial force", cn: "Normal force", cm: "Pitching moment" };
+const LABELS: Record<string, string> = { ca: "Axial force", cn: "Normal force", cm: "Pitching moment", deployment_speed: "Opening speed", deployment_delay: "Opens after apogee" };
 
 export function figureOf(key: string): Figure {
   const meta = UNITS[key] ?? SUFFIXES.find(([suffix]) => suffix.test(key))?.[1] ?? PLAIN;

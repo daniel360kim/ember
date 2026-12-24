@@ -114,7 +114,7 @@ test("an absent object is switched on with its defaults and off again", async ()
 test("changing the type keeps what both types have", async () => {
   const form = await mount("mission", "MissionSpec", { vehicle: "atlas", controller: { type: "pid", kp: 1.5, ki: 0.2, kd: 0.3, integral_limit_deg: 2, schedule: "none" } });
   await form.choose("Controller", "Firmware");
-  expect(form.value().controller).toEqual({ type: "firmware", source: null, kp: 1.5, ki: 0.2, kd: 0.3 });
+  expect(form.value().controller).toEqual({ type: "firmware", source: null, kp: 1.5, ki: 0.2, kd: 0.3, opens_parachute: true });
   await form.choose("Controller", "None");
   expect(form.value().controller).toEqual({ type: "none" });
 });

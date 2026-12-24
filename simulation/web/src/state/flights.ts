@@ -26,6 +26,11 @@ export class Flight {
     this.warnings = header.warnings;
   }
 
+  /** What the rocket did. The other events are what its flight computer believed and ordered (COMPUTER_EVENTS in ember_sim.sim.result). */
+  get happened(): FlightEvent[] {
+    return this.events.filter(({ name }) => name !== "flight_computer" && name !== "release");
+  }
+
   get channels(): string[] {
     return Object.keys(this.container.arrays).filter((name) => name !== "time");
   }

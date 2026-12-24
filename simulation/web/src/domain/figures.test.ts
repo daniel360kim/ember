@@ -11,6 +11,7 @@ test("known figures have units, others are guessed from their name", () => {
   expect(formatFigure("learning_rate", 0.0003)).toBe("0.0003");
   expect(formatFigure("apogee", null)).toBe("—");
   expect(formatFigure("best", "last_pt")).toBe("Last pt");
+  expect([figureOf("deployment_delay").label, formatFigure("deployment_delay", -1.32)]).toEqual(["Opens after apogee", "-1.32 s"]);
 });
 
 test("nested parts of a summary are not figures", () => {

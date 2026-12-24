@@ -20,6 +20,9 @@ import { Hud, NozzlePad } from "./Instruments";
 import { logOf } from "./log";
 import { paceOf } from "./pace";
 
+/** Warnings of the simulator that the log has a remark about. */
+const IN_THE_LOG = /^hit the ground|a thin canopy may tear/;
+
 interface ReplayProps {
   /** Identifies the flight among all others. */
   id: string;
@@ -111,7 +114,7 @@ export function Replay({ id, name, flown, mesh, analysis, others, onRemove, auto
                 <PlaybackBar playback={playback} events={marks} />
               </div>
             </div>
-            <EventLog log={log} playback={playback} onGo={go} warnings={flight.warnings.filter((w) => !w.startsWith("hit the ground"))}>
+            <EventLog log={log} playback={playback} onGo={go} warnings={flight.warnings.filter((w) => !IN_THE_LOG.test(w))}>
               {children}
             </EventLog>
           </SplitPane>

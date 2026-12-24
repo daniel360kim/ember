@@ -432,7 +432,7 @@ export interface FinSet {
   control: FinControl | null;
 }
 
-/** The flight computer's own C++ controller, compiled for this machine. */
+/** The flight computer's own C++ code, compiled for this machine: its controller, and the state machine that releases the parachute. */
 export interface FirmwareSpec {
   type: "firmware";
   /** Path to firmware/flight_computer; blank finds it next to the simulation */
@@ -443,6 +443,8 @@ export interface FirmwareSpec {
   ki: number;
   /** CMD_PID_SET derivative gain */
   kd: number;
+  /** The state machine opens the recovery devices that the vehicle opens at the apogee; otherwise they open as the vehicle file says, and the flight computer is followed until burnout */
+  opens_parachute: boolean;
 }
 
 /** Two-axis thrust-vector-control mount with its servos. */
@@ -547,7 +549,7 @@ export interface Gust {
 }
 
 export interface Ignition {
-  /** What lights it */
+  /** What lights it. A 'command' comes from the controller; a policy for landing gives it */
   event: "launch" | "time" | "burnout" | "apogee" | "altitude" | "command" | "never";
   /** Delay after the event [s] */
   delay: number;
@@ -1168,7 +1170,7 @@ export interface ReactionWheel {
 }
 
 export interface RecoveryTrigger {
-  /** What opens it */
+  /** What opens it. When the controller is the firmware, its state machine takes the place of the apogee */
   event: "apogee" | "altitude" | "time" | "burnout" | "never";
   /** Motor mount for 'burnout'; blank means the first of its stage to burn out */
   after: string | null;

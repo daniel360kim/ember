@@ -45,6 +45,7 @@ const MAIN: Partial<Record<ControllerType, string[]>> = {
 
 const LABELS = {
   "PidSpec.kp": "Kp, on tilt", "PidSpec.ki": "Ki, on its sum", "PidSpec.kd": "Kd, on rate", "FirmwareSpec.kp": "Kp, on tilt", "FirmwareSpec.ki": "Ki, on its sum", "FirmwareSpec.kd": "Kd, on rate",
+  "FirmwareSpec.opens_parachute": "Opens the parachute",
   "PolicySpec.checkpoint": "Training", "EstimatorSpec.type": "Attitude from", "EstimatorSpec.rate": "Filter rate", "GuidanceSpec.type": "Hold", "GuidanceSpec.profile": "Attitudes", tilt_max_deg: "Tilt allowed",
   rate_max_deg_s: "Rate allowed", gimbal_max_deg: "Deflection allowed",
 };

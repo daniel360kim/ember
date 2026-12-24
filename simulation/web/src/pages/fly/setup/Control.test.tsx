@@ -36,7 +36,10 @@ test("another controller of the same family keeps the gains", async () => {
   const gains = "kp" in usual.controller ? usual.controller.kp : null;
   await click(field("Controller"));
   await click(button("Firmware"));
-  expect(mission.controller).toMatchObject({ type: "firmware", kp: gains });
+  expect(mission.controller).toMatchObject({ type: "firmware", kp: gains, opens_parachute: true });
+  await click(button("Details"));
+  await click(document.querySelector("[role=switch][aria-label='Opens parachute']")!);
+  expect(mission.controller).toMatchObject({ opens_parachute: false });
 });
 
 test("a mistake is shown once, where it can be corrected", async () => {
