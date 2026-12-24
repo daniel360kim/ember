@@ -77,6 +77,16 @@ def test_a_linkage_that_is_off_is_trimmed_as_well(windy):
     np.testing.assert_allclose(linearize(off.plant, f).authority(), linearize(windy.plant, plain).authority() * [0.4, 1.8], rtol=1e-5)
 
 
+def test_a_nozzle_at_its_stop_still_obeys():
+    """This wind takes more than the nozzle has to hold the nose up. A model with a stuck nozzle would be no basis for a controller."""
+    short = atlas(12.0, spec=atlas_spec(limit_deg=1.5))
+    f = vertical_flight(short, [0.3, 3.3])
+    assert math.degrees(f.command[1].abs().max()) == pytest.approx(1.5)
+    m = linearize(short.plant, f)
+    x, y = m.index(SERVO[2:])
+    np.testing.assert_allclose([m.b[1, x, 0], m.b[1, y, 1]], m.b[0, x, 0], rtol=1e-6)
+
+
 def test_steered_window_leaves_out_ignition_and_burnout(calm):
     start, end = steered_window(calm)
     motor = calm.configurations[0].mounts[0].motor
