@@ -35,6 +35,7 @@ _GIMBAL: _Fields = {
     "zero_deg": ("gimbal_bias", _add_degrees), "travel": ("gimbal_gain", operator.mul), "time_constant": ("gimbal_tau_scale", operator.mul),
     "rate_limit_deg_s": ("gimbal_rate_scale", operator.mul), "backlash_deg": ("gimbal_backlash", _add_degrees), "command_delay": ("control_delay", operator.add),
 }
+_TURNING: _Fields = {name: _GIMBAL[name] for name in ("time_constant", "rate_limit_deg_s")}
 _CANOPY: _Fields = {"cd": ("chute_cd_scale", operator.mul)}
 _TRIGGER: _Fields = {"delay": ("deploy_delay", operator.add)}
 
@@ -70,6 +71,8 @@ def _places(vehicle: "Vehicle", found: Mapping[str, Sequence[float]]) -> Iterato
                 yield f"{place}.motor", _as_flown(motor, *(found.get(name, [1.0])[0] for name in _MOTOR)), concerned
             if mount.gimbal is not None:
                 yield from _numbers(f"{place}.gimbal", mount.gimbal, _GIMBAL, found)
+                if mount.gimbal.mount.type == "polar":      # its servos are taken to be off by the same factor
+                    yield from _numbers(f"{place}.gimbal.mount", mount.gimbal.mount, _TURNING, found)
         for p, part in enumerate(stage.parts):
             if part.type in ("parachute", "streamer"):
                 known = part if part.cd is not None else part.model_copy(update={"cd": streamer_cd(part.length, part.mass / (part.length * part.width))})

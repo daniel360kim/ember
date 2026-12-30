@@ -21,6 +21,7 @@ from ..control.base import Controller, NavState, Reference
 from ..control.guidance_base import Guidance
 from ..core.params import PARAM_INDEX, EpisodeParams
 from ..core.types import PlantOutput
+from ..dynamics.actuators import rotation
 from ..dynamics.interfaces import EpisodeContext
 from ..estimation.base import Estimator
 from ..sensors.base import SensorSuite
@@ -72,13 +73,50 @@ class ActuatorChain(nn.Module):
         self.depth = math.ceil((self.delay + MAX_EXTRA_DELAY) / dt) + 2
         self.memory_size = 4 + self.depth * channels
         self.exact_play = False     # whether gradients see the free play
+        self.mount = g.mount if g and g.mount.type == "polar" else None
 
     def initial_memory(self, batch: int, *, device=None, dtype=None) -> Tensor:
         return torch.zeros(batch, self.memory_size, device=device, dtype=dtype)
 
     def forward(self, command: Tensor, ep: EpisodeParams, memory: Tensor) -> tuple[Tensor, Tensor]:
         sent, play, hist = memory[:, 0:2], memory[:, 2:4], memory[:, 4:].unflatten(1, (self.depth, self.channels))
-        g = command[:, :2].clamp(-self.limit, self.limit)
+        if self.mount is None:
+            return self._send(command[:, :2].clamp(-self.limit, self.limit), None, command, ep, sent, play, hist)
+        turned, tilt = self._polar(command[:, :2], sent[:, :1])
+        return self._send(tilt, turned, command, ep, sent[:, 1:], play[:, 1:], hist)
+
+    def _polar(self, wanted: Tensor, turned: Tensor) -> tuple[Tensor, Tensor]:
+        """Rotation from where the mount rests, and tilt, for a deflection (B, 2), as the firmware works them out.
+
+        The motor tilts to both sides, so half a turn reaches every direction, and the mount never has to turn by more than
+        90 degrees unless a stop is in the way. While it turns, the tilt is the part of the deflection in the plane that the
+        mount has reached, so the thrust never pushes to the wrong side. Gradients take the rotation as given: the
+        direction of a small command changes at any rate, and that of none is not defined.
+
+        Args:
+            turned: rotation asked for in the last tick (B, 1).
+        """
+        mount, (rest, (low, high)) = self.mount, rotation(self.mount)
+        step = math.radians(mount.rate_limit_deg_s) * self.dt
+        size = torch.sqrt((wanted * wanted).sum(-1, keepdim=True) + 1e-24)
+        wanted = wanted * (self.limit / size).clamp(max=1.0)
+        with torch.no_grad():
+            x, y = wanted.split(1, dim=-1)
+            c, s = (turned + rest).cos(), (turned + rest).sin()
+            along, across = x * c + y * s, y * c - x * s
+            near = turned + torch.atan2(torch.where(along < 0.0, -across, across), along.abs())
+            far = torch.where(near > high, near - math.pi, near + math.pi)
+            beyond, far_beyond = ((angle - angle.clamp(low, high)).abs() for angle in (near, far))
+            # Between two stops that are equally far away, rounding must not send it to and fro.
+            round_ = (beyond > math.radians(mount.overrun_deg)) & (far_beyond < beyond - 0.01)
+            target = torch.where(round_, far, near).clamp(low, high)
+            target = torch.where(size > math.radians(mount.hold_deg), target, turned)
+            turned = turned + (target - turned).clamp(-step, step)
+            plane = torch.cat([(turned + rest).cos(), (turned + rest).sin()], dim=-1)
+        return turned, (wanted * plane).sum(-1, keepdim=True)
+
+    def _send(self, g: Tensor, turned: Tensor | None, command: Tensor, ep: EpisodeParams, sent: Tensor, play: Tensor, hist: Tensor) -> tuple[Tensor, Tensor]:
+        """Angles ``g`` on their way through step size, deadband, free play and delay. ``turned`` goes ahead of them as it is."""
         if self.step > 0:
             g = straight_through((g / self.step).round() * self.step, g)
         if self.deadband > 0:
@@ -90,6 +128,8 @@ class ActuatorChain(nn.Module):
         half = 0.5 * (self.backlash + ep.gimbal_backlash)
         slack = play - g if self.exact_play else (play - g).detach()
         moved = g + slack.clamp(-half, half)
+        if turned is not None:
+            g, moved = torch.cat([turned, g], dim=-1), torch.cat([turned, moved], dim=-1)
         hist = torch.cat([torch.cat([moved, command[:, 2:]], dim=-1).unsqueeze(1), hist[:, :-1]], dim=1)
         lag = ((self.delay + ep.control_delay.clamp(0.0, MAX_EXTRA_DELAY)) / self.dt)
         n = lag.detach().floor().clamp(max=self.depth - 2)

@@ -358,11 +358,42 @@ class Ignition(Spec):
     after: Optional[str] = F(None, "Mount whose burnout triggers it, for 'burnout'")
 
 
+class CrossMount(Spec):
+    """One servo tilts the motor toward body x, the other toward body y."""
+
+    type: Literal["xy"] = "xy"
+
+
+class PolarMount(Spec):
+    """One servo turns the mount about the axis of the rocket, the other tilts the motor to both sides within the plane that this
+    selects. What the gimbal says about its servo is then about the one that tilts."""
+
+    type: Literal["polar"] = "polar"
+    range_deg: tuple[float, float] = F((-90.0, 90.0), "Ends of the rotation: directions toward which the motor tilts there, from body x toward body y. Less than 180 between them leaves directions out of reach", unit="deg")
+    rate_limit_deg_s: float = F(410.0, "Rotation speed under load, that of an MG90 measured on Ember's mount; the flight computer asks for no more", unit="deg/s", gt=0)
+    time_constant: float = F(0.027, "Time constant of the rotation servo, as for the one that tilts", unit="s", gt=0)
+    damping_ratio: float = F(0.9, "Second-order damping ratio of the rotation servo", gt=0, advanced=True)
+    hold_deg: float = F(0.25, "Deflection below which the mount does not turn, because the direction of so small a command means little", unit="deg", ge=0, advanced=True)
+    overrun_deg: float = F(20.0, "How far past a stop the wanted direction may lie before the mount swings round to the other side", unit="deg", ge=0, le=90, advanced=True)
+    spin_inertia: float = F(0.0, "Inertia of all that turns, with the motor, about the axis of the rocket, which rolls the other way", unit="kg m^2", ge=0, advanced=True)
+
+    @field_validator("range_deg")
+    @classmethod
+    def _wide_enough(cls, v: tuple[float, float]) -> tuple[float, float]:
+        if not 0.0 < v[1] - v[0] <= 360.0:
+            raise ValueError("the second end of the rotation has to lie above the first, by 360 degrees at most")
+        return v
+
+
+GimbalMount = Annotated[Union[CrossMount, PolarMount], Field(discriminator="type")]
+
+
 class Gimbal(Spec):
-    """Two-axis thrust-vector-control mount with its servos."""
+    """Thrust-vector-control mount with its two servos."""
 
     pivot: float = F(..., "Pivot station from the stage's aft end", unit="m")
-    limit_deg: float = F(5.0, "Mechanical deflection limit per axis", unit="deg", gt=0, le=45)
+    mount: GimbalMount = F(doc="Whether the servos tilt the motor about two crossed axes, or one turns the mount and the other tilts it", default_factory=CrossMount)
+    limit_deg: float = F(5.0, "Mechanical deflection limit: of each axis, or of the tilt of a polar mount to both sides", unit="deg", gt=0, le=45)
     model: Literal["second_order", "first_order"] = F("second_order", "Servo model; first_order reproduces v1", group="Servo")
     time_constant: float = F(0.03, "Time constant (first order) or 1/natural frequency (second order)", unit="s", gt=0, group="Servo")
     damping_ratio: float = F(0.9, "Second-order damping ratio", gt=0, group="Servo")

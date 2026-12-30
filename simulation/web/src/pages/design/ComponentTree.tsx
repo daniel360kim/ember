@@ -109,7 +109,7 @@ function treeOf(spec: VehicleSpec, analysis: Analysis | null, reports: readonly 
     };
     const motors = stage.motors.map((mount, i): TreeNode => {
       const path = `stages.${s}.motors.${i}`;
-      const gimbal = mount.gimbal && { id: `${path}.gimbal`, label: label(`${path}.gimbal`, "gimbal"), icon: GimbalIcon, meta: mount.gimbal.limit_deg === null ? NO_VALUE : `±${formatNumber(mount.gimbal.limit_deg)}°` };
+      const gimbal = mount.gimbal && { id: `${path}.gimbal`, label: label(`${path}.gimbal`, "gimbal"), icon: GimbalIcon, meta: mount.gimbal.limit_deg === null ? NO_VALUE : `${mount.gimbal.mount?.type === "polar" ? "polar " : ""}±${formatNumber(mount.gimbal.limit_deg)}°` };
       return withChildren({ ...leaf(path, mount), label: <NodeLabel text={mount.name} detail={motorName(mount)} notes={notes.get(path)} /> }, gimbal ? [gimbal] : []);
     });
     const lost = stage.cad ? [] : attached(-1); // their parent does not exist

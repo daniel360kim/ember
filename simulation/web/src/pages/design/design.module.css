@@ -326,6 +326,15 @@
   white-space: normal;
 }
 
+.mountKind {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: var(--s3);
+  padding-top: var(--s3);
+  border-top: 1px solid var(--border-soft);
+}
+
 .deflection {
   display: grid;
   grid-template-columns: 124px minmax(0, 1fr);

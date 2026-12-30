@@ -76,6 +76,7 @@ export function checksOf(evidence: Evidence): CheckGroup[] {
       title: "In its rocket",
       checks: [
         ...(board.policy ? [line("rocket", "Rocket", rocket(evidence)), line("filter", "Attitude filter", filter(evidence), board.policy.training.estimator.type === "mahony" ? undefined : "flight")] : []),
+        ...(firmware && "mount" in firmware && firmware.mount ? [line("mount", "Mount", { state: "look", grave: true, text: firmware.mount })] : []),
         line("direction", "Direction of the nozzle", known(firmware, direction)),
         ...(firmware && "linkage" in firmware && firmware.linkage ? [line("linkage", "Linkage", linkage(firmware.linkage, board))] : []),
         line("stability", "Stability", known(loop, (value) => stability(value, board))),

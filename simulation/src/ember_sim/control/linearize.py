@@ -134,7 +134,26 @@ def reference_plant(vehicle: "Vehicle") -> "Plant":
     """The launch configuration in float64 on the CPU, where all design calculations are done."""
     plant = vehicle.plant
     like = plant.mass.air_mass
-    return plant if like.dtype == torch.float64 and like.device.type == "cpu" else copy.deepcopy(plant).to("cpu", torch.float64)
+    return with_crossed_axes(plant if like.dtype == torch.float64 and like.device.type == "cpu" else copy.deepcopy(plant).to("cpu", torch.float64))
+
+
+def with_crossed_axes(plant: "Plant") -> "Plant":
+    """The plant itself, or for a polar mount a copy that tilts its motor toward x and y with two servos like the one that tilts it.
+
+    Upright, a polar mount has no linear model: which way the motor would tilt next depends on where the mount happens to stand.
+    A controller asks for deflections toward x and y whatever the mount is, so it is designed for this one. What it does not
+    know is the time that the mount takes to turn, which only a flight shows.
+    """
+    if plant.servo is None or not plant.servo.polar:
+        return plant
+    from ..dynamics.actuators import GimbalServo
+
+    crossed = copy.deepcopy(plant)
+    crossed.servo = GimbalServo(plant.servo.spec).to(plant.servo.zero)
+    for module in crossed.modules_:
+        if getattr(module, "servo", None) is not None:      # an airframe that bends feels the motor swing
+            module.servo = crossed.servo
+    return crossed
 
 
 def _context(vehicle: "Vehicle", plant: "Plant", ep: EpisodeParams) -> EpisodeContext:

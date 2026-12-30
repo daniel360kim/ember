@@ -12,8 +12,10 @@ const TRAIL_POINTS = 24;
 
 interface NozzlePadProps {
   time: number;
-  /** Of each axis of the gimbal, rad. */
+  /** Of each axis of the gimbal, or of the tilt of a polar mount, rad. */
   limit: number;
+  /** For a polar mount, whose limit is a circle. */
+  round?: boolean;
   /** Deflection at a time, rad. */
   nozzleAt: (time: number) => readonly [number, number];
   /** Where the nose leans to, from `leanOf`. */
@@ -24,7 +26,7 @@ interface NozzlePadProps {
  * Nozzle and lean in body axes on one scale, seen from the nose. A controller that works turns the thrust
  * towards where the rocket leans, which in a 3D view is too little to be seen.
  */
-export function NozzlePad({ time, limit, nozzleAt, leanAt }: NozzlePadProps) {
+export function NozzlePad({ time, limit, round = false, nozzleAt, leanAt }: NozzlePadProps) {
   const place = ([x, y]: readonly [number, number]): [number, number] => {
     const [px, py] = [(LIMIT * x) / limit, (-LIMIT * y) / limit];
     const over = Math.max(Math.abs(px), Math.abs(py)) / (EDGE - 4);
@@ -36,7 +38,7 @@ export function NozzlePad({ time, limit, nozzleAt, leanAt }: NozzlePadProps) {
   return (
     <figure className={styles.pad}>
       <svg viewBox={`${-EDGE} ${-EDGE} ${2 * EDGE} ${2 * EDGE}`} role="img" aria-label="Nozzle deflection and lean of the rocket">
-        <rect x={-LIMIT} y={-LIMIT} width={2 * LIMIT} height={2 * LIMIT} rx={2} className={styles.limit} />
+        {round ? <circle r={LIMIT} className={styles.limit} /> : <rect x={-LIMIT} y={-LIMIT} width={2 * LIMIT} height={2 * LIMIT} rx={2} className={styles.limit} />}
         <path d={`M${-LIMIT} 0H${LIMIT}M0 ${-LIMIT}V${LIMIT}`} className={styles.axes} />
         <polyline points={trail.map((p) => p.join()).join(" ")} className={styles.trail} />
         <circle cx={lx} cy={ly} r={5} className={styles.lean} />

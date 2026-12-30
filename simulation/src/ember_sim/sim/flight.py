@@ -1132,7 +1132,7 @@ def _parked(plant: Plant, x: Tensor, u: Tensor) -> tuple[Tensor, Tensor]:
     """
     x, u = x.clone(), u.clone()
     if plant.servo is not None:
-        x[:, S.GIMBAL] = x[:, S.GIMBAL].clamp(-plant.servo.limit, plant.servo.limit)
+        x[:, S.GIMBAL] = plant.servo.held(x[:, S.GIMBAL])
     x[:, S.GIMBAL_RATE] = 0.0
     u[:, :2] = x[:, S.GIMBAL]
     for name, commands in plant.controls.extra.items():     # what follows the command is the last part of the block
@@ -1146,8 +1146,9 @@ def _settling_time(plant: Plant) -> float:
     slowest = max((float(torch.as_tensor(c).max()) for c in constants), default=0.0)
     if plant.servo is None:
         return _SETTLED * slowest
-    travel = 2.0 * plant.servo.limit / plant.servo.rate_limit
-    return _SETTLED * max(slowest, plant.servo.spec.time_constant) + 2.0 * travel
+    spec = plant.servo.spec
+    lag = max(spec.time_constant, spec.mount.time_constant) if plant.servo.polar else spec.time_constant
+    return _SETTLED * max(slowest, lag) + 2.0 * plant.servo.longest_travel()
 
 
 def _together(starts: np.ndarray, limit: int) -> list[range]:
@@ -1225,6 +1226,8 @@ def _channels(chart: _Chart, x: Tensor, heard: Tensor, ep: EpisodeParams, out: P
     }
     if plant.servo is not None:
         channels["gimbal"] = out.thrust.aux["nozzle"]
+        if plant.servo.polar:
+            channels["mount_rotation"], channels["mount_tilt"] = x[:, S.GIMBAL.start] + plant.servo.rest, x[:, S.GIMBAL.start + 1]
     if (aux := out.aero.aux):
         channels |= {k: aux[k][:, 0] for k in ("mach", "alpha", "dynamic_pressure")}
         channels["axial_force"], channels["normal_force"] = -out.aero.force_b[:, 2], out.aero.force_b[:, :2].norm(dim=-1)

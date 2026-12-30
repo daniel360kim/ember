@@ -137,12 +137,27 @@ def test_what_the_flight_computer_does_on_the_nominal_climb(client, vehicle, mon
     monkeypatch.setattr(firmware, "check_launch", lambda vehicle, library: LaunchCheck(None, 1.04))
     monkeypatch.setattr(firmware, "check_steering", lambda vehicle, computer: [Answer("+x", 3.0, -2.4, 0.0, -4.0)])
     monkeypatch.setattr(firmware, "linkage", lambda gimbal, folder: Edit(52, "as it is", "as it should be"))
+    monkeypatch.setattr(firmware, "mount_problem", lambda gimbal, folder: "not this mount")
     monkeypatch.setattr(firmware.FirmwareController, "from_spec", classmethod(lambda cls, spec, vehicle, dt: SimpleNamespace(library=None)))
     answer = client.post("/api/deploy/check", json={"vehicle": vehicle}).json()
     assert answer["linkage"] == {"file": "servos.h", "line": 52, "old": "as it is", "new": "as it should be"}
+    assert answer["mount"] == "not this mount"
     assert answer["answers"] == [{"toward": "+x", "lean_deg": 3.0, "x_deg": -2.4, "y_deg": 0.0, "turn": -4.0}]
     assert answer["launch"]["weakest_thrust"] == 1.04 and answer["launch"]["time"] is None and "does not notice the launch" in answer["launch"]["problem"]
     monkeypatch.undo()
     refused = client.post("/api/deploy/check", json={"vehicle": vehicle})
     assert refused.status_code == 422 and "gimbal" in refused.json()["detail"], "nothing steers the test rocket"
     assert client.post("/api/deploy/check", json={"vehicle": vehicle, "controller": {"type": "pid"}}).status_code == 422
+
+
+def test_a_firmware_for_crossed_axes_is_not_for_a_polar_mount(tmp_path):
+    from ember_sim.spec.vehicle import Gimbal, PolarMount
+
+    header = tmp_path / firmware.LINKAGE.with_name("gimbal_math.h")
+    header.parent.mkdir(parents=True)
+    header.write_text("struct AxisCal {};", encoding="utf-8")
+    crossed, polar = Gimbal(pivot=0.07), Gimbal(pivot=0.07, mount=PolarMount(), zero_deg=(0.5, 0.0))
+    assert firmware.mount_problem(crossed, tmp_path) is None and "one servo for x and one for y" in firmware.mount_problem(polar, tmp_path)
+    assert firmware.linkage(polar, tmp_path) is None, "its lines are about x and y"
+    header.write_text("enum class MountKind { kCross, kPolar };", encoding="utf-8")
+    assert firmware.mount_problem(polar, tmp_path) is None

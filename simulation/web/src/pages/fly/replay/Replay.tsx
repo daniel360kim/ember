@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Analysis } from "../../../api/types";
+import { isPolar } from "../../../domain/controllers";
 import { MAIN_COLOR } from "../../../domain/overlay";
 import { PlaybackBar, usePlayback } from "../../../playback";
 import { ColorBar } from "../../../scene";
@@ -97,7 +98,7 @@ export function Replay({ id, name, flown, mesh, analysis, others, onRemove, auto
                     {(scale) => (
                       <>
                         <Hud flight={flight} playback={playback} facts={facts} />
-                        {facts.steered && limit !== null && <BurnPad flight={flight} playback={playback} limit={limit} until={facts.burnout ?? flight.duration} />}
+                        {facts.steered && limit !== null && <BurnPad flight={flight} playback={playback} limit={limit} round={isPolar(flown.vehicle)} until={facts.burnout ?? flight.duration} />}
                         {scale && channels && (
                           <div className={styles.colour}>
                             <Colour flown={flown} channels={channels} value={quantity} />

@@ -196,7 +196,8 @@ class Bench:
         metrics.update({name: value for name, value in flight.summary.items() if math.isfinite(value)})
         if (gimbal := vehicle.gimbal) is not None:
             servos = (np.degrees(flight.data["gimbal"]) - gimbal.zero_deg) / gimbal.travel      # which the stops hold, not the thrust
-            metrics["nozzle_use"] = float(np.abs(servos).max() / gimbal.limit_deg)
+            used = np.linalg.norm(servos, axis=1) if gimbal.mount.type == "polar" else np.abs(servos)
+            metrics["nozzle_use"] = float(used.max() / gimbal.limit_deg)
         missing = sorted(self.asked - metrics.keys())
         return metrics, f"{', '.join(missing)} cannot be told, the flight ended with {outcome(flight.events)!r}" if missing else ""
 

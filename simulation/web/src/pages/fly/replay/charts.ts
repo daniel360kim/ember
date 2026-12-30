@@ -7,7 +7,7 @@ import type { Flight } from "../../../state/flights";
 
 /** What says most about a flight that was steered, and about one that was not. */
 export const FIRST_CHARTS = {
-  steered: ["tilt", "gimbal", "gimbal_command", "omega", "speed", "altitude"],
+  steered: ["tilt", "gimbal", "gimbal_command", "mount_rotation", "omega", "speed", "altitude"],
   passive: ["altitude", "speed", "load_factor", "alpha", "stability", "tilt"],
 };
 

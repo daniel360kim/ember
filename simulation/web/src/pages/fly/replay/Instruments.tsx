@@ -59,8 +59,8 @@ function phaseAt(time: number, flight: Flight, { released, burnout, apogee }: Fl
 }
 
 /** The nozzle and the lean while the motor burns, and for a moment after that. */
-export function BurnPad({ flight, playback, limit, until }: InstrumentProps & { limit: number; until: number }) {
+export function BurnPad({ flight, playback, limit, round, until }: InstrumentProps & { limit: number; round: boolean; until: number }) {
   const time = usePlaybackState(playback, (s) => Math.min(s.time, until + TRAIL));
   if (time >= until + TRAIL) return null;
-  return <NozzlePad time={time} limit={limit} nozzleAt={(t) => [readAt(flight, "gimbal", t, 0), readAt(flight, "gimbal", t, 1)]} leanAt={(t) => leanOf(poseAt(flight, t)?.quaternion ?? [0, 0, 0, 1])} />;
+  return <NozzlePad time={time} limit={limit} round={round} nozzleAt={(t) => [readAt(flight, "gimbal", t, 0), readAt(flight, "gimbal", t, 1)]} leanAt={(t) => leanOf(poseAt(flight, t)?.quaternion ?? [0, 0, 0, 1])} />;
 }

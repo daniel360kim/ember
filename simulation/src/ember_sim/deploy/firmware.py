@@ -328,12 +328,12 @@ def linkage(gimbal: Gimbal, folder: Path) -> Edit | None:
 
     The servo of an axis goes to ``center + sign * angle * ratio`` for the ``angle`` that is wanted. If that takes the nozzle to
     ``zero + travel * angle``, it has to ask for ``(angle - zero) / travel``. After this change the vehicle file has to forget zero
-    and travel, or they count twice.
+    and travel, or they count twice. Of a polar mount the lines say nothing, so there it is None, too.
 
     Raises:
         BuildError: the file looks different from what this module knows.
     """
-    if (*gimbal.zero_deg, *gimbal.travel) == (0.0, 0.0, 1.0, 1.0):
+    if gimbal.mount.type == "polar" or (*gimbal.zero_deg, *gimbal.travel) == (0.0, 0.0, 1.0, 1.0):
         return None
     text, usual = (folder / LINKAGE).read_text(encoding="utf-8"), re.findall(_AXIS, (folder / LINKAGE).with_name("gimbal_math.h").read_text(encoding="utf-8"), re.MULTILINE)
     if (found := re.search(_AXES, text, re.MULTILINE)) is None or len(usual) != 3:
@@ -345,6 +345,18 @@ def linkage(gimbal: Gimbal, folder: Path) -> Edit | None:
         axes.append(f"{{{center - sign * zero * ratio / travel:.2f}f, {ratio / travel:.3f}f, {sign:.1f}f}}")
     indent = found[0][: -len(found[0].lstrip())]
     return Edit(text[: found.start()].count("\n") + 1, found[0], f"{indent}AxisCal cal_x_{axes[0]}, cal_y_{axes[1]};")
+
+
+def mount_problem(gimbal: Gimbal, folder: Path) -> str | None:
+    """Why the firmware cannot drive this kind of mount, None if it can.
+
+    What flies here is the deflection that the firmware asks for. The two angles of a polar mount are worked out by ``sim.loop``, so
+    a flight does not show that a real board would send x and y to servos that turn and tilt.
+    """
+    if gimbal.mount.type != "polar" or any("polar" in file.read_text(encoding="utf-8").lower() for file in sorted((folder / LINKAGE.parent).glob("*.h"))):
+        return None
+    return ("This firmware only knows a mount with one servo for x and one for y. On a polar mount it would turn the nozzle the wrong way. "
+            "The flights here take a board that can drive it; do not fly this firmware on the real mount.")
 
 
 # --- does it push back? --------------------------------------------------------------------------------

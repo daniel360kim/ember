@@ -25,6 +25,9 @@ export const CONTROLLERS: Record<ControllerType, { name: string; model: string }
 /** Whether a gimbal can steer it. Without one there is nothing a flight computer could do. */
 export const isSteered = (vehicle: VehicleSpec): boolean => vehicle.stages.some((stage) => stage.motors.some((mount) => mount.gimbal));
 
+/** Whether one servo turns the whole mount and the other tilts the motor in it, instead of one for x and one for y. */
+export const isPolar = (vehicle: VehicleSpec): boolean => vehicle.stages.some((stage) => stage.motors.some((mount) => mount.gimbal?.mount?.type === "polar"));
+
 /** "PID 0.8 0.1 0.15": a controller with its gains, if it has some that people know by heart. */
 export function controllerText(controller: ControllerSpec): string {
   const { name } = CONTROLLERS[controller.type];

@@ -60,7 +60,7 @@ from ..dynamics.compiled import CompiledPlant
 from ..dynamics.interfaces import EpisodeContext
 from ..spec.control import MppiSpec
 from .base import Controller, NavState, Reference
-from .linearize import burn_model, delay_taps, nozzle_delay, rows, vertical_flight
+from .linearize import burn_model, delay_taps, nozzle_delay, rows, vertical_flight, with_crossed_axes
 from .lqr import riccati
 from .mpc import BURN_KNOTS, StateObserver, attitude_cost, cost_to_go, tick_model
 
@@ -159,7 +159,7 @@ class Rollouts(nn.Module):
         self.register_buffer("numbers", torch.tensor([[math.radians(vehicle.gimbal.limit_deg), q[0, 0], q[2, 2], r[0, 0]]], dtype=torch.float64))
         self.register_buffer("under_way", torch.as_tensor(np.kron(_regrouped(delay, dt, self.step), np.eye(2))))
 
-        self.plant = copy.deepcopy(vehicle.plant)
+        self.plant = with_crossed_axes(copy.deepcopy(vehicle.plant))
         self.plant.guide = self.plant.environment.gusts = self.plant.environment.turbulence = None      # off the pad, in calm air
         nominal = rows(vertical_flight(vehicle, [0.0]).ctx, [0])        # with the motors lit
         self.register_buffer("episode", nominal.ep.replace(wind_scale=0.0).data)

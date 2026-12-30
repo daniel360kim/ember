@@ -91,6 +91,9 @@ def steering(design: "Design", aero: "AeroForces") -> dict[str, Any] | None:
     turning, holding, inertia = moments(speed)
     degree, gimbal = math.radians(1.0), mount.mount.gimbal
     reach = max(0.0, min(gimbal.limit_deg * travel - abs(zero) for zero, travel in zip(gimbal.zero_deg, gimbal.travel)) / min(gimbal.travel))
+    if gimbal.mount.type == "polar":     # between the ends of a rotation of less than half a turn, only part of the tilt points the right way
+        low, high = gimbal.mount.range_deg
+        reach *= math.cos(math.radians(0.5 * max(0.0, 180.0 - (high - low))))
     answer = {
         "mount": mount.name, "pivot": pivot, "speed": speed, "aero": turning * degree, "gimbal": holding * degree, "reach_deg": reach,
         "top_speed": top, "balance_speed": balance, "min_gain": None, "max_incidence_deg": None, "growth_rate": None,

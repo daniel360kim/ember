@@ -273,6 +273,11 @@ export interface CostWeights {
   terminal: number;
 }
 
+/** One servo tilts the motor toward body x, the other toward body y. */
+export interface CrossMount {
+  type: "xy";
+}
+
 export interface DesignConstraint {
   /** Quantity; optimize/design.py says what each one is */
   metric: "min_stability" | "max_stability" | "rail_exit_speed" | "max_mach" | "max_acceleration" | "landing_speed" | "thrust_to_weight" | "mass" | "length" | "apogee" | "wind_limit" | "max_tilt" | "nozzle_use";
@@ -453,11 +458,13 @@ export interface FirmwareSpec {
   opens_parachute: boolean;
 }
 
-/** Two-axis thrust-vector-control mount with its servos. */
+/** Thrust-vector-control mount with its two servos. */
 export interface Gimbal {
   /** Pivot station from the stage's aft end [m] */
   pivot: number;
-  /** Mechanical deflection limit per axis [deg] */
+  /** Whether the servos tilt the motor about two crossed axes, or one turns the mount and the other tilts it */
+  mount: CrossMount | PolarMount;
+  /** Mechanical deflection limit: of each axis, or of the tilt of a polar mount to both sides [deg] */
   limit_deg: number;
   /** Servo model; first_order reproduces v1 */
   model: "second_order" | "first_order";
@@ -1031,6 +1038,25 @@ export interface Placement {
   anchor: "fore" | "middle" | "aft";
   /** Shift from the anchor, positive toward the nose [m] */
   offset: number;
+}
+
+/** One servo turns the mount about the axis of the rocket, the other tilts the motor to both sides within the plane that this */
+export interface PolarMount {
+  type: "polar";
+  /** Ends of the rotation: directions toward which the motor tilts there, from body x toward body y. Less than 180 between them leaves directions out of reach [deg] */
+  range_deg: [number, number];
+  /** Rotation speed under load, that of an MG90 measured on Ember's mount; the flight computer asks for no more [deg/s] */
+  rate_limit_deg_s: number;
+  /** Time constant of the rotation servo, as for the one that tilts [s] */
+  time_constant: number;
+  /** Second-order damping ratio of the rotation servo */
+  damping_ratio: number;
+  /** Deflection below which the mount does not turn, because the direction of so small a command means little [deg] */
+  hold_deg: number;
+  /** How far past a stop the wanted direction may lie before the mount swings round to the other side [deg] */
+  overrun_deg: number;
+  /** Inertia of all that turns, with the motor, about the axis of the rocket, which rolls the other way [kg m^2] */
+  spin_inertia: number;
 }
 
 export interface PolicyNetSpec {

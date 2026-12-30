@@ -141,7 +141,7 @@ def test_start_in_mid_air():
 def test_channels_mean_what_they_say():
     rail = LaunchSpec(mode="rail", rail_length=1.0)
     f = fly(vehicle(stage(motors=[motor(burn=0.5)], parts=[chute()])), rho=1.2, physics=PhysicsOptions(), launch=rail, output_rate=25)
-    assert set(CHANNELS) - set(f.data) == {"gimbal", "gimbal_command", "attitude_error", "nav_attitude_error", "nav_tilt_error", "nav_altitude", "nav_vertical_speed",
+    assert set(CHANNELS) - set(f.data) == {"gimbal", "gimbal_command", "mount_rotation", "mount_tilt", "attitude_error", "nav_attitude_error", "nav_tilt_error", "nav_altitude", "nav_vertical_speed",
                                            "computer_state"}
     for name, values in f.data.items():
         parts = len(CHANNELS[name].components)

@@ -850,6 +850,8 @@ export interface FirmwareCheck {
   answers: SteeringAnswer[];
   /** The line with which it makes up for what the vehicle file says about the linkage of the nozzle, null if that is nothing. */
   linkage: { file: string; line: number; old: string; new: string } | null;
+  /** Why this firmware cannot drive the mount of the vehicle, null if it can. */
+  mount: string | null;
 }
 
 export interface SteeringAnswer {

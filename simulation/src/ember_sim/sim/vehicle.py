@@ -10,7 +10,7 @@ from typing import Sequence
 import numpy as np
 
 from ..aero.database import AeroDatabase
-from ..dynamics.actuators import GimbalServo
+from ..dynamics.actuators import gimbal_servo
 from ..dynamics.mass import MassModel
 from ..dynamics.plant import LaunchGuide, Plant
 from ..geometry.build import BuiltGeometry, build_geometry
@@ -186,7 +186,7 @@ def _configuration(spec: VehicleSpec, stages: Sequence[Stage], environment, guid
 
     brakes = spec.airbrakes
     aero = build_aero(built.geometry, spec.aero, database, brake_area=brakes.cd * brakes.area if brakes else None)
-    servo = GimbalServo(gimbal) if gimbal else None
+    servo = gimbal_servo(gimbal) if gimbal else None
     modules = _modules(spec, built)
     if spec.structure.flexible and computer and len(stages) == len(spec.stages):    # nothing is steered any more once a stage has dropped off
         modules.append(_bending(spec, stages, built, bank, aero, servo, pivot, swing))

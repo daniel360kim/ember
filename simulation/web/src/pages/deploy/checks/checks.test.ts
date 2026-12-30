@@ -19,7 +19,7 @@ const REPORT = {
 
 type Side = FirmwareCheck["answers"][number]["toward"];
 const answers = (turns: Partial<Record<Side, number>>): FirmwareCheck["answers"] => (Object.keys(turns) as Side[]).map((toward) => ({ toward, lean_deg: 3, x_deg: -2.5, y_deg: 0, turn: turns[toward]! }));
-const FIRMWARE: FirmwareCheck = { launch: { time: 0.3, weakest_thrust: 0.5, problem: null }, answers: answers({ "+x": -3.5, "-x": -3.6, "+y": -3.5, "-y": -3.6 }), linkage: null };
+const FIRMWARE: FirmwareCheck = { launch: { time: 0.3, weakest_thrust: 0.5, problem: null }, answers: answers({ "+x": -3.5, "-x": -3.6, "+y": -3.5, "-y": -3.6 }), linkage: null, mount: null };
 const BATCH: Summary = { count: 100, never: 0, early: 0, atBurnout: 0, fast: 0, lost: 0, fastest: 12, delay: { min: 0.02, max: 0.4 } };
 
 /** A burn of 3 s, steered from 0.3 s on with `nozzle` degrees, 2 degrees off vertical at most. */
@@ -72,6 +72,12 @@ test("a policy that the flight computer cannot run is only that", () => {
   const groups = checksOf(evidence({ network: { ...HEADER, obstacle: "the policy sees velocity" } }));
   expect(groups.flatMap((g) => g.checks)).toHaveLength(1);
   expect(verdictOn(groups)).toMatchObject({ tone: "danger", title: "Not ready to fly", text: "Signals: the policy sees velocity." });
+});
+
+test("a firmware that cannot drive the mount says so, and only then", () => {
+  const checks = (mount: string | null) => lines({ board: board("mahony", VEHICLE), firmware: { ...FIRMWARE, mount } });
+  expect(checks(null).has("mount")).toBe(false);
+  expect(checks("It only knows x and y.").get("mount")).toMatchObject({ state: "look", grave: true, text: "It only knows x and y." });
 });
 
 test("what the design knows about the linkage goes to the board, in a line to copy", () => {

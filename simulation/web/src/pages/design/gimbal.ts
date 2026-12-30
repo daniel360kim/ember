@@ -5,16 +5,16 @@ import { serverName } from "./places";
 
 const RAD = Math.PI / 180;
 
-/** Steepest tilt of a two-axis gimbal, with both axes at their limit, rad. */
+/** Steepest tilt of a gimbal with crossed axes, with both of them at their limit, rad. A polar mount tilts no further than its limit. */
 export const cornerAngle = (limitDeg: number): number => Math.atan(Math.SQRT2 * Math.tan(limitDeg * RAD));
 
 export interface Clearance {
-  /** Sideways travel of the nozzle and of the front of the motor at full deflection of one axis, m. */
+  /** Sideways travel of the nozzle and of the front of the motor at full deflection of one axis, or full tilt of a polar mount, m. */
   nozzle: number;
   front: number;
-  /** Smallest gap between motor and airframe with both axes at their limit, m; null when nothing is around the motor. */
+  /** Smallest gap between motor and airframe at the steepest tilt, m; null when nothing is around the motor. */
   gap: number | null;
-  /** Deflection of one axis at which the motor touches the airframe, deg; null when it never does. */
+  /** Deflection of each axis, or tilt of a polar mount, at which the motor touches the airframe, deg; null when it never does. */
   touches: number | null;
 }
 
@@ -39,16 +39,17 @@ export function clearanceOf(spec: VehicleSpec, mountPath: string, mount: MotorMo
   });
   const gapAt = (angle: number) => Math.min(...ends.map((end, i) => room[i]! - Math.abs(end) * Math.sin(angle) - reach * Math.cos(angle)));
   const limit = mount.gimbal.limit_deg;
+  const steepest = mount.gimbal.mount?.type === "polar" ? (deg: number) => deg * RAD : cornerAngle;
   let touches: number | null = null;
-  if (gapAt(cornerAngle(limit)) < 0) {
+  if (gapAt(steepest(limit)) < 0) {
     let [low, high] = [0, limit];
     for (let i = 0; i < 40; i++) {
       const middle = (low + high) / 2;
-      if (gapAt(cornerAngle(middle)) < 0) high = middle;
+      if (gapAt(steepest(middle)) < 0) high = middle;
       else low = middle;
     }
     touches = low;
   }
   const slope = Math.sin(limit * RAD);
-  return { nozzle: Math.abs(ends[0]!) * slope, front: Math.abs(ends[1]!) * slope, gap: gapAt(cornerAngle(limit)), touches };
+  return { nozzle: Math.abs(ends[0]!) * slope, front: Math.abs(ends[1]!) * slope, gap: gapAt(steepest(limit)), touches };
 }

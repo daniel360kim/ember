@@ -67,7 +67,7 @@ def export(body: ExportRequest, workspace: WorkspaceDep, store: StoreDep) -> dic
 def check(body: dict[str, Any], workspace: WorkspaceDep, store: StoreDep) -> dict[str, Any]:
     """What a flight computer does about the launch and about a lean, on the nominal climb of its rocket, and what it could
     make up for in the linkage."""
-    from ...deploy.firmware import LINKAGE, FirmwareController, check_launch, check_steering, find_firmware, linkage
+    from ...deploy.firmware import LINKAGE, FirmwareController, check_launch, check_steering, find_firmware, linkage, mount_problem
     from ...sim.vehicle import compile_vehicle
 
     spec = workspace.complete(OnBoard, body)
@@ -77,9 +77,10 @@ def check(body: dict[str, Any], workspace: WorkspaceDep, store: StoreDep) -> dic
     with _answered("controller"):
         computer = FirmwareController.from_spec(controller, vehicle, dt=1.0 / spec.vehicle.avionics.control_rate)
         launch, answers = check_launch(vehicle, computer.library), check_steering(vehicle, computer)
-        change = linkage(vehicle.gimbal, find_firmware(controller.source))
+        folder = find_firmware(controller.source)
+        change, problem = linkage(vehicle.gimbal, folder), mount_problem(vehicle.gimbal, folder)
     return json_safe({"launch": {**asdict(launch), "problem": launch.problem}, "answers": [asdict(a) for a in answers],
-                      "linkage": change and {"file": LINKAGE.name, **asdict(change)}})
+                      "linkage": change and {"file": LINKAGE.name, **asdict(change)}, "mount": problem})
 
 
 @router.post("/rehearsal")

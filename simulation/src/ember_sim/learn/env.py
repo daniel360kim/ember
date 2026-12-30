@@ -556,7 +556,7 @@ class _Recorder:
         env, n = self.env, self.wanted
         on = flying[:n].to(env.dtype)
         tilt = tilt_angle(state.x[:n, S.QUAT])[:, 0]
-        nozzle = state.x[:n, S.GIMBAL]
+        nozzle = env.plant.servo.deflection(state.x[:n, S.GIMBAL])
         new = {
             "return": result.reward[:n], "cost": result.cost[:n], "seconds": env.dt, "tilt2": tilt**2 * env.dt,
             "rate2": (state.x[:n, 10:12] ** 2).sum(-1) * env.dt, "gimbal2": (nozzle**2).sum(-1) * env.dt,
@@ -575,7 +575,7 @@ class _Recorder:
         shown = state.rows(slice(self.rockets))
         x, flying = shown.x, flying[: self.rockets]
         self.frames.append({
-            "time": x.new_tensor(self.steps * self.env.dt), "position": x[:, S.POS], "quaternion": x[:, S.QUAT], "gimbal": x[:, S.GIMBAL],
+            "time": x.new_tensor(self.steps * self.env.dt), "position": x[:, S.POS], "quaternion": x[:, S.QUAT], "gimbal": self.env.plant.servo.deflection(x[:, S.GIMBAL]),
             "thrust": self.env.thrust(shown) * flying, "alive": flying, "tilt": tilt_angle(x[:, S.QUAT])[:, 0],
             "reward": reward[: self.rockets] / self.env.dt * flying, "flight_time": shown.t[:, 0],
         })

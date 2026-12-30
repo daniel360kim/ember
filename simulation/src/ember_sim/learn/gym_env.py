@@ -102,7 +102,7 @@ class _Frontend:
         rows = state.rows(slice(len(self._trails)))
         thrust, tilt = array(env.thrust(rows)), np.degrees(array(tilt_angle(rows.x[:, S.QUAT])))
         x, cg, t = array(rows.x).astype(float), array(rows.cg), array(rows.t)
-        gimbal = array(rows.x[:, S.GIMBAL])
+        gimbal = array(env.plant.servo.deflection(rows.x[:, S.GIMBAL]))
         return [
             self._renderer.frame(x[k, S.POS], x[k, S.QUAT], gimbal[k], float(thrust[k]), float(cg[k, 2]), trail=self._trails[k], telemetry={
                 "time": f"{t[k, 0]:.2f} s", "altitude": f"{max(x[k, 2] - cg[k, 2], 0.0):.1f} m", "climb": f"{x[k, 9]:.1f} m/s", "tilt": f"{tilt[k, 0]:.1f} deg",

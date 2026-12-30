@@ -88,7 +88,7 @@ ember aero configs/studies/sparrow-flow.yaml
   and corrections from flow solutions.
 - **Motor:** thrust curves of 36 motors built in and `.eng` or `.rse` files, thrust that depends on the air pressure, misalignment and
   variation between motors.
-- **Steering:** servo lag, speed limit, free play, delay and frame rate, up to the firmware itself, compiled from
+- **Steering:** X/Y gimbals, and polar mounts that turn with one servo and tilt with the other; servo lag, speed limit, free play, delay and frame rate, up to the firmware itself, compiled from
   `firmware/flight_computer` and flown in the loop.
 - **Sensors:** noise, bias, drift, misalignment, saturation, delay and quantisation of the parts on the board, and the
   estimators that have to live with them.

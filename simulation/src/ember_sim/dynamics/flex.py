@@ -178,8 +178,9 @@ class FlexModule(PlantModule):
         flow = lift * k.v_air_b[:, :2] + (lift_z - k.mass.cg[:, 2:3] * lift) * turning + lift_phi * q_rate
         force = at_gimbal * k.thrust.force_b[:, :2] - 0.5 * k.air.density * safe_norm(k.v_air_b) * flow
         if self.servo is not None:
-            _, swing_accel = self.servo.rates(k.x[:, S.GIMBAL], k.x[:, S.GIMBAL_RATE], k.u[:, :2], ctx.ep)
-            force = force + reaction * swing_accel * self.servo.gain(ctx.ep)
+            angle = k.x[:, S.GIMBAL]
+            _, swing_accel = self.servo.motion(angle, *self.servo.rates(angle, k.x[:, S.GIMBAL_RATE], k.u[:, :2], ctx.ep), ctx.ep)
+            force = force + reaction * swing_accel
         q_accel = inverse_mass * force - 2.0 * self.damping_ratio * w * q_rate - w**2 * q
         return ModuleOutput(
             xdot={"flex": torch.cat([q_rate, q_accel], dim=-1)},

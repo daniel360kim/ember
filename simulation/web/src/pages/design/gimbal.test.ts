@@ -29,3 +29,9 @@ test("in a narrow tube the motor touches before the limit", () => {
   expect(touches).toBeLessThan(5);
   expect(clearance(setIn(atlas, ["stages", 0, "motors", 0, "gimbal"], null))).toBeNull();
 });
+
+test("a polar mount tilts no further than its limit in any direction", () => {
+  const polar = setIn(atlas, ["stages", 0, "motors", 0, "gimbal", "mount"], { type: "polar" });
+  const angle = (5 * Math.PI) / 180;
+  expect(clearance(polar)!.gap).toBeCloseTo(0.0435 - 0.09 * Math.sin(angle) - 0.0145 * Math.cos(angle));
+});

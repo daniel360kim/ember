@@ -1,9 +1,11 @@
 import type { LoopAnalysis } from "../../../api/types";
+import { isPolar } from "../../../domain/controllers";
 import { factorOf, instantAt, isWeak, MARGIN_LIST, marginAt, shortfall, toneOf } from "../../../domain/margins";
 import { moment, verdictOf } from "../../../domain/stability";
 import { formatNumber, sentence } from "../../../lib/format";
 import { displayUnit, unitLabel } from "../../../lib/units";
 import { useCursor } from "../../../playback";
+import { useVehicle } from "../../../state/vehicle";
 import { Button, EmptyState, ErrorIcon, Notice, Readout, ReadoutRow, StatusDot } from "../../../ui";
 import { canSteer, useLoops, type AnalysedLoop, type Drawn } from "../data";
 import { NoSteering } from "../NoSteering";
@@ -16,6 +18,7 @@ import { PhaseTable } from "./PhaseTable";
 /** Whether the loop is stable through the burn, by how much, and why it is not more. */
 export function StabilityView({ setup, drawn }: { setup: Setup; drawn: readonly Drawn[] }) {
   const time = usePage((s) => s.time);
+  const vehicle = useVehicle((s) => s.draft);
   const { present: { data, error, stale }, loops } = useLoops(drawn, time);
   if (!canSteer(setup.design)) return <NoSteering design={setup.design} />;
   if (!data) {
@@ -28,6 +31,9 @@ export function StabilityView({ setup, drawn }: { setup: Setup; drawn: readonly 
   return (
     <div className={styles.stability}>
       {error && !stale && <Notice tone="danger">{sentence(error.message)}</Notice>}
+      {vehicle && isPolar(vehicle) && (
+        <Notice tone="warn">These margins are those of an X/Y gimbal with the tilt servo of this polar mount. They leave out the time that the mount takes to turn, which can lose a rocket that looks stable here. Judge it by the Compare tab, which flies it in wind.</Notice>
+      )}
       <VerdictBar analysis={data} setup={setup} />
       <Margins analysis={data} stale={stale} />
       <Charts loops={loops} />

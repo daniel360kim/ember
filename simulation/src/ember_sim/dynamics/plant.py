@@ -195,9 +195,12 @@ class Plant(nn.Module):
         h_rel, h_rel_dot = torch.zeros_like(pos), torch.zeros_like(pos)
         inertia_rate, cg_rate = ms.inertia_rate, ms.cg_rate
         if self.servo is not None and opt.gimbal_inertia:
-            gain = self.servo.gain(ep)
-            sw = self._swing(ge, cg, ms.mass, nozzle, d_gim * gain, d_rate * gain)
+            sw = self._swing(ge, cg, ms.mass, nozzle, *self.servo.motion(x[:, S.GIMBAL], d_gim, d_rate, ep))
             h_rel, h_rel_dot, cg_rate = sw[0], sw[1], cg_rate + sw[3]
+            if self.servo.spin_inertia > 0.0:       # the mount turns one way, the rocket rolls the other
+                still = torch.zeros_like(pos[:, :2])
+                h_rel = h_rel + self.servo.spin_inertia * torch.cat([still, d_gim[:, :1]], dim=-1)
+                h_rel_dot = h_rel_dot + self.servo.spin_inertia * torch.cat([still, d_rate[:, :1]], dim=-1)
         # What the velocity state has over that of C, which is s / m, and over that of the airframe.
         stream = (prop.mdot.unsqueeze(-1) * arm).sum(1) if opt.mass_flow_forces else torch.zeros_like(pos)
         over_cg = stream / ms.mass

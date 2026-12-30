@@ -41,6 +41,8 @@ CHANNELS: dict[str, Channel] = {
     "omega": Channel("Body rates", "rad/s", "Attitude", XYZ, display_unit="deg/s", display_scale=180.0 / np.pi),
     "gimbal": Channel("Nozzle deflection", "rad", "Control", ("x", "y"), **_DEG),
     "gimbal_command": Channel("Nozzle command", "rad", "Control", ("x", "y"), **_DEG),
+    "mount_rotation": Channel("Mount rotation", "rad", "Control", **_DEG),
+    "mount_tilt": Channel("Mount tilt", "rad", "Control", **_DEG),
     "thrust": Channel("Thrust", "N", "Propulsion"),
     "mass": Channel("Mass", "kg", "Mass", display_unit="g", display_scale=1e3),
     "cg": Channel("Centre of gravity (from tail)", "m", "Mass", display_unit="mm", display_scale=1e3),
