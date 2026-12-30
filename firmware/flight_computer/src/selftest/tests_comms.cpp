@@ -6,26 +6,6 @@
 
 namespace selftest {
 
-namespace {
-
-bool NmeaChecksumValid(const char* line) {
-  // "$....*HH" — XOR of chars between '$' and '*' must equal HH.
-  if (line[0] != '$') {
-    return false;
-  }
-  const char* star = strrchr(line, '*');
-  if (!star || strlen(star) < 3) {
-    return false;
-  }
-  uint8_t sum = 0;
-  for (const char* p = line + 1; p < star; ++p) {
-    sum ^= static_cast<uint8_t>(*p);
-  }
-  return sum == static_cast<uint8_t>(strtol(star + 1, nullptr, 16));
-}
-
-}  // namespace
-
 TestResult TestNrf24() {
   if (!PromptAttached("NRF24L01 module on J1")) {
     return Skip("not attached");
@@ -45,52 +25,6 @@ TestResult TestNrf24() {
   }
   radio.powerDown();
   return Pass("chip connected, channel readback ok");
-}
-
-TestResult TestGpsNmea() {
-  if (!PromptAttached("GPS module on J9")) {
-    return Skip("not attached");
-  }
-  // Drain anything stale, then collect lines for 5 s.
-  while (Serial1.available()) {
-    Serial1.read();
-  }
-  char line[120];
-  size_t len = 0;
-  size_t valid = 0, seen = 0;
-  char first_talker[8] = "?";
-  const uint32_t start = millis();
-  while (millis() - start < 5000 && valid < 10) {
-    if (!Serial1.available()) {
-      continue;
-    }
-    const char c = Serial1.read();
-    if (c == '\n' || c == '\r') {
-      if (len > 6 && line[0] == '$') {
-        ++seen;
-        line[len] = '\0';
-        if (NmeaChecksumValid(line)) {
-          ++valid;
-          if (first_talker[0] == '?') {
-            strncpy(first_talker, line + 1, 5);
-            first_talker[5] = '\0';
-          }
-        }
-      }
-      len = 0;
-    } else if (len < sizeof(line) - 1) {
-      line[len++] = c;
-    }
-  }
-  if (valid >= 3) {
-    return Pass("%u valid NMEA sentences (e.g. %s)", static_cast<unsigned>(valid), first_talker);
-  }
-  if (seen > 0) {
-    return Fail("%u sentences seen but only %u checksum-valid — baud/wiring?",
-                static_cast<unsigned>(seen),
-                static_cast<unsigned>(valid));
-  }
-  return Fail("no NMEA traffic on Serial1 @9600 in 5 s");
 }
 
 TestResult TestI2CScan() {

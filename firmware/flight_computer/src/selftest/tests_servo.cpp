@@ -1,5 +1,6 @@
 #include <PWMServo.h>
 
+#include "actuators/gimbal_math.h"
 #include "pins.h"
 #include "tests.h"
 
@@ -7,9 +8,12 @@ namespace selftest {
 
 namespace {
 
-TestResult SweepServo(const char* label, uint8_t pin) {
-  char what[32];
-  snprintf(what, sizeof(what), "servo on %s", label);
+// Sweeps one gimbal axis over the travel the flight firmware can command
+// (±kMaxGimbalDeg through the same calibration mapping), so the test cannot
+// push a connected linkage past its limits.
+TestResult SweepGimbalServo(const char* label, uint8_t pin) {
+  char what[40];
+  snprintf(what, sizeof(what), "gimbal servo on %s", label);
   if (!PromptAttached(what)) {
     return Skip("not attached");
   }
@@ -17,19 +21,26 @@ TestResult SweepServo(const char* label, uint8_t pin) {
   if (v6_before < 5.5f) {
     return Fail("6V rail %.2f V — battery connected?", v6_before);
   }
+  const actuators::AxisCal cal{};
+  const int center = lroundf(actuators::GimbalToServoDeg(0.0f, cal));
+  const int end_a = lroundf(actuators::GimbalToServoDeg(-actuators::kMaxGimbalDeg, cal));
+  const int end_b = lroundf(actuators::GimbalToServoDeg(actuators::kMaxGimbalDeg, cal));
   PWMServo servo;
   servo.attach(pin);
-  Serial.printf("Sweeping %s 20 -> 160 -> 20 deg...\n", label);
+  servo.write(center);
+  delay(500);
+  Serial.printf("Sweeping %s %d -> %d -> %d -> %d deg...\n", label, center, end_a, end_b, center);
   float v6_min = v6_before;
-  for (int pass = 0; pass < 2; ++pass) {
-    for (int deg = 20; deg <= 160; deg += 5) {
-      servo.write(pass == 0 ? deg : 180 - deg);
-      delay(30);
+  int deg = center;
+  for (const int target : {end_a, end_b, center}) {
+    while (deg != target) {
+      deg += target > deg ? 1 : -1;
+      servo.write(deg);
+      delay(15);
       v6_min = min(v6_min, ReadRailVolts(pins::VDIV_6V, pins::DIV_HALF_SCALE));
     }
   }
-  // PWMServo on Teensy 4.x has no detach(); park at center instead.
-  servo.write(90);
+  // PWMServo on Teensy 4.x has no detach(); it stays parked at center.
   delay(300);
   const bool ok = PromptYesNo("Did the servo sweep smoothly?");
   if (!ok) {
@@ -44,18 +55,18 @@ TestResult SweepServo(const char* label, uint8_t pin) {
 }  // namespace
 
 TestResult TestServo1() {
-  return SweepServo("SERVO_1 (J6)", pins::SERVO_1);
+  return SweepGimbalServo("J6 (X axis)", pins::GIMBAL_SERVO_X);
 }
 TestResult TestServo2() {
-  return SweepServo("SERVO_2 (J7)", pins::SERVO_2);
+  return SweepGimbalServo("J7 (Y axis)", pins::GIMBAL_SERVO_Y);
 }
 
-// Parachute deployment servo on J6 — the replacement for the pyro channels
-// (see .claude/docs/hardware-defects.md HW-003). Unlike SweepServo this
+// Parachute deployment servo on J9 TX — the replacement for the pyro channels
+// (see .claude/docs/hardware-defects.md HW-003). Unlike SweepGimbalServo this
 // exercises the two angles that actually matter, and leaves the mechanism
 // STOWED on every exit path so the test can't hand back a released chute.
 TestResult TestDeployServo() {
-  if (!PromptAttached("parachute deployment servo on J6")) {
+  if (!PromptAttached("parachute deployment servo on J9 TX")) {
     return Skip("not attached");
   }
   const float v6_before = ReadRailVolts(pins::VDIV_6V, pins::DIV_HALF_SCALE);

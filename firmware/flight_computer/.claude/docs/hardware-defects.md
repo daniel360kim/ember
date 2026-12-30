@@ -97,7 +97,7 @@ path is not flightworthy. Pyro is disabled in firmware instead (see HW-002).
 **Decided:** 2026-08-14
 
 Both pyro channels are disabled via `pins::PYRO_PRESENT = false`. Parachute
-deployment moves to a servo on J6 (see HW-003).
+deployment moves to a servo (see HW-003).
 
 What the flag does:
 
@@ -120,34 +120,32 @@ draw is ~0 with no igniters attached, and no ignition path exists.
 
 ---
 
-## HW-003 — Parachute deployment via servo on J6
+## HW-003 — Parachute deployment via servo on J9 TX
 
 **Status:** current design
-**Decided:** 2026-08-14
+**Decided:** 2026-08-14 (servo on J6); moved to J9 TX 2026-12-30
 
-Deployment uses a standard hobby servo on **J6**, driven by `pins::DEPLOY_SERVO`
-(Arduino pin 18).
+Deployment uses a standard hobby servo driven by `pins::DEPLOY_SERVO`
+(Arduino pin 0). It was first on J6, but J6 and J7 now drive the TVC gimbal.
 
-J6 is a proper servo port and needs no modification: pin 1 (signal) → R29
-(220 Ω) → Teensy 18, pin 2 → +6 V buck rail, pin 3 → GND. Pin 18 is
-hardware-PWM capable, so `PWMServo` works.
+Wiring:
 
-Rejected alternatives on J9 ("Aux Ports"), for the record:
+- **Signal:** J9 pin 6, silkscreened TX (net `TX_GPS`) → 220 Ω in line →
+  servo. The board has no series resistor on this path.
+- **+6 V and GND:** shared from J7. The J9 + pins are 3.3 V and cannot run a
+  servo.
 
-| J9 pin | Signal | Arduino pin | Hardware PWM | Why not |
+J9 signals, for the record:
+
+| J9 pin | Signal | Arduino pin | Hardware PWM | Use |
 |---|---|---|---|---|
-| 4 | `RX_GPS` | 1 | yes | GPS UART (Serial1) |
-| 6 | `TX_GPS` | 0 | yes | GPS UART (Serial1) |
-| 3 | `SCL` | 16 | **no** | not a PWM pin on Teensy 4.1 |
-| 5 | `SDA` | 17 | **no** | not a PWM pin on Teensy 4.1 |
+| 6 | `TX_GPS` | 0 | yes | parachute servo |
+| 4 | `RX_GPS` | 1 | yes | free |
+| 3 | `SCL` | 16 | **no** | not a PWM pin on Teensy 4.1, so no `PWMServo` |
+| 5 | `SDA` | 17 | **no** | not a PWM pin on Teensy 4.1, so no `PWMServo` |
 
-J9 also supplies only +3.3 V — no servo-grade rail — so a servo there would
-need power jumpered from J3 or the 6 V rail. J6 avoids all of this.
-
-**J7 (`SERVO_2`, Arduino 19) remains free** for the second deployment event or
-TVC. If both J6 and J7 are later committed to a TVC gimbal, deployment has to
-move to J9 SDA/SCL with the `Servo` library (not `PWMServo`, which requires a
-real PWM pin) plus a separate power run.
+This gives up the GPS port; no GPS is fitted. Firmware must not call
+`Serial1.begin()`, which would take pin 0 back from the servo.
 
 The servo rail is the +6 V buck, which is battery-only — deployment cannot be
 exercised on USB power. `TestDeployServo()` is in `SUITE_BATTERY` for that

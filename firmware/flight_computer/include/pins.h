@@ -26,7 +26,8 @@ static constexpr uint8_t NRF_CE = 30;
 static constexpr uint8_t NRF_CSN = 31;
 static constexpr uint8_t NRF_IRQ = 32;
 
-// GPS is on Serial1 (RX1 = 0, TX1 = 1) — use the Serial1 object.
+// No GPS is fitted. Its header net TX_GPS (J9 pin 6) is Arduino pin 0, which
+// DEPLOY_SERVO uses, so never call Serial1.begin(): it would take over the pin.
 // Aux I2C on J9 is Wire1 (SCL1 = 16, SDA1 = 17) — use the Wire1 object.
 
 // Indicators. The fitted RGB 5050 part has its red and blue dies swapped
@@ -51,12 +52,13 @@ static constexpr uint8_t GIMBAL_SERVO_X = SERVO_1;
 static constexpr uint8_t GIMBAL_SERVO_Y = SERVO_2;
 
 // Parachute deployment servo. Replaces the pyro channels (see
-// .claude/docs/hardware-defects.md HW-003); moved off J6 to free both servo
-// headers for the TVC gimbal. Pin 2 is FlexPWM4.2-capable and otherwise
-// unused; the servo is wired externally — signal direct from pin 2 (no series
-// resistor on this path), power tapped from the +6V rail, so like J6/J7 it
-// only moves on battery power.
-static constexpr uint8_t DEPLOY_SERVO = 2;
+// .claude/docs/hardware-defects.md HW-003); J6 and J7 are both used
+// by the TVC gimbal. The signal comes from the pad silkscreened TX on the aux
+// header (J9 pin 6, net TX_GPS), which the PCB routes to Arduino pin 0
+// (FlexPWM1.1 X, so PWMServo works). That path has no series resistor on the
+// board: fit 220R in line. Take +6V and GND from J7, never the J9 + pins,
+// which are 3.3V. Like J6/J7 the servo only moves on battery power.
+static constexpr uint8_t DEPLOY_SERVO = 0;
 
 // Deployment servo travel, degrees. PLACEHOLDERS — calibrate against the
 // actual release mechanism and update before any flight. STOWED must be the

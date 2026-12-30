@@ -8,7 +8,7 @@ each stage assumes the previous one passed. Record measurements in the blanks.
 Firmware: `pio run -e selftest -t upload`, then
 `pio device monitor -b 115200`. The serial menu drives everything: `[u]` USB
 suite, `[b]` battery suite, `[a]` automated-only, `[p]` guarded pyro menu,
-`[s]` re-print summary. Tests for unattached peripherals (NRF24, GPS, servos)
+`[s]` re-print summary. Tests for unattached peripherals (NRF24, servos)
 answer "n" at the attached? prompt and record SKIP.
 
 ## 1. Visual inspection (no power)
@@ -49,8 +49,8 @@ on battery does it regulate at 6.0 V.
 
 ## 4. USB suite
 
-Run `[u]` (or `[a]` for automated-only first). Attach NRF24 on J1 / GPS on J9
-first if testing them, answer "n" to skip otherwise.
+Run `[u]` (or `[a]` for automated-only first). Attach NRF24 on J1
+first if testing it, answer "n" to skip otherwise.
 
 - [ ] 3V3 rail: ______ V (window 3.15-3.45)
 - [ ] 5V rail: ______ V (window 4.4-5.3 on USB)
@@ -61,7 +61,7 @@ first if testing them, answer "n" to skip otherwise.
 - [ ] RGB LED, signal LEDs, buzzer confirmed
 - [ ] Pyro logic-level test reports SKIP ("pyro disabled") — a PASS here means
       `PYRO_PRESENT` was re-enabled; stop and fix before continuing
-- [ ] NRF24: pass / SKIP    GPS: pass / SKIP    I2C scan: ______
+- [ ] NRF24: pass / SKIP    I2C scan: ______
 - [ ] microSD (onboard Teensy 4.1 slot, card inserted): init pass/fail, write
       ______ MB/s, read ______ MB/s (verified ok / mismatch)
 
@@ -78,9 +78,9 @@ Paste summary block:
       correct `DIV_BATT_SCALE` in `include/pins.h` and note it here
 - [ ] 6V buck: ______ V (window 5.7-6.3)
 - [ ] 5V LDO on battery: ______ V (window 4.75-5.25)
-- [ ] Servo 1 sweep confirmed (6V min during sweep: ______ V)
-- [ ] Servo 2 sweep confirmed (6V min during sweep: ______ V)
-- [ ] Deploy servo (J6) stow → release → stow confirmed (6V min: ______ V)
+- [ ] Gimbal X servo (J6) sweep, 60–120° only, confirmed (6V min during sweep: ______ V)
+- [ ] Gimbal Y servo (J7) sweep, 60–120° only, confirmed (6V min during sweep: ______ V)
+- [ ] Deploy servo (signal on J9 TX through 220 Ω, +6 V and GND from J7) stow → release → stow confirmed (6V min: ______ V)
       — record the calibrated angles and update `DEPLOY_ANGLE_STOWED` /
       `DEPLOY_ANGLE_RELEASED` in `include/pins.h`: stowed ____ °, released ____ °
 - [ ] Nothing hot after several minutes on battery

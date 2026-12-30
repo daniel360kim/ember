@@ -20,7 +20,6 @@ TestResult TestBaroInterrupt();
 
 // tests_comms.cpp
 TestResult TestNrf24();
-TestResult TestGpsNmea();
 TestResult TestI2CScan();
 
 // tests_sdcard.cpp — onboard Teensy 4.1 microSD slot, 4-bit SDIO
@@ -36,7 +35,7 @@ TestResult TestBuzzer();
 // tests_servo.cpp
 TestResult TestServo1();
 TestResult TestServo2();
-TestResult TestDeployServo();  // parachute deployment on J6, stow -> release -> stow
+TestResult TestDeployServo();  // parachute deployment on J9 TX, stow -> release -> stow
 
 // tests_pyro.cpp — disabled on rev 1, see .claude/docs/hardware-defects.md
 TestResult TestPyroLogicLevel();  // Level 1: automated, FIRE never driven

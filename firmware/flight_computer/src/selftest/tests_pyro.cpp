@@ -64,7 +64,7 @@ TestResult TestPyroLogicLevel() {
     // ~30 mA on a Teensy pin, and the test would still report PASS: with no
     // igniter attached the idle and armed CONT readings are now identical,
     // because ARM no longer moves PYRO+. See hardware-defects.md HW-002.
-    return Skip("pyro disabled (rev 1 FET pinout defect) — deployment is on J6 servo");
+    return Skip("pyro disabled (rev 1 FET pinout defect) — deployment is the servo on J9 TX");
   }
   for (const Channel& ch : kChannels) {
     const float cont_idle = ReadContVolts(ch.cont);
@@ -157,7 +157,7 @@ void PyroMenu() {
     Serial.println("PYRO DISABLED on this board (rev 1 FET pinout defect).");
     Serial.println("  ARM_x would sink ~30 mA and FIRE_x ~26 mA into Teensy pins.");
     Serial.println("  The channels cannot fire; the risk is MCU pin damage.");
-    Serial.println("  Deployment is on the J6 servo. See .claude/docs/hardware-defects.md");
+    Serial.println("  Deployment is the servo on J9 TX. See .claude/docs/hardware-defects.md");
     PyroSafe();
     return;
   }

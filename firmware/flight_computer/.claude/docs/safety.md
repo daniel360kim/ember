@@ -3,7 +3,7 @@
 > **Pyro is DISABLED on rev 1 hardware** (`pins::PYRO_PRESENT == false`).
 > All seven board FETs have swapped gate/source/drain, so the channels cannot
 > fire and asserting `ARM_x`/`FIRE_x` instead sinks ~30 mA / ~26 mA into a
-> Teensy pin. Parachute deployment is a servo on J6 — see
+> Teensy pin. Parachute deployment is a servo on J9 TX — see
 > `.claude/docs/hardware-defects.md` (HW-001/002/003) and the deployment
 > section at the end of this file.
 >
@@ -32,7 +32,7 @@ rest of the firmware.
 - When in doubt, ask before changing anything under `src/pyro/` (or
   equivalent) rather than guessing at intent.
 
-## Servo deployment (`DEPLOY_SERVO`, J6)
+## Servo deployment (`DEPLOY_SERVO`, J9 TX)
 
 The deployment servo now carries the recovery event, so it inherits the same
 scrutiny the pyro channels had. A failed deploy is a ballistic descent.
@@ -51,5 +51,5 @@ scrutiny the pyro channels had. A failed deploy is a ballistic descent.
   6 V rail in `TestDeployServo()`.
 - A servo can be back-driven. Confirm the mechanism holds under expected
   ejection and aero loads, not just on the bench.
-- Do not reuse J7 for anything that could conflict with a second deployment
-  event without saying so explicitly.
+- The signal is on J9 TX (Arduino 0, also Serial1 RX). Never call
+  `Serial1.begin()`: it would take the pin from the servo.

@@ -50,7 +50,6 @@ const TestCase kTests[] = {
      TestBaroInterrupt},
     // Comms
     {"nrf24", "NRF24L01 presence + readback", SUITE_USB | SUITE_BATTERY, Kind::CONFIRM, TestNrf24},
-    {"gps-nmea", "GPS NMEA on Serial1", SUITE_USB | SUITE_BATTERY, Kind::CONFIRM, TestGpsNmea},
     {"i2c-scan", "Aux I2C (Wire1) bus scan", SUITE_USB | SUITE_BATTERY, Kind::AUTO, TestI2CScan},
     // Storage — onboard Teensy 4.1 microSD slot, 4-bit SDIO via SdFat
     {"sd-init", "microSD init (SDIO)", SUITE_USB | SUITE_BATTERY, Kind::AUTO, TestSdInit},
@@ -64,9 +63,9 @@ const TestCase kTests[] = {
     // SKIPs on rev 1 hardware — see .claude/docs/hardware-defects.md HW-002.
     {"pyro-logic", "Pyro logic-level (no pyro battery)", SUITE_USB, Kind::AUTO, TestPyroLogicLevel},
     // Battery-only (servo rail is the +6V buck)
-    {"servo-1", "Servo 1 sweep (J6)", SUITE_BATTERY, Kind::CONFIRM, TestServo1},
-    {"servo-2", "Servo 2 sweep (J7)", SUITE_BATTERY, Kind::CONFIRM, TestServo2},
-    {"deploy", "Parachute deploy servo (J6)", SUITE_BATTERY, Kind::CONFIRM, TestDeployServo},
+    {"servo-1", "Gimbal X servo sweep (J6)", SUITE_BATTERY, Kind::CONFIRM, TestServo1},
+    {"servo-2", "Gimbal Y servo sweep (J7)", SUITE_BATTERY, Kind::CONFIRM, TestServo2},
+    {"deploy", "Parachute deploy servo (J9 TX)", SUITE_BATTERY, Kind::CONFIRM, TestDeployServo},
 };
 const size_t kTestCount = sizeof(kTests) / sizeof(kTests[0]);
 
@@ -110,7 +109,6 @@ void setup() {
   analogReadResolution(12);
   analogReadAveraging(16);
   SPI.begin();
-  Serial1.begin(9600);  // GPS default baud
 
   Serial.println();
   Serial.println("Ember FC self-test ready.");

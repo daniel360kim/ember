@@ -1,7 +1,7 @@
 # Flight computer firmware
 
 PlatformIO project for the Ember rocket flight computer: Teensy 4.1, Arduino
-framework. Sensors: BMP388 baro (SPI), LSM6DSR IMU (SPI), GPS (UART), NRF24L01
+framework. Sensors: BMP388 baro (SPI), LSM6DSR IMU (SPI), NRF24L01
 telemetry (SPI), 2x pyro channels, RGB status LED, buzzer. Pinout reference:
 `PINOUT.md`.
 
@@ -13,7 +13,8 @@ footprint pinout mismatch). Consequences that firmware must respect:
 - **Pyro is disabled** (`pins::PYRO_PRESENT == false`). The channels cannot
   fire, but asserting `ARM_x`/`FIRE_x` sinks ~30 mA / ~26 mA into a Teensy
   pin. Never re-enable on a rev 1 board.
-- **Parachute deployment is a servo on J6** (`pins::DEPLOY_SERVO`, Arduino 18).
+- **Parachute deployment is a servo on J9 TX** (`pins::DEPLOY_SERVO`, Arduino 0).
+  J6/J7 drive the TVC gimbal.
 - **Q1 is bypassed**, so there is **no reverse-polarity protection** — a
   backwards battery on J2 destroys the board.
 

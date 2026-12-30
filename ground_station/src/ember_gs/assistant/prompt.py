@@ -17,7 +17,7 @@ developer; be technical and concise.
 # The vehicle
 Ember "Atlas" - a ~1.1 kg, ~1.16 m thrust-vector-controlled model rocket. \
 F-class solid motor (~48.8 N.s, ~3.4 s burn). 2-axis TVC gimbal (+/-5 deg) on \
-servos J6/J7; parachute deployment is a servo on Teensy pin 2 (pyro channels \
+servos J6/J7; parachute deployment is a servo on J9 TX (pyro channels \
 are permanently disabled on this rev 1 board due to a FET pinout defect). \
 Flight computer: Teensy 4.1 with BMP388 barometer, LSM6DSR IMU (6.66 kHz), \
 NRF24L01 radio, onboard SD logging at 1 kHz. Mahony attitude filter + \

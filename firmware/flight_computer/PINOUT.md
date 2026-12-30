@@ -10,16 +10,16 @@ Regenerate this file if the hardware changes — pin numbers below were verified
 
 > **Rev 1 defect:** all seven board MOSFETs (Q1–Q7) have swapped
 > gate/source/drain. Pyro is disabled, Q1 is bypassed (no reverse-polarity
-> protection), and parachute deployment moved to the J6 servo. See
+> protection), and parachute deployment moved to a servo on J9 TX. See
 > `.claude/docs/hardware-defects.md` before wiring anything to this board.
 
-**Package pins are NOT Arduino digital pin numbers.** Firmware must use the Arduino digital numbers, which come from the symbol pin *names* (e.g. package pin 35 is named `13_SCK_LED` — Arduino digital 13). The authoritative firmware-facing mapping lives in `include/pins.h`; highlights: SPI is the Teensy default bus (MOSI=11, MISO=12, SCK=13), GPS is Serial1 (0/1), aux I2C is Wire1 (SCL1=16, SDA1=17).
+**Package pins are NOT Arduino digital pin numbers.** Firmware must use the Arduino digital numbers, which come from the symbol pin *names* (e.g. package pin 35 is named `13_SCK_LED` — Arduino digital 13). The authoritative firmware-facing mapping lives in `include/pins.h`; highlights: SPI is the Teensy default bus (MOSI=11, MISO=12, SCK=13), the parachute servo is 0 (J9 TX), aux I2C is Wire1 (SCL1=16, SDA1=17).
 
 | Teensy pin | Net | Notes |
 |---|---|---|
 | 1 | GND | Ground |
-| 2 | RX_GPS | GPS UART RX (Teensy RX1) |
-| 3 | TX_GPS | GPS UART TX (Teensy TX1) |
+| 2 | TX_GPS | **Parachute servo signal**, J9 pin 6 (Arduino 0 / RX1) |
+| 3 | RX_GPS | J9 pin 4, unused (Arduino 1 / TX1) |
 | 4-7 | — | Not connected |
 | 8 | CS_BARO | Barometer (BMP388) CS |
 | 9 | INT_BARO | Barometer (BMP388) INT |
@@ -50,8 +50,8 @@ Regenerate this file if the hardware changes — pin numbers below were verified
 | 37 | LED_G | RGB status LED, green channel |
 | 38 | SCL | I2C clock (aux port) |
 | 39 | SDA | I2C data (aux port) |
-| 40 | SERVO_1 | Servo 1 PWM signal |
-| 41 | SERVO2 | Servo 2 PWM signal |
+| 40 | SERVO_1 | Gimbal X servo PWM signal |
+| 41 | SERVO2 | Gimbal Y servo PWM signal |
 | 42 | VDIV_BATT | Raw battery rail voltage-divider sense (ADC) |
 | 43 | VDIV_5V | 5V rail voltage-divider sense (ADC) |
 | 44 | GND | Ground |
@@ -112,26 +112,26 @@ Note: the LSM6DSR pin labels "SDA"/"SCK" are its SPI-mode pin names (the part is
 
 Note: the telemetry sheet names these lines from the radio's perspective (`SDI` = data into the radio, `SDO` = data out of it). Wire-traced at the top level: MCU `MOSI` connects to the `SDI` sheet pin and MCU `MISO` to `SDO` — the radio shares the same physical SPI bus as the barometer and IMU.
 
-### GPS / Aux port (J9, 8-pin header)
+### Aux port (J9, 8-pin header)
 | Pin | Signal |
 |---|---|
-| 1 | SCL (+3.3V side) |
+| 1 | +3.3V |
 | 2 | +3.3V |
-| 3 | SDA |
-| 4 | RX_GPS |
-| 5 | (GND) |
-| 6 | TX_GPS |
+| 3 | SCL |
+| 4 | RX_GPS (silkscreen RX) |
+| 5 | SDA |
+| 6 | TX_GPS (silkscreen TX) — **parachute servo signal** |
 | 7 | GND |
 | 8 | GND |
 
-GPS UART: TX_GPS (Teensy pin 3) → GPS RX; RX_GPS (Teensy pin 2) ← GPS TX.
+**Pin 6 (TX) carries the parachute servo signal** (`pins::DEPLOY_SERVO`, Teensy pin 2 = Arduino 0). It has no series resistor on the board, so fit 220 Ω in line. Take the servo's +6V and GND from J7: the J9 + pins are 3.3 V and cannot run a servo. No GPS is fitted, and one cannot share this header while the servo uses it.
 Aux I2C: SCL = Teensy pin 38, SDA = Teensy pin 39.
 
 ### Pyro channels (J4 = Pyro 1, J5 = Pyro 2), sheet `pyro.kicad_sch`
 
 > **DISABLED on rev 1** — Q2–Q7 have swapped gate/source/drain. The channels
 > cannot fire and asserting `ARM_n`/`FIRE_n` damages Teensy pins. Deployment is
-> the J6 servo. See `.claude/docs/hardware-defects.md`.
+> the servo on J9 TX. See `.claude/docs/hardware-defects.md`.
 
 Each channel: 2-pin JST (PYRO+, PYRO−) **output to the igniter**, fed from the main VIN rail (nominally 8.4V from the 2S pack — there is no separate pyro battery input on this board), switched by a high-side PFET (Q2/Q6, AO3401A) gated by a 2N7002 (Q3/Q5) from the Teensy `ARM_n` signal, plus a low-side FET (Q4/Q7, AO3400A) gated by `FIRE_n` for the fire pulse. `CONT_n` is a continuity-sense line (through a 4.7k/10k divider + BAT54 diode) fed back to the Teensy.
 
@@ -156,7 +156,7 @@ Intended firing sequence (not achievable on rev 1): assert `ARM_n` (enables high
 
 Servo 1 signal driven from Teensy pin 40 (`SERVO_1`, Arduino 18, via R29); Servo 2 signal from Teensy pin 41 (`SERVO2`, Arduino 19, via R36). Both Arduino pins are hardware-PWM capable, so `PWMServo` works on either.
 
-**J6 carries the parachute deployment servo** (`pins::DEPLOY_SERVO`), replacing the pyro channels. J7 is free. The +6V rail is battery-only, so deployment cannot be exercised on USB power.
+**J6 and J7 drive the TVC gimbal** (X and Y axis). The parachute servo takes its signal from J9 TX and shares J7's +6V and GND. The +6V rail is battery-only, so deployment cannot be exercised on USB power.
 
 ### microSD — onboard Teensy 4.1 slot
 
@@ -192,9 +192,9 @@ self-tests.
 | J3 | 5V terminal in | 1=GND, 2=+5V |
 | J4 | Pyro channel 1 (igniter out) — **disabled, rev 1** | 1=PYRO+, 2=PYRO− |
 | J5 | Pyro channel 2 (igniter out) — **disabled, rev 1** | 1=PYRO+, 2=PYRO− |
-| J6 | Servo 1 — **parachute deployment servo** | 1=Signal, 2=+6V, 3=GND |
-| J7 | Servo 2 (free) | 1=Signal, 2=+6V, 3=GND |
-| J9 | Aux port (I2C + GPS UART) | see table above |
+| J6 | Servo 1 — gimbal X axis | 1=Signal, 2=+6V, 3=GND |
+| J7 | Servo 2 — gimbal Y axis | 1=Signal, 2=+6V, 3=GND |
+| J9 | Aux port (I2C, **parachute servo signal on TX**) | see table above |
 | J1 | NRF24L01 radio module | see table above |
 | H1-H4 | Mounting holes | tied to GND |
 
