@@ -60,6 +60,7 @@ TaskSpec = Annotated[Union[AscentTask, LandingTask], Field(discriminator="type")
 Feature = Literal[
     "attitude_error", "body_rate", "attitude_integral", "previous_action", "time", "burn_fraction",
     "altitude", "vertical_speed", "velocity", "position", "specific_force", "reference_rate",
+    "mount_rotation", "mount_attitude_error", "mount_body_rate", "mount_attitude_integral",
 ]
 
 
@@ -69,8 +70,8 @@ class PolicyNetSpec(Spec):
     activation: Literal["tanh", "relu", "elu"] = F("tanh", "Nonlinearity")
     observations: list[Feature] = F(["attitude_error", "body_rate", "attitude_integral", "previous_action"], "What the policy sees; keep to signals the flight computer has")
     history: int = F(1, "Stacked past observations", ge=1, le=64)
-    action: Literal["gimbal", "gimbal_rate", "torque", "residual"] = F("gimbal", "Nozzle angle, its rate, body torque as in v1, or a correction to a classical controller")
-    residual_base: Optional[ControllerSpec] = F(None, "Controller corrected by 'residual'")
+    action: Literal["gimbal", "gimbal_rate", "torque", "residual", "mount"] = F("gimbal", "Nozzle angle, its rate, body torque as in v1, a correction to a classical controller, or the turning speed and tilt of a polar mount")
+    residual_base: Optional[ControllerSpec] = F(None, "Controller corrected by 'residual', and if given by 'mount'")
     residual_scale: float = F(0.3, "Authority of the correction, fraction of the gimbal limit", gt=0, le=1)
 
 

@@ -10,6 +10,7 @@ from small_runs import CONFIGS, F64, atlas, make_env, training
 from ember_sim.jobs import create_job, execute
 from ember_sim.learn import train as module
 from ember_sim.learn.algorithms import make_algorithm
+from ember_sim.learn.env import build_vehicle
 from ember_sim.learn.policy import ActorNet, load_policy, read_checkpoint
 from ember_sim.learn.train import Trainer
 from ember_sim.runs import RunStore, Snapshot
@@ -203,7 +204,8 @@ PRESETS = [f for f in sorted((CONFIGS / "training").glob("*.yaml")) if load_job(
 def test_presets_run(file):
     """One short iteration of each, with a handful of rockets."""
     spec = load_job("train", file, ["num_envs=4", "algorithm.horizon=3"])
-    env = make_env(spec, atlas(spec.task.type) if spec.task.type == "landing" else None)
+    own = build_vehicle(spec) if spec.vehicle.name != "Atlas" else atlas(spec.task.type) if spec.task.type == "landing" else None
+    env = make_env(spec, own)
     actor = ActorNet(spec.policy, env.obs_dim, env.act_dim)
     algorithm = make_algorithm(spec.algorithm, env, actor, iterations=1, generator=torch.Generator())
     metrics = algorithm.iterate(0)

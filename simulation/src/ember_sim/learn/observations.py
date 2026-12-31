@@ -31,6 +31,7 @@ class Signals:
     integral: Tensor        # (B, 2) rad s
     action: Tensor          # (B, A) the previous action
     burn: Tensor            # (B, 1) fraction of the burn of the steered motor that has passed
+    mount: Tensor | None = None     # (B, 2) rad, rotation asked of a polar mount: from body x, and from the middle of its range
 
 
 @dataclass(frozen=True)
@@ -56,6 +57,19 @@ def heading_axes(quat: Tensor, v_w: Tensor) -> Tensor:
     return torch.cat([cosine * x + sine * y, cosine * y - sine * x, up], dim=-1)
 
 
+def mount_axes(s: Signals, v: Tensor) -> Tensor:
+    """Components (B, 2) of a rotation vector about body x and y: about the axis the motor tilts around now, and about the one across.
+
+    The motor tilts toward the direction ``r`` of body x and y, which turns the rocket about the axis at right angles to it.
+    """
+    c, sn = s.mount[:, :1].cos(), s.mount[:, :1].sin()
+    x, y = v[:, :1], v[:, 1:2]
+    return torch.cat([y * c - x * sn, x * c + y * sn], dim=-1)
+
+
+#: What only a rocket with a polar mount can tell.
+MOUNT_FEATURES = ("mount_rotation", "mount_attitude_error", "mount_body_rate", "mount_attitude_integral")
+
 #: All features a policy can ask for (``PolicyNetSpec.observations``).
 FEATURES: dict[str, FeatureDef] = {
     "attitude_error": FeatureDef(("x", "y"), math.radians(10.0), "rad", "rotation from the actual to the reference attitude, body axes", lambda s: s.error),
@@ -70,6 +84,10 @@ FEATURES: dict[str, FeatureDef] = {
     "position": FeatureDef(("x", "y", "up"), 10.0, "m", "position relative to the pad, heading axes", lambda s: heading_axes(s.nav.quat, s.nav.position)),
     "specific_force": FeatureDef(("x", "y", "z"), 20.0, "m/s^2", "accelerometer reading, body axes", lambda s: s.nav.accel),
     "reference_rate": FeatureDef(("x", "y"), 1.0, "rad/s", "body rate the reference turns at", lambda s: s.ref.omega[:, :2]),
+    "mount_rotation": FeatureDef(("",), math.radians(90.0), "rad", "rotation asked of a polar mount, from the middle of its range", lambda s: s.mount[:, 1:2]),
+    "mount_attitude_error": FeatureDef(("in", "across"), math.radians(10.0), "rad", "attitude_error that the mount can correct as it stands, and the rest", lambda s: mount_axes(s, s.error)),
+    "mount_body_rate": FeatureDef(("in", "across"), 1.0, "rad/s", "body_rate that the mount can change as it stands, and the rest", lambda s: mount_axes(s, s.nav.omega)),
+    "mount_attitude_integral": FeatureDef(("in", "across"), 0.1, "rad s", "attitude_integral, split in the same way", lambda s: mount_axes(s, s.integral)),
 }
 
 
@@ -111,12 +129,12 @@ class Observer(nn.Module):
         self.scales = dict(scales)
         self.gain = 1.0 / self.gain.new_tensor([list(scales.values())])
 
-    def forward(self, nav: NavState, ref: Reference, burn: Tensor, memory: Tensor) -> tuple[Tensor, Tensor]:
-        """``burn`` (B, 1) is the fraction of the burn that has passed."""
+    def forward(self, nav: NavState, ref: Reference, burn: Tensor, memory: Tensor, mount: Tensor | None = None) -> tuple[Tensor, Tensor]:
+        """``burn`` (B, 1) is the fraction of the burn that has passed, ``mount`` that of :class:`Signals`."""
         action, integral, past = memory.split(self._memory, dim=-1)
         error = 2.0 * quat_error(nav.quat, ref.quat)[:, :2]
         integral = (integral + self.dt * error).clamp(-INTEGRAL_LIMIT, INTEGRAL_LIMIT)
-        signals = Signals(nav, ref, error, integral, action, burn)
+        signals = Signals(nav, ref, error, integral, action, burn, mount)
         now = torch.cat([FEATURES[name].value(signals) for name in self.features], dim=-1) * self.gain
         obs = torch.cat([now, past], dim=-1)
         return obs, torch.cat([action, integral, obs[:, : past.shape[1]]], dim=-1)

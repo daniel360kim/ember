@@ -90,8 +90,10 @@ class ActuatorChain(nn.Module):
 
         The motor tilts to both sides, so half a turn reaches every direction, and the mount never has to turn by more than
         90 degrees unless a stop is in the way. While it turns, the tilt is the part of the deflection in the plane that the
-        mount has reached, so the thrust never pushes to the wrong side. Gradients take the rotation as given: the
-        direction of a small command changes at any rate, and that of none is not defined.
+        mount has reached, so the thrust never pushes to the wrong side.
+
+        Gradients follow the rotation where the mount gets all the way to the wanted direction within the tick. Elsewhere it
+        turns as fast as it can, or not at all, whatever small change the command sees.
 
         Args:
             turned: rotation asked for in the last tick (B, 1).
@@ -111,9 +113,15 @@ class ActuatorChain(nn.Module):
             round_ = (beyond > math.radians(mount.overrun_deg)) & (far_beyond < beyond - 0.01)
             target = torch.where(round_, far, near).clamp(low, high)
             target = torch.where(size > math.radians(mount.hold_deg), target, turned)
-            turned = turned + (target - turned).clamp(-step, step)
-            plane = torch.cat([(turned + rest).cos(), (turned + rest).sin()], dim=-1)
-        return turned, (wanted * plane).sum(-1, keepdim=True)
+            reached = turned + (target - turned).clamp(-step, step)
+            arrives = (size > math.radians(mount.hold_deg)) & ((target - turned).abs() <= step) & (target > low) & (target < high)
+            plane = torch.cat([(reached + rest).cos(), (reached + rest).sin()], dim=-1)
+        along = (wanted * plane).sum(-1, keepdim=True)
+        if not (wanted.requires_grad or turned.requires_grad):
+            return reached, along
+        across = wanted[:, 1:2] * plane[:, :1] - wanted[:, :1] * plane[:, 1:]
+        lead = torch.where(arrives, across / torch.where(arrives, along, 1.0).detach(), 0.0)    # change of direction, by its derivative
+        return reached + torch.where(arrives, lead - lead.detach(), turned - turned.detach()), along
 
     def _send(self, g: Tensor, turned: Tensor | None, command: Tensor, ep: EpisodeParams, sent: Tensor, play: Tensor, hist: Tensor) -> tuple[Tensor, Tensor]:
         """Angles ``g`` on their way through step size, deadband, free play and delay. ``turned`` goes ahead of them as it is."""

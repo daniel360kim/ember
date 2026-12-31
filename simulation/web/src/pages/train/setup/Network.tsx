@@ -50,7 +50,7 @@ interface NetworkProps extends PartOfSetup {
 /** The network: its size, what goes in and what comes out. */
 export function Network({ schema, training, usual, errors, onChange, check, advice }: NetworkProps) {
   const { policy } = training;
-  const omit = useMemo(() => [...(policy.type === "linear" ? ["hidden", "activation"] : policy.type === "gru" && policy.hidden.length < 2 ? ["activation"] : []), ...(policy.action === "residual" ? [] : ["residual_base", "residual_scale"])], [policy.type, policy.action, policy.hidden.length]);
+  const omit = useMemo(() => [...(policy.type === "linear" ? ["hidden", "activation"] : policy.type === "gru" && policy.hidden.length < 2 ? ["activation"] : []), ...(policy.action === "residual" || policy.action === "mount" ? [] : ["residual_base", "residual_scale"])], [policy.type, policy.action, policy.hidden.length]);
   const missing = policy.observations.filter((name) => FEATURES[name].missing);
   const big = check && sizeProblem(check.cost);
   return (

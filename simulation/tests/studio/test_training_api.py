@@ -28,7 +28,7 @@ def check(client, training):
 def test_the_examples_are_listed_and_saved(client, workspace):
     shutil.copytree(EXAMPLES, workspace.root / "configs")
     rows = {r["id"]: r for r in client.get("/api/trainings").json()}
-    assert len(rows) >= 8 and all("error" not in r and r["description"] and r["vehicle"] == "atlas" for r in rows.values())
+    assert len(rows) >= 8 and all("error" not in r and r["description"] and r["vehicle"] in ("atlas", "atlas-polar") for r in rows.values())
     assert rows["atlas_shac"]["algorithm"] == "shac" and rows["atlas_landing"]["task"] == "landing"
     spec = client.get("/api/trainings/atlas_shac").json()["spec"]
     spec["num_envs"] = 64

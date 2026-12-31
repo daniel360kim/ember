@@ -20,7 +20,7 @@ from ember_sim.deploy.cpp import NotExportable, Surroundings, write_cpp
 from ember_sim.deploy.cpp_code import number
 from ember_sim.deploy.firmware import FirmwareController, load_flight_computer
 from ember_sim.deploy.parity import CompiledPolicy, compare, random_recording
-from ember_sim.learn.policy import LandingBurn, PolicyInterface
+from ember_sim.learn.policy import LandingBurn, MountFacts, PolicyInterface
 from ember_sim.spec import PolicyNetSpec
 
 STRICT = ("-Wall", "-Wextra", "-Werror", "-pedantic", "-Wshadow", "-Wconversion", "-Wdouble-promotion", "-fno-exceptions", "-fno-rtti")
@@ -244,6 +244,14 @@ def test_what_the_flight_computer_cannot_do_is_refused_by_name():
     corrected.interface.actions.base = Oracle()
     with pytest.raises(NotExportable, match="corrects a Oracle, of which there is no C\\+\\+ version"):
         write_cpp(corrected, Surroundings(guidance("vertical"), START))
+
+
+def test_a_policy_that_steers_a_polar_mount_is_refused():
+    policy = policy_of(PolicyNetSpec())
+    facts = replace(policy.interface.facts, mount=MountFacts(0.0, -1.5, 1.4, 7.0, 0.004, 0.35))
+    policy.interface = PolicyInterface(PolicyNetSpec(action="mount"), facts)
+    with pytest.raises(NotExportable, match="steers the mount itself"):
+        write_cpp(policy, Surroundings(guidance("vertical")))
 
 
 def test_a_policy_that_lands_is_refused():

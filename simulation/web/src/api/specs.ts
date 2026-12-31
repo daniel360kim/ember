@@ -1067,12 +1067,12 @@ export interface PolicyNetSpec {
   /** Nonlinearity */
   activation: "tanh" | "relu" | "elu";
   /** What the policy sees; keep to signals the flight computer has */
-  observations: ("attitude_error" | "body_rate" | "attitude_integral" | "previous_action" | "time" | "burn_fraction" | "altitude" | "vertical_speed" | "velocity" | "position" | "specific_force" | "reference_rate")[];
+  observations: ("attitude_error" | "body_rate" | "attitude_integral" | "previous_action" | "time" | "burn_fraction" | "altitude" | "vertical_speed" | "velocity" | "position" | "specific_force" | "reference_rate" | "mount_rotation" | "mount_attitude_error" | "mount_body_rate" | "mount_attitude_integral")[];
   /** Stacked past observations */
   history: number;
-  /** Nozzle angle, its rate, body torque as in v1, or a correction to a classical controller */
-  action: "gimbal" | "gimbal_rate" | "torque" | "residual";
-  /** Controller corrected by 'residual' */
+  /** Nozzle angle, its rate, body torque as in v1, a correction to a classical controller, or the turning speed and tilt of a polar mount */
+  action: "gimbal" | "gimbal_rate" | "torque" | "residual" | "mount";
+  /** Controller corrected by 'residual', and if given by 'mount' */
   residual_base: NoController | PidSpec | LqrSpec | MpcSpec | MppiSpec | IndiSpec | PolicySpec | FirmwareSpec | null;
   /** Authority of the correction, fraction of the gimbal limit */
   residual_scale: number;

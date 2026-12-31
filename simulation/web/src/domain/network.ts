@@ -23,6 +23,10 @@ export const FEATURES: Record<string, FeatureInfo> & Record<Feature, FeatureInfo
   specific_force: { name: "Acceleration", about: "From the accelerometer, along all three axes" },
   altitude: { name: "Altitude", about: "From the barometer" },
   vertical_speed: { name: "Climb rate", about: "From barometer and accelerometer" },
+  mount_rotation: { name: "Mount", about: "How far a polar mount is turned" },
+  mount_attitude_error: { name: "Tilt, from the mount", about: "Tilt split into what the mount can push back as it stands, and the rest" },
+  mount_body_rate: { name: "Turning rate, from the mount", about: "Turning rate, split in the same way" },
+  mount_attitude_integral: { name: "Tilt over time, from the mount", about: "Tilt over time, split in the same way" },
   reference_rate: { name: "Wanted rate", about: "How fast the attitude to hold is turning. Zero while it should fly straight up" },
   velocity: { name: "Velocity", about: "Sideways as well. The flight computer cannot measure that without GPS", missing: true },
   position: { name: "Position", about: "Over the ground. The flight computer cannot measure that without GPS", missing: true },
@@ -33,6 +37,7 @@ export const ACTIONS: Record<PolicyNetSpec["action"], { label: string; hint: str
   gimbal_rate: { label: "Nozzle rate", hint: "smooth by itself", short: "Nozzle rate" },
   torque: { label: "Torque", hint: "as in v1", short: "Torque" },
   residual: { label: "Correction", hint: "to a controller", short: "Correction" },
+  mount: { label: "Mount motion", hint: "polar mounts only", short: "Mount motion" },
 };
 
 /** The inputs of one control step by what they are about, in their order. */

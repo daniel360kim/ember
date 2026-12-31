@@ -81,7 +81,7 @@ class Trained:
         spec, observer = interface.spec, interface.observer
         sizes = [net.obs_dim, *(spec.hidden if spec.type != "linear" else ()), net.act_dim]
         seen = ", ".join(observer.features) + (f" of the last {observer.history} periods" if observer.history > 1 else "")
-        given = {"gimbal": "nozzle angle", "gimbal_rate": "nozzle rate", "torque": "body torque"}
+        given = {"gimbal": "nozzle angle", "gimbal_rate": "nozzle rate", "torque": "body torque", "mount": "turning speed and tilt of the mount"}
         return {
             **({"policy": self.training.name} if self.run else {}), **({"run": self.run.id} if self.run else {}),
             "checkpoint": self.checkpoint.name, "vehicle": interface.facts.vehicle,

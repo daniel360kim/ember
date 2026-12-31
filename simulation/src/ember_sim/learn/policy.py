@@ -25,15 +25,17 @@ from ..control.base import Controller, NavState, Orders, Reference
 from ..control.linearize import reference_plant, require_gimbal
 from ..core.interp import Table1D
 from ..core.params import EpisodeParams
+from ..dynamics.actuators import rotation
 from ..dynamics.interfaces import NEVER
 from ..files import replace_file
 from ..spec.training import PolicyNetSpec
-from .observations import FEATURES, Observer
+from .observations import FEATURES, MOUNT_FEATURES, Observer
 
 if TYPE_CHECKING:
     from ..dynamics.plant import Plant
     from ..runs import RunStore
     from ..sim.vehicle import Vehicle
+    from ..spec.vehicle import Gimbal
 
 FORMAT = "ember.policy/1"
 
@@ -105,6 +107,18 @@ class LandingBurn:
 
 
 @dataclass(frozen=True)
+class MountFacts:
+    """A polar mount: angles from body x toward body y, rad."""
+
+    rest: float
+    low: float
+    high: float
+    rate: float                     # rad/s
+    hold: float                     # rad, deflections up to this size do not turn it
+    overrun: float                  # rad, how far a direction may lie beyond a stop before the mount turns to the other side
+
+
+@dataclass(frozen=True)
 class VehicleFacts:
     """What the flight software is told about the rocket it steers.
 
@@ -122,6 +136,7 @@ class VehicleFacts:
     torque_per_radian: tuple[float, ...]  # N m per rad of deflection, evenly spaced from ignition to burnout
     full_torque: float              # N m asked for by an action of 1 in 'torque' mode
     landing: LandingBurn | None = None
+    mount: MountFacts | None = None         # None for a gimbal with crossed axes
 
 
 def launch_schedule(vehicle: "Vehicle") -> list[float]:
@@ -167,7 +182,16 @@ def vehicle_facts(vehicle: "Vehicle", *, dt: float, schedule: Sequence[float] | 
         burn_time=burn_time,
         torque_per_radian=tuple(torque.tolist()),
         full_torque=limit * float(torque.mean()),
+        mount=_mount_facts(gimbal),
     )
+
+
+def _mount_facts(gimbal: "Gimbal") -> MountFacts | None:
+    mount = gimbal.mount
+    if mount.type != "polar":
+        return None
+    rest, (low, high) = rotation(mount)
+    return MountFacts(rest, rest + low, rest + high, math.radians(mount.rate_limit_deg_s), math.radians(mount.hold_deg), math.radians(mount.overrun_deg))
 
 
 def _torque_per_radian(plant: "Plant", motors: list[int], schedule: Sequence[float], times: np.ndarray) -> np.ndarray:
@@ -260,6 +284,72 @@ class BodyTorque(ActionMap):
         return torch.cat([dy, -dx], dim=-1)
 
 
+class MountMotion(ActionMap):
+    """How fast a polar mount turns, 1 being its top speed, and how far it tilts the motor, 1 being the limit.
+
+    The other maps say where the thrust should point and leave the mount to follow, which takes it up to a quarter of a second.
+    This one steers the mount itself, so a policy can learn when turning is worth it. Its commands are still nozzle
+    angles, in the plane the mount reaches within the tick, so the flight software drives the servos as it always does. That
+    ignores deflections too small to have a direction, so the tilt never stops within them.
+
+    With a ``base`` controller the action corrects what the mount would do to follow its command: 1 is ``authority`` times
+    the tilt limit, and twice that share of the top speed, so that full authority can turn it the other way.
+
+    It remembers the rotation it asked for, and what the base controller remembers.
+    """
+
+    def __init__(self, mount: MountFacts, limit: float, dt: float, base: Controller | None = None, authority: float = 1.0):
+        super().__init__()
+        self.mount, self.limit, self.dt = mount, limit, dt
+        self.least = 1.05 * mount.hold
+        self.base, self.authority = base.requires_grad_(False) if base is not None else None, authority
+        self.memory_size = 1 + (base.memory_size if base is not None else 0)
+
+    def initial_memory(self, batch, *, device=None, dtype=None):
+        turned = torch.full((batch, 1), self.mount.rest, device=device, dtype=dtype)
+        return turned if self.base is None else torch.cat([turned, self.base.initial_memory(batch, device=device, dtype=dtype)], dim=-1)
+
+    def forward(self, action, nav, ref, clock, memory):
+        if self.base is None:
+            return self._move(action, memory)
+        command, theirs = self.base(nav, ref, memory[:, 1:])
+        angles, turned = self._move(self._follow(command[:, :2], memory[:, :1]) + action * self._scale(action), memory[:, :1])
+        return angles, torch.cat([turned, theirs], dim=-1)
+
+    def invert(self, angles, nav, ref, clock, memory):
+        action = self._follow(angles, memory[:, :1])
+        if self.base is None:
+            return action
+        return (action - self._follow(self.base(nav, ref, memory[:, 1:])[0][:, :2], memory[:, :1])) / self._scale(action)
+
+    def _scale(self, like: Tensor) -> Tensor:
+        return like.new_tensor([[2.0 * self.authority, self.authority]])
+
+    def _move(self, action: Tensor, memory: Tensor) -> tuple[Tensor, Tensor]:
+        m = self.mount
+        turned = (memory + 0.999 * m.rate * self.dt * action[:, :1].clamp(-1.0, 1.0)).clamp(m.low, m.high)
+        tilt = self.limit * action[:, 1:2]
+        some = torch.where(tilt < 0.0, tilt.clamp(max=-self.least), tilt.clamp(min=self.least))
+        tilt = tilt + (some - tilt).detach()
+        return tilt * torch.cat([turned.cos(), turned.sin()], dim=-1), turned
+
+    def _follow(self, angles: Tensor, memory: Tensor) -> Tensor:
+        """The action that turns the mount toward a deflection the shorter way, with the part of it that the mount can give."""
+        m = self.mount
+        angles = angles * (self.limit / angles.norm(dim=-1, keepdim=True).clamp_min(1e-9)).clamp(max=1.0)
+        x, y = angles.split(1, dim=-1)
+        c, s = memory.cos(), memory.sin()
+        along, across = x * c + y * s, y * c - x * s
+        turn = torch.atan2(torch.where(along < 0.0, -across, across), along.abs())
+        beyond, other = (((memory + a) - (memory + a).clamp(m.low, m.high)).abs() for a in (turn, turn - math.pi * turn.sign()))
+        turn = torch.where((beyond > m.overrun) & (other < beyond - 0.01), turn - math.pi * turn.sign(), turn)
+        turn = (memory + turn).clamp(m.low, m.high) - memory
+        turn = torch.where(angles.norm(dim=-1, keepdim=True) > m.hold, turn, 0.0)
+        step = turn.clamp(-m.rate * self.dt, m.rate * self.dt)
+        new = memory + step
+        return torch.cat([step / (m.rate * self.dt), (x * new.cos() + y * new.sin()) / self.limit], dim=-1)
+
+
 class Correction(ActionMap):
     """Added to the command of a classical controller; 1 is ``authority`` radians."""
 
@@ -344,7 +434,7 @@ class PolicyInterface(nn.Module):
         """Observation for the network and the new memory; once per tick, before :meth:`command`."""
         lit_at, seen, acted = memory.split(self._memory, dim=-1)
         burn = (self._clock(nav, lit_at) / self.facts.burn_time).clamp(0.0, 1.0)
-        obs, seen = self.observer(nav, ref, burn, seen)
+        obs, seen = self.observer(nav, ref, burn, seen, self._mount(acted))
         return obs, torch.cat([lit_at, seen, acted], dim=-1)
 
     def command(self, action: Tensor, nav: NavState, ref: Reference, memory: Tensor) -> tuple[Tensor, Tensor]:
@@ -365,15 +455,27 @@ class PolicyInterface(nn.Module):
         action = self.actions.invert(command[:, :2], nav, ref, self._clock(nav, lit_at), acted).clamp(-1.0, 1.0)
         return torch.cat([action, action.new_zeros(action.shape[0], self.act_dim - 2)], dim=-1)
 
+    def _mount(self, acted: Tensor) -> Tensor | None:
+        if not isinstance(self.actions, MountMotion):
+            return None
+        m, acted = self.facts.mount, acted[:, :1]
+        return torch.cat([acted, acted - 0.5 * (m.low + m.high)], dim=-1)
+
     def _clock(self, nav: NavState, lit_at: Tensor) -> Tensor:
         return nav.time - lit_at - self.facts.ignition_delay
 
 
 def _action_map(spec: PolicyNetSpec, facts: VehicleFacts, base: Controller | None) -> ActionMap:
+    if spec.action != "mount" and (seen := [name for name in spec.observations if name in MOUNT_FEATURES]):
+        raise ValueError(f"only a policy with the action 'mount' knows how the mount stands; leave out {', '.join(seen)}")
     if spec.action == "gimbal":
         return NozzleAngle(facts.gimbal_limit)
     if spec.action == "gimbal_rate":
         return NozzleRate(facts.gimbal_limit, facts.gimbal_rate, facts.dt)
+    if spec.action == "mount":
+        if facts.mount is None:
+            raise ValueError("a 'mount' policy steers a polar mount, but the gimbal of this vehicle has crossed axes; choose another policy.action")
+        return MountMotion(facts.mount, facts.gimbal_limit, facts.dt, base, spec.residual_scale)
     if spec.action == "torque":
         return BodyTorque(facts)
     if base is None:
@@ -383,7 +485,7 @@ def _action_map(spec: PolicyNetSpec, facts: VehicleFacts, base: Controller | Non
 
 def build_interface(spec: PolicyNetSpec, facts: VehicleFacts, vehicle: "Vehicle | None" = None, *, base_dir: Path | None = None) -> PolicyInterface:
     """The interface a policy specification asks for. Only 'residual' needs the vehicle, for its base controller."""
-    if spec.action != "residual":
+    if spec.action != "residual" and (spec.action != "mount" or spec.residual_base is None):
         return PolicyInterface(spec, facts)
     if spec.residual_base is None:
         raise ValueError("policy.action is 'residual'; say which controller to correct in policy.residual_base")
@@ -506,6 +608,8 @@ def _facts(data: Mapping[str, Any]) -> VehicleFacts:
     facts = {**data, "torque_per_radian": tuple(data["torque_per_radian"])}
     if landing is not None:
         facts["landing"] = LandingBurn(**{**landing, "speeds": tuple(landing["speeds"]), "heights": tuple(landing["heights"])})
+    if facts.get("mount") is not None:
+        facts["mount"] = MountFacts(**facts["mount"])
     return VehicleFacts(**facts)
 
 

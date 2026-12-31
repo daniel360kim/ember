@@ -20,8 +20,8 @@ from ember_sim.core.state import S
 from ember_sim.dynamics import compiled
 from ember_sim.dynamics.interfaces import NEVER
 from ember_sim.io.v1_yaml import load_v1
-from ember_sim.learn.observations import FEATURES, INTEGRAL_LIMIT, Observer
-from ember_sim.learn.policy import ActorNet, IgnitionRule, LandingBurn, PolicyController, PolicyInterface, build_interface, load_policy, save_policy, vehicle_facts
+from ember_sim.learn.observations import FEATURES, INTEGRAL_LIMIT, MOUNT_FEATURES, Observer
+from ember_sim.learn.policy import ActorNet, IgnitionRule, LandingBurn, MountFacts, MountMotion, PolicyController, PolicyInterface, build_interface, load_policy, save_policy, vehicle_facts
 from ember_sim.runs import RunStore
 from ember_sim.sim.assemble import build_loop
 from ember_sim.sim.flight import FlightSimulator
@@ -33,7 +33,7 @@ from ember_sim.spec import (
 )
 
 DT = 0.01
-EVERYTHING = list(FEATURES)
+EVERYTHING = [name for name in FEATURES if name not in MOUNT_FEATURES]
 
 
 def navigation(batch=1, *, time=1.0, turn=(0.0, 0.0, 0.0), **kw):
@@ -66,17 +66,20 @@ def test_untrained_networks_hardly_move_the_nozzle(kind):
 
 
 def test_features_have_the_documented_scales_and_order():
-    observer = Observer(EVERYTHING, actions=2, dt=DT).double()
+    observer = Observer(list(FEATURES), actions=2, dt=DT).double()
     nav = navigation(time=2.0, turn=(math.radians(-5.0), 0.0, 0.0), omega=[0.1, 0.2, 0.3], accel=[1.0, 2.0, 20.0], altitude=[25.0], velocity=[3.0, 4.0, 10.0],
                      position=[1.0, 2.0, 25.0])
     memory = observer.remember(torch.tensor([[0.5, -0.5]], dtype=F64), torch.zeros(1, observer.memory_size, dtype=F64))
-    obs, _ = observer(nav, upright(rate=(0.4, 0.5, 0.6)), torch.tensor([[0.25]], dtype=F64), memory)
+    mount = torch.tensor([[math.radians(90.0), math.radians(45.0)]], dtype=F64)      # tilts toward body y, which turns the rocket about x
+    obs, _ = observer(nav, upright(rate=(0.4, 0.5, 0.6)), torch.tensor([[0.25]], dtype=F64), memory, mount)
     seen = dict(zip(observer.labels, obs[0].tolist()))
     half = 2 * math.sin(math.radians(2.5))
     expected = {
         "attitude_error.x": half / math.radians(10), "attitude_error.y": 0.0, "body_rate.x": 0.1, "body_rate.z": 0.3, "attitude_integral.x": DT * half / 0.1,
         "previous_action.0": 0.5, "previous_action.1": -0.5, "time": 0.2, "burn_fraction": 0.25, "altitude": 0.5, "vertical_speed": 0.5,
         "velocity.x": 0.3, "velocity.y": 0.4, "velocity.up": 1.0, "position.x": 0.1, "position.up": 2.5, "specific_force.z": 1.0, "reference_rate.y": 0.5,
+        "mount_rotation": 0.5, "mount_attitude_error.in": -half / math.radians(10), "mount_attitude_error.across": 0.0, "mount_body_rate.in": -0.1, "mount_body_rate.across": 0.2,
+        "mount_attitude_integral.in": -DT * half / 0.1,
     }
     assert {k: seen[k] for k in expected} == pytest.approx(expected, abs=1e-9)
     assert len(seen) == observer.size == sum(len(f.parts) or 2 for f in FEATURES.values())
@@ -415,3 +418,64 @@ def test_rotation_of_heading_axes_is_the_untilted_body_frame():
     nav.quat = quat_exp(heading)
     obs, _ = observer(nav, upright(), torch.zeros(1, 1, dtype=F64), torch.zeros(1, observer.memory_size, dtype=F64))
     torch.testing.assert_close(10.0 * obs, matvec(quat_to_matrix(nav.quat).transpose(1, 2), velocity))
+
+
+# --- polar mounts ------------------------------------------------------------------------------------
+
+
+def polar(**mount):
+    return MountFacts(**{"rest": 0.0, "low": math.radians(-90), "high": math.radians(78), "rate": math.radians(410), "hold": math.radians(0.25),
+                         "overrun": math.radians(20), **mount})
+
+
+def test_mount_motion_turns_and_tilts_as_told():
+    motion = MountMotion(polar(), math.radians(8), DT)
+    memory = motion.initial_memory(1, dtype=F64)
+    nothing = (navigation(), upright(), torch.zeros(1, 1, dtype=F64))
+    for _ in range(5):
+        angles, memory = motion(torch.tensor([[1.0, -0.5]], dtype=F64), *nothing, memory)
+    turned = 5 * math.radians(410) * DT
+    assert float(memory) == pytest.approx(turned, rel=2e-3)
+    np.testing.assert_allclose(angles[0], [-math.radians(4) * math.cos(float(memory)), -math.radians(4) * math.sin(float(memory))], atol=1e-12)
+    for _ in range(50):
+        angles, memory = motion(torch.tensor([[1.0, 0.0]], dtype=F64), *nothing, memory)
+    assert float(memory) == pytest.approx(math.radians(78))            # it stops there,
+    assert float(angles.norm()) > math.radians(0.25)                   # and no tilt at all would leave the direction open
+
+
+def test_mount_motion_can_follow_a_deflection():
+    """Asked for what someone else commands, it turns the shorter way and gets there, across a stop as well."""
+    motion = MountMotion(polar(), math.radians(8), DT)
+    nothing = (navigation(), upright(), torch.zeros(1, 1, dtype=F64))
+    for direction in (30.0, 140.0, -60.0, -170.0):
+        wanted = math.radians(3) * torch.tensor([[math.cos(math.radians(direction)), math.sin(math.radians(direction))]], dtype=F64)
+        memory = motion.initial_memory(1, dtype=F64)
+        for _ in range(40):
+            angles, memory = motion(motion.invert(wanted, *nothing, memory), *nothing, memory)
+        np.testing.assert_allclose(angles, wanted, atol=1e-6)
+
+
+def test_only_a_mount_policy_knows_the_mount():
+    facts = vehicle_facts(atlas(), dt=DT)
+    with pytest.raises(ValueError, match="crossed axes"):
+        build_interface(PolicyNetSpec(action="mount"), facts)
+    with pytest.raises(ValueError, match="only a policy with the action 'mount'"):
+        build_interface(PolicyNetSpec(observations=["mount_rotation"]), replace(facts, mount=polar()))
+
+
+def test_a_mount_policy_starts_as_the_controller_it_corrects():
+    """An untouched correction flies like the controller itself, as the flight software would have it turn the mount."""
+    interface = PolicyInterface(PolicyNetSpec(action="mount", residual_base=PidSpec()), replace(vehicle_facts(atlas(), dt=DT), mount=polar()), Steady())
+    nav, ref = navigation(), upright()
+    memory = interface.initial_memory(1, dtype=F64)
+    for _ in range(40):
+        _, memory = interface.observe(nav, ref, memory)
+        command, memory = interface.command(torch.zeros(1, 2, dtype=F64), nav, ref, memory)
+    np.testing.assert_allclose(command[0, :2], Steady.COMMAND, atol=1e-6)
+
+
+class Steady(Controller):
+    COMMAND = (0.02, 0.03)
+
+    def forward(self, nav, ref, memory):
+        return torch.tensor([self.COMMAND], dtype=F64), memory

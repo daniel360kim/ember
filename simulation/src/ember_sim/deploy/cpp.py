@@ -26,7 +26,7 @@ from torch import nn
 from ..control.guidance import AttitudeProfile, HoldLaunchAttitude
 from ..control.guidance_base import HoldVertical
 from ..learn.observations import INTEGRAL_LIMIT
-from ..learn.policy import ActorNet, BodyTorque, NozzleAngle, NozzleRate, PolicyController
+from ..learn.policy import ActorNet, BodyTorque, MountMotion, NozzleAngle, NozzleRate, PolicyController
 from .cpp_code import Code, NotExportable, Surroundings, aligned, file_stem, indented, number
 from .cpp_controllers import add_controller, add_schedule, reference_rate
 
@@ -90,6 +90,8 @@ def check_exportable(policy: PolicyController, surroundings: Surroundings) -> No
             "specific force, altitude and climb rate. Train it on 'altitude' and 'vertical_speed' instead")
     if interface.rule is not None:
         raise NotExportable("the policy lights a landing motor, which the flight computer has no way to do: ctrl::GimbalCmd only moves the nozzle")
+    if isinstance(interface.actions, MountMotion):
+        raise NotExportable("the policy steers the mount itself, and the C++ export cannot write that yet. Train one with another action to put it on the flight computer")
     if not isinstance(surroundings.guidance, (HoldVertical, HoldLaunchAttitude, AttitudeProfile)):
         raise NotExportable("the policy was trained to return to the pad. That needs the horizontal position and velocity, which the flight computer cannot measure")
     if 1.0 / interface.facts.dt > CONTROL_RATE * (1.0 + 1e-6):

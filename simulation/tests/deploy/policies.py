@@ -14,7 +14,7 @@ from ember_sim.deploy.cpp import CppSource, Surroundings, write_cpp
 from ember_sim.deploy.firmware import find_firmware
 from ember_sim.deploy.native import find_compiler
 from ember_sim.io.v1_yaml import load_vehicle
-from ember_sim.learn.observations import FEATURES
+from ember_sim.learn.observations import FEATURES, MOUNT_FEATURES
 from ember_sim.learn.policy import ActorNet, PolicyController, build_interface, vehicle_facts
 from ember_sim.sim.vehicle import Vehicle, compile_vehicle
 from ember_sim.spec import AttitudeKnot, GuidanceSpec, IndiSpec, LaunchSpec, LqrSpec, PidSpec, PolicyNetSpec, VehicleSpec
@@ -28,7 +28,7 @@ FIRMWARE = find_firmware()
 needs_compiler = pytest.mark.skipif(find_compiler() is None, reason="needs a C++ compiler")
 
 #: What the flight computer can measure.
-MEASURED = [name for name in FEATURES if name not in ("velocity", "position")]
+MEASURED = [name for name in FEATURES if name not in ("velocity", "position", *MOUNT_FEATURES)]
 
 #: Between them they use every network, activation, action, base controller, observation and guidance there is C++ for.
 KINDS: dict[str, tuple[PolicyNetSpec, str]] = {
