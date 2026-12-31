@@ -35,6 +35,9 @@ it("tilts the nozzle of a polar mount while its rotation is calibrated, and keep
   const turn = { center: 97, ratio: 1, sign: 1 as const, low: 0, high: 180 };
   const along = nozzleSteps("polar").find((s) => s.id === "j6.along")!;
   expect(placesFor(along, "polar", turn, tilt)).toEqual([["j7", 105], ["j6", 97]]);
+  const seat = nozzleSteps("polar").find((s) => s.id === "j6.horn")!;
+  expect(placesFor(seat, "polar", turn, tilt)).toEqual([["j7", 105], ["j6", 90]]);
+  expect(placesFor(seat, "polar", turn, tilt, 94)).toEqual([["j7", 105], ["j6", 94]]);
   const horn = nozzleSteps("xy").find((s) => s.id === "j7.horn")!;
   expect(placesFor(horn, "xy", turn, tilt)).toEqual([["j6", 97], ["j7", 90]]);
   expect(placesFor(nozzleSteps("xy")[0]!, "xy", turn, tilt)).toBeNull();

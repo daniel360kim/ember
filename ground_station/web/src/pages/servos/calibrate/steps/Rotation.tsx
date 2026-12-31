@@ -2,20 +2,46 @@ import { cx } from "@studio/lib/dom";
 import { Button, Field, Notice, NumberField } from "@studio/ui";
 import { show } from "@/domain/format";
 import { useRefusal } from "@/live";
-import { judgeTurn, lostOf, reachOf, toothWouldHelp, turnedTo, turnToMeasure, WHOLE, type Numbers } from "../arithmetic";
+import { judgeTurn, lostOf, reachOf, TOOTH, turnedTo, turnToMeasure, WHOLE, type Numbers } from "../arithmetic";
 import { ServoDial } from "../drawings/ServoDial";
 import { TopView } from "../drawings/TopView";
-import { SERVO_NAMES } from "../plan";
+import { MIDDLE, SERVO_NAMES } from "../plan";
 import { ServoControl, useHold } from "../ServoControl";
 import type { Session } from "../session";
 import { SimPlane } from "../SimSight";
 import { Outcome, StepView, Words } from "../StepView";
-import { CenterFound, centersOf } from "./Deflecting";
+import { CenterFound, centersOf, LeaveIt } from "./Deflecting";
 import styles from "../calibrate.module.css";
 
 /** The steps of the servo that turns the mechanism of a polar mount. The nozzle is tilted meanwhile, so that its direction shows. */
 
 const NAME = SERVO_NAMES.polar.j6;
+
+/** Wherever the mount is held, one of the teeth fits within half a tooth of the middle. */
+const FITS = [MIDDLE - Math.ceil(TOOTH / 2), MIDDLE + Math.ceil(TOOTH / 2)] as const;
+
+/** The horn goes on while the mount is held at its zero, by a key or by hand. So the servo gives way until the teeth fit, not the mount. */
+export function TurnHorn({ session }: { session: Session }) {
+  const { servos, draft } = session;
+  const at = draft.j6.horn ?? MIDDLE;
+  return (
+    <StepView
+      way={session} title="Put the horn on at the zero" sight={<SimPlane />}
+      drawing={<TopView label="The nozzle tilts along the line of the X marks" planes={[{ angle: 0, as: "goal" }]} />}
+      next={{ label: "The horn is on, the key is out", before: () => session.changeServo("j6", { trying: at, center: undefined }) }}
+      extra={<Button onClick={() => session.go("j6.along")}>It was on well already</Button>}
+    >
+      <Words>
+        <p>Undo the screw in the middle of the horn and pull the horn off. Turn the mount by hand until the nozzle tilts along the line of the two X marks, and hold it there. If it has a hole for an alignment key, put the key in.</p>
+        <p>Nudge the servo until the teeth fit and the horn slips on. It never takes more than 9° to either side. Then put the screw in and take the key out.</p>
+      </Words>
+      <ServoControl servos={servos} servo="j6" label={NAME} value={at} onStands={(horn) => session.changeServo("j6", { horn })} positions={[{ label: "Middle", value: MIDDLE }]} within={FITS} />
+      <Outcome label="Zero of the rotation" value={show(at, "servo")} note="once the horn is on" />
+      <Notice tone="warn">With the horn on, the servo turns the mount. Do not nudge it while the key is in.</Notice>
+      <LeaveIt servos={servos} servo="j6" />
+    </StepView>
+  );
+}
 
 /** Where to begin the search for the ends. */
 const NEAR = [
@@ -66,13 +92,13 @@ export function Along({ session }: { session: Session }) {
   const at = draft.j6.trying ?? own.center;
   return (
     <StepView
-      way={session} title="Turn it along the X marks" sight={<SimPlane />}
+      way={session} title="Set the zero of the rotation" sight={<SimPlane />}
       drawing={<TopView label="The nozzle tilts along the line of the X marks" planes={[{ angle: 14, as: "ghost" }, { angle: -14, as: "ghost" }, { angle: 0, as: "goal" }]} />}
-      next={{ label: "It tilts along X", before: () => session.changeServo("j6", { center: at, trying: undefined }) }}
+      next={{ label: "This is the zero", before: () => session.changeServo("j6", { center: at, trying: undefined }) }}
     >
       <Words>
-        <p>The nozzle is tilted now. Nudge the servo until it tilts exactly along the line from one X mark to the other. Look along the tube from the tail.</p>
-        <p>It does not matter whether it tilts to the +X or to the −X side.</p>
+        <p>The zero is where the nozzle tilts exactly along the line from one X mark to the other, to the +X or to the −X side. Look along the tube from the tail, and nudge the servo until it does.</p>
+        <p>If your mount has a hole for an alignment key, the key slides in there without force. Take it out before the servo moves.</p>
       </Words>
       <ServoControl servos={servos} servo="j6" label={NAME} value={at} onStands={(trying) => session.changeServo("j6", { trying })} positions={centersOf(session, "j6")} within={[own.low, own.high]} />
       <CenterFound session={session} servo="j6" />
@@ -139,7 +165,6 @@ export function Directions({ numbers, checked = false }: { numbers: Numbers; che
       {checked && <TopView label="Directions that the nozzle does not reach" reach={reachOf(numbers)} />}
       <Notice>
         {Math.round(lost)}° of the 180° of directions are out of reach, {checked ? "marked in the picture" : "near the Y marks"}. That is not dramatic: there the nozzle goes to the nearest direction it reaches.
-        {toothWouldHelp(numbers) && " With the horn one tooth further it would be less."}
       </Notice>
     </div>
   );

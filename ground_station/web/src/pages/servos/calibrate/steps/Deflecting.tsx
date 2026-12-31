@@ -1,22 +1,22 @@
 import { Button, Field, NumberField, Segmented } from "@studio/ui";
 import { cx } from "@studio/lib/dom";
+import type { Servos } from "@/api/types";
 import { show } from "@/domain/format";
 import type { NamedPosition } from "@/domain/StepField";
 import { useRefusal } from "@/live";
-import { fromGauge, fromRuler, judgeTravel, nozzleRoom, proposedLimits, RELEASED_FIRMWARE, TOOTH, travelFor, WHOLE, type NozzleServoName } from "../arithmetic";
+import { fromGauge, fromRuler, judgeTravel, nozzleRoom, proposedLimits, RELEASED_FIRMWARE, travelFor, WHOLE, type NozzleServoName } from "../arithmetic";
 import type { TravelNotes } from "../draft";
 import { HornView } from "../drawings/HornView";
 import { ServoDial } from "../drawings/ServoDial";
 import { SideView } from "../drawings/SideView";
-import { TopView } from "../drawings/TopView";
 import { MIDDLE, SERVO_NAMES } from "../plan";
 import { Holds, ServoControl, useHold } from "../ServoControl";
 import type { Session } from "../session";
-import { SimPlane, SimSide } from "../SimSight";
+import { SimSide } from "../SimSight";
 import { Outcome, StepView, Words } from "../StepView";
 import styles from "../calibrate.module.css";
 
-/** The steps of a servo that deflects or tilts the nozzle, and the horn of every servo. */
+/** The steps of a servo that deflects or tilts the nozzle. */
 interface ServoStepProps {
   session: Session;
   servo: NozzleServoName;
@@ -28,36 +28,29 @@ const rightOf = ({ kind }: Session, servo: NozzleServoName) => (kind === "polar"
 const origin = (own: boolean, saved: boolean): string => (own ? "" : saved ? "as saved on the board" : "not measured yet");
 
 export function Horn({ session, servo }: ServoStepProps) {
-  const { servos, kind } = session;
-  const rotation = kind === "polar" && servo === "j6";
-  // Everything but the ends of the rotation goes by the horn, so it has to be found again.
-  const seated = () => session.changeServo(servo, { trying: MIDDLE, center: undefined, ...(!rotation && AGAIN) });
+  const { servos } = session;
+  // Everything else goes by the horn, so it has to be found again.
+  const seated = () => session.changeServo(servo, { trying: MIDDLE, center: undefined, ...AGAIN });
   return (
     <StepView
       way={session} title="Put the horn on straight"
-      drawing={rotation ? <TopView label="The nozzle tilts along the X marks" planes={[{ angle: TOOTH, as: "ghost" }, { angle: -TOOTH, as: "ghost" }, { angle: 0, as: "goal" }]} /> : <HornView />}
-      sight={rotation ? <SimPlane /> : <SimSide along={alongOf(session, servo)} />}
+      drawing={<HornView />} sight={<SimSide along={alongOf(session, servo)} />}
       next={{ label: "The horn is on", before: seated }}
-      extra={
-        <Button onClick={() => session.go(`${servo}.${rotation ? "ends" : "straight"}`)}>
-          It was on well already
-        </Button>
-      }
+      extra={<Button onClick={() => session.go(`${servo}.straight`)}>It was on well already</Button>}
     >
       <Words>
         <p>The servo holds the middle of its way, 90°. Undo the screw in the middle of the horn and pull the horn off.</p>
-        {rotation ? (
-          <p>Put it back so that the nozzle tilts along the line of the two X marks, as close as the teeth allow. The nozzle is tilted now so that you can see the direction.</p>
-        ) : (
-          <p>Put it back so that it stands at a right angle to its rod while you hold the nozzle straight.</p>
-        )}
+        <p>Put it back so that it stands at a right angle to its rod while you hold the nozzle straight.</p>
         <p>It only fits in steps of 17°, so it will not be exact. Take the closest one. The next steps do the rest.</p>
       </Words>
       <Holds servos={servos} servo={servo} angle={MIDDLE} />
-      {servos[servo].saved && <p className="dim">The board has a center of {show(servos[servo].center, "servo")} for this servo. If nobody has touched the horn since, leave it on.</p>}
+      <LeaveIt servos={servos} servo={servo} />
     </StepView>
   );
 }
+
+export const LeaveIt = ({ servos, servo }: { servos: Servos; servo: NozzleServoName }) =>
+  servos[servo].saved && <p className="dim">The board has a center of {show(servos[servo].center, "servo")} for this servo. If nobody has touched the horn since, leave it on.</p>;
 
 /** The limits follow from center and ratio, so they have to be looked at again after a change of those. */
 const AGAIN = { low: undefined, high: undefined };

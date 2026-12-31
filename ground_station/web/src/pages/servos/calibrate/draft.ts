@@ -21,6 +21,8 @@ export interface TravelNotes {
 export interface ServoDraft {
   /** Where it was put on the way to a center that nobody has confirmed yet. After this the center on the board counts no longer. */
   trying?: number;
+  /** Of the rotation: where the servo was put so that the teeth of the horn fit while a key holds the mount. */
+  horn?: number;
   center?: number;
   ratio?: number;
   /** Only with firmware that keeps no calibration. Otherwise a changed direction is saved at once. */

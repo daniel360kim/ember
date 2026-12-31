@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useLatest } from "@studio/lib/dom";
 import type { Servos } from "@/api/types";
 import { show } from "@/domain/format";
 import { run } from "@/live";
@@ -11,7 +12,7 @@ import type { Session } from "./session";
 import { Steps, type StepState } from "./Steps";
 import { Horn, Limits, Straight, Travel } from "./steps/Deflecting";
 import { batteryGone, Marks, Prepare } from "./steps/Prepare";
-import { Along, Ends, Turn } from "./steps/Rotation";
+import { Along, Ends, Turn, TurnHorn } from "./steps/Rotation";
 import { Done, Save, unsaved } from "./steps/Save";
 import { Steering } from "./steps/Steering";
 
@@ -32,7 +33,8 @@ export function Nozzle({ servos, draftKey, onClose }: NozzleProps) {
   const [safe, setSafe] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const at = steps.find((s) => s.id === open) ?? steps[0]!;
-  useStraightAfterwards();
+  // In that step a key may hold the mount, and the servo would push against it.
+  useStraightAfterwards(at.id !== "j6.horn" || kind !== "polar");
 
   const numbers = {
     j6: numbersOf(kind, "j6", servos.j6, draft.j6, mount.limit, storable),
@@ -50,7 +52,7 @@ export function Nozzle({ servos, draftKey, onClose }: NozzleProps) {
     // What the step before has just noted down is in the store, and not in this rendering yet.
     const latest = useDrafts.getState().drafts[draftKey] ?? EMPTY;
     const of = (servo: "j6" | "j7") => numbersOf(kind, servo, servos[servo], latest[servo], mount.limit, storable);
-    for (const [servo, angle] of placesFor(step, kind, of("j6"), of("j7"), step.servo && latest[step.servo].trying) ?? []) {
+    for (const [servo, angle] of placesFor(step, kind, of("j6"), of("j7"), step.servo && latest[step.servo][step.what === "horn" ? "horn" : "trying"]) ?? []) {
       const { low, high } = servos[servo];
       const to = clamp(storable ? angle : Math.round(angle), [low, high]);
       if (servos.held[servo] && servos.angle[servo] === to) continue;
@@ -91,7 +93,7 @@ function StepOf({ session, safe, onSafe, onStartOver, onClose }: StepOfProps) {
     case "marks":
       return <Marks session={session} />;
     case "horn":
-      return <Horn session={session} servo={servo} />;
+      return session.kind === "polar" && servo === "j6" ? <TurnHorn session={session} /> : <Horn session={session} servo={servo} />;
     case "straight":
       return <Straight session={session} servo={servo} />;
     case "travel":
@@ -152,12 +154,14 @@ function closedBecause(earlier: Step[], session: Session): string | null {
 }
 
 /** Whoever leaves in the middle of a step does not leave a servo pressing against something: the nozzle goes back to straight. */
-function useStraightAfterwards(): void {
+function useStraightAfterwards(may: boolean): void {
+  const free = useLatest(may);
   useEffect(
     () => () => {
+      if (!free.current) return;
       const state = useLiveStore.getState().state;
       if (state && !state.can.center && (state.servos.held.j6 || state.servos.held.j7)) void run("center");
     },
-    [],
+    [free],
   );
 }

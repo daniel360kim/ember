@@ -40,8 +40,8 @@ export function nozzleSteps(kind: MountKind): Step[] {
           // The tilt comes first: with a straight nozzle nobody sees the rotation.
           ...deflecting(names.j7, "j7"),
           step("horn", names.j6, "Horn", "j6"),
+          step("along", names.j6, "Zero", "j6"),
           step("ends", names.j6, "Ends", "j6"),
-          step("along", names.j6, "Along X", "j6"),
           step("turn", names.j6, "Quarter turn", "j6"),
         ]),
     step("save", "Finish", "Save"),
@@ -69,7 +69,7 @@ const TILTED = 5;
 
 /**
  * Where the servos of the nozzle have to stand when a step begins, or null when it does not matter. The one that the step is about comes
- * last; `trying` is how far somebody has got who looks for its center.
+ * last; `trying` is how far somebody has got who looks for its center, or for the angle at which the horn of the rotation fits.
  */
 export function placesFor({ what, servo }: Step, kind: MountKind, j6: Numbers, j7: Numbers, trying?: number): [NozzleServoName, number][] | null {
   if (what === "save") return [["j6", j6.center], ["j7", j7.center]];
@@ -80,6 +80,6 @@ export function placesFor({ what, servo }: Step, kind: MountKind, j6: Numbers, j
   const { center, ratio, low, high } = all[other];
   return [
     [other, visible ? clamp(center + TILTED * ratio, [low, high]) : center],
-    [servo, what === "horn" ? MIDDLE : what === "straight" || what === "along" ? (trying ?? all[servo].center) : all[servo].center],
+    [servo, what === "horn" ? ((visible ? trying : undefined) ?? MIDDLE) : what === "straight" || what === "along" ? (trying ?? all[servo].center) : all[servo].center],
   ];
 }

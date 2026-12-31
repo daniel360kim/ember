@@ -123,9 +123,6 @@ export function reachOf({ center, ratio, sign, low, high }: Numbers): [number, n
 /** How many of the 180 degrees of direction are out of reach. */
 export const lostOf = ([from, to]: Pair): number => Math.max(0, 180 - (to - from));
 
-/** Whether the horn would be nearer to the middle of the way of the servo if it sat one tooth further. */
-export const toothWouldHelp = ({ center, low, high }: Numbers): boolean => Math.abs(center - (low + high) / 2) > TOOTH / 2 + 1;
-
 /* --- steering ------------------------------------------------------------------------------------------------ */
 
 export type Axis = "x" | "y";

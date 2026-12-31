@@ -151,6 +151,32 @@ test("reverses the tilt of a polar mount before the rotation, and stops steering
   expect(told.at(-1)).toEqual({ name: "steering", args: { on: false } });
 });
 
+test("takes the angle at which the horn of the rotation fits as its zero, and does not move the servo while a key can be in", async () => {
+  board({ servos: { mount: { kind: "polar", limit: 5, range: [-90, 90] } } });
+  const first = await open();
+  await first.begin();
+  const horns = () => [...first.container.querySelectorAll<HTMLButtonElement>("nav button")].filter((b) => b.querySelector(".truncate")!.textContent === "Horn");
+  await click(horns()[1]!);
+  await settle();
+  expect(told.at(-1)).toEqual({ name: "servo_hold", args: { servo: "j6", angle: 90 } });
+  await click(first.get('button[aria-label="Rotation (J6): plus 5°"]'));
+  await settle();
+  expect(told.at(-1)).toEqual({ name: "servo_hold", args: { servo: "j6", angle: 95 } });
+  const before = told.length;
+  await first.go("The horn is on, the key is out");
+  expect(first.text()).toContain("Set the zero of the rotation");
+  expect(told.length).toBe(before);
+  await first.go("This is the zero");
+  expect(first.step("Zero").button.textContent).toContain("95.0°");
+
+  await click(horns()[1]!);
+  await settle();
+  const still = told.length;
+  await first.rerender(null);
+  await settle();
+  expect(told.length).toBe(still);
+});
+
 test("swaps the numbers together with the plugs", async () => {
   board({ board: { lean: [10, 0] } });
   const { begin, go, step } = await open();

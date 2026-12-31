@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   chuteLimits, chuteLines, fromGauge, fromRuler, judgeTravel, judgeTurn, leaningOf, lostOf, nozzleLine, nozzleRoom, planeOf, proposedLimits, reachOf, releasedBeyond, servoFor, tiltOf,
-  toothWouldHelp, travelFor, turnedTo, turnToMeasure, type Numbers,
+  travelFor, turnedTo, turnToMeasure, type Numbers,
 } from "./arithmetic";
 
 const servo = (numbers: Partial<Numbers> = {}): Numbers => ({ center: 90, ratio: 1, sign: 1, low: 0, high: 180, ...numbers });
@@ -63,8 +63,6 @@ describe("rotation of a polar mount", () => {
     expect(lostOf(reach)).toBe(8);
     expect(lostOf(reachOf(servo()))).toBe(0);
     expect(lostOf(reachOf(servo({ ratio: 1.06 })))).toBeCloseTo(10.2, 1);
-    expect(toothWouldHelp(servo({ center: 97 }))).toBe(false);
-    expect(toothWouldHelp(servo({ center: 102 }))).toBe(true);
   });
 });
 

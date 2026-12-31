@@ -134,7 +134,7 @@ function Sideways({ session }: { session: Session }) {
   const { kind, numbers, change, go } = session;
   if (kind === "polar") {
     return (
-      <Notice tone="warn" actions={<Button size="sm" onClick={() => (change({ seen: {} }), go("j6.along"))}>Go to "Along X"</Button>}>
+      <Notice tone="warn" actions={<Button size="sm" onClick={() => (change({ seen: {} }), go("j6.along"))}>Go to "Zero"</Button>}>
         Then the rotation was lined up with the Y marks instead of the X marks, or the plugs of J6 and J7 are swapped.
       </Notice>
     );
