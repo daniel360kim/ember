@@ -194,11 +194,14 @@ class Board:
 
     @property
     def battery(self) -> dict | None:
-        """On USB alone a little voltage leaks to the battery input, so anything below 5 V is no battery."""
+        """
+        On USB alone a little voltage leaks to the battery input, so anything below 5 V is no battery. But the 6 V of the servos only
+        come from one: when they are there, the battery is too, and it is its measurement that does not work.
+        """
         if self.status is None:
             return None
         volts = self.status.vbatt_mV / 1000
-        state = "none" if volts < 5.0 else "empty" if volts < 6.6 else "low" if volts < 7.3 else "ok"
+        state = ("unmeasured" if self.powered else "none") if volts < 5.0 else "empty" if volts < 6.6 else "low" if volts < 7.3 else "ok"
         return {"volts": round(volts, 2), "level": round(charge(volts), 2), "state": state}
 
     @property

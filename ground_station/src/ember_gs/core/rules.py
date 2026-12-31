@@ -1,7 +1,8 @@
 """What would be refused now, and why. The one place that knows; pages only show what it says.
 
 Most of it is what the firmware refuses, said before it is asked and with a reason, which the firmware does not
-give. Checks that are only advice are in ``checks.py``: they never stand in the way.
+give. Checks that are only advice are in ``checks.py``: they never stand in the way. What the station itself refuses,
+for a reason that is a check, gives way when the operator overrides that check.
 """
 
 from __future__ import annotations
@@ -87,7 +88,7 @@ def _arm(station: Station) -> str | None:
         case "IDLE":
             pass
         case "ERROR":
-            return "A sensor did not answer when the board started, so it cannot be armed. The Preflight page says which one."
+            return "A sensor did not answer when the board started, so it cannot be armed. The board itself refuses, and an override does not help. The Preflight page says which one."
         case "ARMED":
             return "The board is armed already."
         case "LANDED":
@@ -95,9 +96,9 @@ def _arm(station: Station) -> str | None:
         case _:
             return "The rocket is in flight."
     if board.sensor_error:
-        return "A sensor did not answer when the board started, so the board refuses to be armed. Repair it and switch the board off and on."
-    if station.servos.chute_open:
-        return "The parachute servo does not stand where it holds the parachute. Stow it first."
+        return "A sensor did not answer when the board started, so the board refuses to be armed, and an override does not help. Repair it and switch the board off and on."
+    if station.servos.chute_open and not station.checks.overrides("chute"):
+        return "The parachute servo does not stand where it holds the parachute. Stow it first, or override that check on the Preflight page."
     if station.sd.transfer is not None or station.sd.listing:
         return "Wait until the card has been read."
     if station.tests.running is not None:

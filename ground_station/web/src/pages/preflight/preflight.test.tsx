@@ -77,6 +77,34 @@ test("ticking an item of the own list", async () => {
   expect(sent).toEqual([{ url: "/api/checklist/b", body: { done: true } }]);
 });
 
+const battery = (on: boolean) => ({
+  id: "battery", group: "Power", title: "Battery", status: "fail" as const, value: "USB only", detail: "Connect the battery.", action: null, override: { on, refused: null },
+});
+const sensors = { id: "sensors", group: "Sensors", title: "Sensors", status: "fail" as const, value: null, detail: "One is silent.", action: null, override: { on: false, refused: "The board refuses." } };
+
+test("a check is overridden with one press, stays in sight and counts again with another", async () => {
+  const { button } = await page({ checks: { auto: [battery(false)] } });
+  await click(button("Override: Battery"));
+  expect(sent).toEqual([{ url: "/api/override", body: { ids: ["battery"], on: true } }]);
+  sent.length = 0;
+  const after = await page({ checks: { auto: [battery(true)], manual: [{ id: "b", text: "Area clear", done: false, overridden: true }], open: 0, overridden: 2 } });
+  expect(after.text()).toContain("Ready, with overrides");
+  expect(after.get('[aria-label="Overridden"]').textContent).toContain("Connect the battery.");
+  await click(after.button("Remove the override: Battery"));
+  await click(after.button("Remove all overrides"));
+  expect(sent.map((s) => s.body)).toEqual([{ ids: ["battery"], on: false }, { ids: ["battery", "b"], on: false }]);
+});
+
+test("the rest is overridden at once after it has been shown, except what the board itself refuses", async () => {
+  const { button, container } = await page({ checks: { auto: [battery(false), sensors] } });
+  expect(() => button("Override: Sensors")).toThrow();
+  await click(button("Override the rest"));
+  expect(sent).toEqual([]);
+  expect(container.ownerDocument.querySelector("dialog")!.textContent).toContain("Cannot be overridden");
+  await click(button("Override all 2"));
+  expect(sent).toEqual([{ url: "/api/override", body: { ids: ["battery", "b"], on: true } }]);
+});
+
 test("the list is renamed, sorted and added to in place, and saved as a whole", async () => {
   const onClose = vi.fn();
   const { get } = await render(<Editor items={["Motor in", "Area clear"]} onClose={onClose} />);

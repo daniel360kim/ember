@@ -5,6 +5,7 @@ import type { Check } from "@/api/types";
 import { href } from "@/app/router";
 import { ArmButton } from "@/domain/ArmButton";
 import { clockTime } from "@/domain/format";
+import { isOverridden, listed, overriddenNames } from "@/domain/overrides";
 import { inFlight, PHASES, toneColor } from "@/domain/phases";
 import { Reading } from "@/domain/Value";
 import { CommandButton, tables, useBoard, useLink, useLive, useRefusal, useTableVersion } from "@/live";
@@ -22,7 +23,7 @@ export function Stage() {
 /** As many as there is room for. */
 const SHOWN = 3;
 
-const isOpen = ({ status }: Check): boolean => status === "fail" || status === "warn" || status === "unknown";
+const isOpen = (check: Check): boolean => (check.status === "fail" || check.status === "warn" || check.status === "unknown") && !isOverridden(check);
 const URGENCY = { fail: 0, warn: 1, unknown: 2, busy: 3, ok: 4 };
 
 /** On the ground, safe: what is not ready, and arming. */
@@ -31,6 +32,7 @@ function Ground() {
   const refusal = useRefusal("arm");
   const open = (checks?.auto ?? []).filter(isOpen).sort((a, b) => URGENCY[a.status] - URGENCY[b.status]);
   const own = checks?.open ?? 0;
+  const overridden = checks?.overridden ?? 0;
   const more = open.length - SHOWN;
   return (
     <Panel title="Before arming" className={styles.stage} actions={<a href={href("preflight")}>All checks</a>}>
@@ -39,9 +41,10 @@ function Ground() {
           <Open key={check.id} check={check} />
         ))}
         <li className={styles.rest}>
-          {open.length === 0 && "All checks passed. "}
+          {open.length === 0 && (overridden > 0 ? "Nothing else is open. " : "All checks passed. ")}
           {more > 0 && `And ${more} more. `}
           {own > 0 && `${plural(own, "own item")} not ticked.`}
+          {overridden > 0 && <strong className={styles.overridden}> {overridden} overridden.</strong>}
         </li>
       </ul>
       <div className={styles.buttons}>
@@ -67,6 +70,7 @@ function Open({ check: { title, value, status, detail } }: { check: Check }) {
 }
 
 function Armed() {
+  const overridden = useLive((s) => overriddenNames(s.checks));
   const waited = useBoard((b) => b.t !== null && b.phases.length > 0 ? clockTime(b.t - b.phases.at(-1)!.t) : null);
   return (
     <Panel title="Armed" className={styles.stage} actions={<a href={href("preflight")}>All checks</a>}>
@@ -76,6 +80,11 @@ function Armed() {
       <p className="dim">
         For <span className="num live">{waited}</span>
       </p>
+      {overridden && overridden.length > 0 && (
+        <p className={styles.about}>
+          <strong className={styles.overridden}>Overridden:</strong> {listed(overridden)}
+        </p>
+      )}
       <p className={styles.about}>From the launch on the rocket steers. It releases the parachute by itself. Keep away from the rocket.</p>
       <p className={styles.about}>
         To make it safe, press DISARM at the top right or <KeyHint keys="mod+." />

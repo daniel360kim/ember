@@ -169,7 +169,7 @@ class Toolbox:
 
     def _propose_arming(self) -> str:
         checks = [check for check in self.station.view()["checks"]["auto"] if check["status"] in ("fail", "warn")]
-        found = "\n".join(f"{check['title']}: {check['detail'] or check['value']}" for check in checks) or "Every automatic check is in order."
+        found = "\n".join(f"{check['title']}{' (overridden)' if check['override']['on'] else ''}: {check['detail'] or check['value']}" for check in checks) or "Every automatic check is in order."
         self._allowed("arm", "Arm the rocket?", "Armed, the board waits for the launch. From then on it steers, and releases the parachute at the top by itself.\n\n" + found, "ARM")
         return self._command("arm", confirm="ARM")
 

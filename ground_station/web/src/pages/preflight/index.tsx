@@ -14,7 +14,7 @@ export default function PreflightPage() {
   const tests = useRef<HTMLDivElement>(null);
   if (!connected) return <NothingConnected />;
   return (
-    <Page title="Preflight" detail="Checks are advice. Only what the board itself refuses keeps you from arming.">
+    <Page title="Preflight" detail="Checks are advice. You can override each one; only what the board itself refuses keeps you from arming.">
       <div className={styles.page}>
         <Summary />
         <div className={`panes ${styles.columns}`}>

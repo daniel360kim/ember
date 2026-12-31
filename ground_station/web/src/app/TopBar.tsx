@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { cx } from "@studio/lib/dom";
 import { SearchIcon, tip } from "@studio/ui";
 import studio from "@studio/app/shell.module.css";
-import type { BoardInfo } from "../api/types";
+import type { BatteryState } from "../api/types";
 import { clockTime, digits, NO_VALUE } from "../domain/format";
 import { PHASES, toneColor } from "../domain/phases";
 import { useBoard, useLink, useLive, useStaleness } from "../live";
@@ -61,12 +61,13 @@ function PhaseCell() {
   );
 }
 
-const BATTERY_TONES = { ok: "ok", low: "warn", empty: "danger", none: "neutral" } as const;
-const BATTERY_WORDS = { ok: "", low: "Low", empty: "Empty", none: "" } as const;
+const BATTERY_TONES = { ok: "ok", low: "warn", empty: "danger", unmeasured: "warn", none: "neutral" } as const;
+const BATTERY_WORDS = { ok: "", low: "Low", empty: "Empty", unmeasured: "", none: "" } as const;
 const BATTERY_HINTS = {
   ok: "Battery of the flight computer",
   low: "The battery is low. Charge it before the next flight.",
   empty: "The battery is empty. Do not fly with it.",
+  unmeasured: "A battery is connected, because the servos have their 6 V. But the board does not measure its voltage and will not notice when it runs low.",
   none: "The board runs from the USB cable. Servos need the battery.",
 } as const;
 
@@ -76,9 +77,9 @@ function BatteryCell() {
     <Cell label="Battery" className={styles.battery} hint={battery ? BATTERY_HINTS[battery.state] : undefined}>
       {battery ? (
         <span className={cx("live", styles.batteryValue)} data-tone={BATTERY_TONES[battery.state]}>
-          <BatteryGlyph level={battery.state === "none" ? 0 : battery.level} state={battery.state} />
-          {battery.state === "none" ? (
-            <span className={styles.batteryWord}>USB only</span>
+          <BatteryGlyph level={battery.level} state={battery.state} />
+          {battery.state === "none" || battery.state === "unmeasured" ? (
+            <span className={styles.batteryWord}>{battery.state === "none" ? "USB only" : "Not measured"}</span>
           ) : (
             <span className="num">
               {battery.volts}
@@ -94,14 +95,12 @@ function BatteryCell() {
   );
 }
 
-type BatteryState = NonNullable<BoardInfo["battery"]>["state"];
-
 function BatteryGlyph({ level, state }: { level: number; state: BatteryState }) {
   return (
     <svg width={30} height={16} viewBox="0 0 30 16" aria-hidden className={styles.glyph}>
       <rect x={0.75} y={1.75} width={25.5} height={12.5} rx={2.5} />
       <path d="M28.5 5.5v5" />
-      {state === "none" ? <path d="M6 13 21 3" /> : <rect className={styles.charge} x={3} y={4} width={Math.max(1.5, 21 * Math.min(1, Math.max(0, level)))} height={8} rx={1} />}
+      {state === "none" ? <path d="M6 13 21 3" /> : state === "unmeasured" ? <path d="M10.5 6.2a2.7 2.7 0 1 1 3.4 2.4c-.5.2-.7.5-.7 1M13.2 11.6v.4" /> : <rect className={styles.charge} x={3} y={4} width={Math.max(1.5, 21 * Math.min(1, Math.max(0, level)))} height={8} rx={1} />}
     </svg>
   );
 }

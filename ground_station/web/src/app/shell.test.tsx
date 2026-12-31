@@ -199,7 +199,7 @@ test("a board in ERROR: its reason and what the station can do about it, on ever
   const action = { label: "Test the sensors", command: "run_tests", args: { ids: [0, 1] } } as const;
   await show({
     board: { phase: "ERROR", problem }, alerts: [{ id: "error", tone: "danger", ...problem }],
-    checks: { auto: [{ id: "sensors", group: "Sensors", title: "Sensors", status: "fail", value: "Fault", detail: problem.detail, action }] },
+    checks: { auto: [{ id: "sensors", group: "Sensors", title: "Sensors", status: "fail", value: "Fault", detail: problem.detail, action, override: { on: false, refused: "The board refuses." } }] },
   });
   const { text, container } = await render(<Alerts />);
   expect(text()).toContain(problem.detail);

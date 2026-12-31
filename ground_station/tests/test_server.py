@@ -141,6 +141,8 @@ def test_gains_and_checklist(client, station):
     assert client.put("/api/checklist", json={"items": ["Igniter in", "Igniter in", "  "]}).status_code == 204
     item, = station.checks.view()["manual"]
     assert client.post(f"/api/checklist/{item['id']}", json={"done": True}).status_code == 204
+    assert client.post("/api/override", json={"ids": [item["id"]], "on": True}).status_code == 204
+    assert client.post("/api/override", json={"ids": ["none"], "on": True}).status_code == 404
     assert station.checks.view()["manual"][0]["done"] and client.post("/api/checklist/none", json={"done": True}).status_code == 404
 
 

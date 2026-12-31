@@ -229,9 +229,75 @@
   line-height: 1.45;
 }
 
-.attention .help {
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.attention .actions {
+  flex-direction: row-reverse;
   align-self: end;
   margin-top: 2px;
+}
+
+/* Not solid like what is wrong, and not quiet like what is good. */
+.overridden {
+  margin: 0;
+  padding: var(--s3) var(--s4);
+  border-bottom: 1px solid var(--border-soft);
+  background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--warn) 7%, transparent) 0 6px, transparent 6px 12px);
+}
+
+.overridden h3 {
+  padding-bottom: 6px;
+  color: var(--warn);
+}
+
+.overridden ul {
+  display: grid;
+  gap: 8px;
+}
+
+.overridden li {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) auto;
+  gap: 1px 8px;
+}
+
+.overridden li > svg {
+  margin-top: 3px;
+  color: var(--tone);
+}
+
+.overridden .checkHead {
+  grid-column: 2 / -1;
+}
+
+.overridden strong {
+  font-weight: 600;
+}
+
+.overridden .checkValue {
+  color: var(--tone);
+}
+
+.overridden p {
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+}
+
+.overridden li p {
+  grid-column: 2;
+}
+
+.overridden li > button {
+  align-self: end;
+}
+
+.overridden > p {
+  padding-top: 8px;
 }
 
 .groups {
@@ -384,20 +450,38 @@
 
 /* --- own list --------------------------------------------------------------------------------- */
 
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  padding-right: var(--s2);
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.row:hover {
+  background: var(--hover);
+}
+
+.row[data-overridden] {
+  background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--warn) 7%, transparent) 0 6px, transparent 6px 12px);
+}
+
+.row strong {
+  display: block;
+  color: var(--warn);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+}
+
 .item {
   display: grid;
   grid-template-columns: 18px minmax(0, 1fr);
   gap: 10px;
   align-items: center;
   min-height: 40px;
-  padding: 7px var(--s4);
-  border-bottom: 1px solid var(--border-soft);
+  padding: 7px var(--s2) 7px var(--s4);
   line-height: 1.35;
   cursor: pointer;
-}
-
-.item:hover {
-  background: var(--hover);
 }
 
 .item input {
@@ -478,12 +562,23 @@
   font-size: var(--fs-lg);
 }
 
-.arm p {
+.all {
+  display: flex;
+  gap: var(--s2);
+}
+
+.rest {
+  display: grid;
+  gap: var(--s3);
+  line-height: 1.5;
+}
+
+.arm > p {
   min-height: 2.9em;
   color: var(--text-dim);
   line-height: 1.45;
 }
 
-.arm p[data-refused] {
+.arm > p[data-refused] {
   color: var(--text);
 }

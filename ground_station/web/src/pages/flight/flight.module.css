@@ -180,6 +180,11 @@
   font-size: var(--fs-sm);
 }
 
+.overridden {
+  color: var(--warn);
+  font-weight: 500;
+}
+
 .buttons {
   display: flex;
   gap: var(--s2);

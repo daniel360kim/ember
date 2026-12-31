@@ -44,7 +44,7 @@ export function lampsOf({ board, checks, servos }: Pick<State, "board" | "checks
   ];
 }
 
-const BATTERY = { ok: (volts: string) => volts, low: (volts: string) => `Low, ${volts}`, empty: (volts: string) => `Empty, ${volts}`, none: () => "USB only" };
+const BATTERY = { ok: (volts: string) => volts, low: (volts: string) => `Low, ${volts}`, empty: (volts: string) => `Empty, ${volts}`, unmeasured: () => "Not measured", none: () => "USB only" };
 
 function cardWord({ sdCard, logging, phase }: State["board"], failed: boolean): string {
   if (!sdCard) return "Missing";

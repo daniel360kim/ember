@@ -8,6 +8,7 @@ import time
 import pytest
 
 from ember_gs.core import station as station_module
+from ember_gs.core.commander import Refused
 from ember_gs.core.ports import Port
 from ember_gs.core.transport import TransportError
 
@@ -340,3 +341,83 @@ def test_replay_of_a_recording(connected):
     assert view["link"]["progress"]["time"] == view["link"]["progress"]["duration"]
     assert view["can"]["arm"] == "This is a recording. There is no board to command."
     assert math.isfinite(view["board"]["altitude"])
+
+
+# --- overrides ----------------------------------------------------------------------------------------------------------
+
+
+def on(station, id: str) -> bool:
+    return bool((override := check(station, id)["override"]) and override["on"])
+
+
+def test_a_battery_that_is_not_measured_is_not_the_same_as_none(connected):
+    connected.simulate({"gauge_fault": True})
+    wait(connected, lambda: connected.board.battery["state"] == "unmeasured")
+    entry = check(connected, "battery")
+    assert (entry["status"], entry["value"]) == ("warn", "Not measured") and "a battery is connected" in entry["detail"]
+    assert connected.view()["servos"]["powered"] and check(connected, "rails")["status"] == "ok"
+    ok(connected, "arm", confirm="ARM")
+    assert not [alert for alert in connected.view()["alerts"] if alert["id"] == "battery"]
+
+
+def test_an_override_takes_a_check_off_the_count_and_covers_only_that_problem(connected):
+    connected.simulate({"gauge_fault": True})
+    wait(connected, lambda: check(connected, "battery")["value"] == "Not measured")
+    before = connected.view()["checks"]
+    connected.checks.override(["battery"], True)
+    now = connected.view()["checks"]
+    assert (now["warn"], now["overridden"], on(connected, "battery")) == (before["warn"] - 1, 1, True)
+    assert check(connected, "battery")["status"] == "warn"       # it is still said what is wrong
+    connected.simulate({"battery": False})
+    wait(connected, lambda: check(connected, "battery")["value"] == "USB only")
+    assert not on(connected, "battery") and connected.view()["checks"]["overridden"] == 0
+    connected.checks.override(["battery"], True)
+    assert on(connected, "battery")
+    connected.checks.override(["battery"], False)
+    assert not on(connected, "battery")
+    assert {"Overridden: Battery", "Override removed: Battery"} <= set(texts(connected, "app"))
+
+
+def test_everything_that_is_not_in_order_can_be_overridden_and_is_noted_when_arming(connected):
+    checks = connected.view()["checks"]
+    open_ = [c["id"] for c in checks["auto"] if c["status"] in ("fail", "warn")] + [item["id"] for item in checks["manual"]]
+    connected.checks.override(open_, True)
+    checks = connected.view()["checks"]
+    assert (checks["fail"], checks["warn"], checks["open"], checks["overridden"]) == (0, 0, 0, len(open_))
+    connected.checks.tick_off(checks["manual"][0]["id"], True)
+    assert not connected.view()["checks"]["manual"][0]["overridden"]
+    ok(connected, "arm", confirm="ARM")
+    assert f"Armed with {len(open_) - 1} checks overridden" in texts(connected, "app")
+    ok(connected, "disarm")
+    connect(connected)
+    assert connected.view()["checks"]["overridden"] == 0         # each connection begins without
+
+
+def test_a_lean_that_gets_worse_counts_again(connected):
+    connected.simulate({"lean": [12, 0]})
+    wait(connected, lambda: check(connected, "upright")["status"] == "fail" and connected.board.tilt > 11)
+    connected.checks.override(["upright"], True)
+    connected.simulate({"lean": [5, 0]})
+    wait(connected, lambda: check(connected, "upright")["status"] == "warn")
+    assert on(connected, "upright")
+    connected.simulate({"lean": [40, 0]})
+    wait(connected, lambda: connected.board.tilt > 35)
+    assert not on(connected, "upright")
+
+
+def test_a_sensor_that_is_silent_cannot_be_overridden(connected):
+    connected.simulate({"baro_fault": True, "restart": True})
+    wait(connected, lambda: connected.board.phase == "ERROR")
+    with pytest.raises(Refused, match="the board itself refuses"):
+        connected.checks.override(["sensors"], True)
+    assert not on(connected, "sensors") and "an override does not help" in refused(connected, "arm", confirm="ARM")
+
+
+def test_the_parachute_servo_keeps_from_arming_only_until_it_is_overridden(connected):
+    ok(connected, "chute_unlock", confirm="DEPLOY")
+    ok(connected, "servo_hold", servo="chute", angle=90)
+    wait(connected, lambda: connected.servos.chute_open)
+    assert "override that check" in refused(connected, "arm", confirm="ARM")
+    connected.checks.override(["chute"], True)
+    ok(connected, "arm", confirm="ARM")
+    wait(connected, lambda: not connected.board.deployed)       # the firmware stows it

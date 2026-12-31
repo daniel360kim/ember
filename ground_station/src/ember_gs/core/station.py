@@ -180,7 +180,7 @@ class Station:
             self.commander.version = 1
             for part in self.parts:
                 part.forget()
-            self.checks.done.clear()
+            self.checks.begin()
             self._telemetry.clear()
             self._talk.clear()
             self.recorder = None if source == "replay" else Recorder(self.library.folder, "simulated" if source == "sim" else "")
@@ -381,7 +381,7 @@ class Station:
 
     def arm(self, confirm: str | None = None) -> str:
         confirmed(confirm, "ARM")
-        board = self.board
+        board, overridden = self.board, self.checks.names()
         # Only once: a second one would be refused, and look like a failure of the first.
         status = self.commander.ask(m.CmdArm(), tries=1, timeout=5.0, until=lambda: board.armed)
         with self.changed:
@@ -389,6 +389,8 @@ class Station:
                 raise Refused(reason(status, phase=board.phase))
             if not self.changed.wait_for(lambda: board.armed, 2.0):
                 raise Refused("The board does not say that it is armed. Watch its phase, and disarm if in doubt.")
+        if overridden:
+            self.log("app", "warn", f"Armed with {len(overridden)} {'check' if len(overridden) == 1 else 'checks'} overridden", ", ".join(overridden))
         return "Armed. The board waits for the launch."
 
     def disarm(self) -> str:
@@ -449,7 +451,7 @@ class Station:
                 case "lean", [x, y]:
                     x, y = number(x, "lean", -90, 90), number(y, "lean", -90, 90)
                     sim.lean = (x, y)
-                case "battery" | "card" | "imu_fault" | "baro_fault" | "frozen", bool():
+                case "battery" | "gauge_fault" | "card" | "imu_fault" | "baro_fault" | "frozen", bool():
                     setattr(sim, name, value)
                 case "mount", "xy" | "polar":
                     sim.mount = value
@@ -545,7 +547,7 @@ class Station:
                 "sim": None if sim is None else {
                     "nozzle": [round(v, 2) + 0.0 for v in sim.nozzle], "chute": {"angle": round(sim.chute_angle, 1), "released": sim.chute_released},
                     "lean": [round(v, 1) + 0.0 for v in sim.lean], "battery": sim.battery, "card": sim.card, "mount": sim.mount,
-                    "fault": "imu" if sim.imu_fault else "baro" if sim.baro_fault else "frozen" if sim.frozen else None},
+                    "fault": "imu" if sim.imu_fault else "baro" if sim.baro_fault else "frozen" if sim.frozen else "gauge" if sim.gauge_fault else None},
             }
 
     # --- logs ------------------------------------------------------------------------------------------------------------

@@ -110,6 +110,7 @@ class SimBoard:
         self.battery_volts = 8.1        # of the pack without load; below 6.6 the board reports a low battery
         self.card = True                # the board looks for it only when it starts
         self.imu_fault = self.baro_fault = False    # seen when the board starts
+        self.gauge_fault = False        # the battery is there, but its voltage is not measured
         self.storage_fault = False      # the EEPROM does not take a calibration or a mount
         self.frozen = False             # no new samples from either sensor
 
@@ -439,11 +440,11 @@ class SimBoard:
         """V: battery, 6 V, 5 V, 3.3 V, in steps of the converter."""
         steering = self._state in (BOOST, COAST)
         if self.battery:
-            volts = (self.battery_volts - 0.02 - 0.35 * steering, 6.02 - 0.08 * steering, 5.03, 3.31)
+            volts = (0.0 if self.gauge_fault else self.battery_volts - 0.02 - 0.35 * steering, 6.02 - 0.08 * steering, 5.03, 3.31)
         else:
             volts = (0.2, 4.6, 4.93, 3.31)
         steps = [3.3 / 4095 * divider for divider in (2.8, 2.0, 2.0, 2.0)]
-        return tuple(step * round((v + self._random.gauss(0, 0.006)) / step) for v, step in zip(volts, steps))
+        return tuple(step * max(0, round((v + self._random.gauss(0, 0.006)) / step)) for v, step in zip(volts, steps))
 
     # --- detectors, states, steering --------------------------------------------------------------
 

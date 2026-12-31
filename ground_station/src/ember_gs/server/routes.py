@@ -52,6 +52,11 @@ class Tick(BaseModel):
     done: bool
 
 
+class Override(BaseModel):
+    ids: list[str] = Field(max_length=200)
+    on: bool
+
+
 class Said(BaseModel):
     text: str = Field(min_length=1, max_length=20_000)
 
@@ -203,6 +208,16 @@ def create_routes(station: Station, assistant: Assistant) -> APIRouter:
                 station.checks.tick_off(item, ticked.done)
             except KeyError:
                 raise HTTPException(404, "That is no longer on the list.") from None
+
+    @api.post("/override", status_code=204)
+    def override(what: Override) -> None:
+        with station.changed:
+            try:
+                station.checks.override(what.ids, what.on)
+            except KeyError:
+                raise HTTPException(404, "There is no such check now.") from None
+            except Refused as e:
+                raise HTTPException(409, str(e)) from None
 
     # --- assistant ---------------------------------------------------------------------------------------------------------
 

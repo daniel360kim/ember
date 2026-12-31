@@ -92,7 +92,8 @@ with `data-recorded`, and `Value` and `Lamp` have `still` for it.
 | Piece | Example |
 | --- | --- |
 | `CommandButton` | `<CommandButton name="zero" explain>Set zero here</CommandButton>`. Disabled with the reason as a tooltip; `explain` (or `"beside"`) also writes it, and the outcome, next to the button in a place that is kept free. `unless` is a reason of your own. Takes the props of `Button` |
-| `ArmButton` | `<ArmButton />`: shows what is not ready, asks for the word, arms |
+| `ArmButton` | `<ArmButton />`: shows what is not ready and what is overridden, asks for the word, arms |
+| `OverrideButton` | `<OverrideButton id title on />`: overrides one preflight check, or takes that back |
 | `ConfirmWord` | `{asking && <ConfirmWord title="Try the parachute" word="DEPLOY" action="Release" pointless={refusal} onConfirm={(confirm) => run({ confirm })} onClose={close}>What will happen</ConfirmWord>}` |
 | `StepField` | `<StepField label="Nozzle servo x" value={v} onChange={hold} min={45} max={135} steps={[5, 1, 0.1]} positions={[{ label: "Center", value: 93.4 }]} scale actual={now} disabled={refusal} />`. Typed values count with Enter; keys: arrows, Shift coarse, Alt fine. `steps` may be two, `integer` takes whole numbers only, `remark` is said below while there is nothing else to say, `bare` leaves out the buttons |
 | `Value`, `Reading` | `<Reading label="Altitude" value={altitude} of="altitude" size="xl" />`: right digits, unit and a fixed width. `xl` is for two meters away |

@@ -5,8 +5,9 @@ import { KeyHint, LockIcon, tip, toast } from "@studio/ui";
 import { matchesKeys } from "@studio/ui/keys";
 import { useModals } from "@studio/ui/modals";
 import { isHot } from "../domain/phases";
-import { run, useBoard, useLink, useRefusal, useStaleness } from "../live";
+import { run, useBoard, useLink, useLive, useRefusal, useStaleness } from "../live";
 import { useLiveStore } from "../live/store";
+import { href } from "./router";
 import styles from "./shell.module.css";
 
 export const DISARM_KEYS = "mod+.";
@@ -62,9 +63,19 @@ export function Disarm() {
   const refusal = useRefusal("disarm");
   const replay = useLink((l) => l.source === "replay");
   const layer = useModals((s) => s.open.at(-1));
+  const overridden = useLive((s) => s.checks.overridden) ?? 0;
   const [pressed, setPressed] = useState(0);
   if (!hot) {
-    return <div className={styles.disarmSlot}>{!gone && !replay && <span className={cx("live", styles.safe)}><LockIcon size={14} />Not armed</span>}</div>;
+    return (
+      <div className={styles.disarmSlot}>
+        {!gone && !replay && (
+          <>
+            <span className={cx("live", styles.safe)}><LockIcon size={14} />Not armed</span>
+            {overridden > 0 && <a className={styles.overridden} href={href("preflight")}>{overridden === 1 ? "1 check" : `${overridden} checks`} overridden</a>}
+          </>
+        )}
+      </div>
+    );
   }
   const press = () => {
     setPressed((n) => n + 1);

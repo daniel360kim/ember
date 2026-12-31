@@ -41,8 +41,8 @@ export interface SimInfo {
   card: boolean;
   /** What the nozzle really hangs in, whatever the board has been told. */
   mount: MountKind;
-  /** What is broken: a sensor that did not answer when the board started, or both repeat their last values. */
-  fault: "imu" | "baro" | "frozen" | null;
+  /** What is broken: a sensor that did not answer when the board started, both repeat their last values, or the battery is not measured. */
+  fault: "imu" | "baro" | "frozen" | "gauge" | null;
 }
 
 export interface LinkInfo {
@@ -96,7 +96,7 @@ export interface BoardInfo {
   /** In g. */
   accel: [number, number, number] | null;
   gimbal: [number, number] | null;
-  battery: { volts: number; level: number; state: "ok" | "low" | "empty" | "none" } | null;
+  battery: { volts: number; level: number; state: BatteryState } | null;
   rails: { v6: number; v5: number; v3: number } | null;
   temperature: number | null;
   /** Longest pass of the main loop in the last second, us. */
@@ -120,6 +120,9 @@ export interface Alert {
 
 export type CheckStatus = "ok" | "warn" | "fail" | "busy" | "unknown";
 
+/** unmeasured: the servos have their 6 V, so there is a battery, but its voltage does not reach the board. none: USB only. */
+export type BatteryState = "ok" | "low" | "empty" | "unmeasured" | "none";
+
 export interface Check {
   id: string;
   group: string;
@@ -131,16 +134,24 @@ export interface Check {
   detail: string;
   /** One press that helps. */
   action: { label: string; command?: CommandName; args?: Record<string, unknown>; page?: string } | null;
+  /**
+   * null: nothing to override. While it is on, the check does not count, but stays in sight. It covers only the problem that it was
+   * set for: `on` is false again when something worse or something else is wrong. `refused`: why it cannot be overridden.
+   */
+  override: { on: boolean; refused: string | null } | null;
 }
 
 export interface Checks {
   auto: Check[];
-  /** The operator's own list, kept on this computer. Ticks are cleared on a new connection. */
-  manual: { id: string; text: string; done: boolean }[];
+  /** The operator's own list, kept on this computer. Ticks and all overrides are cleared on a new connection. */
+  manual: { id: string; text: string; done: boolean; overridden: boolean }[];
+  /** These three without what is overridden. */
   fail: number;
   warn: number;
   /** Manual items that are not ticked. */
   open: number;
+  /** Everything that is overridden, of both. */
+  overridden: number;
 }
 
 /** Servo angle = center + sign * ratio * angle of the mount, deg. */
@@ -412,8 +423,9 @@ export interface FlightInfo {
  * "battery" (recordings) or "pressure" and "temperature" (SD logs). `t` is f8 and starts at 0. Long logs are thinned to at most `n` rows (query, default 20000).
  * GET /api/flights/<id>/csv, GET /api/flights/<id>/file: downloads. PATCH /api/flights/<id> {name?, notes?}. DELETE /api/flights/<id>. POST /api/flights: form with `file`.
  * PUT /api/gains/<name> {x, y}, DELETE /api/gains/<name>. PUT /api/checklist {items: string[]}, POST /api/checklist/<id> {done}.
+ * POST /api/override {ids: string[], on: boolean}: checks and items of the own list. 409 with the reason when one of them cannot be overridden.
  * GET /api/ports: Port[]. POST /api/disconnect.
- * POST /api/sim {launch?: true, lean?: [x, y], battery?: boolean, card?: boolean, mount?: MountKind, imu_fault?, baro_fault?, frozen?: boolean, restart?: true, unplug?: true}:
+ * POST /api/sim {launch?: true, lean?: [x, y], battery?: boolean, card?: boolean, mount?: MountKind, imu_fault?, baro_fault?, frozen?, gauge_fault?: boolean, restart?: true, unplug?: true}:
  * what one can do to the simulated rocket. An unplugged one is back after five seconds.
  * Errors: status 4xx with {detail: string}.
  */

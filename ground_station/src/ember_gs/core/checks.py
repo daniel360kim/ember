@@ -1,7 +1,8 @@
 """What to look at before a flight, worked out from telemetry, and the alerts that everybody has to see.
 
 A check never stands in the way of arming; what does is in ``rules.py``. The operator decides, and the dialog that
-asks for the word ARM lists what is not in order.
+asks for the word ARM lists what is not in order. A check that is not in order can be overridden: it no longer counts,
+but stays in sight, and only for the problem that it had then. Whatever is worse, or something else, counts again.
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ import time
 from typing import TYPE_CHECKING
 
 from .board import FLYING
+from .commander import Refused
 from .files import read_json, write_json
 from .part import Part
 
@@ -20,6 +22,11 @@ if TYPE_CHECKING:
 
 UPRIGHT, LEANING = 3.0, 8.0         # deg from the vertical on the pad
 LOOP_LATE = 5000                    # us; the control loop steps by at most this much, so what is longer is lost to the detectors
+
+_WEIGHT = {"ok": 0, "unknown": 1, "busy": 1, "warn": 2, "fail": 3}
+_GROWS = 5.0                        # deg or m; by so much a measured value may get worse before an override no longer covers it
+_OPEN = (1, "not ticked", 0.0)      # an item of the own list
+_BLIND = "This cannot be overridden: the board itself refuses to arm without both sensors. It could not steer or notice the top of the flight, so the parachute would stay in."
 
 LIST = (        # what somebody has to look at who stands next to the rocket
     "Motor in, igniter not connected yet",
@@ -32,30 +39,86 @@ LIST = (        # what somebody has to look at who stands next to the rocket
 
 
 class Checks(Part):
-    """The operator's list is kept on this computer. Its ticks belong to one connection."""
+    """The operator's list is kept on this computer. Its ticks and all overrides belong to one connection."""
 
     def __init__(self, station: Station) -> None:
         super().__init__(station)
         self._file = station.folder / "checklist.json"
         self.items: list[str] = [str(item) for item in read_json(self._file, {"items": list(LIST)}).get("items", LIST)]
         self.done: set[str] = set()
+        self._overridden: dict[str, tuple[int, str, float]] = {}        # what each override covers; also for items of the list
+
+    def begin(self) -> None:
+        """A new connection."""
+        self.done.clear()
+        self._overridden.clear()
 
     def write(self, items: list[str]) -> None:
         self.items = list(dict.fromkeys(text for item in items if (text := " ".join(str(item).split())[:200])))[:60]
-        self.done &= {_key(item) for item in self.items}
+        keys = {_key(item) for item in self.items}
+        self.done &= keys
+        self._overridden = {id: problem for id, problem in self._overridden.items() if id in keys or problem != _OPEN}
         write_json(self._file, {"items": self.items})
 
     def tick_off(self, item: str, done: bool) -> None:
         if item not in {_key(text) for text in self.items}:
             raise KeyError(item)
         (self.done.add if done else self.done.discard)(item)
+        if done:
+            self._overridden.pop(item, None)
+
+    # --- overrides ----------------------------------------------------------------------------------------------------
+
+    def override(self, ids: list[str], on: bool) -> None:
+        """All of them or, with a reason, none. What has come in order meanwhile is left alone."""
+        found = {check["id"]: check for check in automatic(self.station)}
+        own = {_key(text): text for text in self.items}
+        if unknown := [id for id in ids if id not in found and id not in own and id not in self._overridden]:
+            raise KeyError(unknown[0])
+        if on:
+            for id in ids:
+                if id in found and (override := found[id]["override"]) and override["refused"]:
+                    raise Refused(f"{found[id]['title']}: {override['refused']}")
+        changed: list[str] = []
+        for id in dict.fromkeys(ids):
+            if not on:
+                if self._overridden.pop(id, None) is None:
+                    continue
+            elif id in own and id not in self.done:
+                self._overridden[id] = _OPEN
+            elif id in found and found[id]["override"] and not found[id]["override"]["on"]:
+                self._overridden[id] = found[id]["problem"]
+            else:
+                continue
+            changed.append(found[id]["title"] if id in found else own.get(id, id))
+        if len(changed) == 1:
+            detail = next((check["detail"] for check in found.values() if check["id"] in ids), "On your own list, not ticked.")
+            self.station.log("app", *("warn", f"Overridden: {changed[0]}", detail) if on else ("neutral", f"Override removed: {changed[0]}"))
+        elif changed:
+            self.station.log("app", *("warn", f"{len(changed)} checks overridden") if on else ("neutral", f"{len(changed)} overrides removed"), ", ".join(changed))
+
+    def overrides(self, id: str) -> bool:
+        return id in self._overridden
+
+    def covers(self, id: str, problem: tuple[int, str, float]) -> bool:
+        """Whether an override stands for a check as it is now."""
+        if (known := self._overridden.get(id)) is None:
+            return False
+        return problem[0] == 0 or (problem[0] <= known[0] and problem[1] == known[1] and problem[2] <= known[2] + _GROWS)
+
+    def names(self) -> list[str]:
+        """Of everything that is overridden."""
+        view = self.view()
+        return [check["title"] for check in view["auto"] if check["override"] and check["override"]["on"]] + [item["text"] for item in view["manual"] if item["overridden"]]
 
     def view(self) -> dict:
-        auto = automatic(self.station)
-        manual = [{"id": _key(text), "text": text, "done": _key(text) in self.done} for text in self.items]
+        auto = [{name: value for name, value in check.items() if name != "problem"} for check in automatic(self.station)]
+        manual = [{"id": key, "text": text, "done": key in self.done, "overridden": key in self._overridden} for text in self.items if (key := _key(text))]
+        counted = [check for check in auto if not (check["override"] and check["override"]["on"])]
         return {
-            "auto": auto, "manual": manual, "fail": sum(check["status"] == "fail" for check in auto), "warn": sum(check["status"] == "warn" for check in auto),
-            "open": sum(not item["done"] for item in manual),
+            "auto": auto, "manual": manual, "fail": sum(check["status"] == "fail" for check in counted), "warn": sum(check["status"] == "warn" for check in counted),
+            "open": sum(not item["done"] and not item["overridden"] for item in manual),
+            "overridden": len(auto) - len(counted) + sum(item["overridden"] for item in manual),
         }
 
 
@@ -66,8 +129,16 @@ def _key(text: str) -> str:
 def automatic(station: Station) -> list[dict]:
     out: list[dict] = []
 
-    def check(id: str, group: str, title: str, status: str, value: str | None = None, detail: str = "", action: dict | None = None) -> None:
-        out.append({"id": id, "group": group, "title": title, "status": status, "value": value, "detail": detail, "action": action})
+    def check(id: str, group: str, title: str, status: str, value: str | None = None, detail: str = "", action: dict | None = None, *,
+              refused: str | None = None, about: str | None = None, size: float = 0.0, lasting: bool = False) -> None:
+        """
+        `refused`: why it cannot be overridden. `about`: what makes it another problem, when the detail has numbers in it. `size`: how bad
+        it is, if that can be measured. `lasting`: busy, and maybe for long.
+        """
+        problem = (_WEIGHT[status], f"{title}: {detail if about is None else about}", size)
+        on = station.checks.covers(id, problem)
+        out.append({"id": id, "group": group, "title": title, "status": status, "value": value, "detail": detail, "action": action, "problem": problem,
+                    "override": {"on": on, "refused": refused} if on or lasting or status in ("fail", "warn") else None})
 
     board, status = station.board, station.board.status
     if board.heard is None or station.status in ("closed", "lost", "waiting"):
@@ -77,13 +148,15 @@ def automatic(station: Station) -> list[dict]:
 
     # --- connection
     if not station.live:
-        check("link", "Connection", "Flight computer", "fail", f"{station.age:.0f} s", "Nothing has arrived for a while. Check the cable.")
+        check("link", "Connection", "Flight computer", "fail", f"{station.age:.0f} s", "Nothing has arrived for a while. Check the cable.",
+              refused="This cannot be overridden: no command reaches the board now.")
     elif station.rate < 40 and station.connected_for > 4:
         check("link", "Connection", "Flight computer", "warn", f"{station.rate:.0f} per s", "Fewer messages arrive than the board sends over USB. Try another cable or port.")
     else:
         check("link", "Connection", "Flight computer", "ok", f"{station.rate:.0f} per s", "Messages arrive as fast as the board sends them.")
     if board.restarts:
-        check("restarts", "Connection", "Restarts", "warn", str(board.restarts), "The board has started again since you connected. If nobody switched it off, look for a loose plug or a weak battery.")
+        check("restarts", "Connection", "Restarts", "warn", str(board.restarts), "The board has started again since you connected. If nobody switched it off, look for a loose plug or a weak battery.",
+              size=_GROWS * 2 * board.restarts)      # each further one counts
 
     # --- power
     battery = board.battery
@@ -94,6 +167,9 @@ def automatic(station: Station) -> list[dict]:
         match battery["state"]:
             case "none":
                 check("battery", "Power", "Battery", "fail", "USB only", "Connect the battery. Without it the servos do not move, so neither steering nor parachute work.")
+            case "unmeasured":
+                check("battery", "Power", "Battery", "warn", "Not measured", "The servos have their 6 V, so a battery is connected, but the board reads no voltage from it and will not notice when it runs low. "
+                      "Measure it with a meter before the flight. The fault is on the board, between the battery and the pin that measures it.")
             case "empty":
                 check("battery", "Power", "Battery", "fail", volts, "Empty. Charge it before the flight.")
             case "low":
@@ -103,13 +179,15 @@ def automatic(station: Station) -> list[dict]:
         rails = [("6 V servos", status.v6_mV / 1000, 5.7, 6.3), ("5 V", status.v5_mV / 1000, 4.75, 5.25), ("3.3 V", status.v3_mV / 1000, 3.15, 3.45)]
         wrong = [f"{name}: {volts:.2f} V" for name, volts, low, high in rails if not low <= volts <= high and not (name[0] == "6" and battery["state"] == "none")]
         check("rails", "Power", "Supply voltages", "fail" if wrong else "ok", " · ".join(f"{volts:.2f}" for _, volts, *_ in rails) + " V",
-              f"Outside their limits: {', '.join(wrong)}." if wrong else "6 V needs the battery; 5 V and 3.3 V are right." if battery["state"] == "none" else "All three are right.")
+              f"Outside their limits: {', '.join(wrong)}." if wrong else "6 V needs the battery; 5 V and 3.3 V are right." if battery["state"] == "none" else "All three are right.",
+              about=" ".join(text.split(":")[0] for text in wrong))
 
     # --- sensors
     if problem := station.problem:
-        check("sensors", "Sensors", "Sensors", "fail", None, f"{problem['title']}. {problem['detail']}", {"label": "Test the sensors", "command": "run_tests", "args": {"ids": [0, 1]}})
+        check("sensors", "Sensors", "Sensors", "fail", None, f"{problem['title']}. {problem['detail']}", {"label": "Test the sensors", "command": "run_tests", "args": {"ids": [0, 1]}},
+              refused=_BLIND)
     elif board.sensor_error:
-        check("sensors", "Sensors", "Sensors", "fail", None, "One of the sensors did not answer when the board started.")
+        check("sensors", "Sensors", "Sensors", "fail", None, "One of the sensors did not answer when the board started.", refused=_BLIND)
     elif board.frozen_imu:
         check("sensors", "Sensors", "Motion sensor", "fail", "Frozen", "It repeats the same values. Switch the board off and on.")
     elif board.frozen_baro:
@@ -119,17 +197,17 @@ def automatic(station: Station) -> list[dict]:
     if before_flight and not board.sensor_error and board.accel is not None:
         pull = math.hypot(*board.accel)
         if not board.still:
-            check("still", "Sensors", "Standing still", "busy", "Moving", "The gyro settles during two seconds without movement. Leave the rocket alone.")
+            check("still", "Sensors", "Standing still", "busy", "Moving", "The gyro settles during two seconds without movement. Leave the rocket alone.", lasting=True)
         elif not 0.95 <= pull <= 1.05:
             check("still", "Sensors", "Gravity", "warn", f"{pull:.2f} g", "At rest this should be 1.00 g. The motion sensor may be off.")
         else:
             check("still", "Sensors", "Standing still", "ok", f"{pull:.2f} g", "The gyro has settled.")
         tilt = board.tilt
         check("upright", "Sensors", "Upright", "ok" if tilt <= UPRIGHT else "warn" if tilt <= LEANING else "fail", f"{tilt:.1f}°",
-              "The rocket will steer to the vertical." if tilt <= UPRIGHT else "The rocket leans. It will steer to the vertical as soon as it leaves the rail.")
+              "The rocket will steer to the vertical." if tilt <= UPRIGHT else "The rocket leans. It will steer to the vertical as soon as it leaves the rail.", size=tilt)
         off = abs(board.altitude)
         check("altitude", "Sensors", "Altitude", "ok" if off <= 1.5 else "warn", f"{board.altitude:+.1f} m",
-              "Zero is here." if off <= 1.5 else "Set zero again on the pad: the pressure of the air has changed.", {"label": "Set zero here", "command": "zero"})
+              "Zero is here." if off <= 1.5 else "Set zero again on the pad: the pressure of the air has changed.", {"label": "Set zero here", "command": "zero"}, size=off)
 
     # --- storage
     if not board.sd_card:

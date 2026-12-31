@@ -22,6 +22,8 @@ interface ConfirmWordProps {
   children?: ReactNode;
   /** What is not ready. An empty list is said to be empty. */
   notReady?: readonly NotReady[];
+  /** What is not ready either, but has been overridden. */
+  overridden?: readonly NotReady[];
   /** Once this gives a reason, the question has become pointless: the dialog closes and says why. Usually `useRefusal(...)`. */
   pointless?: string | null;
   /** Runs the command with the word. The dialog closes when it worked, and otherwise shows what went wrong. */
@@ -29,11 +31,34 @@ interface ConfirmWordProps {
   onClose: () => void;
 }
 
+/** A list of what is not as it should be. An empty one is good news. */
+export function Problems({ title, of, overridden }: { title: string; of: readonly NotReady[]; overridden?: boolean }) {
+  return (
+    <section className={styles.notReady} data-ready={of.length === 0 || undefined} data-overridden={overridden || undefined}>
+      <h3 className="section">{title}</h3>
+      <ul>
+        {of.map(({ id, title: what, detail, tone = "warn" }) => {
+          const Shape = tone === "danger" ? ErrorIcon : WarningIcon;
+          return (
+            <li key={id} data-tone={tone}>
+              <Shape size={14} />
+              <span>
+                <strong>{what}</strong>
+                {detail && <span className="dim"> {detail}</span>}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
 /**
  * Asks for a word before something that cannot be taken back. Enter does it once the word is right, and does nothing
  * before that; it never cancels. Render it only while it is open.
  */
-export function ConfirmWord({ title, word, action, children, notReady, pointless = null, onConfirm, onClose }: ConfirmWordProps) {
+export function ConfirmWord({ title, word, action, children, notReady, overridden = [], pointless = null, onConfirm, onClose }: ConfirmWordProps) {
   const id = useId();
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
@@ -84,24 +109,9 @@ export function ConfirmWord({ title, word, action, children, notReady, pointless
       >
         {children && <div className={styles.about}>{children}</div>}
         {notReady && (
-          <section className={styles.notReady} data-ready={notReady.length === 0 || undefined}>
-            <h3 className="section">{notReady.length === 0 ? "All checks passed" : `Not ready, ${notReady.length} in all`}</h3>
-            <ul>
-              {notReady.map(({ id: key, title: what, detail, tone = "warn" }) => {
-                const Shape = tone === "danger" ? ErrorIcon : WarningIcon;
-                return (
-                  <li key={key} data-tone={tone}>
-                    <Shape size={14} />
-                    <span>
-                      <strong>{what}</strong>
-                      {detail && <span className="dim"> {detail}</span>}
-                    </span>
-                  </li>
-                );
-              })}
-            </ul>
-          </section>
+          <Problems title={notReady.length > 0 ? `Not ready, ${notReady.length} in all` : overridden.length > 0 ? "Everything else is in order" : "All checks passed"} of={notReady} />
         )}
+        {overridden.length > 0 && <Problems title={`Overridden by you, ${overridden.length} in all`} of={overridden} overridden />}
         <label className={styles.ask}>
           <span>
             Type <strong className="num">{word}</strong> and press Enter

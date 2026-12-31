@@ -20,6 +20,10 @@
   border-color: var(--ok);
 }
 
+.notReady[data-overridden] {
+  border-left-style: dashed;
+}
+
 .notReady ul {
   display: grid;
   gap: 5px;

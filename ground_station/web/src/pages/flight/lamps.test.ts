@@ -5,7 +5,7 @@ import { lampsOf } from "./lamps";
 
 const lamp = (title: string, over?: StateOverrides) => lampsOf(aState(over)).find((l) => l.title === title)!;
 const check = (id: string, status: Check["status"], value: string | null = null): StateOverrides => ({
-  checks: { auto: [{ id, status, value, group: "", title: id, detail: "What the station says", action: null }] },
+  checks: { auto: [{ id, status, value, group: "", title: id, detail: "What the station says", action: null, override: null }] },
 });
 
 test("on the bench everything is said in words", () => {

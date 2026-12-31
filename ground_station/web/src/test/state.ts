@@ -11,7 +11,7 @@ const COMMANDS: CommandName[] = [
   "write_gains", "run_tests", "stop_tests", "test_seen", "sd_list", "sd_download", "sd_cancel", "radio_rate",
 ];
 
-const check = (id: string, group: string, title: string, value: string | null, detail: string): Check => ({ id, group, title, status: "ok", value, detail, action: null });
+const check = (id: string, group: string, title: string, value: string | null, detail: string): Check => ({ id, group, title, status: "ok", value, detail, action: null, override: null });
 
 const test = (id: number, name: string, title: string, about: string, group: TestInfo["group"], actuator = false): TestInfo => ({
   id, name, title, about, group, actuator, verdict: null, detail: "", help: "", t: null, seen: null,
@@ -39,10 +39,10 @@ function calm(): State {
         check("upright", "Attitude", "Upright", "0.6°", "The rocket stands upright and still."),
       ],
       manual: [
-        { id: "a", text: "Parachute packed", done: true },
-        { id: "b", text: "Area clear", done: false },
+        { id: "a", text: "Parachute packed", done: true, overridden: false },
+        { id: "b", text: "Area clear", done: false, overridden: false },
       ],
-      fail: 0, warn: 0, open: 1,
+      fail: 0, warn: 0, open: 1, overridden: 0,
     },
     servos: {
       known: "board", storable: true,

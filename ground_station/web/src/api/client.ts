@@ -25,6 +25,8 @@ export interface SimRequest {
   imu_fault?: boolean;
   baro_fault?: boolean;
   frozen?: boolean;
+  /** The battery is there, but its voltage does not reach the board. */
+  gauge_fault?: boolean;
   restart?: true;
   unplug?: true;
 }
@@ -103,6 +105,9 @@ export const api = {
     write: (items: string[]) => done("checklist", { method: "PUT", body: { items } }),
     tick: (id: string, ticked: boolean) => done(`checklist/${seg(id)}`, { method: "POST", body: { done: ticked } }),
   },
+
+  /** Checks and items of the own list, by id. */
+  override: (ids: readonly string[], on: boolean) => done("override", { method: "POST", body: { ids, on } }),
 
   assistant: {
     view: () => json<AssistantView>("assistant"),

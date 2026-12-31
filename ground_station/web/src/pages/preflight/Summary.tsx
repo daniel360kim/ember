@@ -22,7 +22,7 @@ export function Summary() {
   const { title, tone, text } = readinessOf({ phase }, refusal, checks);
   const Shape = ICONS[tone] ?? InfoIcon;
   const passed = tests.filter(hasPassed).length;
-  const done = checks.manual.length - checks.open;
+  const done = checks.manual.filter((m) => m.done).length;
   return (
     <section className={styles.summary} data-tone={tone} aria-label="Summary">
       <Shape size={30} strokeWidth={1.3} />
@@ -37,6 +37,11 @@ export function Summary() {
         <Count label="To look at" tone={checks.warn > 0 ? "warn" : undefined}>
           {checks.warn}
         </Count>
+        {checks.overridden > 0 && (
+          <Count label="Overridden" tone="warn">
+            {checks.overridden}
+          </Count>
+        )}
         <Count label="Self tests">
           {passed}
           <small>/{tests.length}</small>

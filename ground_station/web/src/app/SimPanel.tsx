@@ -17,12 +17,13 @@ async function act(what: SimRequest, failure: string): Promise<void> {
   }
 }
 
-const WHOLE: SimRequest = { imu_fault: false, baro_fault: false, frozen: false };
+const WHOLE: SimRequest = { imu_fault: false, baro_fault: false, frozen: false, gauge_fault: false };
 /** What can go wrong with the board, to see what the ground station says about it. */
 const faults = (now: SimInfo["fault"]): MenuEntry[] => [
   { label: "Motion sensor does not answer", checked: now === "imu", onSelect: () => void act({ ...WHOLE, imu_fault: true, restart: true }, "The sensor could not be broken") },
   { label: "Barometer does not answer", checked: now === "baro", onSelect: () => void act({ ...WHOLE, baro_fault: true, restart: true }, "The sensor could not be broken") },
   { label: "Both sensors freeze", checked: now === "frozen", onSelect: () => void act({ ...WHOLE, frozen: true }, "The sensors could not be frozen") },
+  { label: "Battery voltage is not measured", checked: now === "gauge", onSelect: () => void act({ ...WHOLE, gauge_fault: true }, "The measurement could not be broken") },
   "separator",
   { label: "Repair everything and restart", disabled: now === null, onSelect: () => void act({ ...WHOLE, restart: true }, "The board could not be repaired") },
 ];

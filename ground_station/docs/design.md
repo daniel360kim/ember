@@ -109,6 +109,20 @@ The board is told once in which mount the nozzle hangs, and keeps a calibration 
 | Replay | From the start, no seeking | Flights: charts, 3D and playback as in Studio |
 | Packet inspector | 5 s of frames, hex only | Link page: decoded frames, filter by type, commands and answers kept separately |
 
+## Checks, refusals and overrides
+
+- A **refusal** (`core/rules.py`) keeps a command from being sent. Almost all of them are what the firmware refuses anyway.
+- A **check** (`core/checks.py`) is advice. Whatever is not in order is shown again before ARM is typed.
+- An **override** takes one check, or one item of the operator's own list, off the count. It is set for each one, or for all that are
+  left after they have been shown. It hides nothing: what is overridden stays on the Preflight page with what is wrong, is counted in
+  the top bar and on the Flight page, is listed before arming, and is in the event log.
+- An override covers only the problem that it was set for. When it gets worse or becomes another one, the check counts again. All
+  overrides end with the connection.
+- Of the refusals only that of a parachute servo that is not stowed is the station's own; it gives way to an override, and the
+  firmware stows the servo when it is armed. A sensor that does not answer cannot be overridden: the board refuses to arm, and without
+  it the parachute would stay in.
+- A battery of which the board reads no voltage is not the same as none: when the servos have their 6 V, there is one.
+
 ## Pages
 
 - **Flight** `#/flight` (home): what matters while something is about to fly or is flying.

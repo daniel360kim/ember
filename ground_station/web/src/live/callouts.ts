@@ -1,4 +1,4 @@
-import type { Phase, State } from "../api/types";
+import type { BatteryState, Phase, State } from "../api/types";
 import type { Liveness } from "./liveness";
 
 /** What a callout can be about. */
@@ -6,7 +6,7 @@ export interface Moment {
   phase: Phase | null;
   deployed: boolean;
   highest: number | null;
-  battery: "ok" | "low" | "empty" | "none" | null;
+  battery: BatteryState | null;
   /** The link has been silent for so long that it is worth a word. */
   silent: boolean;
 }
@@ -45,7 +45,7 @@ function phaseCallout(before: Phase | null, { phase, highest }: Moment): string 
 }
 
 /** Only a battery that gets worse is worth a word. */
-const WORSE = { none: 0, ok: 0, low: 1, empty: 2 } as const;
+const WORSE = { none: 0, unmeasured: 0, ok: 0, low: 1, empty: 2 } as const;
 
 function batteryCallout(before: Moment["battery"], now: Moment["battery"]): string | null {
   if (before === null || now === null || WORSE[now] <= WORSE[before]) return null;

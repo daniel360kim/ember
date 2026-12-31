@@ -1,6 +1,7 @@
 import { useRef, useState, type KeyboardEvent } from "react";
 import { ArrowDownIcon, ArrowUpIcon, Button, Checkbox, IconButton, Panel, PencilIcon, PlusIcon, ResetIcon, TextArea, TrashIcon } from "@studio/ui";
 import { api, errorMessage } from "@/api/client";
+import { OverrideButton } from "@/domain/overrides";
 import { useLive } from "@/live";
 import styles from "./preflight.module.css";
 
@@ -37,12 +38,16 @@ export function Checklist() {
       }
     >
       <ul>
-        {items.map(({ id, text, done: ticked }) => (
-          <li key={id}>
+        {items.map(({ id, text, done: ticked, overridden }) => (
+          <li key={id} className={styles.row} data-overridden={overridden || undefined}>
             <label className={styles.item} data-done={ticked || undefined}>
               <Checkbox hideLabel label={text} checked={ticked} onChange={(next) => void tick([id], next)} />
-              <span>{text}</span>
+              <span>
+                {text}
+                {overridden && <strong>Overridden</strong>}
+              </span>
             </label>
+            {!ticked && <OverrideButton id={id} title={text} on={overridden} short />}
           </li>
         ))}
       </ul>
@@ -52,7 +57,7 @@ export function Checklist() {
           {problem}
         </p>
       ) : (
-        items.length > 0 && <p className={styles.listNote}>The ticks are cleared when you connect again.</p>
+        items.length > 0 && <p className={styles.listNote}>Ticks and overrides are cleared when you connect again.</p>
       )}
     </Panel>
   );

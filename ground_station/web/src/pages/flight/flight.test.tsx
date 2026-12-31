@@ -28,7 +28,7 @@ afterEach(() => {
 });
 
 const show = (over?: StateOverrides) => act(async () => void showState(aState(over)));
-const check = (id: string, status: Check["status"], title: string): Check => ({ id, group: "", title, status, value: null, detail: "", action: null });
+const check = (id: string, status: Check["status"], title: string): Check => ({ id, group: "", title, status, value: null, detail: "", action: null, override: null });
 
 async function page(over?: StateOverrides) {
   showState(aState(over));

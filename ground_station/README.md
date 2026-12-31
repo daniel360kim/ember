@@ -44,7 +44,8 @@ or polar. Older firmware works too, but then the calibration stays in its source
    the limits, save, and check that it steers the right way. A phone with a level app is enough to measure.
 3. **Calibrate the parachute servo**: the angle that holds and the angle that releases.
 4. **Gains**: write the ones that you found in Ember Studio. The board forgets them when it is switched off.
-5. **Preflight** shows what is not in order, and why.
+5. **Preflight** shows what is not in order, and why. **Override** takes a check off the count when you know better; it stays in sight
+   and ends when you connect again. Only a sensor that does not answer cannot be overridden, because the board itself refuses to arm.
 
 ## Pages
 

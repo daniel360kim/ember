@@ -197,6 +197,12 @@
   color: var(--text-dim);
 }
 
+.overridden {
+  color: var(--warn);
+  font-size: var(--fs-sm);
+  text-align: center;
+}
+
 .disarmPlace {
   position: fixed;
   top: 6px;

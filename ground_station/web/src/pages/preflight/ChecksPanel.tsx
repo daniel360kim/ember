@@ -3,6 +3,7 @@ import { cx } from "@studio/lib/dom";
 import { ArrowRightIcon, Button, CheckIcon, ClockIcon, ErrorIcon, InfoIcon, Panel, SuccessIcon, WarningIcon, type Icon } from "@studio/ui";
 import type { Check, CheckStatus } from "@/api/types";
 import { navigate, type PageId } from "@/app/router";
+import { OverrideButton } from "@/domain/overrides";
 import { CommandButton, useBoard, useLive } from "@/live";
 import styles from "./preflight.module.css";
 import { needsAttention, sorted } from "./readiness";
@@ -37,16 +38,27 @@ export function ChecksPanel({ onShowTests }: { onShowTests: () => void }) {
   const problem = useBoard((b) => b.problem !== null) ?? false;
   // The fault of a sensor is at the top of the page already, in the same words.
   const auto = problem ? all.filter((c) => c.id !== "sensors") : all;
-  const { attention, groups } = sorted(auto, useKept(auto));
+  const { attention, overridden, groups } = sorted(auto, useKept(auto));
   const fine = auto.filter((c) => c.status === "ok").length;
   return (
-    <Panel title="Checks" meta={`${fine} of ${auto.length} in order`} className={styles.checks} flush>
+    <Panel title="Checks" meta={`${fine} of ${auto.length} in order${overridden.length > 0 ? `, ${overridden.length} overridden` : ""}`} className={styles.checks} flush>
       {attention.length > 0 && (
         <ul className={styles.attention}>
           {attention.map((check) => (
             <Attention key={check.id} check={check} onShowTests={onShowTests} />
           ))}
         </ul>
+      )}
+      {overridden.length > 0 && (
+        <section className={styles.overridden} aria-label="Overridden">
+          <h3 className="section">Overridden by you</h3>
+          <ul>
+            {overridden.map((check) => (
+              <Overridden key={check.id} check={check} />
+            ))}
+          </ul>
+          <p>An override covers only this problem. It ends when you connect again.</p>
+        </section>
       )}
       <div className={styles.groups}>
         {groups.map(({ name, checks }) => (
@@ -76,8 +88,30 @@ function Attention({ check, onShowTests }: RowProps) {
         <strong>{check.title}</strong>
         <span className={cx("live", styles.checkValue)}>{check.value ?? WORDS[check.status]}</span>
       </div>
-      <p>{check.detail}</p>
-      <Help check={check} onShowTests={onShowTests} />
+      <p>
+        {check.detail}
+        {check.override?.refused && <span className="dim"> {check.override.refused}</span>}
+      </p>
+      <div className={styles.actions}>
+        <Help check={check} onShowTests={onShowTests} />
+        {check.override && check.override.refused === null && <OverrideButton id={check.id} title={check.title} on={false} />}
+      </div>
+    </li>
+  );
+}
+
+/** What is wrong stays readable, and one press makes it count again. */
+function Overridden({ check: { id, title, status, value, detail } }: { check: Check }) {
+  const Shape = ICONS[status];
+  return (
+    <li data-tone={TONES[status]}>
+      <Shape size={14} />
+      <div className={styles.checkHead}>
+        <strong>{title}</strong>
+        <span className={cx("live", styles.checkValue)}>{value ?? WORDS[status]}</span>
+      </div>
+      <p>{status === "ok" ? "In order again. The override is no longer needed." : detail}</p>
+      <OverrideButton id={id} title={title} on />
     </li>
   );
 }
@@ -93,7 +127,12 @@ function Fine({ check, onShowTests }: RowProps) {
         <span className={cx("live", styles.checkValue)}>{check.value ?? WORDS[check.status]}</span>
       </div>
       {check.detail && <p>{check.detail}</p>}
-      <Help check={check} onShowTests={onShowTests} quiet />
+      {(check.action || check.override) && (
+        <div className={styles.actions}>
+          <Help check={check} onShowTests={onShowTests} quiet />
+          {check.override && <OverrideButton id={check.id} title={check.title} on={false} className={styles.help} />}
+        </div>
+      )}
     </div>
   );
 }
