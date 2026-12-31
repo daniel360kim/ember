@@ -263,3 +263,9 @@ CMD_DEPLOY_TEST (magic + confirmation) for it.
 Uplink commands over NRF24 ride **ack payloads** on the telemetry pipe
 (dynamic payloads enabled); the flight computer stays in TX mode. Log transfer
 is refused over the radio with ACK status NOT_SUPPORTED.
+
+The other end is the ground radio (`firmware/ground_radio`), which passes frames
+on unchanged. It gives the flight computer one command at a time, with a pause of
+10 ms, because the firmware keeps only one until its next pass. A command that no
+packet has taken along after 500 ms is thrown away and gets no answer. CMD_DISARM
+throws away what is waiting before it.

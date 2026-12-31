@@ -13,6 +13,7 @@
 #include <RF24.h>
 
 #include "pins.h"
+#include "radio_link.h"
 #include "transport.h"
 
 namespace comms {
@@ -24,13 +25,13 @@ public:
   bool Begin() {
     if (!radio_.begin())
       return false;
-    radio_.setChannel(kChannel);
+    radio_.setChannel(radio_link::kChannel);
     radio_.setDataRate(RF24_1MBPS);
     radio_.setPALevel(RF24_PA_HIGH);
     radio_.setRetries(3, 1);  // 1 retry, (3+1)*250 us delay
     radio_.enableDynamicPayloads();
     radio_.enableAckPayload();
-    radio_.openWritingPipe(kAddress);
+    radio_.openWritingPipe(radio_link::kAddress);
     radio_.stopListening();
     ok_ = true;
     return true;
@@ -70,9 +71,6 @@ public:
   }
 
 private:
-  static constexpr uint8_t kChannel = 76;
-  static constexpr uint64_t kAddress = 0xE1E1E1E1E1ULL;
-
   RF24 radio_;
   proto::FrameParser parser_;
   bool ok_ = false;

@@ -3,8 +3,8 @@
 `ground_station/` in this repository is the program on the computer: a local web
 application that talks over a serial port. The messages are in
 `include/protocol.h` and described in `ground_station/docs/protocol.md`. It has
-two connection scenarios that should look identical to it (the receiver for the
-second has no firmware yet):
+two connection scenarios that should look identical to it (the receiver of the
+second is `firmware/ground_radio`):
 
 - **USB mode** — GUI's host PC opens the Teensy's USB-serial port directly.
 - **Telemetry mode** — a second board (NRF24 receiver) sits between the

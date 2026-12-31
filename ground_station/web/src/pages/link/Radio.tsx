@@ -15,7 +15,7 @@ export function Radio() {
     <section>
       <h3 className="section">Radio</h3>
       <p className={styles.advice}>
-        How often the board sends over the radio. It starts with {AT_START} a second; USB always gets 50. The receiver on the ground has no firmware yet.
+        How often the board sends over the radio. It starts with {AT_START} a second; USB always gets 50.
       </p>
       <div className={styles.radio}>
         <Segmented label="Messages per second" size="sm" options={RATES} value={hz ?? 0} onChange={setHz} />

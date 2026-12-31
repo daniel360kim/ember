@@ -377,8 +377,10 @@ export interface Port {
   device: string;
   /** "Teensy 4.1 flight computer", "USB serial", ... */
   name: string;
-  /** Probably a flight computer. */
+  /** Probably a flight computer, at the other end of the cable or of the radio. */
   board: boolean;
+  /** It is reached by radio. */
+  radio?: boolean;
 }
 
 /** GET /api/meta */

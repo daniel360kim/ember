@@ -27,6 +27,13 @@ launched, unplugged and broken, and its nozzle mount can be calibrated like a re
 | `--http-port 8123` | Address of the pages, otherwise 8100 |
 | `--no-browser` | Does not open the browser |
 
+## Over the radio
+
+The ground radio is the MotorStand PCB with an nRF24L01 module; wiring and upload are in
+[firmware/ground_radio](../firmware/ground_radio/README.md). It appears under the ports as "Ground radio". With only one of the
+two boards plugged in, the station connects by itself; with both, choose one. Over the radio there is less telemetry (20 a second
+instead of 50), no SD card download and no servo angles as commanded. Calibrate servos over USB.
+
 ## The firmware that belongs to it
 
 ```sh

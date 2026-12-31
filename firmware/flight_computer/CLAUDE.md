@@ -70,7 +70,7 @@ before touching anything related to `FIRE_x`/`ARM_x`. The deployment servo
 ## Ground station
 
 `ground_station/` is a local web application that connects over USB serial, and
-later over an NRF24 relay board, which has no firmware yet. Both carry the same
+over the NRF24 link through the ground radio (`firmware/ground_radio`). Both carry the same
 framed and versioned messages, decoupled from the transport. Read
 `.claude/docs/ground-station.md` before changing telemetry or command handling,
 and keep `ground_station/docs/protocol.md` and `src/ember_gs_sim` in step.

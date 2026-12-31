@@ -38,6 +38,7 @@ from .transport import ReplayTransport, SerialTransport, SimTransport, Transport
 PING_EVERY = 2.0            # s
 _TELEMETRY = (m.MsgType.TELEM_FAST, m.MsgType.TELEM_IMU, m.MsgType.TELEM_STATUS, m.MsgType.TELEM_SERVO)
 WORTH_KEEPING = 5.0         # s; a shorter recording in which nothing was armed is thrown away
+RADIO_HZ = 20               # how often a board that has just started sends over the radio
 AWAY = 5.0                  # s that the cable of the simulated board stays pulled
 _QUIET = ("arm", "jog", "servo_hold", "center", "test_seen", "read_gains", "read_servos")     # not worth a line in the log when they work
 _AFTERWARDS = {"arm": "Arm", "jog": "Move the nozzle", "center": "Center the nozzle", "servo_hold": "Move a servo", "chute_stow": "Stow the parachute", "run_tests": "Self tests",
@@ -64,6 +65,7 @@ class Station:
         self._frame_count = 0
         self.source: str | None = None
         self.label, self.port, self.error = "", None, None
+        self.radio = False      # whether the board is reached by radio
         self.flight: str | None = None      # that is replayed
         self.recorder: Recorder | None = None
         self._open = False
@@ -84,6 +86,7 @@ class Station:
     def _new_board(self) -> None:
         self.board = Board()
         self.rtt: float | None = None
+        self.radio_hz = RADIO_HZ        # what the board was told since it started, as far as this station knows
         self.armed_at: float | None = None
         self.restarted_at: float | None = None
         self.restarted_in: str | None = None
@@ -99,8 +102,8 @@ class Station:
 
     def connect_serial(self, port: str, baud: int = 115200) -> None:
         def reopen() -> Transport:
-            # After flashing, the board may come back under another name.
-            boards = [p.device for p in find_ports() if p.board]
+            # After flashing, the board may come back under another name. But not as the radio, or the other way round.
+            boards = [p.device for p in find_ports() if p.board and p.radio == self.radio]
             device = port if port in boards or len(boards) != 1 else boards[0]
             transport = SerialTransport(device, baud)
             self.port, self.label = device, _label(device)
@@ -111,7 +114,7 @@ class Station:
                 self.disconnect()
             transport = SerialTransport(port, baud)     # what is connected stays so when this one cannot be opened
             self.disconnect()
-            self._begin(transport, reopen, "serial", _label(port), port)
+            self._begin(transport, reopen, "serial", _label(port), port, any(p.radio for p in find_ports() if p.device == port))
 
     def connect_sim(self, firmware: int = 2) -> None:
         with self._plug:
@@ -169,11 +172,11 @@ class Station:
                 if error:
                     self.log("link", "warn", "There is a board, but it cannot be opened", error)
 
-    def _begin(self, transport: Transport, reopen: Callable[[], Transport] | None, source: str, label: str, port: str | None) -> None:
+    def _begin(self, transport: Transport, reopen: Callable[[], Transport] | None, source: str, label: str, port: str | None, radio: bool = False) -> None:
         with self.changed:
             self.session += 1
             session, self.started = self.session, datetime.now().astimezone()
-            self.source, self.label, self.port, self.error = source, label, port, None
+            self.source, self.label, self.port, self.error, self.radio = source, label, port, None, radio
             self._open = True
             self._new_board()
             self.commander.forget()
@@ -198,7 +201,7 @@ class Station:
             keep = self._flew if source == "sim" else recorder is not None and (recorder.seconds > WORTH_KEEPING or self._was_armed)
             self.session += link is not None
             self.link = self.recorder = self.source = self.port = self.error = self.flight = None
-            self.label, self._open = "", False
+            self.label, self._open, self.radio = "", False, False
             self._new_board()
             for part in self.parts:
                 part.forget()
@@ -277,7 +280,7 @@ class Station:
         if news == "restart":
             self.restarted_at, self.restarted_in, self.armed_at = now, before, None
             self.commander.forget()
-            self._met = False
+            self._met, self.radio_hz = False, RADIO_HZ
             self.log("link", "danger" if before in ("ARMED", *FLYING) else "warn", "The board has started again", f"It was in {before} before." if before else "")
             return
         if news == "ARMED":
@@ -428,6 +431,7 @@ class Station:
     def radio_rate(self, hz: float) -> str:
         hz = int(number(hz, "the rate", 1, 50))
         self.gains.do(m.CmdTelemRate(hz))
+        self.radio_hz = hz
         return f"The board sends {hz} times a second over the radio. USB always gets 50."
 
     def simulate(self, action: dict) -> None:
@@ -483,7 +487,7 @@ class Station:
 
     @property
     def rate(self) -> float:
-        """Rows of telemetry per second: the board sends 50 over USB."""
+        """Rows of telemetry per second: the board sends 50 over USB, ``radio_hz`` over the radio."""
         rows = self.board.fast.last(2.0)["t"]
         return 0.0 if len(rows) < 2 or not self.live else (len(rows) - 1) / max(rows[-1] - rows[0], 0.02)
 

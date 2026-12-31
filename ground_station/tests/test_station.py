@@ -10,7 +10,8 @@ import pytest
 from ember_gs.core import station as station_module
 from ember_gs.core.commander import Refused
 from ember_gs.core.ports import Port
-from ember_gs.core.transport import ReplayTransport, TransportError
+from ember_gs.core.transport import ReplayTransport, SimTransport, TransportError
+from ember_gs_sim.board import SimBoard
 
 from .conftest import QuickSim, connect, fly, ok, refused, texts, wait
 
@@ -434,3 +435,62 @@ def test_the_parachute_servo_keeps_from_arming_only_until_it_is_overridden(conne
     connected.checks.override(["chute"], True)
     ok(connected, "arm", confirm="ARM")
     wait(connected, lambda: not connected.board.deployed)       # the firmware stows it
+
+
+# --- over the radio -------------------------------------------------------------------------------------------------------
+
+
+def test_the_ground_radio_is_told_from_a_flight_computer(monkeypatch):
+    from types import SimpleNamespace
+
+    from ember_gs.core import ports
+
+    def port(device, vid, pid):
+        return SimpleNamespace(device=device, vid=vid, pid=pid, description="")
+
+    monkeypatch.setattr(ports.list_ports, "comports", lambda: [port("COM3", 0x239A, 0x8013), port("COM4", 0x239A, 0x0013), port("COM5", 0x16C0, 0x0483)])
+    assert [(p.device, p.name, p.board, p.radio) for p in ports.find_ports()] == [
+        ("COM5", "Teensy flight computer", True, False), ("COM3", "Ground radio", True, True), ("COM4", "Serial port", False, False)]
+
+
+def test_a_lost_board_does_not_come_back_as_the_radio(station, monkeypatch):
+    opened = []
+
+    class Pulled(SimTransport):
+        def __init__(self, port, baud=115200):
+            opened.append(port)
+            if len(opened) > 1:
+                raise TransportError("gone")
+            super().__init__(SimBoard())
+            self.unplug()
+
+    monkeypatch.setattr(station_module, "find_ports", lambda: [Port("COM7", "Ground radio", True, True)])
+    monkeypatch.setattr(station_module, "SerialTransport", Pulled)
+    station.connect_serial("COM5")
+    wait(station, lambda: len(opened) >= 3)
+    assert set(opened) == {"COM5"} and not station.radio
+
+
+def test_a_drag_over_the_radio_sends_no_more_than_it_takes(connected):
+    connected.radio = True
+    sent = []
+    connected.commander.tell = lambda msg, answer=None: sent.append(msg)
+    for _ in range(20):
+        connected.servos.jog_live(1, 1)
+    assert len(sent) == 1
+    connected.radio = False
+    for _ in range(20):
+        connected.servos.jog_live(1, 1)
+    assert len(sent) == 21
+
+
+def test_the_rate_over_the_radio_is_measured_by_what_was_asked(connected, monkeypatch):
+    def link():
+        return next(c for c in connected.view()["checks"]["auto"] if c["id"] == "link")
+
+    connected.radio = True
+    monkeypatch.setattr(type(connected), "connected_for", property(lambda self: 10.0))
+    monkeypatch.setattr(type(connected), "rate", property(lambda self: 19.0))
+    assert link()["status"] == "ok"
+    ok(connected, "radio_rate", hz=50)
+    assert link()["status"] == "warn" and "antennas" in link()["detail"]

@@ -148,9 +148,11 @@ def automatic(station: Station) -> list[dict]:
 
     # --- connection
     if not station.live:
-        check("link", "Connection", "Flight computer", "fail", f"{station.age:.0f} s", "Nothing has arrived for a while. Check the cable.",
+        check("link", "Connection", "Flight computer", "fail", f"{station.age:.0f} s", "Nothing has arrived for a while. " + ("Is the rocket switched on and in range?" if station.radio else "Check the cable."),
               refused="This cannot be overridden: no command reaches the board now.")
-    elif station.rate < 40 and station.connected_for > 4:
+    elif station.radio and station.rate < 0.6 * station.radio_hz and station.connected_for > 4:
+        check("link", "Connection", "Flight computer", "warn", f"{station.rate:.0f} per s", f"The board sends {station.radio_hz} a second over the radio and many are lost. Bring the antennas closer or turn them.")
+    elif not station.radio and station.rate < 40 and station.connected_for > 4:
         check("link", "Connection", "Flight computer", "warn", f"{station.rate:.0f} per s", "Fewer messages arrive than the board sends over USB. Try another cable or port.")
     else:
         check("link", "Connection", "Flight computer", "ok", f"{station.rate:.0f} per s", "Messages arrive as fast as the board sends them.")

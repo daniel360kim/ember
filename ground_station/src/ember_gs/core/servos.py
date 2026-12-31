@@ -27,6 +27,7 @@ SMALLEST_RANGE = 10.0       # deg between two limits, and between stowed and rel
 #: The steering check: the nozzle goes to its limit when the rocket leans this far.
 FULL_LEAN = 15.0            # deg
 STEERING_RATE = 25.0        # commands per second
+RADIO_JOG = 0.1             # s between two commands of a drag or the steering check over the radio, which takes about 20 a second
 
 # What firmware without a memory for it has built in: gimbal_math.h and pins.h.
 _NOZZLE = {"center": 90.0, "ratio": 6.0, "sign": 1, "low": 60.0, "high": 120.0, "saved": False}
@@ -64,6 +65,7 @@ class Servos(Part):
         self.angles: dict[str, float] | None = None     # as the board says it
         self._board_held = 0
         self._deploy_test_until = 0.0
+        self._jogged = -math.inf
 
     # --- what the board says ---------------------------------------------------------------------------------------
 
@@ -120,7 +122,10 @@ class Servos(Part):
     def jog_live(self, x: float, y: float) -> None:
         """While somebody drags. The next one follows at once, so nobody waits for the answer."""
         self._stop_steering()
+        if self.station.radio and time.monotonic() - self._jogged < RADIO_JOG:
+            return      # a command travels with each telemetry packet, and more would only queue up
         self.station.commander.tell(self._jog(x, y))
+        self._jogged = time.monotonic()
 
     def _jog(self, x: float, y: float) -> m.CmdGimbalJog:
         limit = self.mount["limit"]
@@ -318,9 +323,10 @@ class Servos(Part):
         station, board = self.station, self.station.board
         alone = 0.0
         try:
-            while not stop.wait(1 / STEERING_RATE):
+            pace = RADIO_JOG if station.radio else 1 / STEERING_RATE
+            while not stop.wait(pace):
                 with station.changed:
-                    alone = 0.0 if station.viewers else alone + 1 / STEERING_RATE
+                    alone = 0.0 if station.viewers else alone + pace
                     if stop.is_set() or station.board is not board or board.phase != "IDLE" or not station.live or alone > 2.0:
                         break
                     for message in self._steering_commands(board.lean, draft):
