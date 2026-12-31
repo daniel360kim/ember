@@ -43,26 +43,29 @@ static constexpr uint8_t BUZZER = 28;
 // Servos (J6/J7) — powered from the +6V buck rail, i.e. battery power only.
 // Header pin 1 (signal) reaches the Teensy through a 220R series resistor
 // (R29 on J6, R36 on J7); pin 2 is +6V, pin 3 is GND. Both pins are
-// hardware-PWM capable, so PWMServo works on either.
+// hardware-PWM capable, as actuators::ServoOutput needs.
 static constexpr uint8_t SERVO_1 = 18;
 static constexpr uint8_t SERVO_2 = 19;
 
-// TVC gimbal servos: X axis on J6, Y axis on J7.
-static constexpr uint8_t GIMBAL_SERVO_X = SERVO_1;
-static constexpr uint8_t GIMBAL_SERVO_Y = SERVO_2;
+// The two servos that move the nozzle (TVC). On an XY mount J6 deflects it in x
+// and J7 in y; on a polar one J6 turns the plane in which J7 tilts it. The
+// ground station says which it is (CMD_MOUNT_SET), see src/actuators/mount.h.
+static constexpr uint8_t NOZZLE_SERVO_J6 = SERVO_1;
+static constexpr uint8_t NOZZLE_SERVO_J7 = SERVO_2;
 
 // Parachute deployment servo. Replaces the pyro channels (see
 // .claude/docs/hardware-defects.md HW-003); J6 and J7 are both used
 // by the TVC gimbal. The signal comes from the pad silkscreened TX on the aux
 // header (J9 pin 6, net TX_GPS), which the PCB routes to Arduino pin 0
-// (FlexPWM1.1 X, so PWMServo works). That path has no series resistor on the
+// (FlexPWM1.1 X, hardware PWM as well). That path has no series resistor on the
 // board: fit 220R in line. Take +6V and GND from J7, never the J9 + pins,
 // which are 3.3V. Like J6/J7 the servo only moves on battery power.
 static constexpr uint8_t DEPLOY_SERVO = 0;
 
-// Deployment servo travel, degrees. PLACEHOLDERS — calibrate against the
-// actual release mechanism and update before any flight. STOWED must be the
-// position that holds the chute captive.
+// Deployment servo travel, degrees. Only DEFAULTS, for a board whose EEPROM
+// holds no calibration of this servo (src/actuators/calibration.h). Calibrate
+// against the actual release mechanism from the ground station before any
+// flight. STOWED must be the position that holds the chute captive.
 static constexpr int DEPLOY_ANGLE_STOWED = 30;
 static constexpr int DEPLOY_ANGLE_RELEASED = 150;
 

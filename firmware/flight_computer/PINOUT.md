@@ -50,8 +50,8 @@ Regenerate this file if the hardware changes — pin numbers below were verified
 | 37 | LED_G | RGB status LED, green channel |
 | 38 | SCL | I2C clock (aux port) |
 | 39 | SDA | I2C data (aux port) |
-| 40 | SERVO_1 | Gimbal X servo PWM signal |
-| 41 | SERVO2 | Gimbal Y servo PWM signal |
+| 40 | SERVO_1 | Nozzle servo J6 PWM signal |
+| 41 | SERVO2 | Nozzle servo J7 PWM signal |
 | 42 | VDIV_BATT | Raw battery rail voltage-divider sense (ADC) |
 | 43 | VDIV_5V | 5V rail voltage-divider sense (ADC) |
 | 44 | GND | Ground |
@@ -154,9 +154,9 @@ Intended firing sequence (not achievable on rev 1): assert `ARM_n` (enables high
 | 2 | +6V |
 | 3 | GND |
 
-Servo 1 signal driven from Teensy pin 40 (`SERVO_1`, Arduino 18, via R29); Servo 2 signal from Teensy pin 41 (`SERVO2`, Arduino 19, via R36). Both Arduino pins are hardware-PWM capable, so `PWMServo` works on either.
+Servo 1 signal driven from Teensy pin 40 (`SERVO_1`, Arduino 18, via R29); Servo 2 signal from Teensy pin 41 (`SERVO2`, Arduino 19, via R36). Both Arduino pins are hardware-PWM capable, as `actuators::ServoOutput` needs.
 
-**J6 and J7 drive the TVC gimbal** (X and Y axis). The parachute servo takes its signal from J9 TX and shares J7's +6V and GND. The +6V rail is battery-only, so deployment cannot be exercised on USB power.
+**J6 and J7 move the nozzle.** What each does depends on the mount, a setting of the board (CMD_MOUNT_SET): on an XY mount J6 deflects it in x and J7 in y; on a polar mount J6 turns the plane in which J7 tilts it. The parachute servo takes its signal from J9 TX and shares J7's +6V and GND. The +6V rail is battery-only, so deployment cannot be exercised on USB power.
 
 ### microSD — onboard Teensy 4.1 slot
 
@@ -192,8 +192,8 @@ self-tests.
 | J3 | 5V terminal in | 1=GND, 2=+5V |
 | J4 | Pyro channel 1 (igniter out) — **disabled, rev 1** | 1=PYRO+, 2=PYRO− |
 | J5 | Pyro channel 2 (igniter out) — **disabled, rev 1** | 1=PYRO+, 2=PYRO− |
-| J6 | Servo 1 — gimbal X axis | 1=Signal, 2=+6V, 3=GND |
-| J7 | Servo 2 — gimbal Y axis | 1=Signal, 2=+6V, 3=GND |
+| J6 | Servo 1 — nozzle: x (XY mount) or plane (polar mount) | 1=Signal, 2=+6V, 3=GND |
+| J7 | Servo 2 — nozzle: y (XY mount) or tilt (polar mount) | 1=Signal, 2=+6V, 3=GND |
 | J9 | Aux port (I2C, **parachute servo signal on TX**) | see table above |
 | J1 | NRF24L01 radio module | see table above |
 | H1-H4 | Mounting holes | tied to GND |

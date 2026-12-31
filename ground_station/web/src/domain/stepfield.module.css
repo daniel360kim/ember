@@ -1,0 +1,275 @@
+.stepField {
+  --height: 36px;
+  display: grid;
+  gap: 6px;
+  width: fit-content;
+  max-width: 100%;
+}
+
+.lg {
+  --height: 48px;
+}
+
+.head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s3);
+}
+
+.label {
+  font-weight: 500;
+}
+
+.actual {
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+}
+
+.actual .num {
+  display: inline-block;
+  min-width: 6ch;
+  color: var(--text);
+  text-align: right;
+}
+
+.controls,
+.steps {
+  display: flex;
+  gap: 4px;
+}
+
+.step {
+  min-width: 42px;
+  height: var(--height);
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+  font-size: var(--fs-md);
+  font-weight: 500;
+  cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+}
+
+.lg .step {
+  min-width: 50px;
+  font-size: var(--fs-lg);
+}
+
+.step:hover {
+  border-color: var(--border-strong);
+  background: var(--hover);
+}
+
+.step:active {
+  border-color: var(--accent);
+  background: var(--accent-dim);
+}
+
+.step:disabled {
+  border-color: var(--border-soft);
+  background: var(--surface);
+  color: var(--text-disabled);
+  cursor: default;
+}
+
+/* --- the number ------------------------------------------------------------------ */
+
+.field {
+  --control: var(--height);
+  position: relative;
+  flex: 1;
+  min-width: 112px;
+  margin: 0 4px;
+  font-size: var(--fs-xl);
+  font-weight: 500;
+}
+
+.lg .field {
+  min-width: 146px;
+  font-size: var(--fs-2xl);
+}
+
+.field input {
+  cursor: text;
+  font-weight: 500;
+}
+
+.bare .field {
+  min-width: 0;
+  margin: 0;
+}
+
+/* While nobody types, the number is shown with all its digits, over the field. */
+.field:not(:focus-within) input {
+  color: transparent;
+}
+
+.typing > div > div {
+  border-color: var(--accent);
+}
+
+/* NumberField says below itself what is wrong, which would move everything. It is said in the line that is kept for it. */
+.field [role="alert"] {
+  display: none;
+}
+
+.shown {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.field input {
+  text-align: center;
+}
+
+/* --- named positions, scale, note ---------------------------------------------------- */
+
+/* Named positions, and beside them two lines that are kept free for what there is to say. */
+.foot {
+  display: flex;
+  gap: var(--s3);
+  /* The text takes the room that the controls above it need, and does not ask for more. */
+  width: 0;
+  min-width: 100%;
+}
+
+.named {
+  min-height: 34px;
+}
+
+.named .note {
+  align-self: center;
+}
+
+.positions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.position {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: var(--control-sm);
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: none;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+
+.position .num {
+  color: var(--text-dim);
+}
+
+.position:hover {
+  border-color: var(--border-strong);
+  background: var(--hover);
+}
+
+.position[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-dim);
+}
+
+.position:disabled {
+  border-color: var(--border-soft);
+  background: none;
+  color: var(--text-disabled);
+  cursor: default;
+}
+
+.scale {
+  position: relative;
+  height: 32px;
+  margin: 0 6px;
+  cursor: pointer;
+}
+
+.scale[data-disabled] {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.track {
+  position: absolute;
+  top: 8px;
+  right: 0;
+  left: 0;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--border-strong);
+}
+
+.tick {
+  position: absolute;
+  top: 5px;
+  width: 1px;
+  height: 8px;
+  background: var(--text-dim);
+}
+
+.mark,
+.now {
+  position: absolute;
+  top: 2px;
+  width: 4px;
+  height: 14px;
+  margin-left: -2px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+/* What the board reports. */
+.now {
+  top: 4px;
+  width: 10px;
+  height: 10px;
+  margin-left: -5px;
+  border: 2px solid var(--text);
+  border-radius: 50%;
+  background: none;
+}
+
+.least,
+.most {
+  position: absolute;
+  bottom: 0;
+  color: var(--text-dim);
+  font-size: var(--fs-xs);
+  line-height: 13px;
+}
+
+.least {
+  left: -6px;
+}
+
+.most {
+  right: -6px;
+}
+
+.note {
+  min-height: 17px;
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+  line-height: 17px;
+}
+
+.note[data-tone="warn"] {
+  color: var(--warn);
+}
+
+.note[data-tone="danger"] {
+  color: var(--danger);
+}

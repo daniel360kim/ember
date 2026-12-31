@@ -1,0 +1,534 @@
+/* --- frame: steps at the left, the open one beside them ----------------------------- */
+
+.frame {
+  display: grid;
+  grid-template-columns: 236px minmax(0, 1fr);
+  height: 100%;
+}
+
+.steps {
+  display: grid;
+  align-content: start;
+  gap: var(--s3);
+  padding: var(--s3) var(--s2);
+  border-right: 1px solid var(--border-soft);
+  overflow-y: auto;
+}
+
+.steps h3 {
+  padding: 0 var(--s2) 3px;
+}
+
+.steps button {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) auto;
+  gap: 6px;
+  align-items: center;
+  width: 100%;
+  height: 26px;
+  padding: 0 var(--s2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.steps button:hover {
+  background: var(--hover);
+}
+
+.steps button[aria-current] {
+  background: var(--accent-dim);
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.steps button:disabled {
+  background: none;
+  color: var(--text-disabled);
+  cursor: default;
+}
+
+.mark {
+  display: flex;
+  color: var(--ok);
+}
+
+.stepResult {
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+  font-weight: 400;
+}
+
+.stepResult.own {
+  color: var(--text);
+}
+
+/* --- one step ------------------------------------------------------------------------ */
+
+.step {
+  display: grid;
+  grid-template: minmax(0, 1fr) auto / minmax(280px, 0.72fr) minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+}
+
+.look {
+  display: grid;
+  align-content: start;
+  gap: var(--s4);
+  min-height: 0;
+  padding: var(--s4);
+  border-right: 1px solid var(--border-soft);
+  background: var(--surface);
+  overflow-y: auto;
+}
+
+.picture {
+  width: 100%;
+  max-width: 370px;
+  margin: 0 auto;
+}
+
+.work {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: var(--s4);
+  min-height: 0;
+  padding: var(--s4) var(--s5) var(--s5);
+  overflow-y: auto;
+}
+
+/* What it says keeps a width that is easy to read. */
+.work > * {
+  max-width: 660px;
+}
+
+.work h2 {
+  margin-top: 2px;
+  font-size: var(--fs-xl);
+  font-weight: 600;
+  line-height: 1.3;
+  outline: none;
+}
+
+.words {
+  display: grid;
+  gap: 6px;
+  font-size: var(--fs-lg);
+  line-height: 1.5;
+}
+
+.footer {
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: center;
+  gap: var(--s3);
+  min-height: 54px;
+  padding: var(--s2) var(--s5) var(--s2) var(--s4);
+  border-top: 1px solid var(--border-soft);
+}
+
+.footer button {
+  --control: 34px;
+  padding: 0 16px;
+}
+
+.reason {
+  flex: 1;
+  color: var(--text-dim);
+  text-align: right;
+}
+
+/* --- what somebody would see on the simulated rocket --------------------------------- */
+
+.sight {
+  display: grid;
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1fr);
+  gap: var(--s2) var(--s4);
+  align-items: center;
+  padding: 10px var(--s3) var(--s3);
+  border: 1px solid color-mix(in srgb, var(--series-5) 45%, transparent);
+  border-radius: var(--radius);
+}
+
+.sight h3 {
+  grid-column: 1 / -1;
+  color: var(--series-5);
+}
+
+/* Without a picture the words take the whole width. */
+.sightWords:nth-child(2) {
+  grid-column: 1 / -1;
+}
+
+.sightWords {
+  display: grid;
+  gap: 5px;
+}
+
+.sightWords strong {
+  font-weight: 600;
+}
+
+.hand {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* --- controls and results -------------------------------------------------------------- */
+
+.control {
+  display: grid;
+  gap: var(--s2);
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2) var(--s3);
+  align-items: center;
+}
+
+.number {
+  width: 104px;
+}
+
+.here[class] {
+  border-color: var(--accent);
+  background: var(--accent-dim);
+}
+
+.outcome {
+  display: grid;
+  gap: 1px;
+  padding: 10px var(--s4);
+  border-left: 2px solid var(--accent);
+  background: var(--surface);
+}
+
+.outcome dd {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s3);
+}
+
+.result {
+  font-size: var(--fs-xl);
+  font-weight: 500;
+}
+
+/* One line is kept free for a doubt. */
+.outcome .about {
+  min-height: 1.45em;
+  color: var(--text-dim);
+}
+
+.failed {
+  color: var(--danger);
+}
+
+.said {
+  min-height: 1.45em;
+  color: var(--text-dim);
+}
+
+.said.failed {
+  color: var(--danger);
+}
+
+.line {
+  display: flex;
+  align-items: center;
+  min-height: var(--control);
+  color: var(--text-dim);
+}
+
+.table {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px var(--s4);
+  align-items: center;
+}
+
+.table > button {
+  min-width: 78px;
+}
+
+.reading {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+}
+
+/* --- limits ------------------------------------------------------------------------------- */
+
+.ends {
+  display: grid;
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1fr);
+  gap: var(--s4);
+  align-items: center;
+}
+
+.endRows {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: var(--s4);
+  align-items: start;
+}
+
+.end {
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+}
+
+.directions {
+  display: grid;
+  grid-template-columns: 170px minmax(0, 1fr);
+  gap: var(--s4);
+  align-items: center;
+}
+
+.dials {
+  display: grid;
+  gap: var(--s4);
+}
+
+.dials figcaption {
+  text-align: center;
+}
+
+/* --- get ready ------------------------------------------------------------------------------ */
+
+.mounts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--s3);
+}
+
+.mount {
+  display: grid;
+  grid-template-columns: 78px minmax(0, 1fr);
+  gap: var(--s3);
+  align-items: center;
+  padding: 10px var(--s3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+  text-align: left;
+  cursor: pointer;
+}
+
+.mount:hover {
+  border-color: var(--border-strong);
+  background: var(--hover);
+}
+
+.mount[aria-checked="true"] {
+  border-color: var(--accent);
+  background: var(--accent-dim);
+}
+
+.mount strong {
+  display: block;
+  font-weight: 600;
+}
+
+.checks {
+  display: grid;
+  gap: 6px;
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.check svg {
+  flex: none;
+  color: var(--danger);
+}
+
+.check[data-good="true"] svg {
+  color: var(--ok);
+}
+
+.lock {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+  padding: 10px var(--s3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.lock > svg {
+  color: var(--text-dim);
+}
+
+/* --- steering --------------------------------------------------------------------------------- */
+
+.now {
+  min-height: 1.5em;
+  color: var(--text-dim);
+  font-size: var(--fs-lg);
+}
+
+.now[data-on] {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.axes {
+  display: grid;
+  gap: 4px;
+}
+
+.axes li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--control-sm);
+  color: var(--text-dim);
+}
+
+.axes li[data-state="now"] {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.axes li[data-state="right"] svg {
+  color: var(--ok);
+}
+
+.watch {
+  display: grid;
+  grid-template-columns: 190px minmax(0, 1fr);
+  gap: var(--s5);
+  align-items: center;
+}
+
+.question {
+  display: grid;
+  gap: var(--s3);
+}
+
+/* --- save and done -------------------------------------------------------------------------------- */
+
+.compare {
+  border-collapse: collapse;
+}
+
+.compare th {
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  text-align: right;
+}
+
+.compare th[scope] {
+  color: var(--text);
+}
+
+.compare th[scope="row"] {
+  text-align: left;
+}
+
+.compare :is(td, th) {
+  padding: 5px 0 5px 14px;
+  border-bottom: 1px solid var(--border-soft);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.compare :is(td, th):first-child {
+  padding-left: 0;
+}
+
+.compare td {
+  color: var(--text-dim);
+}
+
+.compare td:nth-child(odd) {
+  color: var(--text);
+}
+
+.compare td[data-changed] {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.source {
+  display: grid;
+  justify-items: start;
+  gap: var(--s2);
+}
+
+.source pre {
+  width: 100%;
+  margin: 0;
+  padding: var(--s3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  font: var(--fs-sm) / 1.6 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.words code {
+  font: 0.92em var(--mono);
+}
+
+@media (max-width: 1180px) {
+  .frame {
+    grid-template-columns: 166px minmax(0, 1fr);
+  }
+
+  .steps button {
+    grid-template-columns: 14px minmax(0, 1fr);
+  }
+
+  .stepResult {
+    display: none;
+  }
+
+  .step {
+    grid-template-columns: 284px minmax(0, 1fr);
+  }
+
+  .compare :is(td, th) {
+    padding-left: 10px;
+  }
+
+  .ends > :first-child {
+    max-width: 250px;
+  }
+
+  .work {
+    padding: var(--s4);
+  }
+
+  .mounts,
+  .ends,
+  .sight {
+    grid-template-columns: 1fr;
+  }
+
+  .sightPicture {
+    max-width: 180px;
+    margin: 0 auto;
+  }
+
+  .watch {
+    grid-template-columns: 150px minmax(0, 1fr);
+    gap: var(--s4);
+  }
+}

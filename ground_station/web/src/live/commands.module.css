@@ -1,0 +1,91 @@
+.anchor {
+  display: inline-flex;
+  max-width: 100%;
+}
+
+/* Lets the pointer through to what explains why it is disabled. */
+.button:disabled {
+  pointer-events: none;
+}
+
+/* The spinner takes the place of the text, and no room of its own. */
+.button[aria-busy="true"] {
+  position: relative;
+  color: transparent;
+}
+
+.button[aria-busy="true"] > span:first-child {
+  position: absolute;
+  left: calc(50% - 7px);
+  color: var(--text);
+}
+
+/* As wide as it will ever be, whatever there is to say. */
+.explained {
+  display: inline-grid;
+  gap: 4px;
+  justify-items: start;
+  width: 200px;
+  max-width: 100%;
+}
+
+.beside {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s3);
+  width: auto;
+  min-width: 0;
+}
+
+.beside .anchor {
+  flex: none;
+}
+
+/* Two lines are kept free, so that nothing moves when there is something to say. */
+.explanation {
+  min-height: 2.7em;
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.beside .explanation {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.result {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 6px;
+  color: var(--text);
+  font-size: var(--fs-sm);
+  line-height: 1.35;
+}
+
+.result svg {
+  flex: none;
+  margin-top: 1.5px;
+}
+
+.ok svg {
+  color: var(--ok);
+}
+
+.failed svg {
+  color: var(--danger);
+}
+
+.bubble {
+  position: fixed;
+  z-index: var(--z-popover);
+  max-width: 320px;
+  padding: 6px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  box-shadow: var(--shadow);
+  pointer-events: none;
+}

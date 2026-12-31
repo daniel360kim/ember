@@ -17,7 +17,9 @@ from .errors import LengthError
 
 SYNC0 = 0xEB
 SYNC1 = 0x90
-PROTOCOL_VERSION = 1
+PROTOCOL_VERSION = 2
+#: Versions this side understands. Version 2 only adds messages.
+VERSIONS = (1, 2)
 MAX_PAYLOAD = 25
 FRAME_OVERHEAD = 7  # sync(2) + len + type + ver + crc(2)
 MAX_FRAME = MAX_PAYLOAD + FRAME_OVERHEAD  # 32
@@ -54,11 +56,12 @@ class FrameParser:
     rescans, counting the error.
     """
 
-    def __init__(self, expected_version: int = PROTOCOL_VERSION) -> None:
-        self.expected_version = expected_version
+    def __init__(self, versions: tuple[int, ...] = VERSIONS) -> None:
+        self.versions = versions
         self.crc_errors = 0
         self.version_errors = 0
         self.length_errors = 0
+        self.foreign: int | None = None  # the last version that was not one of ours
         self._buf = bytearray()
 
     def feed(self, data: bytes) -> list[Frame]:
@@ -94,8 +97,9 @@ class FrameParser:
                 self.crc_errors += 1
                 del buf[:2]
                 continue
-            if version != self.expected_version:
+            if version not in self.versions:
                 self.version_errors += 1
+                self.foreign = version
                 del buf[:total]
                 continue
             frames.append(Frame(type=msg_type, payload=body[3:], version=version))

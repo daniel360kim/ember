@@ -1,23 +1,15 @@
-"""LLM provider abstraction for the embedded assistant.
+"""The language models behind the assistant.
 
-Two implementations behind one tiny interface:
+``anthropic`` (the default) is the API of Claude, ``openai`` is any endpoint that speaks chat completions, such as
+OpenRouter or a local server. The environment, or ``ground_station/.env``, says which::
 
-* ``AnthropicProvider`` — the default; streams from the Anthropic API with
-  adaptive thinking (summarized) and a cached system prompt.
-* ``OpenAIProvider`` — any OpenAI-compatible chat-completions endpoint
-  (OpenRouter, llama.cpp server, vLLM, …) selected via ``.env``.
+    ASSISTANT_PROVIDER   anthropic (default) or openai
+    ASSISTANT_MODEL      default claude-opus-5-6; has to be given for openai
+    ANTHROPIC_API_KEY    for anthropic, unless `ant auth login` has been used
+    ASSISTANT_BASE_URL   openai only, for example https://openrouter.ai/api/v1
+    ASSISTANT_API_KEY    openai only
 
-Configuration (loaded from the environment; ``core/dotenv.py`` reads .env):
-
-    ASSISTANT_PROVIDER  "anthropic" (default) | "openai"
-    ASSISTANT_MODEL     model id (default "claude-opus-5" for anthropic;
-                        REQUIRED for openai)
-    ASSISTANT_BASE_URL  openai only — endpoint base, e.g.
-                        https://openrouter.ai/api/v1 (default: OpenAI itself)
-    ASSISTANT_API_KEY   openai only (anthropic uses ANTHROPIC_API_KEY)
-
-Providers normalize SDK errors into ``ProviderError`` whose message names the
-exact .env variable to fix, so the chat panel can surface actionable text.
+Errors become a ``ProviderError`` that says what to change.
 """
 
 from __future__ import annotations
@@ -25,368 +17,225 @@ from __future__ import annotations
 import json
 import os
 from dataclasses import dataclass, field
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
 
-DEFAULT_ANTHROPIC_MODEL = "claude-opus-5"
-MAX_TOKENS = 8000
+import httpx2     # comes with both SDKs, which let its errors through while an answer arrives
+
+DEFAULT_MODEL = "claude-opus-5-6"
+MAX_TOKENS = 32_000
+SILENCE = 180.0             # s without a word of the service after which it is given up; a local model may read for minutes
+_HERE = "in ground_station/.env and start the ground station again"
+
+
+_SILENT = f"The service of the assistant has said nothing for {SILENCE / 60:.0f} minutes. Try again."
+_BROKE_OFF = "The connection to the service of the assistant broke off in the middle of the answer. Try again."
 
 
 class ProviderError(RuntimeError):
-    """Configuration or API failure, with a user-actionable message."""
+    """Something to set up, or a failure of the service, in words for the operator."""
 
 
-class TurnCancelled(Exception):
-    """The operator pressed Stop mid-stream."""
-
-
-@dataclass
-class TurnResult:
-    assistant_message: Any                      # provider-native, for history
-    tool_calls: list[tuple[str, str, dict]]     # (id, name, input)
-    stop_reason: str                            # "end_turn" | "tool_use" | "refusal" | ...
-    input_tokens: int = 0
-    output_tokens: int = 0
-    text: str = ""                              # accumulated assistant text
+class Stopped(Exception):
+    """The operator has pressed Stop."""
 
 
 @dataclass
-class ProviderConfig:
+class Call:
+    id: str
+    name: str
+    input: dict | None      # None: what the model wrote is not valid
+
+
+@dataclass
+class Turn:
+    message: Any            # as this provider wants it back
+    calls: list[Call] = field(default_factory=list)
+    refused: bool = False
+    cut_off: bool = False   # it ran into its limit; calls in it are incomplete and left out
+
+
+@dataclass(frozen=True)
+class Config:
     provider: str
     model: str
     base_url: str | None = None
     api_key: str | None = None
 
-    @property
-    def label(self) -> str:
-        return f"{self.provider} · {self.model}"
 
+def read_config(env: Mapping[str, str] | None = None) -> Config:
+    env = os.environ if env is None else env
 
-def read_config(env: dict | None = None) -> ProviderConfig:
-    """Resolve provider settings from the environment. Raises ProviderError
-    with the exact .env variable to set when the config is incomplete."""
-    e = os.environ if env is None else env
-    provider = (e.get("ASSISTANT_PROVIDER") or "anthropic").strip().lower()
+    def value(name: str) -> str | None:
+        return (env.get(name) or "").strip() or None
+
+    provider = (value("ASSISTANT_PROVIDER") or "anthropic").lower()
     if provider == "anthropic":
-        model = (e.get("ASSISTANT_MODEL") or DEFAULT_ANTHROPIC_MODEL).strip()
-        if not e.get("ANTHROPIC_API_KEY"):
-            raise ProviderError(
-                "ANTHROPIC_API_KEY is not set — add it to ground_station/.env "
-                "(or export it) and restart.")
-        return ProviderConfig("anthropic", model)
+        return Config(provider, value("ASSISTANT_MODEL") or DEFAULT_MODEL, api_key=value("ANTHROPIC_API_KEY"))
     if provider == "openai":
-        model = (e.get("ASSISTANT_MODEL") or "").strip()
-        if not model:
-            raise ProviderError(
-                "ASSISTANT_MODEL is not set — required when "
-                "ASSISTANT_PROVIDER=openai (e.g. ASSISTANT_MODEL=gpt-4.1).")
-        api_key = (e.get("ASSISTANT_API_KEY") or "").strip()
-        if not api_key:
-            raise ProviderError(
-                "ASSISTANT_API_KEY is not set — required when "
-                "ASSISTANT_PROVIDER=openai (the key for your endpoint).")
-        base_url = (e.get("ASSISTANT_BASE_URL") or "").strip() or None
-        return ProviderConfig("openai", model, base_url=base_url, api_key=api_key)
-    raise ProviderError(
-        f"ASSISTANT_PROVIDER={provider!r} is not supported — set it to "
-        "'anthropic' or 'openai' in ground_station/.env.")
+        for name, what in (("ASSISTANT_MODEL", "the name of the model"), ("ASSISTANT_API_KEY", "the key of your endpoint")):
+            if value(name) is None:
+                raise ProviderError(f"Set {name}, {what}, {_HERE}.")
+        return Config(provider, value("ASSISTANT_MODEL"), value("ASSISTANT_BASE_URL"), value("ASSISTANT_API_KEY"))
+    raise ProviderError(f"ASSISTANT_PROVIDER is {provider!r}. Set it to anthropic or openai {_HERE}.")
 
 
-def config_error(env: dict | None = None) -> str | None:
-    """Return the setup problem as text, or None if the config looks valid."""
-    try:
-        read_config(env)
-        return None
-    except ProviderError as exc:
-        return str(exc)
-
-
-def create_provider(config: ProviderConfig | None = None) -> "Provider":
-    cfg = config or read_config()
-    if cfg.provider == "anthropic":
-        return AnthropicProvider(cfg)
-    return OpenAIProvider(cfg)
-
-
-# ---------------------------------------------------------------------------
+def create_provider(config: Config) -> Provider:
+    return AnthropicProvider(config) if config.provider == "anthropic" else OpenAIProvider(config)
 
 
 class Provider:
-    """One streamed model turn + provider-specific message plumbing."""
-
-    def __init__(self, config: ProviderConfig) -> None:
+    def __init__(self, config: Config) -> None:
         self.config = config
 
-    @property
-    def label(self) -> str:
-        return self.config.label
-
-    def user_message(self, text: str) -> dict:
-        return {"role": "user", "content": text}
-
-    def stream_turn(self, system: str, messages: list, tools: list[dict],
-                    on_text: Callable[[str], None],
-                    on_thinking: Callable[[str], None],
-                    should_stop: Callable[[], bool] = lambda: False) -> TurnResult:
+    def turn(self, system: str, messages: list, tools: list[dict], say: Callable[[str, str], None], stopped: Callable[[], bool]) -> Turn:
+        """One answer of the model. ``say(kind, text)`` gets it piece by piece, with ``assistant`` or ``thinking`` as the kind."""
         raise NotImplementedError
 
-    def tool_result_messages(self, results: list[tuple[str, str, str, bool]]) -> list:
-        """(tool_use_id, name, result_text, is_error) -> history messages."""
+    def results(self, results: list[tuple[Call, str, bool]]) -> list:
+        """What the tools said, and whether they failed, as messages."""
         raise NotImplementedError
 
 
 class AnthropicProvider(Provider):
-    def __init__(self, config: ProviderConfig) -> None:
+    def __init__(self, config: Config) -> None:
         super().__init__(config)
-        self._client = None
-
-    def _get_client(self):
-        if self._client is None:
-            try:
-                import anthropic
-            except ImportError:
-                raise ProviderError(
-                    "The 'anthropic' package is not installed (uv sync).") from None
-            self._client = anthropic.Anthropic()
-        return self._client
-
-    def stream_turn(self, system, messages, tools, on_text, on_thinking,
-                    should_stop=lambda: False) -> TurnResult:
         import anthropic
 
-        client = self._get_client()
-        text_parts: list[str] = []
+        self._client = anthropic.Anthropic(api_key=config.api_key, timeout=anthropic.Timeout(SILENCE, connect=15.0))
+        if not (self._client.api_key or self._client.auth_token or self._client.credentials):
+            raise ProviderError(f"Run `ant auth login`, or set ANTHROPIC_API_KEY {_HERE}.")
+
+    def turn(self, system, messages, tools, say, stopped):
+        import anthropic
+
+        more: dict[str, Any] = {}
+        if self.config.model.startswith(("claude-opus-5", "claude-sonnet-5-", "claude-fable-5")):
+            # When its safety checks decline a request by mistake, another model answers it.
+            more = {"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
         try:
-            with client.messages.stream(
-                model=self.config.model,
-                max_tokens=MAX_TOKENS,
-                system=[{"type": "text", "text": system,
-                         "cache_control": {"type": "ephemeral"}}],
-                thinking={"type": "adaptive", "display": "summarized"},
-                tools=tools,
-                messages=messages,
+            with self._client.beta.messages.stream(
+                model=self.config.model, max_tokens=MAX_TOKENS, system=system, tools=tools, messages=messages, cache_control={"type": "ephemeral"},
+                thinking={"type": "adaptive", "display": "summarized"}, output_config={"effort": "medium"}, **more,
             ) as stream:
                 for event in stream:
-                    if should_stop():
-                        stream.close()
-                        raise TurnCancelled()
-                    if event.type == "content_block_delta":
-                        if event.delta.type == "text_delta":
-                            text_parts.append(event.delta.text)
-                            on_text(event.delta.text)
-                        elif event.delta.type == "thinking_delta":
-                            if event.delta.thinking:
-                                on_thinking(event.delta.thinking)
-                response = stream.get_final_message()
-        except TurnCancelled:
-            raise
+                    if stopped():
+                        raise Stopped
+                    if event.type == "content_block_delta" and event.delta.type == "text_delta":
+                        say("assistant", event.delta.text)
+                    elif event.type == "content_block_delta" and event.delta.type == "thinking_delta" and event.delta.thinking:
+                        say("thinking", event.delta.thinking)
+                answer = stream.get_final_message()
         except anthropic.AuthenticationError:
-            raise ProviderError(
-                "Anthropic authentication failed — check ANTHROPIC_API_KEY in "
-                "ground_station/.env and restart.") from None
+            raise ProviderError(f"The key was not accepted. Check ANTHROPIC_API_KEY {_HERE}.") from None
+        except anthropic.PermissionDeniedError as e:
+            raise ProviderError(f"This key may not do that: {_said(e)}") from None
         except anthropic.NotFoundError:
-            raise ProviderError(
-                f"Model {self.config.model!r} not found — check ASSISTANT_MODEL "
-                "in ground_station/.env.") from None
+            raise ProviderError(f"There is no model {self.config.model!r}. Check ASSISTANT_MODEL {_HERE}.") from None
         except anthropic.RateLimitError:
-            raise ProviderError("Rate limited by the API — wait a moment and retry.") from None
+            raise ProviderError("Too many requests, or the credit is used up. Wait a moment and try again.") from None
+        except anthropic.APITimeoutError:
+            raise ProviderError(_SILENT) from None
         except anthropic.APIConnectionError:
-            raise ProviderError("Cannot reach the Anthropic API — check your network.") from None
-        except anthropic.APIStatusError as exc:
-            raise ProviderError(f"API error {exc.status_code}: {exc.message}") from None
+            raise ProviderError("The service of the assistant cannot be reached. Is this computer online?") from None
+        except anthropic.OverloadedError:
+            raise ProviderError("The service of the assistant is overloaded. Wait a moment and try again.") from None
+        except anthropic.APIError as e:
+            raise ProviderError(f"The service of the assistant reports an error: {_said(e)}") from None
+        except httpx2.TimeoutException:
+            raise ProviderError(_SILENT) from None
+        except httpx2.HTTPError:
+            raise ProviderError(_BROKE_OFF) from None
+        # Only with this reason are the calls complete.
+        calls = [Call(block.id, block.name, block.input if isinstance(block.input, dict) else None) for block in answer.content
+                 if block.type == "tool_use"] if answer.stop_reason == "tool_use" else []
+        return Turn({"role": "assistant", "content": answer.content}, calls, answer.stop_reason == "refusal",
+                    answer.stop_reason in ("max_tokens", "model_context_window_exceeded", "schema_enforcement_failed"))
 
-        tool_calls = [(b.id, b.name, dict(b.input))
-                      for b in response.content if b.type == "tool_use"]
-        return TurnResult(
-            assistant_message={"role": "assistant", "content": response.content},
-            tool_calls=tool_calls,
-            stop_reason=response.stop_reason or "end_turn",
-            input_tokens=response.usage.input_tokens,
-            output_tokens=response.usage.output_tokens,
-            text="".join(text_parts),
-        )
-
-    def tool_result_messages(self, results):
-        blocks = []
-        for tool_use_id, _name, text, is_error in results:
-            block = {"type": "tool_result", "tool_use_id": tool_use_id, "content": text}
-            if is_error:
-                block["is_error"] = True
-            blocks.append(block)
-        return [{"role": "user", "content": blocks}]
-
-
-# ---------------------------------------------------------------------------
-
-
-def convert_tools_to_openai(tools: list[dict]) -> list[dict]:
-    """Anthropic-shape tool schemas -> OpenAI function tools."""
-    out = []
-    for t in tools:
-        out.append({
-            "type": "function",
-            "function": {
-                "name": t["name"],
-                "description": t["description"],
-                "parameters": t["input_schema"],
-            },
-        })
-    return out
-
-
-@dataclass
-class _ToolCallAccum:
-    """Accumulates streamed OpenAI tool_calls deltas (index-keyed)."""
-
-    calls: dict[int, dict] = field(default_factory=dict)
-
-    def feed(self, delta_tool_calls) -> None:
-        for tc in delta_tool_calls or []:
-            slot = self.calls.setdefault(tc.index, {"id": "", "name": "", "arguments": ""})
-            if getattr(tc, "id", None):
-                slot["id"] = tc.id
-            fn = getattr(tc, "function", None)
-            if fn is not None:
-                if getattr(fn, "name", None):
-                    slot["name"] += fn.name
-                if getattr(fn, "arguments", None):
-                    slot["arguments"] += fn.arguments
-
-    def finish(self) -> list[tuple[str, str, dict]]:
-        result = []
-        for idx in sorted(self.calls):
-            slot = self.calls[idx]
-            call_id = slot["id"] or f"call_{idx}"
-            try:
-                args = json.loads(slot["arguments"]) if slot["arguments"].strip() else {}
-            except json.JSONDecodeError:
-                args = {}
-            result.append((call_id, slot["name"], args))
-        return result
-
-    def raw_calls(self) -> list[dict]:
-        """OpenAI-shape tool_calls entries for the assistant history message."""
-        out = []
-        for idx in sorted(self.calls):
-            slot = self.calls[idx]
-            out.append({
-                "id": slot["id"] or f"call_{idx}",
-                "type": "function",
-                "function": {"name": slot["name"],
-                             "arguments": slot["arguments"] or "{}"},
-            })
-        return out
+    def results(self, results):
+        return [{"role": "user", "content": [{"type": "tool_result", "tool_use_id": call.id, "content": text, "is_error": failed} for call, text, failed in results]}]
 
 
 class OpenAIProvider(Provider):
-    def __init__(self, config: ProviderConfig) -> None:
+    def __init__(self, config: Config) -> None:
         super().__init__(config)
-        self._client = None
-
-    def _get_client(self):
-        if self._client is None:
-            try:
-                import openai
-            except ImportError:
-                raise ProviderError(
-                    "The 'openai' package is not installed (uv sync).") from None
-            kwargs: dict = {"api_key": self.config.api_key}
-            if self.config.base_url:
-                kwargs["base_url"] = self.config.base_url
-            self._client = openai.OpenAI(**kwargs)
-        return self._client
-
-    def _create_stream(self, client, messages, tools, with_usage: bool):
-        kwargs: dict = dict(
-            model=self.config.model,
-            messages=messages,
-            tools=tools,
-            max_tokens=MAX_TOKENS,
-            stream=True,
-        )
-        if with_usage:
-            kwargs["stream_options"] = {"include_usage": True}
-        return client.chat.completions.create(**kwargs)
-
-    def stream_turn(self, system, messages, tools, on_text, on_thinking,
-                    should_stop=lambda: False) -> TurnResult:
         import openai
 
-        client = self._get_client()
-        oa_messages = [{"role": "system", "content": system}] + list(messages)
-        oa_tools = convert_tools_to_openai(tools)
-        try:
-            try:
-                stream = self._create_stream(client, oa_messages, oa_tools, True)
-            except openai.BadRequestError as exc:
-                # Some OpenAI-compatible servers reject stream_options.
-                if "stream_options" not in str(exc):
-                    raise
-                stream = self._create_stream(client, oa_messages, oa_tools, False)
+        self._client = openai.OpenAI(api_key=config.api_key, base_url=config.base_url, timeout=openai.Timeout(SILENCE, connect=15.0))
 
-            text_parts: list[str] = []
-            accum = _ToolCallAccum()
-            finish_reason = None
-            in_tok = out_tok = 0
+    def turn(self, system, messages, tools, say, stopped):
+        import openai
+
+        functions = [{"type": "function", "function": {"name": tool["name"], "description": tool["description"], "parameters": tool["input_schema"]}} for tool in tools]
+        text, reason = "", None
+        pieces: dict[int, dict[str, str]] = {}
+        try:
+            stream = self._client.chat.completions.create(
+                model=self.config.model, messages=[{"role": "system", "content": system}, *messages], tools=functions, stream=True)
             for chunk in stream:
-                if should_stop():
+                if stopped():
                     stream.close()
-                    raise TurnCancelled()
-                if getattr(chunk, "usage", None):
-                    in_tok = chunk.usage.prompt_tokens or 0
-                    out_tok = chunk.usage.completion_tokens or 0
+                    raise Stopped
                 if not chunk.choices:
                     continue
                 choice = chunk.choices[0]
-                if choice.finish_reason:
-                    finish_reason = choice.finish_reason
-                delta = choice.delta
-                if delta is None:
+                reason = choice.finish_reason or reason
+                if choice.delta is None:
                     continue
-                if delta.content:
-                    text_parts.append(delta.content)
-                    on_text(delta.content)
-                reasoning = getattr(delta, "reasoning_content", None) or \
-                    getattr(delta, "reasoning", None)
-                if isinstance(reasoning, str) and reasoning:
-                    on_thinking(reasoning)
-                accum.feed(getattr(delta, "tool_calls", None))
-        except TurnCancelled:
-            raise
+                thought = getattr(choice.delta, "reasoning_content", None) or getattr(choice.delta, "reasoning", None)
+                if isinstance(thought, str) and thought:
+                    say("thinking", thought)
+                if choice.delta.content:
+                    text += choice.delta.content
+                    say("assistant", choice.delta.content)
+                for piece in choice.delta.tool_calls or []:
+                    call = pieces.setdefault(piece.index, {"id": "", "name": "", "arguments": ""})
+                    call["id"] = piece.id or call["id"]
+                    if piece.function is not None:
+                        call["name"] += piece.function.name or ""
+                        call["arguments"] += piece.function.arguments or ""
         except openai.AuthenticationError:
-            raise ProviderError(
-                "Endpoint authentication failed — check ASSISTANT_API_KEY in "
-                "ground_station/.env.") from None
+            raise ProviderError(f"The key was not accepted. Check ASSISTANT_API_KEY {_HERE}.") from None
         except openai.NotFoundError:
-            raise ProviderError(
-                f"Model or endpoint not found — check ASSISTANT_MODEL "
-                f"({self.config.model!r}) and ASSISTANT_BASE_URL in "
-                "ground_station/.env.") from None
+            raise ProviderError(f"There is no model {self.config.model!r}, or no such address. Check ASSISTANT_MODEL and ASSISTANT_BASE_URL {_HERE}.") from None
         except openai.RateLimitError:
-            raise ProviderError("Rate limited by the endpoint — wait and retry.") from None
+            raise ProviderError("Too many requests, or the credit is used up. Wait a moment and try again.") from None
+        except openai.APITimeoutError:
+            raise ProviderError(_SILENT) from None
         except openai.APIConnectionError:
-            raise ProviderError(
-                "Cannot reach the endpoint — check ASSISTANT_BASE_URL and your "
-                "network.") from None
-        except openai.APIStatusError as exc:
-            raise ProviderError(f"API error {exc.status_code}: {exc.message}") from None
+            raise ProviderError(f"The endpoint cannot be reached. Is this computer online? Otherwise check ASSISTANT_BASE_URL {_HERE}.") from None
+        except openai.APIError as e:
+            raise ProviderError(f"The endpoint reports an error: {_said(e)}") from None
+        except httpx2.TimeoutException:
+            raise ProviderError(_SILENT) from None
+        except httpx2.HTTPError:
+            raise ProviderError(_BROKE_OFF) from None
+        cut_off = reason == "length"
+        raw = [] if cut_off else [{**pieces[k], "id": pieces[k]["id"] or f"call_{k}"} for k in sorted(pieces)]
+        message: dict[str, Any] = {"role": "assistant", "content": text or None}
+        if raw:
+            message["tool_calls"] = [{"id": call["id"], "type": "function", "function": {"name": call["name"], "arguments": call["arguments"] or "{}"}} for call in raw]
+        elif not text:
+            message["content"] = ""     # some endpoints refuse a message with nothing in it
+        return Turn(message, [Call(call["id"], call["name"], _object(call["arguments"])) for call in raw], reason == "content_filter", cut_off)
 
-        tool_calls = accum.finish()
-        text = "".join(text_parts)
-        assistant_message: dict = {"role": "assistant", "content": text or None}
-        raw_calls = accum.raw_calls()
-        if raw_calls:
-            assistant_message["tool_calls"] = raw_calls
-        stop_reason = "tool_use" if tool_calls else \
-            ("end_turn" if finish_reason in (None, "stop") else finish_reason)
-        return TurnResult(
-            assistant_message=assistant_message,
-            tool_calls=tool_calls,
-            stop_reason=stop_reason,
-            input_tokens=in_tok,
-            output_tokens=out_tok,
-            text=text,
-        )
+    def results(self, results):
+        return [{"role": "tool", "tool_call_id": call.id, "content": f"Failed: {text}" if failed else text} for call, text, failed in results]
 
-    def tool_result_messages(self, results):
-        return [{"role": "tool", "tool_call_id": tool_use_id, "content": text}
-                for tool_use_id, _name, text, _is_error in results]
+
+def _said(e: Any) -> str:
+    """What the service itself says, without the JSON around it."""
+    body = getattr(e, "body", None)
+    if isinstance(body, dict):
+        inner = body.get("error", body)
+        body = inner.get("message") if isinstance(inner, dict) else inner
+    said = " ".join((body if isinstance(body, str) and body.strip() else e.message).split())[:300].rstrip(".")
+    code = getattr(e, "status_code", None)
+    return f"{said}{f' (HTTP {code})' if code and code != 200 else ''}."
+
+
+def _object(text: str) -> dict | None:
+    try:
+        value = json.loads(text) if text.strip() else {}
+    except ValueError:
+        return None
+    return value if isinstance(value, dict) else None

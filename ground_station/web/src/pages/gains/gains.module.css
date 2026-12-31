@@ -1,0 +1,348 @@
+.page {
+  container-type: inline-size;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr) 320px;
+  height: 100%;
+}
+
+.main {
+  --label: 236px;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow-y: auto;
+}
+
+/* The loss of the gains and how to get them back. */
+.lost {
+  flex: none;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+/* --- table ---------------------------------------------------------------------------- */
+
+.heads,
+.row,
+.picture {
+  display: grid;
+  grid-template-columns: var(--label) repeat(2, minmax(0, 1fr));
+}
+
+.table {
+  flex: none;
+}
+
+.heads > *,
+.row > * {
+  padding: 10px var(--s4);
+}
+
+.heads > * + *,
+.row > * + * {
+  border-left: 1px solid var(--border-soft);
+}
+
+.row {
+  border-top: 1px solid var(--border-soft);
+}
+
+.axisHead,
+.cell {
+  display: grid;
+  grid-template-columns: minmax(52px, 0.8fr) 168px minmax(56px, 1fr);
+  gap: 5px 12px;
+  align-items: center;
+}
+
+.axisHead {
+  grid-template-rows: auto auto;
+}
+
+.axisHead h2 {
+  grid-column: 1 / -1;
+  font-size: var(--fs-xl);
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.axisHead span:first-of-type {
+  text-align: right;
+}
+
+.about h3 {
+  font-size: var(--fs-md);
+  font-weight: 600;
+}
+
+.about h3 :global(.num) {
+  margin-right: 4px;
+  font-size: var(--fs-lg);
+}
+
+.about p {
+  margin-top: 2px;
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+}
+
+.cell {
+  align-content: center;
+}
+
+.was {
+  color: var(--text-dim);
+  font-size: 17px;
+  text-align: right;
+}
+
+.delta {
+  color: var(--accent);
+  font-size: var(--fs-sm);
+}
+
+.cell p {
+  grid-column: 2 / -1;
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+}
+
+.gainField {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) 32px;
+  gap: 3px;
+  align-items: start;
+  --control: 34px;
+}
+
+.gainField input {
+  font-size: 17px;
+}
+
+/* Why a value cannot be used takes the place of what the last usable one means. */
+.gainField p {
+  position: absolute;
+  margin-top: 6px;
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+}
+
+.cell:has([aria-invalid="true"]) > p,
+.cell:has([aria-invalid="true"]) > .delta {
+  visibility: hidden;
+}
+
+.changed input {
+  color: var(--accent);
+}
+
+.step {
+  display: grid;
+  place-content: center;
+  height: var(--control);
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+  cursor: pointer;
+}
+
+.step:hover {
+  border-color: var(--border-strong);
+  background: var(--hover);
+}
+
+.step:disabled {
+  border-color: var(--border-soft);
+  background: var(--surface);
+  color: var(--text-disabled);
+  cursor: default;
+}
+
+.write {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  min-height: 54px;
+  padding: 8px var(--s4);
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.write > :first-child {
+  flex: 1;
+}
+
+.count {
+  color: var(--accent);
+  font-weight: 500;
+}
+
+/* --- picture ---------------------------------------------------------------------------- */
+
+.picture {
+  flex: 1;
+  grid-template-rows: minmax(236px, 1fr);
+}
+
+.picture > .about {
+  padding: 10px var(--s4) var(--s3);
+}
+
+.picture > * + * {
+  border-left: 1px solid var(--border-soft);
+}
+
+.wide {
+  grid-column: 2 / -1;
+}
+
+p.wide {
+  padding: 10px var(--s4);
+  color: var(--text-dim);
+}
+
+.rate {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 88px;
+  align-items: center;
+  margin-top: var(--s2);
+}
+
+/* --- sets ------------------------------------------------------------------------------------ */
+
+.sets {
+  border-left: 1px solid var(--border-soft);
+}
+
+.forgets {
+  padding: var(--s3) var(--s4);
+  border-bottom: 1px solid var(--border-soft);
+  background: linear-gradient(90deg, rgb(255 180 84 / 0.1), transparent 80%);
+  line-height: 1.5;
+}
+
+.forgets strong {
+  font-weight: 600;
+}
+
+.save {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+  padding: var(--s3) var(--s4) 10px;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.save p {
+  grid-column: 1 / -1;
+  min-height: 1.4em;
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+}
+
+.save p[data-failed] {
+  color: var(--danger);
+}
+
+.set {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px var(--s2);
+  padding: 10px var(--s4) 11px;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.set[data-shown] {
+  box-shadow: inset 2px 0 var(--accent);
+}
+
+.setHead {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: center;
+}
+
+.setHead strong {
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+
+.setActions {
+  display: flex;
+  grid-area: 1 / 2 / 3;
+  gap: 2px;
+}
+
+.setNote {
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+}
+
+.set table {
+  grid-column: 1 / -1;
+  margin-top: 2px;
+  border-collapse: collapse;
+}
+
+.set th,
+.set td {
+  padding: 0;
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+  font-weight: 400;
+  text-align: left;
+}
+
+.set th {
+  width: 44px;
+}
+
+.set td :global(.num) {
+  color: var(--text);
+}
+
+/* --- narrow: the words go above the numbers, over the whole width ------------------------------- */
+
+@container (max-width: 1060px) {
+  .page {
+    grid-template-columns: minmax(0, 1fr) 288px;
+  }
+
+  .heads,
+  .row,
+  .picture {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .heads > :first-child,
+  .row > :first-child,
+  .picture > :first-child,
+  .wide {
+    grid-column: 1 / -1;
+  }
+
+  .heads > :first-child,
+  .row > :first-child {
+    padding-bottom: 0;
+  }
+
+  .heads > :nth-child(2),
+  .row > :nth-child(2),
+  .picture > :nth-child(2) {
+    border-left: 0;
+  }
+
+  .axisHead,
+  .cell {
+    grid-template-columns: 44px 150px minmax(0, 1fr);
+  }
+
+  .picture {
+    grid-template-rows: auto minmax(236px, 1fr);
+  }
+}

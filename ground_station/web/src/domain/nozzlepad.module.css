@@ -1,0 +1,141 @@
+/* The colours of the nozzle and the lean are those of the pad in Ember Studio. */
+.pad {
+  width: 100%;
+  min-width: 0;
+}
+
+.pad svg {
+  display: block;
+  width: 100%;
+}
+
+.draggable {
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.pad text {
+  fill: var(--text-dim);
+  font: 600 10.5px var(--sans);
+  user-select: none;
+  pointer-events: none;
+  /* Readable also when a mark is behind it. */
+  paint-order: stroke;
+  stroke: var(--surface);
+  stroke-width: 3px;
+}
+
+.pad .scale {
+  font: 10px var(--mono);
+}
+
+.limit {
+  fill: var(--surface);
+  stroke: var(--border-strong);
+  stroke-width: 1.5;
+}
+
+.grid {
+  fill: none;
+  stroke: var(--border-soft);
+}
+
+.axes {
+  stroke: var(--border-strong);
+}
+
+/* The plane in which a polar mount tilts the nozzle, and the directions it does not turn to. */
+.plane {
+  stroke: var(--text-dim);
+  stroke-width: 1.5;
+  stroke-dasharray: 5 4;
+}
+
+.missing {
+  fill: var(--warn);
+  opacity: 0.14;
+}
+
+.arm {
+  stroke: var(--ember);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  opacity: 0.55;
+}
+
+.nozzle {
+  fill: var(--ember);
+}
+
+.lean {
+  fill: none;
+  stroke: var(--text);
+  stroke-width: 2;
+}
+
+/* It leans further than the pad reaches. */
+.lean[data-outside] {
+  stroke-dasharray: 4 3;
+}
+
+.real {
+  fill: none;
+  stroke: var(--series-5);
+  stroke-width: 2;
+}
+
+.target {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+
+.pad figcaption {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.numbers {
+  font-size: var(--fs-lg);
+  white-space: pre;
+}
+
+.legend {
+  display: flex;
+  gap: var(--s3);
+  color: var(--text-dim);
+  font-size: var(--fs-xs);
+}
+
+.legend [data-kind]::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 5px;
+  border-radius: 50%;
+  background: var(--ember);
+}
+
+.legend [data-kind="lean"]::before {
+  border: 1.5px solid var(--text);
+  background: none;
+}
+
+.legend [data-kind="plane"]::before {
+  width: 12px;
+  height: 0;
+  border-top: 1.5px dashed var(--text-dim);
+  border-radius: 0;
+  background: none;
+  vertical-align: middle;
+}
+
+.legend [data-kind="real"]::before {
+  border: 1.5px solid var(--series-5);
+  border-radius: 1px;
+  background: none;
+  transform: rotate(45deg) scale(0.85);
+}

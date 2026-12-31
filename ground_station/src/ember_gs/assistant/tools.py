@@ -1,540 +1,229 @@
-"""Tool definitions + executor for the embedded assistant.
+"""What the assistant can do.
 
-The agent loop runs on a worker thread; every *command* is marshaled onto the
-Qt main thread through MainThreadBridge (queued signal + Event) because
-Commander and the confirm dialogs are main-thread objects. Reads come straight
-from AssistantContext, which is lock-protected.
-
-Safety: ARM and DEPLOY_TEST tools do not fire the command themselves — they
-open the same typed-confirmation dialog the human uses. The operator types
-ARM/DEPLOY (or cancels); the tool reports what happened. The agent has no path
-around that gate.
+Every command goes through ``Station.command``, so the same rules hold for it as for the pages. What can hurt somebody
+or is kept on the board is only proposed: the operator answers a question on the screen, and has to type the word
+himself or herself where the pages want one. The model never sees the word as something that it could send.
 """
 
 from __future__ import annotations
 
-import threading
+import json
 import time
+from typing import TYPE_CHECKING, Any, Callable
 
-from PySide6.QtCore import QObject, Signal, Slot
+import numpy as np
 
-from ember_proto import messages as m
+from ..core.rules import refusals
 
-from .context import AssistantContext
+if TYPE_CHECKING:
+    from ..core.station import Station
 
-ACK_STATUS = {0: "OK", 1: "BAD_MAGIC", 2: "WRONG_STATE", 3: "BAD_PARAM",
-              4: "UNKNOWN_CMD", 5: "BUSY", 6: "NOT_SUPPORTED"}
-VERDICT = {0: "PASS", 1: "FAIL", 2: "SKIP", 3: "RUNNING"}
-SAFE_TEST_NAMES = {0: "baro read", 1: "imu read", 2: "sd card", 3: "radio init",
-                   4: "rails", 5: "baro interrupt", 6: "imu interrupt", 7: "sd bench"}
+#: Puts a question to the operator: title, detail, the word that has to be typed, and what says why it can no longer be answered.
+#: Returns why it was not allowed, None when it was.
+Ask = Callable[[str, str, "str | None", Callable[[], "str | None"]], "str | None"]
 
-
-def summarize_samples(values: list[float]) -> tuple[float, float, float]:
-    """(min, max, mean) of watch_telemetry samples. Raises on empty input."""
-    if not values:
-        raise ValueError("no samples collected")
-    return min(values), max(values), sum(values) / len(values)
+_NUMBER = {"type": "number"}
+_WATCHED = {"altitude": "m", "climb": "m/s", "tilt": "deg", "gyro": "deg/s", "accel": "g", "battery": "V"}
+_PARTS = ("link", "board", "alerts", "checks", "servos", "gains", "tests", "sd", "recording")
 
 
-def _obj(props: dict, required: list[str]) -> dict:
-    return {"type": "object", "properties": props,
-            "required": required, "additionalProperties": False}
+def _tool(name: str, description: str, **properties: dict) -> dict:
+    return {"name": name, "description": description, "strict": True,
+            "input_schema": {"type": "object", "properties": properties, "required": list(properties), "additionalProperties": False}}
 
 
-TOOLS: list[dict] = [
-    {"name": "get_telemetry", "strict": True,
-     "description": "Read the current vehicle telemetry snapshot: flight state, flags, "
-                    "altitude, attitude quaternion and tilt, gyro, gimbal deflection, "
-                    "accelerometer, rail voltages, temperature, loop health. Call this "
-                    "whenever the user asks about the vehicle's current state, or before "
-                    "deciding whether a command is appropriate.",
-     "input_schema": _obj({}, [])},
-    {"name": "get_link_status", "strict": True,
-     "description": "Read the telemetry link health: connection, frames received, time "
-                    "since last frame, CRC/version/length error counters.",
-     "input_schema": _obj({}, [])},
-    {"name": "ping", "strict": True,
-     "description": "Send a PING to the flight computer and report the round-trip result. "
-                    "Use to check the command path is alive.",
-     "input_schema": _obj({}, [])},
-    {"name": "run_self_test", "strict": True,
-     "description": "Run one firmware built-in self test and wait for its verdict. Test ids: "
-                    "0 baro read, 1 imu read, 2 sd card, 3 radio init, 4 rails, "
-                    "5 baro interrupt, 6 imu interrupt, 7 sd bench, 8 gimbal sweep (moves "
-                    "hardware, ~4s), 9 buzzer, 10 led cycle. Actuator tests (8-10) are "
-                    "refused by the firmware unless the vehicle is IDLE. Only one test can "
-                    "run at a time.",
-     "input_schema": _obj({"test_id": {"type": "integer", "enum": list(range(11))}},
-                          ["test_id"])},
-    {"name": "gimbal_jog", "strict": True,
-     "description": "Command a TVC gimbal deflection (ground test; firmware refuses unless "
-                    "IDLE/disarmed). Deflections in degrees, clamped to +/-5 by the "
-                    "firmware. Use (0, 0) to center.",
-     "input_schema": _obj({"x_deg": {"type": "number"}, "y_deg": {"type": "number"}},
-                          ["x_deg", "y_deg"])},
-    {"name": "servo_test", "strict": True,
-     "description": "Move one servo for a ground test (IDLE only). servo 0 = deploy servo, "
-                    "angle in raw servo degrees 0-180; servo 1/2 = gimbal X/Y, angle is "
-                    "gimbal deflection in degrees (+/-5). Moving the deploy servo can "
-                    "release the parachute mechanism - warn the user first.",
-     "input_schema": _obj({"servo": {"type": "integer", "enum": [0, 1, 2]},
-                           "angle_deg": {"type": "number"}}, ["servo", "angle_deg"])},
-    {"name": "set_pid_gains", "strict": True,
-     "description": "Set the TVC attitude PID gains for one axis (0 = gimbal X, 1 = gimbal "
-                    "Y) and verify via readback.",
-     "input_schema": _obj({"axis": {"type": "integer", "enum": [0, 1]},
-                           "kp": {"type": "number"}, "ki": {"type": "number"},
-                           "kd": {"type": "number"}}, ["axis", "kp", "ki", "kd"])},
-    {"name": "get_pid_gains", "strict": True,
-     "description": "Read the current TVC PID gains for one axis (0 = X, 1 = Y).",
-     "input_schema": _obj({"axis": {"type": "integer", "enum": [0, 1]}}, ["axis"])},
-    {"name": "alt_zero", "strict": True,
-     "description": "Re-zero the barometric altitude reference and refresh the gyro bias "
-                    "calibration (vehicle must be still and disarmed).",
-     "input_schema": _obj({}, [])},
-    {"name": "set_telemetry_rate", "strict": True,
-     "description": "Set the radio telemetry rate in Hz (1-50).",
-     "input_schema": _obj({"hz": {"type": "integer"}}, ["hz"])},
-    {"name": "list_sd_logs", "strict": True,
-     "description": "Request the SD flight-log file list (USB link only) and return it.",
-     "input_schema": _obj({}, [])},
-    {"name": "disarm", "strict": True,
-     "description": "Send DISARM. Always allowed; safe. Use immediately if the user asks "
-                    "to make the vehicle safe.",
-     "input_schema": _obj({}, [])},
-    {"name": "request_arm", "strict": True,
-     "description": "Request ARMING the vehicle. This opens the operator's typed "
-                    "confirmation dialog - the human must type ARM to proceed; you cannot "
-                    "arm the vehicle yourself. Arming makes the deploy servo live and "
-                    "starts launch detection. Only request this when the user explicitly "
-                    "asked to arm.",
-     "input_schema": _obj({}, [])},
-    {"name": "run_all_safe_tests", "strict": True,
-     "description": "Run the sensor/storage/comms self tests (ids 0-7: baro read, imu "
-                    "read, sd card, radio init, rails, baro interrupt, imu interrupt, "
-                    "sd bench) sequentially and return a verdict table. No actuators "
-                    "move. Use for a quick vehicle health check; takes ~15-30 s.",
-     "input_schema": _obj({}, [])},
-    {"name": "get_recent_errors", "strict": True,
-     "description": "Report recent problems: link error counters (CRC/version/length) "
-                    "plus any non-OK command acks (NACKs) seen in the last 10 minutes. "
-                    "Use when the user asks 'is anything wrong?' or a command failed.",
-     "input_schema": _obj({}, [])},
-    {"name": "start_recording", "strict": True,
-     "description": "Start recording live telemetry to a timestamped .embr file (same "
-                    "as the Tools panel record button; file lands in the working "
-                    "directory). Returns the file path. No-op message if already "
-                    "recording.",
-     "input_schema": _obj({}, [])},
-    {"name": "stop_recording", "strict": True,
-     "description": "Stop the telemetry recording and return the file path and frame "
-                    "count. No-op message if not recording.",
-     "input_schema": _obj({}, [])},
-    {"name": "download_log", "strict": True,
-     "description": "Download one SD flight log by index (USB link only; run "
-                    "list_sd_logs first to see indices). Waits for completion and CRC "
-                    "verification (can take a while for big logs), then returns summary "
-                    "statistics from the decoded records: record count, duration, max "
-                    "altitude, max |accel|, max gyro rate, flight states seen, CRC "
-                    "status. Falls back to raw size + CRC if records don't decode.",
-     "input_schema": _obj({"index": {"type": "integer"}}, ["index"])},
-    {"name": "get_app_status", "strict": True,
-     "description": "Read the ground-station app's own status: connection description, "
-                    "armed state, telemetry recording state, which chart docks are "
-                    "visible, and protocol version-error count. Use when the question "
-                    "is about the app rather than the vehicle.",
-     "input_schema": _obj({}, [])},
-    {"name": "set_chart_visibility", "strict": True,
-     "description": "Show or hide one of the dockable chart cards in the main window. "
-                    "Charts: alt (altitude), att (attitude), gyro, accel, gimbal, "
-                    "rails (voltages), orient (3D orientation), scope (gimbal scope).",
-     "input_schema": _obj({"chart": {"type": "string",
-                                     "enum": ["alt", "att", "gyro", "accel", "gimbal",
-                                              "rails", "orient", "scope"]},
-                           "visible": {"type": "boolean"}}, ["chart", "visible"])},
-    {"name": "watch_telemetry", "strict": True,
-     "description": "Sample one telemetry field at ~2 Hz for N seconds (1-30) and "
-                    "return min/max/mean plus first/last values. Fields: alt (m AGL), "
-                    "tilt (deg from vertical), gyro_mag (dps), accel_mag (g), vbatt "
-                    "(V). Use to answer drift/stability questions ('is the baro "
-                    "drifting?', 'is it holding still?').",
-     "input_schema": _obj({"field": {"type": "string",
-                                     "enum": ["alt", "tilt", "gyro_mag",
-                                              "accel_mag", "vbatt"]},
-                           "seconds": {"type": "integer"}}, ["field", "seconds"])},
-    {"name": "request_deploy_test", "strict": True,
-     "description": "Request a parachute deploy-servo test cycle (release, auto-restow "
-                    "after 3 s). Opens the operator's typed confirmation dialog - the "
-                    "human must type DEPLOY. Firmware refuses unless IDLE. Only request "
-                    "when the user explicitly asked.",
-     "input_schema": _obj({}, [])},
+TOOLS = [
+    _tool("look", "Read one part of what the ground station knows now. board: phase, altitude, lean, voltages, and why it is in ERROR. checks: what is not in order before a flight. "
+          "servos: mount, calibration, limits and angles. tests: results of the self tests. Also says which commands would be refused now, and why.",
+          part={"type": "string", "enum": list(_PARTS)}),
+    _tool("read_log", "The newest entries of the event log: phases, commands with their outcome, alerts, lost connections. Use it to find out what has happened.",
+          count={"type": "integer", "description": "1 to 100"}),
+    _tool("watch", "Measure one value for some seconds and get its lowest, highest, mean, first and last value. For questions such as whether something drifts or holds still.",
+          value={"type": "string", "enum": list(_WATCHED)}, seconds={"type": "integer", "description": "1 to 30"}),
+    _tool("run_tests", "Run self tests of the board and wait for the results. 0 barometer, 1 motion sensor, 2 SD card, 3 radio, 4 supply voltages, 5 barometer signal, 6 motion sensor signal, "
+          "7 SD card speed. These move nothing. 8 sweeps the nozzle, 9 sounds the buzzer, 10 changes the light; the operator has to watch those.",
+          ids={"type": "array", "items": {"type": "integer", "enum": list(range(11))}}),
+    _tool("move_nozzle", "Move the nozzle to an angle in x and y, deg, by the calibration. 0 and 0 center it.", x=_NUMBER, y=_NUMBER),
+    _tool("hold_servo", "Move one nozzle servo to a servo angle, deg, past the calibration. It stays there until the nozzle is moved.",
+          servo={"type": "string", "enum": ["j6", "j7"]}, angle=_NUMBER),
+    _tool("write_gains", "Propose controller gains for one axis. The operator allows it, then they are written and read back. The board forgets them when it is switched off.",
+          axis={"type": "string", "enum": ["x", "y"]}, kp=_NUMBER, ki=_NUMBER, kd=_NUMBER),
+    _tool("save_nozzle_servo", "Propose a calibration for one nozzle servo. The operator allows it, then the board keeps it. Servo angle = center + sign * ratio * angle of the mount; "
+          "low and high are limits that the servo never passes. Read the present one first and give all values.",
+          servo={"type": "string", "enum": ["j6", "j7"]}, center=_NUMBER, ratio=_NUMBER, sign={"type": "integer", "enum": [-1, 1]}, low=_NUMBER, high=_NUMBER),
+    _tool("set_zero", "Set the altitude to zero here and let the gyro settle. The rocket has to stand still for two seconds."),
+    _tool("stow_parachute", "Move the parachute servo back to where it holds the parachute."),
+    _tool("list_flights", "The recordings and SD logs on this computer, newest first, with duration, highest altitude, phases and damage that was found."),
+    _tool("read_flight", "Figures of one flight for each of its phases: times, altitude, climb rate, tilt, spin rate, acceleration and how much the nozzle moved.",
+          id={"type": "string", "description": "From list_flights"}),
+    _tool("list_card", "List the logs on the SD card of the board."),
+    _tool("download_log", "Download a log from the SD card and check it. Then it is in list_flights.", index={"type": "integer", "description": "From list_card"}),
+    _tool("disarm", "Disarm the board now. Always allowed. Use it at once when the operator wants the rocket safe."),
+    _tool("propose_arming", "Ask the operator to arm the board. They have to type a word. Only when they have asked for it in this conversation."),
+    _tool("propose_parachute_test", "Ask the operator to test the parachute servo: it releases for three seconds. They have to type a word. Only when they have asked for it in this conversation."),
 ]
 
 
-class MainThreadBridge(QObject):
-    """Runs callables on the Qt main thread from the worker thread."""
-
-    _run = Signal(object)
-
-    def __init__(self) -> None:
-        super().__init__()
-        self._run.connect(self._execute)  # queued: bridge lives on main thread
-
-    @Slot(object)
-    def _execute(self, job) -> None:
-        fn, box, event = job
-        try:
-            box["result"] = fn()
-        except Exception as e:  # surfaced as a tool error, never crashes the UI
-            box["error"] = str(e)
-        event.set()
-
-    def call(self, fn, timeout: float = 90.0):
-        box: dict = {}
-        event = threading.Event()
-        self._run.emit((fn, box, event))
-        if not event.wait(timeout):
-            raise TimeoutError("main thread did not respond (UI busy?)")
-        if "error" in box:
-            raise RuntimeError(box["error"])
-        return box.get("result")
+class ToolFailed(Exception):
+    """What the model is told instead of a result."""
 
 
-class ToolExecutor:
-    """Executes tool calls; constructed on the main thread, called from worker."""
+class Toolbox:
+    def __init__(self, station: Station, ask: Ask, stopped: Callable[[], bool]) -> None:
+        self.station, self.ask, self.stopped = station, ask, stopped
 
-    def __init__(self, win, context: AssistantContext, bridge: MainThreadBridge) -> None:
-        self._win = win
-        self._ctx = context
-        self._bridge = bridge
+    def run(self, name: str, args: dict | None) -> str:
+        wanted = next((tool["input_schema"]["required"] for tool in TOOLS if tool["name"] == name), None)
+        if wanted is None:
+            raise ToolFailed(f"There is no tool {name}.")
+        if args is None or set(args) != set(wanted):
+            raise ToolFailed(f"The input has to be an object with {', '.join(wanted) or 'nothing in it'}.")
+        return getattr(self, f"_{name}")(**args)
 
-    # -- helpers -------------------------------------------------------------
+    def _command(self, name: str, **args: Any) -> str:
+        result = self.station.command(name, args)
+        if not result["ok"]:
+            raise ToolFailed(result["message"])
+        return result["message"]
 
-    def _commander(self):
-        cmd = self._win.commander
-        if cmd is None:
-            raise RuntimeError("not connected - connect to the vehicle first")
-        return cmd
+    def _allowed(self, command: str, title: str, detail: str, word: str | None = None) -> None:
+        """Ask the operator, unless the station would refuse anyway."""
+        def refusal() -> str | None:
+            with self.station.changed:
+                return refusals(self.station)[command]
 
-    def _send_and_wait_ack(self, send_fn, cmd_type: int, timeout: float = 2.5) -> str:
-        t0 = time.monotonic()
-        self._bridge.call(send_fn)
-        deadline = t0 + timeout
-        while time.monotonic() < deadline:
-            for a in self._ctx.recent_acks(since=t0):
-                if a.cmd == cmd_type:
-                    status = ACK_STATUS.get(a.status, str(a.status))
-                    rtt = (a.t - t0) * 1000.0
-                    return f"ack: {status} (rtt {rtt:.0f} ms)"
-            time.sleep(0.02)
-        return "no ack received within timeout (link down, or command lost)"
+        if why := refusal() or self.ask(title, detail, word, refusal):
+            raise ToolFailed(why)
 
-    # -- dispatch -------------------------------------------------------------
+    # --- looking ----------------------------------------------------------------------------------------------------------
 
-    def execute(self, name: str, inp: dict) -> str:
-        fn = getattr(self, f"_t_{name}", None)
-        if fn is None:
-            return f"error: unknown tool {name}"
-        return fn(**inp)
+    def _look(self, part: str) -> str:
+        if part not in _PARTS:
+            raise ToolFailed(f"The parts are {', '.join(_PARTS)}.")
+        view = self.station.view()
+        refused = {name: why for name, why in view["can"].items() if why}
+        return _json({"status": view["link"]["status"], "source": view["link"]["source"], part: view[part], "refused_now": refused})
 
-    # -- read tools ------------------------------------------------------------
+    def _read_log(self, count: int) -> str:
+        rows = self.station.events_since(0)[-max(1, min(int(count), 100)):]
+        return "\n".join(f"{row['at'][11:19]} {row['kind']}: {row['text']}{' | ' + row['detail'] if row['detail'] else ''}" for row in rows) or "Nothing has happened yet."
 
-    def _t_get_telemetry(self) -> str:
-        return self._ctx.telemetry_text()
-
-    def _t_get_link_status(self) -> str:
-        return self._ctx.link_text()
-
-    # -- command tools -----------------------------------------------------------
-
-    def _t_ping(self) -> str:
-        c = self._commander()
-        return self._send_and_wait_ack(c.ping, int(m.MsgType.CMD_PING))
-
-    def _t_disarm(self) -> str:
-        c = self._commander()
-        return self._send_and_wait_ack(c.disarm, int(m.MsgType.CMD_DISARM))
-
-    def _t_alt_zero(self) -> str:
-        c = self._commander()
-        return self._send_and_wait_ack(c.alt_zero, int(m.MsgType.CMD_ALT_ZERO))
-
-    def _t_set_telemetry_rate(self, hz: int) -> str:
-        if not 1 <= hz <= 50:
-            return "error: hz must be 1-50"
-        c = self._commander()
-        return self._send_and_wait_ack(lambda: c.telem_rate(hz), int(m.MsgType.CMD_TELEM_RATE))
-
-    def _t_gimbal_jog(self, x_deg: float, y_deg: float) -> str:
-        c = self._commander()
-        x, y = int(round(x_deg * 100)), int(round(y_deg * 100))
-        x = max(-500, min(500, x))
-        y = max(-500, min(500, y))
-        return self._send_and_wait_ack(lambda: c.gimbal_jog(x, y),
-                                       int(m.MsgType.CMD_GIMBAL_JOG))
-
-    def _t_servo_test(self, servo: int, angle_deg: float) -> str:
-        c = self._commander()
-        cdeg = int(round(angle_deg * 100))
-        return self._send_and_wait_ack(lambda: c.servo_test(servo, cdeg),
-                                       int(m.MsgType.CMD_SERVO_TEST))
-
-    def _t_set_pid_gains(self, axis: int, kp: float, ki: float, kd: float) -> str:
-        c = self._commander()
-        r = self._send_and_wait_ack(lambda: c.pid_set(axis, kp, ki, kd),
-                                    int(m.MsgType.CMD_PID_SET))
-        readback = self._t_get_pid_gains(axis)
-        return f"set {r}; {readback}"
-
-    def _t_get_pid_gains(self, axis: int) -> str:
-        c = self._commander()
-        result: dict = {}
-        got = threading.Event()
-
-        def on_gains(g):
-            if g.axis == axis:
-                result["g"] = g
-                got.set()
-
-        self._bridge.call(lambda: self._win.bus.pid_gains.connect(on_gains))
-        try:
-            self._bridge.call(lambda: c.pid_get(axis))
-            if got.wait(2.5) and "g" in result:
-                g = result["g"]
-                return f"axis {axis}: kp={g.kp:.4f} ki={g.ki:.4f} kd={g.kd:.4f}"
-            return "no PID_GAINS reply within timeout"
-        finally:
-            self._bridge.call(lambda: self._win.bus.pid_gains.disconnect(on_gains))
-
-    def _t_run_self_test(self, test_id: int) -> str:
-        c = self._commander()
-        t0 = time.monotonic()
-        ack = self._send_and_wait_ack(lambda: c.test_run(test_id),
-                                      int(m.MsgType.CMD_TEST_RUN))
-        if "OK" not in ack:
-            return f"test not started - {ack}"
-        deadline = t0 + 12.0  # gimbal sweep takes ~4 s; leave margin
-        while time.monotonic() < deadline:
-            finals = [t for t in self._ctx.recent_tests(since=t0)
-                      if t.test_id == test_id and t.verdict != 3]
-            if finals:
-                t = finals[-1]
-                return f"test {test_id}: {VERDICT.get(t.verdict, t.verdict)} - {t.detail}"
-            time.sleep(0.05)
-        return f"test {test_id} started but no final verdict within 12 s"
-
-    def _t_list_sd_logs(self) -> str:
-        c = self._commander()
-        ack = self._send_and_wait_ack(c.log_list, int(m.MsgType.CMD_LOG_LIST), timeout=3.0)
-        time.sleep(0.3)  # let LOG_INFO frames land
-        return f"{ack}\n{self._ctx.log_files_text()}"
-
-    def _t_run_all_safe_tests(self) -> str:
-        lines = ["Safe test sweep (ids 0-7, no actuators):"]
-        passed = failed = 0
-        for tid in sorted(SAFE_TEST_NAMES):
-            res = self._t_run_self_test(tid)
-            if ": PASS" in res:
-                passed += 1
-            elif ": SKIP" not in res:
-                failed += 1
-            lines.append(f"  [{tid}] {SAFE_TEST_NAMES[tid]:<14} {res}")
-        lines.append(f"verdict: {passed} passed, {failed} failed/no-verdict, "
-                     f"{len(SAFE_TEST_NAMES) - passed - failed} skipped")
-        return "\n".join(lines)
-
-    def _t_get_recent_errors(self) -> str:
-        lines = [f"link: {self._ctx.link_text()}"]
-        bad = [a for a in self._ctx.recent_acks(since=time.monotonic() - 600)
-               if a.status != 0]
-        if bad:
-            lines.append("non-OK acks in the last 10 min:")
-            now = time.monotonic()
-            for a in bad[-15:]:
-                lines.append(f"  {now - a.t:5.0f}s ago  cmd 0x{a.cmd:02X} -> "
-                             f"{ACK_STATUS.get(a.status, a.status)}")
-        else:
-            lines.append("no NACKs in the last 10 minutes")
-        return "\n".join(lines)
-
-    def _t_start_recording(self) -> str:
-        from ember_gs.core.recorder import default_recording_path
-
-        def job():
-            panel = self._win.tools_panel
-            rec = panel.recorder
-            if rec.active:
-                return f"already recording to {rec.path}"
-            path = default_recording_path().resolve()
-            rec.start(path)
-            panel.record_btn.blockSignals(True)
-            panel.record_btn.setChecked(True)
-            panel.record_btn.blockSignals(False)
-            panel.record_btn.setText("Stop recording")
-            panel.record_chip.show()
-            panel.record_lbl.setText(str(path))
-            connected = self._win.link is not None
-            note = "" if connected else " (note: not connected — no frames will land)"
-            return f"recording started: {path}{note}"
-
-        return self._bridge.call(job)
-
-    def _t_stop_recording(self) -> str:
-        def job():
-            panel = self._win.tools_panel
-            rec = panel.recorder
-            if not rec.active:
-                return "not recording"
-            path, frames = rec.path, rec.frames_written
-            rec.stop()
-            panel.record_btn.blockSignals(True)
-            panel.record_btn.setChecked(False)
-            panel.record_btn.blockSignals(False)
-            panel.record_btn.setText("Record telemetry")
-            panel.record_chip.hide()
-            panel.record_lbl.setText(f"stopped · {frames} frames")
-            return f"recording stopped: {path} ({frames} frames)"
-
-        return self._bridge.call(job)
-
-    def _t_download_log(self, index: int) -> str:
-        from ember_gs.core.log_store import LogStore
-
-        c = self._commander()
-        store = LogStore()
-        info = self._ctx.log_info_for(index)
-        if info is not None:
-            store.on_log_info(info)
-        dl = store.start_download(index)
-        done = threading.Event()
-
-        def on_chunk(chunk):
-            store.on_log_chunk(chunk)
-
-        def on_end(end):
-            store.on_log_end(end)
-            if end.index == index:
-                done.set()
-
-        self._bridge.call(lambda: (self._win.bus.log_chunk.connect(on_chunk),
-                                   self._win.bus.log_end.connect(on_end)))
-        try:
-            self._bridge.call(lambda: c.log_read(index))
-            if not done.wait(180.0):
-                got = dl.bytes_received
-                return (f"log {index}: no LOG_END within 180 s "
-                        f"({got} bytes received) — USB link only, and large logs "
-                        "can be slow; check list_sd_logs output")
-        finally:
-            self._bridge.call(lambda: (self._win.bus.log_chunk.disconnect(on_chunk),
-                                       self._win.bus.log_end.disconnect(on_end)))
-
-        if dl.gaps:
-            return (f"log {index}: download INCOMPLETE — missing chunks "
-                    f"{dl.gaps[:10]} ({dl.bytes_received} bytes received)")
-        data = dl.assemble()
-        crc = "OK" if dl.crc_ok else "MISMATCH"
-        try:
-            recs = dl.decode()
-        except Exception:
-            recs = None
-        if recs is None or len(recs) == 0:
-            return f"log {index}: {len(data)} bytes, CRC {crc}; no records decoded"
-
-        import numpy as np
-        dur = float(recs["t_us"][-1] - recs["t_us"][0]) / 1e6
-        max_alt = float(recs["alt_cm"].max()) / 100.0
-        accel = recs["raw_accel"].astype(np.float64) * 0.488e-3
-        max_acc = float(np.sqrt((accel ** 2).sum(axis=1)).max())
-        gyro = recs["raw_gyro"].astype(np.float64) * 0.061
-        max_gyro = float(np.sqrt((gyro ** 2).sum(axis=1)).max())
-        state_names = []
-        for sid in sorted(set(int(v) for v in recs["state"])):
-            state_names.append(m.FlightState(sid).name if sid < 8 else str(sid))
-        return (f"log {index}: {len(data)} bytes, CRC {crc}\n"
-                f"  records: {len(recs)}  duration: {dur:.1f} s\n"
-                f"  max altitude: {max_alt:.1f} m  max |accel|: {max_acc:.2f} g  "
-                f"max gyro: {max_gyro:.0f} dps\n"
-                f"  states seen: {', '.join(state_names)}")
-
-    def _t_get_app_status(self) -> str:
-        def job():
-            win = self._win
-            conn = win._status_conn.text()
-            recorder = win.tools_panel.recorder
-            rec = (f"recording to {recorder.path} ({recorder.frames_written} frames)"
-                   if recorder.active else "not recording")
-            visible = [k for k, d in win.charts._docks.items() if d.isVisible()]
-            hidden = [k for k in win.charts._docks if k not in visible]
-            verr = win.link.parser.version_errors if win.link is not None else 0
-            return conn, rec, visible, hidden, verr
-
-        conn, rec, visible, hidden, verr = self._bridge.call(job)
-        armed = self._ctx.armed()
-        armed_txt = "unknown (no telemetry)" if armed is None else \
-            ("ARMED" if armed else "disarmed")
-        return (f"connection: {conn}\n"
-                f"vehicle: {armed_txt}\n"
-                f"recording: {rec}\n"
-                f"charts visible: {', '.join(visible) or 'none'}"
-                + (f"  hidden: {', '.join(hidden)}" if hidden else "") + "\n"
-                f"protocol version errors: {verr}")
-
-    def _t_set_chart_visibility(self, chart: str, visible: bool) -> str:
-        def job():
-            docks = self._win.charts._docks
-            if chart not in docks:
-                return f"error: unknown chart {chart!r} (have {sorted(docks)})"
-            docks[chart].setVisible(visible)
-            return f"chart {chart!r} is now {'visible' if visible else 'hidden'}"
-
-        return self._bridge.call(job)
-
-    def _t_watch_telemetry(self, field: str, seconds: int) -> str:
-        if not 1 <= seconds <= 30:
-            return "error: seconds must be 1-30"
-        if field not in self._ctx.SAMPLE_FIELDS:
-            return f"error: field must be one of {self._ctx.SAMPLE_FIELDS}"
-        values: list[float] = []
+    def _watch(self, value: str, seconds: int) -> str:
+        if value not in _WATCHED:
+            raise ToolFailed(f"The values are {', '.join(_WATCHED)}.")
+        station, seconds = self.station, max(1, min(int(seconds), 30))
+        if not station.live:
+            raise ToolFailed("Nothing arrives from the board.")
         deadline = time.monotonic() + seconds
-        while time.monotonic() < deadline:
-            v = self._ctx.sample(field)
-            if v is not None:
-                values.append(v)
-            time.sleep(0.5)
-        if not values:
-            return f"no {field} samples — link down or telemetry missing"
-        lo, hi, mean = summarize_samples(values)
-        return (f"{field} over {seconds} s ({len(values)} samples @ ~2 Hz): "
-                f"min={lo:.3f} max={hi:.3f} mean={mean:.3f} "
-                f"first={values[0]:.3f} last={values[-1]:.3f} "
-                f"drift={values[-1] - values[0]:+.3f}")
+        while time.monotonic() < deadline and not self.stopped():
+            time.sleep(0.1)
+        with station.changed:
+            rows = (station.board.slow if value == "battery" else station.board.fast).last(seconds)
+        y = np.linalg.norm([rows[f"{value}_{axis}"] for axis in "xyz"], axis=0) if value in ("gyro", "accel") else rows[value]
+        y = y[np.isfinite(y)]
+        if not len(y):
+            raise ToolFailed("Nothing arrived in that time.")
+        return (f"{value} over {seconds} s in {_WATCHED[value]}, {len(y)} samples: lowest {y.min():.3f}, highest {y.max():.3f}, mean {y.mean():.3f}, "
+                f"standard deviation {y.std():.3f}, first {y[0]:.3f}, last {y[-1]:.3f}")
 
-    # -- human-gated tools -------------------------------------------------------
+    # --- doing ------------------------------------------------------------------------------------------------------------
 
-    def _t_request_arm(self) -> str:
-        confirmed = self._bridge.call(lambda: self._win.confirm_and_arm(), timeout=120.0)
-        if not confirmed:
-            return "operator DECLINED the arm confirmation - vehicle remains disarmed"
-        t0 = time.monotonic() - 0.5
-        deadline = time.monotonic() + 2.5
-        while time.monotonic() < deadline:
-            for a in self._ctx.recent_acks(since=t0):
-                if a.cmd == int(m.MsgType.CMD_ARM):
-                    return f"operator confirmed; ARM ack: {ACK_STATUS.get(a.status, a.status)}"
-            time.sleep(0.02)
-        return "operator confirmed and ARM was sent, but no ack yet"
+    def _run_tests(self, ids: list[int]) -> str:
+        self._command("run_tests", ids=ids)
+        tests = self.station.tests
+        while not self.stopped():
+            with self.station.changed:
+                view = tests.view()
+            if view["running"] is None and not view["queue"]:
+                return "\n".join(f"{test['title']}: {test['verdict']} {test['detail']}{'. ' + test['help'] if test['verdict'] == 'fail' else ''}" for test in view["list"] if test["id"] in ids)
+            time.sleep(0.1)
+        return "Stopped."
 
-    def _t_request_deploy_test(self) -> str:
-        confirmed = self._bridge.call(lambda: self._win.confirm_and_deploy_test(),
-                                      timeout=120.0)
-        if not confirmed:
-            return "operator DECLINED the deploy confirmation - no deploy commanded"
-        t0 = time.monotonic() - 0.5
-        deadline = time.monotonic() + 2.5
-        while time.monotonic() < deadline:
-            for a in self._ctx.recent_acks(since=t0):
-                if a.cmd == int(m.MsgType.CMD_DEPLOY_TEST):
-                    return f"operator confirmed; DEPLOY_TEST ack: {ACK_STATUS.get(a.status, a.status)}"
-            time.sleep(0.02)
-        return "operator confirmed and DEPLOY_TEST was sent, but no ack yet"
+    def _move_nozzle(self, x: float, y: float) -> str:
+        return self._command("jog", x=x, y=y)
+
+    def _hold_servo(self, servo: str, angle: float) -> str:
+        if servo not in ("j6", "j7"):       # the parachute is only for the operator
+            raise ToolFailed("Only j6 and j7.")
+        return self._command("servo_hold", servo=servo, angle=angle)
+
+    def _write_gains(self, axis: str, kp: float, ki: float, kd: float) -> str:
+        now = self.station.view()["gains"][axis] or {}
+        self._allowed("write_gains", f"Write gains for {axis.upper()}?", "\n".join(f"{name}: {now.get(name, '?')} → {value:g}" for name, value in (("kp", kp), ("ki", ki), ("kd", kd))))
+        return self._command("write_gains", **{axis: {"kp": kp, "ki": ki, "kd": kd}})
+
+    def _save_nozzle_servo(self, servo: str, center: float, ratio: float, sign: int, low: float, high: float) -> str:
+        now = self.station.view()["servos"][servo]
+        new = {"center": center, "ratio": ratio, "sign": sign, "low": low, "high": high}
+        self._allowed("save_servo", f"Save a calibration for {servo.upper()}?", "\n".join(f"{name}: {now[name]:g} → {value:g}" for name, value in new.items() if now[name] != value) or "Nothing changes.")
+        return self._command("save_servo", servo=servo, **new)
+
+    def _set_zero(self) -> str:
+        return self._command("zero")
+
+    def _stow_parachute(self) -> str:
+        return self._command("chute_stow")
+
+    def _disarm(self) -> str:
+        return self._command("disarm")
+
+    def _propose_arming(self) -> str:
+        checks = [check for check in self.station.view()["checks"]["auto"] if check["status"] in ("fail", "warn")]
+        found = "\n".join(f"{check['title']}: {check['detail'] or check['value']}" for check in checks) or "Every automatic check is in order."
+        self._allowed("arm", "Arm the rocket?", "Armed, the board waits for the launch. From then on it steers, and releases the parachute at the top by itself.\n\n" + found, "ARM")
+        return self._command("arm", confirm="ARM")
+
+    def _propose_parachute_test(self) -> str:
+        self._allowed("deploy_test", "Test the parachute servo?", "It releases the parachute and goes back after three seconds. Keep hands and face away.", "DEPLOY")
+        return self._command("deploy_test", confirm="DEPLOY")
+
+    # --- flights ------------------------------------------------------------------------------------------------------------
+
+    def _list_flights(self) -> str:
+        flights = self.station.library.list(busy=self.station.recorder.path if self.station.recorder else None)
+        return _json([{key: value for key, value in flight.items() if key != "size"} for flight in flights[:40]])
+
+    def _read_flight(self, id: str) -> str:
+        try:
+            info, columns = self.station.library.info(id), self.station.library.load(id).columns
+        except KeyError:
+            raise ToolFailed("There is no such flight.") from None
+        except ValueError as e:
+            raise ToolFailed(str(e)) from None
+        starts = info["phases"][:20]
+        out = {"name": info["name"], "simulated": info["simulated"], "problems": info["problems"], "notes": info["notes"], "phases": []}
+        t = columns["t"]
+        for k, phase in enumerate(starts):
+            end = starts[k + 1]["t"] if k + 1 < len(starts) else t[-1] + 1
+            rows = {name: values[(t >= phase["t"]) & (t < end) & np.isfinite(columns["phase"])] for name, values in columns.items()}
+            if len(rows["t"]):
+                out["phases"].append({"phase": phase["phase"], "from_s": phase["t"], "seconds": round(float(rows["t"][-1] - rows["t"][0]), 2),
+                                      **{name: _spread(values) for name, values in (
+                                          ("altitude_m", rows["altitude"]), ("climb_mps", rows["climb"]), ("tilt_deg", rows["tilt"]), ("spin_rate_dps", rows["gyro_z"]),
+                                          ("accel_z_g", rows["accel_z"]), ("nozzle_x_deg", rows["gimbal_x"]), ("nozzle_y_deg", rows["gimbal_y"]))}})
+        return _json(out)
+
+    def _list_card(self) -> str:
+        self._command("sd_list")
+        return _json(self.station.view()["sd"]["files"])
+
+    def _download_log(self, index: int) -> str:
+        said = self._command("sd_download", index=index)
+        while not self.stopped():
+            sd = self.station.view()["sd"]
+            if sd["transfer"] is None:
+                if sd["error"]:
+                    raise ToolFailed(sd["error"])
+                flight = next((file["flight"] for file in sd["files"] or [] if file["index"] == index), None)
+                return f"Downloaded and checked. Its id is {flight}." if flight else said
+            time.sleep(0.2)
+        return "It goes on downloading."
+
+
+def _spread(values: np.ndarray) -> dict | None:
+    values = values[np.isfinite(values)]
+    return {"first": round(float(values[0]), 2), "last": round(float(values[-1]), 2), "low": round(float(values.min()), 2), "high": round(float(values.max()), 2)} if len(values) else None
+
+
+def _json(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=str)

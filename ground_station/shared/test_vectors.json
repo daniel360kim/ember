@@ -1,24 +1,24 @@
 {
   "_comment": "Golden protocol frames shared by firmware native tests (test/test_protocol/test_main.cpp) and ground station pytest. Hex = full frame bytes. Keep in sync with include/protocol.h.",
-  "protocol_version": 1,
+  "protocol_version": 2,
   "vectors": [
     {
       "name": "ping",
       "type": 32,
       "fields": {},
-      "hex": "eb900020015bda"
+      "hex": "eb9000200238ea"
     },
     {
       "name": "arm",
       "type": 33,
       "fields": { "magic": 1095912737 },
-      "hex": "eb90042101214d5241cfc4"
+      "hex": "eb90042102214d52411d2a"
     },
     {
       "name": "ack_ping_ok",
       "type": 64,
       "fields": { "cmd": 32, "status": 0 },
-      "hex": "eb900240012000c50a"
+      "hex": "eb9002400220009553"
     },
     {
       "name": "telem_fast",
@@ -33,19 +33,79 @@
         "state": 2,
         "flags": 5
       },
-      "hex": "eb9018100140e20100e80330f8b80b640038ff2c016aff1301d2040205cc82"
+      "hex": "eb9018100240e20100e80330f8b80b640038ff2c016aff1301d2040205104c"
     },
     {
       "name": "telem_imu",
       "type": 18,
       "fields": { "t_ms": 55555, "accel": [120, -80, 20100] },
-      "hex": "eb900a120103d900007800b0ff844edf88"
+      "hex": "eb900a120203d900007800b0ff844e25f0"
     },
     {
       "name": "pid_set",
       "type": 37,
       "fields": { "axis": 0, "kp": 4.0, "ki": 0.5, "kd": 1.25 },
-      "hex": "eb900d250100000080400000003f0000a03f7a88"
+      "hex": "eb900d250200000080400000003f0000a03fd905"
+    },
+    {
+      "name": "cal_get",
+      "type": 47,
+      "fields": { "servo": 2 },
+      "hex": "eb90012f0202a31e"
+    },
+    {
+      "name": "servo_raw",
+      "type": 49,
+      "fields": { "servo": 0, "angle_cdeg": 17950 },
+      "hex": "eb90033102001e465983"
+    },
+    {
+      "name": "telem_servo",
+      "type": 19,
+      "fields": { "t_ms": 123456, "angle_cdeg": [3000, 17995, 1], "held": 5 },
+      "hex": "eb900b130240e20100b80b4b460100057abf"
+    },
+    {
+      "name": "cal_set_j6",
+      "type": 48,
+      "fields": { "servo": 1, "a": 92.5, "b": 5.25, "c": -1.0, "low_cdeg": 3050, "high_cdeg": 14975 },
+      "hex": "eb90113002010000b9420000a840000080bfea0b7f3ac690"
+    },
+    {
+      "name": "cal_data_deploy_stored",
+      "type": 74,
+      "fields": { "servo": 0, "flags": 1, "a": 30.0, "b": 150.0, "c": 0.0, "low_cdeg": 0, "high_cdeg": 18000 },
+      "hex": "eb90124a0200010000f041000016430000000000005046d55e"
+    },
+    {
+      "name": "ack_cal_set_storage_failed",
+      "type": 64,
+      "fields": { "cmd": 48, "status": 7 },
+      "hex": "eb9002400230070120"
+    },
+    {
+      "name": "mount_get",
+      "type": 50,
+      "fields": {},
+      "hex": "eb90003202298f"
+    },
+    {
+      "name": "mount_set_polar",
+      "type": 51,
+      "fields": { "kind": 1, "limit_deg": 8.0, "turn_dps": 400.0 },
+      "hex": "eb9009330201000000410000c8435372"
+    },
+    {
+      "name": "mount_data_polar_stored",
+      "type": 75,
+      "fields": { "kind": 1, "flags": 1, "limit_deg": 7.5, "turn_dps": 612.5 },
+      "hex": "eb900a4b0201010000f040002019448bf9"
+    },
+    {
+      "name": "ack_mount_set_storage_failed",
+      "type": 64,
+      "fields": { "cmd": 51, "status": 7 },
+      "hex": "eb9002400233075275"
     }
   ]
 }

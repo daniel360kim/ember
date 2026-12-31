@@ -1,0 +1,489 @@
+/* --- page --------------------------------------------------------------------------- */
+
+.page {
+  container-type: inline-size;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  height: 100%;
+}
+
+.columns {
+  grid-template: minmax(0, 1fr) / minmax(0, 1.3fr) minmax(0, 1fr) 328px;
+}
+
+/* Stands for its two children, so that they are columns like the list. */
+.station {
+  display: contents;
+}
+
+.tests {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
+}
+
+.side {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+
+/* Too narrow for three columns: the tests go below the checks, and the list and arming stay in sight. */
+@container (max-width: 1060px) {
+  .columns {
+    grid-template-columns: minmax(0, 1fr) 312px;
+  }
+
+  .station {
+    display: block;
+    overflow-y: auto;
+  }
+
+  .tests {
+    border-top: 1px solid var(--border-soft);
+  }
+}
+
+.reason {
+  padding: var(--s2) var(--s4) 0;
+  color: var(--text-dim);
+}
+
+/* --- summary -------------------------------------------------------------------------- */
+
+.summary {
+  --tone: var(--text-dim);
+  display: flex;
+  align-items: center;
+  gap: var(--s4);
+  min-height: 76px;
+  padding: 10px var(--s4);
+  border-bottom: 1px solid var(--border-soft);
+  background: var(--surface);
+  box-shadow: inset 3px 0 var(--tone);
+}
+
+.page [data-tone="ok"] {
+  --tone: var(--ok);
+}
+
+.page [data-tone="warn"] {
+  --tone: var(--warn);
+}
+
+.page [data-tone="danger"] {
+  --tone: var(--danger);
+}
+
+.page [data-tone="accent"] {
+  --tone: var(--accent);
+}
+
+.page [data-tone="ember"] {
+  --tone: var(--ember);
+}
+
+.page [data-tone="neutral"] {
+  --tone: var(--text-dim);
+}
+
+.summary > svg {
+  flex: none;
+  color: var(--tone);
+}
+
+.verdict {
+  flex: 1;
+  min-width: 0;
+}
+
+.verdict h2 {
+  color: var(--tone);
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  line-height: 1.25;
+}
+
+.verdict p {
+  max-width: 88ch;
+  font-size: var(--fs-md);
+  line-height: 1.45;
+}
+
+.counts {
+  display: flex;
+  flex: none;
+}
+
+.counts > div {
+  min-width: 92px;
+  padding: 0 var(--s3);
+  border-left: 1px solid var(--border);
+}
+
+.counts dd {
+  font-size: 22px;
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+.counts [data-tone] dd {
+  color: var(--tone);
+}
+
+.counts small {
+  color: var(--text-dim);
+  font-size: var(--fs-lg);
+}
+
+.fault {
+  align-items: flex-start;
+  padding: var(--s4);
+}
+
+.fault h2 {
+  font-size: var(--fs-2xl);
+}
+
+.fault p {
+  max-width: 78ch;
+  margin-top: 4px;
+  font-size: var(--fs-lg);
+}
+
+.sensors {
+  display: grid;
+  flex: none;
+  gap: 10px;
+  justify-items: start;
+  padding-left: var(--s4);
+  border-left: 1px solid var(--border);
+}
+
+.sensors li {
+  display: grid;
+  grid-template-columns: 104px 118px minmax(0, max-content);
+  gap: var(--s2);
+  align-items: baseline;
+}
+
+.sensors li + li {
+  margin-top: 4px;
+}
+
+.sensors strong {
+  color: var(--tone);
+  font-weight: 600;
+}
+
+.sensors :global(.num) {
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+}
+
+/* --- checks ----------------------------------------------------------------------------- */
+
+.checkHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s3);
+}
+
+.checkValue {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.attention li {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  gap: 2px 12px;
+  padding: 10px var(--s4) 11px;
+  border-bottom: 1px solid var(--border-soft);
+  background: linear-gradient(90deg, color-mix(in srgb, var(--tone) 9%, transparent), transparent 70%);
+}
+
+.attention li > svg {
+  grid-row: 1 / 3;
+  margin-top: 1px;
+  color: var(--tone);
+}
+
+.attention .checkHead {
+  grid-column: 2 / -1;
+  font-size: var(--fs-lg);
+}
+
+.attention strong {
+  font-weight: 600;
+}
+
+.attention .checkValue {
+  color: var(--tone);
+  font-weight: 600;
+}
+
+.attention p {
+  grid-column: 2;
+  line-height: 1.45;
+}
+
+.attention .help {
+  align-self: end;
+  margin-top: 2px;
+}
+
+.groups {
+  columns: 2 250px;
+  column-gap: var(--s5);
+  padding: var(--s3) var(--s4) var(--s4);
+}
+
+.groups section {
+  padding-bottom: var(--s3);
+  break-inside: avoid;
+}
+
+.groups h3 {
+  padding-bottom: 4px;
+}
+
+.fine {
+  position: relative;
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr);
+  gap: 0 8px;
+  padding: 4px 0;
+}
+
+.fine > svg {
+  margin-top: 3px;
+  color: var(--tone);
+}
+
+.fine p {
+  grid-column: 2;
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+}
+
+.fine > :last-child:not(p, .checkHead) {
+  grid-column: 2;
+  justify-self: start;
+}
+
+.fine .help {
+  height: 22px;
+  margin-left: -9px;
+  color: var(--accent);
+}
+
+/* --- self tests ---------------------------------------------------------------------------- */
+
+.progress {
+  height: 4px;
+}
+
+.testGroup {
+  padding: 6px 0 0;
+}
+
+.testGroup h3 {
+  padding: 4px var(--s4) 2px;
+}
+
+.groupNote {
+  padding: 0 var(--s4) 4px;
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+}
+
+.test {
+  display: grid;
+  grid-template-columns: 9px minmax(0, 1fr) auto auto;
+  gap: 0 9px;
+  align-items: center;
+  padding: 4px var(--s2) 6px var(--s4);
+}
+
+.test[data-tone="danger"] {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--danger) 9%, transparent), transparent 70%);
+}
+
+.testDot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--tone);
+}
+
+.test[data-tone="neutral"] .testDot {
+  border: 1.5px solid var(--text-dim);
+  background: none;
+}
+
+.testDot[data-pulse] {
+  animation: pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.3;
+  }
+}
+
+.test strong {
+  font-weight: 500;
+}
+
+.testWord {
+  color: var(--tone);
+  font-weight: 500;
+}
+
+.test > p,
+.ask {
+  grid-column: 2 / -1;
+}
+
+.answer {
+  padding-right: var(--s2);
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.todo {
+  padding: 3px var(--s2) 0 0;
+  line-height: 1.45;
+}
+
+.ask {
+  display: grid;
+  gap: 8px;
+  margin: 6px var(--s2) 4px 0;
+  padding: 8px 10px;
+  border-left: 2px solid var(--tone);
+  background: var(--surface);
+  line-height: 1.45;
+}
+
+.ask strong {
+  color: var(--warn);
+}
+
+.ask > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+
+/* --- own list --------------------------------------------------------------------------------- */
+
+.item {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+  min-height: 40px;
+  padding: 7px var(--s4);
+  border-bottom: 1px solid var(--border-soft);
+  line-height: 1.35;
+  cursor: pointer;
+}
+
+.item:hover {
+  background: var(--hover);
+}
+
+.item input {
+  width: 18px;
+  height: 18px;
+}
+
+.item input:not(:checked, :hover) {
+  border-color: var(--text-dim);
+}
+
+.item[data-done] {
+  color: var(--text-dim);
+}
+
+.listNote,
+.problem {
+  padding: 10px var(--s4);
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+}
+
+.problem {
+  color: var(--danger);
+}
+
+.editor {
+  padding: var(--s3) 0 0;
+}
+
+.editor li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) repeat(3, var(--control-sm));
+  gap: 2px;
+  align-items: start;
+  padding: 3px var(--s2) 3px var(--s3);
+}
+
+/* As high as its text, so that all of it can be read. */
+.editor .line {
+  min-height: 0;
+  margin-right: 4px;
+  padding: 4px 8px;
+  field-sizing: content;
+  line-height: 1.4;
+  resize: none;
+}
+
+.editor .add {
+  grid-column: 2 / -1;
+}
+
+.editor footer {
+  display: flex;
+  gap: var(--s2);
+  padding: var(--s3) var(--s3) 0;
+}
+
+/* --- arming ------------------------------------------------------------------------------------- */
+
+.arm {
+  display: grid;
+  gap: 8px;
+  padding: var(--s3) var(--s4);
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.armButton,
+.armButton > span {
+  display: grid;
+}
+
+/* Not the buttons of the dialog, which is inside as well. */
+.armButton > button,
+.armButton > span > button {
+  height: 44px;
+  font-size: var(--fs-lg);
+}
+
+.arm p {
+  min-height: 2.9em;
+  color: var(--text-dim);
+  line-height: 1.45;
+}
+
+.arm p[data-refused] {
+  color: var(--text);
+}

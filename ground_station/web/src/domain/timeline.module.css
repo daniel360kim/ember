@@ -1,0 +1,94 @@
+.timeline {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: 3px;
+}
+
+.timeline li {
+  min-width: 0;
+}
+
+.timeline li > * {
+  display: grid;
+  grid-template-rows: 4px 24px 18px 16px;
+  align-items: end;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+
+.timeline button {
+  cursor: pointer;
+}
+
+.timeline button:hover .word {
+  text-decoration: underline;
+}
+
+.timeline span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bar {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--border);
+}
+
+.word {
+  color: var(--text-dim);
+  font-weight: 500;
+}
+
+.seconds {
+  font-size: var(--fs-sm);
+}
+
+.began {
+  color: var(--text-dim);
+  font-size: var(--fs-xs);
+}
+
+[data-state="past"] .bar {
+  background: color-mix(in srgb, var(--tone) 55%, var(--bg));
+}
+
+[data-state="past"] .word {
+  color: var(--text);
+}
+
+[data-state="now"] .bar {
+  background: var(--tone);
+}
+
+[data-state="now"] .word {
+  color: var(--tone);
+  font-size: var(--fs-lg);
+  font-weight: 600;
+}
+
+/* Where the playback of a recorded flight is. */
+[data-played] .bar {
+  background: var(--tone);
+  box-shadow: 0 0 0 1px var(--tone);
+}
+
+[data-played] .word {
+  color: var(--accent);
+}
+
+/* While nothing is heard, nobody knows whether it is still so. */
+:global(:is([data-stale="stale"], [data-stale="gone"])) [data-state="now"] > * {
+  opacity: 0.45;
+}
+
+[data-state="ahead"] .word,
+[data-state="skipped"] .word,
+[data-state="skipped"] .seconds {
+  color: var(--text-disabled);
+}

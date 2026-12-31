@@ -32,6 +32,9 @@ public:
     cfg_.ki = ki;
     cfg_.kd = kd;
   }
+  void SetOutLimit(float out_limit) {
+    cfg_.out_limit = out_limit;
+  }
   const Config& config() const {
     return cfg_;
   }

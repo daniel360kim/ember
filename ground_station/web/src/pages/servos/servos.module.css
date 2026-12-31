@@ -1,0 +1,294 @@
+.page {
+  container: servos / inline-size;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow-y: auto;
+}
+
+.top {
+  flex: none;
+}
+
+.situation {
+  color: var(--text);
+}
+
+/* The servos scroll, and the picture of the nozzle stays in view next to the last one. Only when the choice of the mount takes much of a low window, the page scrolls as well. */
+.columns {
+  flex: 1 0 470px;
+  grid-template: minmax(0, 1fr) / 384px minmax(0, 1fr);
+}
+
+.left {
+  display: flex;
+  flex-direction: column;
+}
+
+.picture {
+  flex: none;
+}
+
+.below {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.below > section {
+  border-top: 1px solid var(--border-soft);
+}
+
+.keys {
+  margin-right: var(--s2);
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
+/* --- the nozzle -------------------------------------------------------------------- */
+
+.nozzle {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  padding: 0 var(--s4) var(--s2);
+}
+
+.padRow {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  width: 100%;
+}
+
+.pad {
+  flex: 1;
+  max-width: 252px;
+}
+
+.places {
+  display: grid;
+  flex: none;
+  grid-template-columns: repeat(3, var(--control));
+  gap: 4px;
+}
+
+.fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--s3);
+  width: 100%;
+  margin-top: 6px;
+}
+
+.field {
+  width: 100%;
+}
+
+.outcome {
+  min-height: 17px;
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+  line-height: 17px;
+}
+
+/* --- the steering check -------------------------------------------------------------- */
+
+.steering {
+  display: grid;
+  gap: var(--s3);
+}
+
+.expected {
+  min-height: 4.4em;
+  padding: 7px 10px;
+  border-left: 2px solid var(--border-strong);
+  background: var(--surface);
+}
+
+.steering[data-on] .expected {
+  border-color: var(--accent);
+}
+
+.expected strong {
+  font-weight: 600;
+}
+
+.steering dl {
+  display: grid;
+  gap: 2px;
+}
+
+.steering dt {
+  font-weight: 500;
+}
+
+.steering dd {
+  color: var(--text-dim);
+}
+
+.steering dd + dt {
+  margin-top: var(--s2);
+}
+
+.reverse {
+  display: flex;
+  gap: var(--s2);
+  margin-top: 6px;
+}
+
+/* --- one servo ------------------------------------------------------------------------- */
+
+.card {
+  padding: var(--s3) var(--s4);
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.card[data-alarm] {
+  box-shadow: inset 3px 0 0 var(--danger);
+}
+
+.cardHead {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  min-height: var(--control-sm);
+  margin-bottom: 10px;
+}
+
+.connector {
+  padding: 0 6px;
+  border-radius: 3px;
+  background: var(--hover);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+
+.cardHead h3 {
+  flex: none;
+  font-size: var(--fs-lg);
+  font-weight: 600;
+}
+
+.about {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-dim);
+}
+
+.state,
+.calibrated {
+  flex: none;
+}
+
+.calibrated {
+  color: var(--text-dim);
+}
+
+.cardBody {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--s2) var(--s5);
+}
+
+.numbers {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  min-width: 0;
+}
+
+.hold,
+.unsaved {
+  margin-left: 8px;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.unsaved {
+  color: var(--warn);
+  font-weight: 600;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: 60px 96px minmax(0, 1fr);
+  align-items: center;
+  justify-items: start;
+  gap: var(--s2);
+}
+
+.row > :nth-child(2) {
+  width: 100%;
+}
+
+.row > :only-child,
+.row > [role="radiogroup"] {
+  width: auto;
+  grid-column: 2 / -1;
+}
+
+.row[data-edited] > :first-child {
+  color: var(--warn);
+}
+
+.row[data-edited] > :nth-child(2) > div {
+  border-color: var(--warn);
+}
+
+.help {
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+}
+
+.save {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+
+.save > :first-child {
+  min-width: 0;
+}
+
+.edit {
+  margin-left: auto;
+}
+
+.scaleRow {
+  grid-column: 1 / -1;
+}
+
+.chute {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  margin-top: 6px;
+}
+
+@container servos (max-width: 1080px) {
+  .keys {
+    display: none;
+  }
+}
+
+@container servos (max-width: 1000px) {
+  .columns {
+    flex: none;
+    grid-template: none;
+  }
+
+  .left {
+    flex-direction: row;
+  }
+
+  .picture {
+    width: 376px;
+  }
+
+  .below {
+    padding-top: var(--s3);
+    border-left: 1px solid var(--border-soft);
+  }
+}

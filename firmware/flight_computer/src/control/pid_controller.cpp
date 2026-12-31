@@ -34,14 +34,20 @@ GimbalCmd PidController::Update(const CtrlInput& in, float dt) {
   GimbalCmd cmd;
   cmd.x_deg = pid_x_.Update(0.0f, tilt_y_deg, dt);
   cmd.y_deg = pid_y_.Update(0.0f, tilt_x_deg, dt);
-  cmd.x_deg = std::clamp(cmd.x_deg, -kGimbalLimitDeg, kGimbalLimitDeg);
-  cmd.y_deg = std::clamp(cmd.y_deg, -kGimbalLimitDeg, kGimbalLimitDeg);
+  cmd.x_deg = std::clamp(cmd.x_deg, -limit_deg_, limit_deg_);
+  cmd.y_deg = std::clamp(cmd.y_deg, -limit_deg_, limit_deg_);
   return cmd;
 }
 
 void PidController::Reset() {
   pid_x_.Reset();
   pid_y_.Reset();
+}
+
+void PidController::SetLimit(float limit_deg) {
+  limit_deg_ = limit_deg;
+  pid_x_.SetOutLimit(limit_deg);
+  pid_y_.SetOutLimit(limit_deg);
 }
 
 void PidController::SetGains(int axis, float kp, float ki, float kd) {

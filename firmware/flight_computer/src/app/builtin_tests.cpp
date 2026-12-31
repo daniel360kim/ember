@@ -130,7 +130,7 @@ proto::AckStatus BuiltinTests::Start(uint8_t id, comms::Transport& t) {
     case kTestGimbalSweep:
       active_ = id;
       phase_ = 0;
-      phase_start_ms_ = millis();
+      phase_start_ms_ = last_step_ms_ = millis();
       SendResult(id, kRunning, "sweeping X then Y");
       return proto::AckStatus::kOk;
 
@@ -149,6 +149,11 @@ proto::AckStatus BuiltinTests::Start(uint8_t id, comms::Transport& t) {
       return proto::AckStatus::kOk;
   }
   return proto::AckStatus::kBadParam;
+}
+
+void BuiltinTests::StopGimbalSweep(const char* why) {
+  if (gimbal_sweeping())
+    Finish(kFail, why);
 }
 
 void BuiltinTests::Service() {
@@ -194,19 +199,30 @@ void BuiltinTests::Service() {
     }
 
     case kTestGimbalSweep: {
-      // 0-2 s: X sweeps 0 -> +5 -> -5 -> 0; 2-4 s: same on Y; slew-limited.
+      // 0-2 s: X sweeps 0 -> +limit -> -limit -> 0, then the same on Y, both
+      // slew-limited. A polar mount first needs the time to turn its plane from
+      // X to Y, which it does for a small deflection to that side.
+      if (now == last_step_ms_)
+        break;
+      const float dt = min(now - last_step_ms_, 5u) * 1e-3f;
+      last_step_ms_ = now;
+      const actuators::Mount& mount = d_.gimbal->mount();
+      const float turn_s = mount.kind == actuators::kMountPolar ? 90.0f / mount.turn_dps : 0.0f;
       const float t = in_phase * 1e-3f;
       const bool x_axis = t < 2.0f;
-      const float u = x_axis ? t : t - 2.0f;
-      float target = 0.0f;
-      if (u < 0.5f)
-        target = u * 10.0f;  // -> +5
+      const float u = x_axis ? t : t - 2.0f - turn_s;
+      float share = 0.0f;  // of the limit
+      if (u < 0.0f)
+        share = 0.5f / mount.limit_deg;
+      else if (u < 0.5f)
+        share = u * 2.0f;  // -> +1
       else if (u < 1.5f)
-        target = 5.0f - (u - 0.5f) * 10.0f;  // -> -5
+        share = 1.0f - (u - 0.5f) * 2.0f;  // -> -1
       else
-        target = -5.0f + (u - 1.5f) * 10.0f;  // -> 0
-      d_.gimbal->SetDeflection(x_axis ? target : 0.0f, x_axis ? 0.0f : target, 0.001f);
-      if (t >= 4.0f) {
+        share = -1.0f + (u - 1.5f) * 2.0f;  // -> 0
+      const float target = share * mount.limit_deg;
+      d_.gimbal->SetDeflection(x_axis ? target : 0.0f, x_axis ? 0.0f : target, dt);
+      if (!x_axis && u >= 2.0f) {
         d_.gimbal->Center();
         Finish(kPass, "sweep complete (verify!)");
       }

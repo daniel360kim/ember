@@ -62,6 +62,9 @@ public:
   bool busy() const {
     return active_ >= 0;
   }
+  bool gimbal_sweeping() const {
+    return active_ == kTestGimbalSweep;
+  }
   bool owns_indicators() const {
     return active_ == kTestBuzzer || active_ == kTestLedCycle;
   }
@@ -69,6 +72,10 @@ public:
   // Starts test `id`, replying on `t`. Returns an Ack status (kOk if the test
   // started or completed instantly; kBusy if one is already running).
   proto::AckStatus Start(uint8_t id, comms::Transport& t);
+
+  // Ends a gimbal sweep, if one is running, with verdict fail and `why`. The
+  // caller decides where the nozzle goes.
+  void StopGimbalSweep(const char* why);
 
   // Advance a phased test; call every loop() iteration.
   void Service();
@@ -83,6 +90,7 @@ private:
   uint8_t phase_ = 0;
   uint32_t phase_start_ms_ = 0;
   // Scratch for phased tests
+  uint32_t last_step_ms_ = 0;
   FsFile bench_file_;
   uint32_t bench_bytes_ = 0;
   uint32_t bench_start_us_ = 0;

@@ -1,0 +1,265 @@
+/* Drawings of what to look at. Orange is the nozzle as it has to be, dashed is where else it can be, violet is not a real one. */
+
+.drawing {
+  display: block;
+  width: 100%;
+  max-height: 100%;
+}
+
+.drawing text {
+  fill: var(--text);
+  font: 600 11px var(--sans);
+}
+
+.drawing .quiet {
+  fill: var(--text-dim);
+  font-weight: 400;
+}
+
+.drawing .strong {
+  fill: var(--accent);
+}
+
+.drawing .number {
+  font: 500 12px var(--mono);
+}
+
+/* --- rocket and mechanism ------------------------------------------------------- */
+
+.tube {
+  fill: none;
+  stroke: var(--text-dim);
+  stroke-width: 4;
+}
+
+.centerline {
+  stroke: var(--border-strong);
+  stroke-dasharray: 9 3 2 3;
+}
+
+.pivot,
+.hub {
+  fill: var(--bg);
+  stroke: var(--text);
+  stroke-width: 1.5;
+}
+
+.nozzle path,
+.horn path {
+  fill: none;
+  stroke-width: 1.5;
+}
+
+.goal path {
+  fill: var(--ember-dim);
+  stroke: var(--ember);
+}
+
+.ghost path {
+  stroke: var(--text-dim);
+  stroke-dasharray: 4 3;
+}
+
+.real path {
+  fill: color-mix(in srgb, var(--series-5) 14%, transparent);
+  stroke: var(--series-5);
+}
+
+.wrong path {
+  fill: var(--danger-dim);
+  stroke: var(--danger);
+}
+
+.nozzle .ownLine {
+  fill: none;
+  opacity: 0.7;
+  stroke-dasharray: 9 3 2 3;
+  stroke-width: 1;
+}
+
+.nozzle .jet {
+  opacity: 0.75;
+  stroke-dasharray: 5 4;
+  stroke-width: 2;
+}
+
+.careful {
+  fill: none;
+  stroke: var(--warn);
+  stroke-width: 1.5;
+}
+
+.phone {
+  fill: var(--card);
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+
+.dimension {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.2;
+}
+
+.point {
+  fill: var(--accent);
+}
+
+.rocket {
+  fill: var(--card);
+  stroke: var(--text-dim);
+  stroke-width: 1.5;
+}
+
+.divide {
+  stroke: var(--border-soft);
+}
+
+.drawing .good {
+  fill: var(--ok);
+}
+
+.drawing .bad {
+  fill: var(--danger);
+}
+
+.body {
+  fill: var(--card);
+  stroke: var(--text-dim);
+  stroke-width: 1.5;
+}
+
+.horn .hole {
+  fill: var(--bg);
+  stroke: var(--ember);
+}
+
+.shaft {
+  fill: var(--bg);
+  stroke: var(--text);
+  stroke-width: 1.2;
+}
+
+.teeth {
+  stroke: var(--text);
+  stroke-width: 1.2;
+}
+
+.rod {
+  fill: none;
+  stroke: var(--text);
+  stroke-width: 2.5;
+}
+
+.arrow {
+  fill: none;
+  stroke: var(--text);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.5;
+}
+
+.turnArrow {
+  fill: none;
+  stroke: var(--accent);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.5;
+}
+
+.nozzleEnd {
+  fill: var(--ember-dim);
+  stroke: var(--ember);
+  stroke-width: 1.5;
+}
+
+/* --- from the nose ---------------------------------------------------------------- */
+
+.round {
+  fill: var(--surface);
+  stroke: var(--text-dim);
+  stroke-width: 2.5;
+}
+
+.marks {
+  stroke: var(--text);
+  stroke-width: 4;
+}
+
+.plane path {
+  fill: none;
+  stroke-width: 2;
+}
+
+.plane circle {
+  fill: var(--surface);
+  stroke-width: 1.5;
+}
+
+.plane.goal circle {
+  fill: var(--ember-dim);
+  stroke: var(--ember);
+}
+
+.plane.ghost circle {
+  stroke: var(--text-dim);
+  stroke-dasharray: 4 3;
+}
+
+.plane.real circle {
+  fill: color-mix(in srgb, var(--series-5) 14%, transparent);
+  stroke: var(--series-5);
+}
+
+.gap {
+  fill: var(--warn-dim);
+}
+
+/* --- the way of a servo -------------------------------------------------------------- */
+
+.way {
+  fill: none;
+  stroke: var(--border);
+  stroke-width: 8;
+}
+
+.allowed {
+  fill: none;
+  stroke: var(--accent-dim);
+  stroke-width: 8;
+}
+
+.tick {
+  stroke: var(--text-disabled);
+}
+
+.end {
+  stroke: var(--accent);
+  stroke-width: 2.5;
+}
+
+.middle {
+  stroke: var(--ember);
+  stroke-width: 2.5;
+}
+
+.needle {
+  stroke: var(--text);
+  stroke-linecap: round;
+  stroke-width: 2.5;
+}
+
+/* In a small window the drawings are smaller, but not their words. */
+@media (max-width: 1180px) {
+  .drawing text {
+    font-size: 13px;
+  }
+}
+
+.drawing[data-small] text {
+  font-size: 19px;
+}
+
+.drawing .small text {
+  font-size: 7px;
+}

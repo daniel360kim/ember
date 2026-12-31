@@ -1,0 +1,384 @@
+.page {
+  display: grid;
+  grid-template-columns: 320px minmax(0, 1fr);
+  height: 100%;
+}
+
+/* --- connection -------------------------------------------------------------------- */
+
+.connection {
+  border-right: 1px solid var(--border-soft);
+}
+
+.connection > div {
+  padding: 0;
+}
+
+.connection section {
+  display: grid;
+  gap: var(--s2);
+  padding: var(--s3) var(--s4) var(--s4);
+}
+
+.connection section + section {
+  border-top: 1px solid var(--border-soft);
+}
+
+.state {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: var(--fs-xl);
+  line-height: 1.3;
+}
+
+.state strong {
+  font-weight: 600;
+}
+
+.state strong[data-tone="warn"] {
+  color: var(--warn);
+}
+
+.state strong[data-tone="danger"] {
+  color: var(--danger);
+}
+
+.facts {
+  display: grid;
+  gap: 3px;
+  margin-top: 2px;
+}
+
+.facts div {
+  display: grid;
+  grid-template-columns: 68px minmax(0, 1fr);
+}
+
+.facts dt {
+  color: var(--text-dim);
+}
+
+.facts dd {
+  overflow-wrap: anywhere;
+}
+
+.connection .numbers {
+  grid-template-columns: 1fr 1fr;
+  gap: var(--s3) var(--s4);
+}
+
+.figure {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+}
+
+.value {
+  font-size: 17px;
+  font-weight: 500;
+}
+
+.figure.warn .value {
+  color: var(--warn);
+}
+
+.figure p,
+.advice {
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+}
+
+.figure.warn p {
+  color: var(--warn);
+}
+
+.damage {
+  display: grid;
+}
+
+.damage div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s3);
+  padding: 3px 0;
+}
+
+.damage dt span {
+  display: block;
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+}
+
+.damage dd {
+  color: var(--text-dim);
+  font-size: var(--fs-lg);
+}
+
+.damage [data-some] dd {
+  color: var(--warn);
+}
+
+.radio {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+
+.radio > :first-child {
+  flex: none;
+}
+
+.exact {
+  width: 76px;
+}
+
+/* --- lists -------------------------------------------------------------------------- */
+
+.main {
+  container: main / inline-size;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.tabs {
+  flex: none;
+  padding-left: var(--s2);
+  border-bottom: 1px solid var(--border-soft);
+}
+
+/* In the line of the tabs, which stay what they are when the list below them is another one. */
+.actions {
+  position: absolute;
+  top: 0;
+  right: var(--s3);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 34px;
+}
+
+.held.held {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.filters {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s4);
+  padding: var(--s2) var(--s4);
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.kinds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.kinds button {
+  height: var(--control-sm);
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+
+.kinds button:hover {
+  color: var(--text);
+}
+
+.kinds button[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-dim);
+  color: var(--accent);
+}
+
+.search.search {
+  flex: 1;
+  width: auto;
+  min-width: 160px;
+  max-width: 280px;
+  margin-left: auto;
+}
+
+.what.what {
+  width: 190px;
+}
+
+.list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.list:focus-visible {
+  outline-offset: -2px;
+}
+
+.event {
+  display: grid;
+  grid-template-columns: 62px 78px 14px minmax(0, 1fr) 72px;
+  align-items: baseline;
+  gap: 0 var(--s3);
+  padding: 6px var(--s4);
+  border-bottom: 1px solid var(--border-soft);
+  line-height: 1.45;
+}
+
+.event[data-tone="danger"] {
+  background: color-mix(in srgb, var(--danger) 7%, transparent);
+}
+
+.event time,
+.kind,
+.session {
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+}
+
+.session {
+  text-align: right;
+}
+
+.mark {
+  align-self: start;
+  height: 19px;
+  color: var(--text-dim);
+}
+
+.mark svg {
+  margin-top: 2.5px;
+}
+
+.event[data-tone="danger"] .mark {
+  color: var(--danger);
+}
+
+.event[data-tone="warn"] .mark {
+  color: var(--warn);
+}
+
+.event[data-tone="ok"] .mark {
+  color: var(--ok);
+}
+
+.event p {
+  overflow-wrap: anywhere;
+}
+
+.event strong {
+  font-weight: 500;
+}
+
+.detail {
+  margin-left: 10px;
+  color: var(--text-dim);
+}
+
+.event[data-tone="danger"] .detail,
+.event[data-tone="warn"] .detail {
+  color: var(--text);
+}
+
+.earlier {
+  margin: var(--s2) var(--s4);
+}
+
+/* Beside the assistant, or in a small window. */
+@container main (max-width: 780px) {
+  .search.search {
+    flex-basis: 200px;
+    max-width: none;
+  }
+}
+
+@container main (max-width: 620px) {
+  .event {
+    grid-template-columns: 62px 72px 14px minmax(0, 1fr);
+    gap: 0 10px;
+  }
+
+  .session {
+    display: none;
+  }
+}
+
+.table {
+  flex: 1;
+  min-height: 0;
+}
+
+.way {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-dim);
+}
+
+.way[data-direction="out"] {
+  color: var(--accent);
+}
+
+.refused {
+  color: var(--danger);
+}
+
+/* --- one message --------------------------------------------------------------------- */
+
+.message {
+  display: grid;
+  flex: none;
+  gap: var(--s2);
+  padding: 6px var(--s2) var(--s3) var(--s4);
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.message header {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+}
+
+.message header strong {
+  margin-right: var(--s2);
+  font-weight: 600;
+}
+
+.when {
+  margin-left: auto;
+  padding-right: var(--s2);
+  color: var(--text-dim);
+}
+
+.message p {
+  overflow-wrap: anywhere;
+}
+
+.bytes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2) var(--s5);
+}
+
+.bytes dt {
+  color: var(--text-dim);
+  font-size: var(--fs-xs);
+}
+
+.bytes dd {
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}

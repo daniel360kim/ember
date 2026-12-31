@@ -1,0 +1,116 @@
+.markdown {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 9px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.markdown p {
+  white-space: pre-line;
+}
+
+.markdown strong {
+  font-weight: 600;
+}
+
+.heading {
+  margin-top: 3px;
+  font-weight: 600;
+}
+
+.heading[data-large] {
+  font-size: var(--fs-lg);
+}
+
+.markdown code,
+.markdown pre {
+  font-family: var(--mono);
+  font-feature-settings: "calt" 0;
+  font-size: var(--fs-sm);
+}
+
+.markdown code {
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: var(--hover);
+}
+
+.markdown pre {
+  margin: 0;
+  padding: var(--s2) var(--s3);
+  overflow-x: auto;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  line-height: 1.5;
+}
+
+.markdown ul,
+.markdown ol {
+  display: grid;
+  gap: 4px;
+  padding-left: 22px;
+}
+
+.markdown ul {
+  list-style: disc;
+}
+
+.markdown ol {
+  list-style: decimal;
+}
+
+.markdown li::marker {
+  color: var(--text-dim);
+}
+
+.markdown li > * + * {
+  margin-top: 4px;
+}
+
+.markdown blockquote {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding-left: var(--s3);
+  border-left: 2px solid var(--border-strong);
+  color: var(--text-dim);
+}
+
+.markdown hr {
+  width: 100%;
+  margin: 3px 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+
+.table {
+  overflow-x: auto;
+}
+
+.table table {
+  min-width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: normal;
+}
+
+.table th,
+.table td {
+  padding: 5px 12px 5px 0;
+  border-bottom: 1px solid var(--border-soft);
+  vertical-align: top;
+}
+
+.table th:last-child,
+.table td:last-child {
+  padding-right: 0;
+}
+
+.table th {
+  border-color: var(--border-strong);
+  color: var(--text-dim);
+  font-weight: 600;
+}

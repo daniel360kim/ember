@@ -35,6 +35,11 @@ inline int16_t PackGyro(float rps) {
 inline int16_t PackCentiDeg(float deg) {
   return SaturateI16(deg * proto::kCenti);
 }
+// Servo angles are never negative, and here the hundredths are rounded: a raw
+// command comes back as it was sent.
+inline uint16_t PackServoDeg(float deg) {
+  return static_cast<uint16_t>(deg * proto::kCenti + 0.5f);
+}
 inline int16_t PackDeciMeters(float m) {
   return SaturateI16(m * proto::kDeci);
 }

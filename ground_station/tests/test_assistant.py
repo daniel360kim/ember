@@ -1,116 +1,305 @@
-"""Assistant module tests (pure parts - no Qt, no API calls)."""
+"""The assistant with a model that says what the test wants: what it may do, what it has to ask, and how it stops."""
 
-from ember_gs.assistant.prompt import build_system_prompt
-from ember_gs.assistant.tools import ACK_STATUS, TOOLS, VERDICT
+from __future__ import annotations
 
+import http.server
+import json
+import threading
+import time
 
-def test_system_prompt_embeds_protocol_and_safety():
-    p = build_system_prompt()
-    assert "TELEM_FAST" in p          # protocol.md made it in
-    assert "typed-confirmation" in p or "typed confirmation" in p.lower()
-    assert "request_arm" in p
-    # No volatile content that would break prompt caching
-    assert "202" not in p.split("Wire protocol")[0] or True
+import pytest
 
+from ember_gs.assistant import chat, providers
+from ember_gs.assistant.chat import Assistant
+from ember_gs.assistant.providers import Call, Config, OpenAIProvider, Provider, ProviderError, Turn, create_provider, read_config
+from ember_gs.assistant.tools import TOOLS
 
-def test_tool_schemas_are_strict_and_closed():
-    names = set()
-    for t in TOOLS:
-        assert t["strict"] is True
-        schema = t["input_schema"]
-        assert schema["additionalProperties"] is False
-        assert set(schema["required"]) <= set(schema["properties"].keys())
-        assert len(t["description"]) > 40, f"{t['name']} description too thin"
-        assert t["name"] not in names
-        names.add(t["name"])
-    # The safety-gated pair exists and reads as requests, not actions
-    assert {"request_arm", "request_deploy_test", "disarm"} <= names
+from .conftest import connect, wait
 
 
-def test_tool_executor_covers_every_tool():
-    from ember_gs.assistant.tools import ToolExecutor
+class Scripted(Provider):
+    """Each step is a text, a list of calls, an exception, or a function to run instead."""
 
-    for t in TOOLS:
-        assert hasattr(ToolExecutor, f"_t_{t['name']}"), t["name"]
+    def __init__(self, *steps) -> None:
+        super().__init__(Config("test", "test-model"))
+        self.steps, self.heard = list(steps), []
 
+    def turn(self, system, messages, tools, say, stopped):
+        self.heard.append(list(messages))
+        step = self.steps.pop(0)
+        if callable(step):
+            step = step(stopped)
+        if isinstance(step, Exception):
+            raise step
+        if isinstance(step, str):
+            for word in step.split(" "):
+                say("assistant", word + " ")
+            return Turn({"role": "assistant", "content": step})
+        return Turn({"role": "assistant", "content": step}, [Call(str(k), name, args) for k, (name, args) in enumerate(step)])
 
-def test_ack_and_verdict_tables():
-    assert ACK_STATUS[0] == "OK" and ACK_STATUS[6] == "NOT_SUPPORTED"
-    assert VERDICT == {0: "PASS", 1: "FAIL", 2: "SKIP", 3: "RUNNING"}
-
-
-def test_new_tools_registered():
-    names = {t["name"] for t in TOOLS}
-    assert {"run_all_safe_tests", "get_recent_errors", "start_recording",
-            "stop_recording", "download_log", "get_app_status",
-            "set_chart_visibility", "watch_telemetry"} <= names
-
-
-def test_prompt_describes_new_capabilities_and_keeps_safety():
-    p = build_system_prompt()
-    for word in ("run_all_safe_tests", "watch_telemetry", "download_log",
-                 "Flight prep", "[live:"):
-        assert word in p, word
-    assert "Safety rules" in p and "request_arm" in p
+    def results(self, results):
+        return [{"role": "user", "content": [(call.name, text, failed) for call, text, failed in results]}]
 
 
-def test_summarize_samples_math():
-    import pytest
+@pytest.fixture
+def talk(station, monkeypatch):
+    monkeypatch.setenv("ASSISTANT_PROVIDER", "anthropic")
 
-    from ember_gs.assistant.tools import summarize_samples
+    def talk(*steps) -> tuple[Assistant, Scripted]:
+        model = Scripted(*steps)
+        return Assistant(station, lambda config: model), model
 
-    lo, hi, mean = summarize_samples([2.0, 4.0, 6.0])
-    assert (lo, hi, mean) == (2.0, 6.0, 4.0)
-    with pytest.raises(ValueError):
-        summarize_samples([])
-
-
-def test_watch_telemetry_on_fake_context():
-    from ember_gs.assistant.tools import ToolExecutor
-
-    class FakeCtx:
-        SAMPLE_FIELDS = ("alt", "tilt", "gyro_mag", "accel_mag", "vbatt")
-
-        def __init__(self):
-            self._values = iter([10.0, 12.0, 11.0, 13.0, 12.5, 12.0])
-
-        def sample(self, field):
-            assert field == "alt"
-            return next(self._values, 12.0)
-
-    ex = ToolExecutor(win=None, context=FakeCtx(), bridge=None)
-    out = ex._t_watch_telemetry(field="alt", seconds=1)
-    assert "min=10.000" in out and "mean=" in out and "drift=" in out
-    # bounds and field validation
-    assert "error" in ex._t_watch_telemetry(field="alt", seconds=0)
-    assert "error" in ex._t_watch_telemetry(field="nope", seconds=5)
+    return talk
 
 
-def test_history_persistence_round_trip(tmp_path):
-    from ember_gs.assistant import history
-
-    path = tmp_path / "hist.json"
-    transcript = [{"kind": "user", "text": "hi"},
-                  {"kind": "tool", "name": "ping", "args": "", "result": "ok",
-                   "error": False},
-                  {"kind": "assistant", "text": "**hello**"}]
-    messages = [{"role": "user", "content": f"msg {i}"} for i in range(60)]
-    history.save_history(transcript, messages, path=path)
-    t2, m2 = history.load_history(path=path)
-    assert t2 == transcript
-    assert len(m2) == history.MAX_MESSAGES  # capped
-    assert m2[-1]["content"] == "msg 59"
-
-    history.clear_history(path=path)
-    assert history.load_history(path=path) == ([], [])
+def until(what, timeout: float = 10.0):
+    deadline = time.monotonic() + timeout
+    while not (value := what()):
+        assert time.monotonic() < deadline, "waited in vain"
+        time.sleep(0.01)
+    return value
 
 
-def test_history_load_rejects_garbage(tmp_path):
-    from ember_gs.assistant import history
+def say(assistant: Assistant, text: str) -> dict:
+    assert assistant.say(text) is None
+    until(lambda: not assistant.busy)
+    return assistant.items[-1]
 
-    path = tmp_path / "hist.json"
-    path.write_text("not json at all {")
-    assert history.load_history(path=path) == ([], [])
-    path.write_text('{"messages": [{"role": "tool", "content": 5}], "transcript": [1]}')
-    t, m = history.load_history(path=path)
-    assert m == [] and t == []
+
+def test_an_answer_and_what_is_remembered(station, talk):
+    assistant, model = talk("Hello there", "Again")
+    assert say(assistant, "Hi") == {"kind": "assistant", "text": "Hello there "}
+    say(assistant, "And?")
+    assert model.heard[0][0]["content"].startswith("Hi\n\n[Now: link closed")
+    assert [message["role"] for message in model.heard[1]] == ["user", "assistant", "user"]
+    again, model = talk("Yes")      # after a restart of the ground station
+    assert [item["text"] for item in again.items] == ["Hi", "Hello there ", "And?", "Again "]
+    say(again, "Still there?")
+    assert [message["role"] for message in model.heard[0]] == ["user", "assistant", "user", "assistant", "user"]
+
+
+def test_tools_see_and_move_the_real_thing(station, talk):
+    connect(station)
+    assistant, model = talk([("look", {"part": "board"}), ("move_nozzle", {"x": 2, "y": 1}), ("move_nozzle", {"x": 40, "y": 1}), ("look", {}), ("fly", {})], "Done")
+    say(assistant, "Move it")
+    results = model.heard[1][-1]["content"]
+    assert [failed for *_, failed in results] == [False, False, True, True, True]
+    assert '"phase":"IDLE"' in results[0][1] and results[2][1] == "X has to be between -5 and 5."
+    wait(station, lambda: station.board.gimbal == (2, 1))
+    tools = [item for item in assistant.items if item["kind"] == "tool"]
+    assert tools[1] == {"kind": "tool", "name": "move_nozzle", "input": "x 2, y 1", "output": "Nozzle at 2°, 1°", "failed": False}
+
+
+def test_arming_is_only_the_operators(station, talk):
+    connect(station)
+    assistant, model = talk([("propose_arming", {})], [("propose_arming", {})], "Armed")
+    assistant.say("Arm it")
+    question = until(lambda: assistant.question)
+    assert question["word"] == "ARM" and "steers, and releases the parachute" in question["detail"] and "Not calibrated" in question["detail"]
+    assert not assistant.answer(question["id"], True) and not assistant.answer(question["id"], True, "arm") and not assistant.answer("999", True, "ARM")
+    assert station.board.phase == "IDLE"
+    assert assistant.answer(question["id"], False)
+    second = until(lambda: assistant.question if assistant.question and assistant.question["id"] != question["id"] else None)
+    assert model.heard[1][-1]["content"] == [("propose_arming", "The operator did not allow it.", True)]
+    assert not assistant.answer(question["id"], True, "ARM")
+    assert assistant.answer(second["id"], True, "ARM")
+    until(lambda: not assistant.busy)
+    assert station.board.phase == "ARMED"
+
+
+def test_the_model_cannot_give_the_word_itself(station, talk):
+    connect(station)
+    assistant, model = talk([("propose_arming", {"confirm": "ARM"}), ("arm", {"confirm": "ARM"}), ("hold_servo", {"servo": "chute", "angle": 150})], "No")
+    say(assistant, "Arm it")
+    assert all(failed for *_, failed in model.heard[1][-1]["content"]) and station.board.phase == "IDLE"
+    assert not any("ARM" in json.dumps(tool).replace("ARMED", "") for tool in TOOLS)
+
+
+def test_a_question_goes_when_the_board_goes(station, talk, monkeypatch):
+    monkeypatch.setattr("ember_gs.core.station.AWAY", 30.0)
+    connect(station)
+    assistant, model = talk([("write_gains", {"axis": "x", "kp": 1, "ki": 0, "kd": 0})], "Oh")
+    assistant.say("More kp")
+    until(lambda: assistant.question)
+    station.simulate({"unplug": True})
+    until(lambda: not assistant.busy)
+    (_, text, failed), = model.heard[1][-1]["content"]
+    assert failed and text.startswith("The question was withdrawn: The connection is lost.")
+
+
+def test_an_unanswered_question_is_no_refusal(station, talk, monkeypatch):
+    monkeypatch.setattr(chat, "ANSWER_WITHIN", 0.3)
+    connect(station)
+    assistant, model = talk([("propose_parachute_test", {})], "Fine")
+    say(assistant, "Test the parachute")
+    assert "did not answer" in model.heard[1][-1]["content"][0][1] and assistant.question is None
+
+
+def test_stop_does_not_wait_for_a_silent_service(station, talk):
+    silent, seen = threading.Event(), []
+
+    def hang(stopped):
+        silent.wait(10)
+        seen.append(stopped())
+        return "Too late"
+
+    assistant, model = talk(hang, "Here again")
+    assistant.say("Hello?")
+    until(lambda: model.heard)
+    before = time.monotonic()
+    assistant.stop()
+    assert time.monotonic() - before < 0.5 and not assistant.busy and assistant.items[-1] == {"kind": "note", "text": "Stopped"}
+    assert say(assistant, "And now?") == {"kind": "assistant", "text": "Here again "}
+    silent.set()
+    until(lambda: seen)
+    time.sleep(0.05)
+    assert seen == [True] and assistant.items[-1]["text"] == "Here again "       # what comes late counts for nothing
+    assert model.heard[1][-2] == {"role": "assistant", "content": "(This was interrupted.)"}
+
+
+def test_reset_while_it_answers(station, talk):
+    silent = threading.Event()
+    assistant, model = talk(lambda stopped: silent.wait(10) and "Late" or "Late")
+    assistant.say("Hello?")
+    until(lambda: model.heard)
+    assistant.reset()
+    silent.set()
+    time.sleep(0.05)
+    assert assistant.view() == {"items": [], "busy": False, "question": None}
+
+
+def test_stop_while_a_question_is_open(station, talk):
+    connect(station)
+    assistant, _ = talk([("propose_arming", {})])
+    assistant.say("Arm it")
+    question = until(lambda: assistant.question)
+    assistant.stop()
+    assert assistant.question is None and not assistant.answer(question["id"], True, "ARM")
+    time.sleep(0.4)
+    assert station.board.phase == "IDLE" and assistant.items[-2]["output"] == "Stopped"
+
+
+def test_errors_are_words_and_do_not_spoil_what_follows(station, talk):
+    assistant, model = talk(ProviderError("The credit is used up."), ZeroDivisionError("oops"), "Better")
+    assert say(assistant, "One") == {"kind": "error", "text": "The credit is used up."}
+    assert "ZeroDivisionError: oops" in say(assistant, "Two")["text"]
+    assert say(assistant, "Three")["kind"] == "assistant"
+    assert [message["role"] for message in model.heard[2]] == ["user", "assistant"] * 2 + ["user"]
+
+
+def test_the_feed_gets_pieces_and_then_everything(station, talk):
+    assistant, _ = talk("one two three")
+    place, events = assistant.since(-1)
+    assert events[0]["type"] == "view"
+    say(assistant, "Count")
+    _, events = assistant.since(place)
+    assert events[-1]["view"]["items"][-1]["text"] == "one two three " and assistant.since(assistant._count)[1] == []
+
+
+# --- the services ---------------------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("env, needle", [
+    ({"ASSISTANT_PROVIDER": "bard"}, "anthropic or openai"), ({"ASSISTANT_PROVIDER": "openai"}, "ASSISTANT_MODEL"),
+    ({"ASSISTANT_PROVIDER": "openai", "ASSISTANT_MODEL": "x"}, "ASSISTANT_API_KEY"),
+])
+def test_what_is_missing_is_named(env, needle):
+    with pytest.raises(ProviderError, match=needle):
+        read_config(env)
+
+
+def test_defaults():
+    assert read_config({}) == Config("anthropic", "claude-opus-5-6")
+    assert read_config({"ANTHROPIC_API_KEY": " k ", "ASSISTANT_MODEL": "claude-haiku-5-5"}) == Config("anthropic", "claude-haiku-5-5", api_key="k")
+    assert isinstance(create_provider(Config("anthropic", "claude-opus-5-6", api_key="k")), providers.AnthropicProvider)
+
+
+class Endpoint:
+    """Speaks just enough HTTP to answer a chat completion, whole or not."""
+
+    def __init__(self, status: int, body: bytes, announced: int | None = None) -> None:
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self) -> None:
+                self.rfile.read(int(self.headers["content-length"]))
+                self.send_response(status)
+                self.send_header("content-type", "text/event-stream" if status == 200 else "application/json")
+                self.send_header("content-length", str(len(body) if announced is None else announced))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *_) -> None:
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+
+    def close(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+
+
+@pytest.fixture
+def endpoint(monkeypatch):
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    made = []
+
+    def endpoint(*args) -> str:
+        made.append(Endpoint(*args))
+        return made[-1].url
+
+    yield endpoint
+    for one in made:
+        one.close()
+
+
+def ask(provider: Provider) -> tuple[Turn, list]:
+    said: list = []
+    return provider.turn("system", [{"role": "user", "content": "Hi"}], TOOLS, lambda *piece: said.append(piece), lambda: False), said
+
+
+def chunk(delta: dict, reason: str | None = None) -> bytes:
+    return b"data: " + json.dumps({"id": "1", "object": "chat.completion.chunk", "created": 0, "model": "m", "choices": [{"index": 0, "delta": delta, "finish_reason": reason}]}).encode() + b"\n\n"
+
+
+def test_openai_compatible_endpoint(endpoint):
+    body = b"".join([
+        chunk({"role": "assistant", "content": "Look"}), chunk({"content": "ing"}),
+        chunk({"tool_calls": [{"index": 0, "id": "a", "type": "function", "function": {"name": "look", "arguments": '{"part":'}}]}),
+        chunk({"tool_calls": [{"index": 0, "function": {"arguments": ' "board"}'}}]}), chunk({}, "tool_calls"), b"data: [DONE]\n\n",
+    ])
+    provider = OpenAIProvider(Config("openai", "m", endpoint(200, body), "k"))
+    turn, said = ask(provider)
+    assert said == [("assistant", "Look"), ("assistant", "ing")]
+    assert turn.calls == [Call("a", "look", {"part": "board"})] and turn.message["tool_calls"][0]["function"]["name"] == "look"
+    assert provider.results([(turn.calls[0], "text", True)]) == [{"role": "tool", "tool_call_id": "a", "content": "Failed: text"}]
+
+
+def test_an_answer_that_breaks_off(endpoint):
+    provider = OpenAIProvider(Config("openai", "m", endpoint(200, chunk({"content": "Hel"}), 100_000), "k"))
+    with pytest.raises(ProviderError, match="broke off"):
+        ask(provider)
+
+
+@pytest.mark.parametrize("make", [
+    lambda url: OpenAIProvider(Config("openai", "m", url, "k")),
+    lambda url: _anthropic(url),
+])
+def test_what_the_service_says_is_passed_on_once(endpoint, make):
+    said = {"type": "error", "error": {"type": "invalid_request_error", "message": "The tool list is too long"}}
+    with pytest.raises(ProviderError) as e:
+        ask(make(endpoint(400, json.dumps(said).encode())))
+    assert str(e.value).endswith("reports an error: The tool list is too long (HTTP 400).")
+
+
+def test_anthropic_errors_in_the_stream(endpoint):
+    event = b"event: error\ndata: " + json.dumps({"type": "error", "error": {"type": "api_error", "message": "Internal error"}}).encode() + b"\n\n"
+    with pytest.raises(ProviderError, match="Internal error"):
+        ask(_anthropic(endpoint(200, event)))
+
+
+def _anthropic(url: str) -> Provider:
+    provider = providers.AnthropicProvider(Config("anthropic", "claude-opus-5-6", api_key="k"))
+    provider._client = provider._client.with_options(base_url=url, max_retries=0)
+    return provider

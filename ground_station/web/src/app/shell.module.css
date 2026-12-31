@@ -1,0 +1,346 @@
+/* What Ember Studio does not have. The navigation, the palette and the wordmark are those of its shell. */
+
+.shell {
+  display: grid;
+  grid-template: 56px auto minmax(0, 1fr) / 78px minmax(0, 1fr) auto;
+  grid-template-areas: "bar bar bar" "strips strips strips" "nav main drawer";
+  height: 100%;
+}
+
+/* --- top bar ------------------------------------------------------------------ */
+
+.bar {
+  grid-area: bar;
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+  padding-left: var(--s4);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.wordmark {
+  flex-direction: column;
+  align-self: center;
+  align-items: flex-start;
+  gap: 0;
+  margin-right: var(--s4);
+  line-height: 1.3;
+}
+
+.wordmark span {
+  font-size: 9.5px;
+  letter-spacing: 0.09em;
+  white-space: nowrap;
+}
+
+/* A name in small capitals and a value below it, as on an instrument. */
+.cell {
+  display: grid;
+  flex: none;
+  align-content: center;
+  gap: 1px;
+  padding: 0 var(--s4);
+  border-left: 1px solid var(--border-soft);
+  line-height: 1.3;
+}
+
+.cellValue {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  height: 25px;
+  font-size: 17px;
+  font-weight: 500;
+  line-height: 25px;
+  white-space: nowrap;
+}
+
+.phase {
+  position: relative;
+  width: 206px;
+}
+
+.phase .cellValue {
+  gap: 0;
+}
+
+.phase strong {
+  flex: 1;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+}
+
+/* Beside the name and the value, over the whole height of the bar. */
+.problem {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  width: 114px;
+  transform: translateY(-50%);
+  color: var(--danger);
+  font-size: var(--fs-xs);
+  font-weight: 400;
+  line-height: 1.25;
+  white-space: normal;
+}
+
+.since {
+  color: var(--text-dim);
+  font-size: var(--fs-lg);
+  font-weight: 400;
+  text-align: right;
+}
+
+.battery {
+  width: 186px;
+}
+
+.batteryValue {
+  --tone: var(--ok);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.batteryValue[data-tone="warn"] {
+  --tone: var(--warn);
+}
+
+.batteryValue[data-tone="danger"] {
+  --tone: var(--danger);
+}
+
+.batteryValue[data-tone="neutral"] {
+  --tone: var(--text-dim);
+}
+
+.batteryValue small {
+  margin-left: 3px;
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+}
+
+.batteryWord {
+  color: var(--tone);
+  font-size: var(--fs-lg);
+}
+
+.glyph {
+  flex: none;
+  fill: none;
+  stroke: var(--text-dim);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
+.charge {
+  fill: var(--tone);
+  stroke: none;
+}
+
+.recording {
+  width: 124px;
+}
+
+.recording .cellValue {
+  align-items: center;
+}
+
+.recordingDot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+
+.recordingDot[data-tone="danger"] {
+  background: var(--danger);
+}
+
+.recordingFailed {
+  color: var(--danger);
+}
+
+.spacer {
+  flex: 1;
+}
+
+.search {
+  align-self: center;
+  width: 34px;
+  height: 34px;
+  justify-content: center;
+  margin: 0 var(--s2);
+  padding: 0;
+}
+
+/* --- disarm ------------------------------------------------------------------------ */
+
+/* Kept free even while there is nothing to disarm, so that the button never pushes anything aside. */
+.disarmSlot {
+  display: grid;
+  flex: none;
+  width: 184px;
+  place-content: center;
+}
+
+.disarmSlot:not(:empty) {
+  border-left: 1px solid var(--border-soft);
+}
+
+.safe {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--text-dim);
+}
+
+.disarmPlace {
+  position: fixed;
+  top: 6px;
+  right: 6px;
+  z-index: calc(var(--z-toast) + 1);
+}
+
+.disarm {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  width: 172px;
+  height: 43px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--danger);
+  color: #240406;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  user-select: none;
+  transition: background var(--fast);
+}
+
+.disarm:hover {
+  background: var(--danger-hover);
+}
+
+.disarm:active {
+  background: #e04848;
+}
+
+.disarm:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}
+
+.disarm:disabled {
+  background: var(--danger-dim);
+  color: var(--text-dim);
+  cursor: default;
+  pointer-events: none;
+}
+
+.disarm kbd {
+  border-color: rgb(36 4 6 / 0.35);
+  background: none;
+  color: inherit;
+}
+
+/* --- strips, navigation, page ----------------------------------------------------------- */
+
+.strips {
+  grid-area: strips;
+  min-width: 0;
+}
+
+.nav .spacer {
+  min-height: var(--s4);
+}
+
+.navButton {
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.navButton[aria-expanded="true"] {
+  color: var(--accent);
+}
+
+.navButton[data-asking] {
+  color: var(--warn);
+}
+
+.navButton[data-asking]::after {
+  content: "";
+  position: absolute;
+  top: 6px;
+  right: calc(50% - 16px);
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--warn);
+}
+
+.main {
+  grid-area: main;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+@media (max-width: 1220px) {
+  .shell {
+    grid-template-columns: 48px minmax(0, 1fr) auto;
+  }
+
+  .navLabel {
+    display: none;
+  }
+
+  .nav a,
+  .navButton {
+    padding: 12px 0;
+  }
+
+  .bar {
+    padding-left: var(--s3);
+  }
+
+  .wordmark {
+    margin-right: var(--s3);
+  }
+
+  .wordmark span {
+    display: none;
+  }
+
+  .cell {
+    padding: 0 10px;
+  }
+
+  .phase {
+    width: 180px;
+  }
+
+  .problem {
+    right: 4px;
+    width: 100px;
+  }
+
+  .battery {
+    width: 164px;
+  }
+
+  .recording {
+    width: 100px;
+  }
+
+  .search {
+    margin: 0 2px;
+  }
+}

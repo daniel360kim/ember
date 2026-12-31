@@ -11,9 +11,9 @@ import numpy as np
 from ember_sim.deploy.native import compile_cpp
 
 #: Headers that need the Teensy. An empty file of the same name hides each of them; board.cpp declares what they would.
-_HARDWARE = ("Arduino.h", "PWMServo.h", "app/builtin_tests.h", "comms/rf24_transport.h", "comms/usb_transport.h", "drivers/bmp388.h",
+_HARDWARE = ("Arduino.h", "app/builtin_tests.h", "comms/rf24_transport.h", "comms/usb_transport.h", "drivers/bmp388.h",
              "drivers/lsm6dsr.h", "log/sd_logger.h", "status/indicators.h", "status/power.h")
-_PURE = ("control/*.cpp", "flight/*.cpp", "comms/*.cpp", "drivers/bmp388_compensate.cpp")
+_PURE = ("actuators/calibration.cpp", "control/*.cpp", "flight/*.cpp", "comms/*.cpp", "drivers/bmp388_compensate.cpp")
 
 STATE, NOZZLE, SERVO, QUAT, ALTITUDE, CLIMB, RELEASED = 0, slice(1, 3), slice(3, 5), slice(5, 9), 9, 10, 11     # columns of the log
 

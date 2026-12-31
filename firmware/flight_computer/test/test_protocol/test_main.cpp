@@ -60,17 +60,17 @@ static void CheckGolden(MsgType type, const void* payload, uint8_t len, const ch
 }
 
 static void test_golden_ping() {
-  CheckGolden(MsgType::kCmdPing, nullptr, 0, "eb900020015bda");
+  CheckGolden(MsgType::kCmdPing, nullptr, 0, "eb9000200238ea");
 }
 
 static void test_golden_arm() {
   CmdArm arm{ARM_MAGIC};
-  CheckGolden(MsgType::kCmdArm, &arm, sizeof(arm), "eb90042101214d5241cfc4");
+  CheckGolden(MsgType::kCmdArm, &arm, sizeof(arm), "eb90042102214d52411d2a");
 }
 
 static void test_golden_ack() {
   Ack ack{static_cast<uint8_t>(MsgType::kCmdPing), static_cast<uint8_t>(AckStatus::kOk)};
-  CheckGolden(MsgType::kAck, &ack, sizeof(ack), "eb900240012000c50a");
+  CheckGolden(MsgType::kAck, &ack, sizeof(ack), "eb9002400220009553");
 }
 
 static void test_golden_telem_fast() {
@@ -90,7 +90,7 @@ static void test_golden_telem_fast() {
   CheckGolden(MsgType::kTelemFast,
               &t,
               sizeof(t),
-              "eb9018100140e20100e80330f8b80b640038ff2c016aff1301d2040205cc82");
+              "eb9018100240e20100e80330f8b80b640038ff2c016aff1301d2040205104c");
 }
 
 static void test_golden_telem_imu() {
@@ -99,12 +99,63 @@ static void test_golden_telem_imu() {
   t.accel[0] = 120;
   t.accel[1] = -80;
   t.accel[2] = 20100;
-  CheckGolden(MsgType::kTelemImu, &t, sizeof(t), "eb900a120103d900007800b0ff844edf88");
+  CheckGolden(MsgType::kTelemImu, &t, sizeof(t), "eb900a120203d900007800b0ff844e25f0");
 }
 
 static void test_golden_pid_set() {
   CmdPidSet c{0, 4.0f, 0.5f, 1.25f};
-  CheckGolden(MsgType::kCmdPidSet, &c, sizeof(c), "eb900d250100000080400000003f0000a03f7a88");
+  CheckGolden(MsgType::kCmdPidSet, &c, sizeof(c), "eb900d250200000080400000003f0000a03fd905");
+}
+
+// New in version 2.
+
+static void test_golden_cal_get() {
+  CmdCalGet c{2};
+  CheckGolden(MsgType::kCmdCalGet, &c, sizeof(c), "eb90012f0202a31e");
+}
+
+static void test_golden_cal_set() {
+  CmdCalSet c{1, 92.5f, 5.25f, -1.0f, 3050, 14975};
+  CheckGolden(
+      MsgType::kCmdCalSet, &c, sizeof(c), "eb90113002010000b9420000a840000080bfea0b7f3ac690");
+}
+
+static void test_golden_servo_raw() {
+  CmdServoRaw c{0, 17950};
+  CheckGolden(MsgType::kCmdServoRaw, &c, sizeof(c), "eb90033102001e465983");
+}
+
+static void test_golden_cal_data() {
+  CalData c{0, kStored, 30.0f, 150.0f, 0.0f, 0, 18000};
+  CheckGolden(
+      MsgType::kCalData, &c, sizeof(c), "eb90124a0200010000f041000016430000000000005046d55e");
+}
+
+static void test_golden_ack_storage_failed() {
+  Ack ack{static_cast<uint8_t>(MsgType::kCmdCalSet),
+          static_cast<uint8_t>(AckStatus::kStorageFailed)};
+  CheckGolden(MsgType::kAck, &ack, sizeof(ack), "eb9002400230070120");
+  ack.cmd = static_cast<uint8_t>(MsgType::kCmdMountSet);
+  CheckGolden(MsgType::kAck, &ack, sizeof(ack), "eb9002400233075275");
+}
+
+static void test_golden_telem_servo() {
+  TelemServo t{123456, {3000, 17995, 1}, 5};
+  CheckGolden(MsgType::kTelemServo, &t, sizeof(t), "eb900b130240e20100b80b4b460100057abf");
+}
+
+static void test_golden_mount_get() {
+  CheckGolden(MsgType::kCmdMountGet, nullptr, 0, "eb90003202298f");
+}
+
+static void test_golden_mount_set() {
+  CmdMountSet c{1, 8.0f, 400.0f};
+  CheckGolden(MsgType::kCmdMountSet, &c, sizeof(c), "eb9009330201000000410000c8435372");
+}
+
+static void test_golden_mount_data() {
+  MountData d{1, kStored, 7.5f, 612.5f};
+  CheckGolden(MsgType::kMountData, &d, sizeof(d), "eb900a4b0201010000f040002019448bf9");
 }
 
 // --- Parser robustness ---------------------------------------------------
@@ -156,18 +207,21 @@ static void test_parser_rejects_corrupt_byte_everywhere() {
 }
 
 static void test_parser_version_mismatch_counted() {
-  auto f = Encode(MsgType::kCmdPing, nullptr, 0);
-  f[4] = PROTOCOL_VERSION + 1;
-  const uint16_t crc = Crc16(&f[2], 3);
-  f[5] = crc & 0xFF;
-  f[6] = crc >> 8;
-  FrameParser p;
-  int frames = 0;
-  for (uint8_t b : f)
-    frames += p.Feed(b) ? 1 : 0;
-  TEST_ASSERT_EQUAL_INT(0, frames);
-  TEST_ASSERT_EQUAL_UINT32(1, p.version_errors());
-  TEST_ASSERT_EQUAL_UINT32(0, p.crc_errors());
+  // Older and newer alike: the firmware speaks one version only.
+  for (const int version : {PROTOCOL_VERSION - 1, PROTOCOL_VERSION + 1}) {
+    auto f = Encode(MsgType::kCmdPing, nullptr, 0);
+    f[4] = static_cast<uint8_t>(version);
+    const uint16_t crc = Crc16(&f[2], 3);
+    f[5] = crc & 0xFF;
+    f[6] = crc >> 8;
+    FrameParser p;
+    int frames = 0;
+    for (uint8_t b : f)
+      frames += p.Feed(b) ? 1 : 0;
+    TEST_ASSERT_EQUAL_INT(0, frames);
+    TEST_ASSERT_EQUAL_UINT32(1, p.version_errors());
+    TEST_ASSERT_EQUAL_UINT32(0, p.crc_errors());
+  }
 }
 
 static void test_parser_back_to_back_and_split() {
@@ -231,6 +285,15 @@ int main() {
   RUN_TEST(test_golden_telem_fast);
   RUN_TEST(test_golden_telem_imu);
   RUN_TEST(test_golden_pid_set);
+  RUN_TEST(test_golden_cal_get);
+  RUN_TEST(test_golden_cal_set);
+  RUN_TEST(test_golden_servo_raw);
+  RUN_TEST(test_golden_cal_data);
+  RUN_TEST(test_golden_ack_storage_failed);
+  RUN_TEST(test_golden_telem_servo);
+  RUN_TEST(test_golden_mount_get);
+  RUN_TEST(test_golden_mount_set);
+  RUN_TEST(test_golden_mount_data);
   RUN_TEST(test_parser_resyncs_after_garbage);
   RUN_TEST(test_parser_rejects_corrupt_byte_everywhere);
   RUN_TEST(test_parser_version_mismatch_counted);

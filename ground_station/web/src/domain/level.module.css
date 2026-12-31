@@ -1,0 +1,84 @@
+.level {
+  width: 100%;
+  min-width: 0;
+}
+
+.level svg {
+  display: block;
+  width: 100%;
+}
+
+.level svg:focus-visible {
+  border-radius: 50%;
+}
+
+.draggable {
+  cursor: grab;
+  touch-action: none;
+}
+
+.draggable:active {
+  cursor: grabbing;
+}
+
+.face {
+  fill: var(--surface);
+  stroke: var(--border-strong);
+  stroke-width: 1.5;
+}
+
+.ring {
+  fill: none;
+  stroke: var(--border-strong);
+}
+
+.axes {
+  stroke: var(--border);
+}
+
+.scale,
+.axis {
+  fill: var(--text-dim);
+  font: 9.5px var(--mono);
+  user-select: none;
+}
+
+.scale {
+  paint-order: stroke;
+  stroke: var(--surface);
+  stroke-width: 4;
+  dominant-baseline: middle;
+  text-anchor: middle;
+}
+
+.axis {
+  font: 600 10.5px var(--sans);
+}
+
+.arm {
+  stroke: var(--text);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  opacity: 0.5;
+}
+
+.nose {
+  fill: var(--text);
+  stroke: var(--surface);
+  stroke-width: 2;
+}
+
+.level figcaption {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 10px;
+}
+
+.tilt {
+  min-width: 5ch;
+  font-size: var(--fs-2xl);
+  font-weight: 500;
+  line-height: 1.3;
+  text-align: right;
+}
