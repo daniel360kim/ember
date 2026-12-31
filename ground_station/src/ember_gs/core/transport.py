@@ -128,7 +128,8 @@ class ReplayTransport(Transport):
     def read(self) -> bytes:
         self.ended = self._next == len(self._frames)
         time.sleep(0.01)
-        until = self._frames[0][0] + self.time * 1000
+        # Not from ``time``: that stops at the duration, which rounding can put just before the last frame.
+        until = self._frames[0][0] + (time.monotonic() - self._start) * self._speed * 1000
         out = bytearray()
         while self._next < len(self._frames) and self._frames[self._next][0] <= until:
             out += self._frames[self._next][1]
