@@ -117,6 +117,7 @@ class ReplayTransport(Transport):
         if not self._frames:
             raise TransportError(f"{path.name} holds nothing that a board has sent")
         self._speed, self._next = speed, 0
+        self.ended = False      # whether everything has been read, and whoever read it has come back for more
         self._start = time.monotonic()
         self.duration = (self._frames[-1][0] - self._frames[0][0]) / 1000
 
@@ -125,6 +126,7 @@ class ReplayTransport(Transport):
         return min((time.monotonic() - self._start) * self._speed, self.duration)
 
     def read(self) -> bytes:
+        self.ended = self._next == len(self._frames)
         time.sleep(0.01)
         until = self._frames[0][0] + self.time * 1000
         out = bytearray()

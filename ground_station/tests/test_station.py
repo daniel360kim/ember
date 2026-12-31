@@ -10,7 +10,7 @@ import pytest
 from ember_gs.core import station as station_module
 from ember_gs.core.commander import Refused
 from ember_gs.core.ports import Port
-from ember_gs.core.transport import TransportError
+from ember_gs.core.transport import ReplayTransport, TransportError
 
 from .conftest import QuickSim, connect, fly, ok, refused, texts, wait
 
@@ -341,6 +341,19 @@ def test_replay_of_a_recording(connected):
     assert view["link"]["progress"]["time"] == view["link"]["progress"]["duration"]
     assert view["can"]["arm"] == "This is a recording. There is no board to command."
     assert math.isfinite(view["board"]["altitude"])
+
+
+def test_a_replay_has_not_ended_before_all_of_it_has_been_taken(connected, monkeypatch):
+    """The computer may be busy for longer than the rest of the recording takes."""
+    time.sleep(0.5)
+    connected.recorder.flush()
+    (connected.library.folder / "short.embr").write_bytes(connected.recorder.path.read_bytes())
+    connected.disconnect()
+    read = ReplayTransport.read
+    monkeypatch.setattr(ReplayTransport, "read", lambda self: (time.sleep(0.3), read(self))[1])
+    connected.connect_replay("short.embr", 20)
+    wait(connected, lambda: connected.status == "closed")
+    assert connected.board.heard is not None and connected.board.phase == "IDLE"
 
 
 # --- overrides ----------------------------------------------------------------------------------------------------------

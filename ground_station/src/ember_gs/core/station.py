@@ -464,7 +464,7 @@ class Station:
     def status(self) -> str:
         if self.link is None:
             return "closed"
-        if self.source == "replay" and (transport := self.link.transport) is not None and transport.time >= transport.duration:
+        if self.source == "replay" and (transport := self.link.transport) is not None and transport.ended:
             return "closed"
         if not self._open:
             return "lost"
