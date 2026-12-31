@@ -118,6 +118,45 @@ void CommandDispatcher::Handle(Transport& t) {
       status = actions_.ListTests();
       break;
 
+    case MsgType::kCmdCalGet: {
+      proto::CmdCalGet cmd{};
+      proto::CalData cal{};
+      if (!p.Get(&cmd)) {
+        status = AckStatus::kBadParam;
+      } else {
+        status = actions_.GetCal(cmd.servo, &cal);
+        if (status == AckStatus::kOk)
+          t.Send(MsgType::kCalData, cal);
+      }
+      break;
+    }
+
+    case MsgType::kCmdCalSet: {
+      proto::CmdCalSet cmd{};
+      status = p.Get(&cmd) ? actions_.SetCal(cmd) : AckStatus::kBadParam;
+      break;
+    }
+
+    case MsgType::kCmdServoRaw: {
+      proto::CmdServoRaw cmd{};
+      status = p.Get(&cmd) ? actions_.ServoRaw(cmd.servo, cmd.angle_cdeg) : AckStatus::kBadParam;
+      break;
+    }
+
+    case MsgType::kCmdMountGet: {
+      proto::MountData mount{};
+      status = actions_.GetMount(&mount);
+      if (status == AckStatus::kOk)
+        t.Send(MsgType::kMountData, mount);
+      break;
+    }
+
+    case MsgType::kCmdMountSet: {
+      proto::CmdMountSet cmd{};
+      status = p.Get(&cmd) ? actions_.SetMount(cmd) : AckStatus::kBadParam;
+      break;
+    }
+
     default:
       status = AckStatus::kUnknownCmd;
       break;

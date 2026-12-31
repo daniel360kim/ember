@@ -61,6 +61,11 @@ static void test_saturation() {
   TEST_ASSERT_EQUAL_UINT16(8100, PackMilliVolts(8.1f));
 }
 
+static void test_servo_angles_come_back_as_they_were_sent() {
+  for (uint32_t cdeg = 0; cdeg <= 18000; ++cdeg)
+    TEST_ASSERT_EQUAL_UINT16(cdeg, PackServoDeg(static_cast<uint16_t>(cdeg) / proto::kCenti));
+}
+
 static void test_imu_mounting_remap() {
   // body X = imu X, body Y = -imu Y, body Z = -imu Z (180 deg about X).
   float v[3] = {1.0f, 2.0f, 3.0f};
@@ -87,6 +92,7 @@ int main() {
   RUN_TEST(test_quat_roundtrip_reconstruction);
   RUN_TEST(test_gyro_scale);
   RUN_TEST(test_saturation);
+  RUN_TEST(test_servo_angles_come_back_as_they_were_sent);
   RUN_TEST(test_imu_mounting_remap);
   return UNITY_END();
 }

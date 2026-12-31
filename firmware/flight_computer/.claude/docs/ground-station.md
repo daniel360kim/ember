@@ -1,9 +1,10 @@
-# Ground station GUI — design-ahead notes
+# Ground station: rules for telemetry and commands
 
-A separate project (not in this repo) will provide a desktop GUI for
-interactive testing/debugging of the flight computer: PySide6 + pyqtgraph,
-talking over a serial port. It has two connection scenarios that should look
-identical to the GUI:
+`ground_station/` in this repository is the program on the computer: a local web
+application that talks over a serial port. The messages are in
+`include/protocol.h` and described in `ground_station/docs/protocol.md`. It has
+two connection scenarios that should look identical to it (the receiver for the
+second has no firmware yet):
 
 - **USB mode** — GUI's host PC opens the Teensy's USB-serial port directly.
 - **Telemetry mode** — a second board (NRF24 receiver) sits between the
@@ -41,6 +42,6 @@ with that in mind:
   full safety discipline in `.claude/docs/safety.md` — a GUI "fire" button is
   not exempt from the arm/fire distinction or precondition checks.
 
-No frame format is locked in yet — this doc just records the constraint
-(single format, dual transport) so the firmware side doesn't accidentally
-paint itself into a USB-only corner before the GUI project exists.
+The frame format is version 2 of `protocol.h`. This doc records the constraint
+behind it (single format, dual transport), so that a change does not
+accidentally paint the firmware into a USB-only corner.

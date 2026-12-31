@@ -1,0 +1,48 @@
+.value {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.25em;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.digits {
+  display: inline-block;
+  font-weight: 500;
+  text-align: right;
+}
+
+.unit {
+  color: var(--text-dim);
+  font-size: max(0.5em, 11px);
+}
+
+.sm {
+  font-size: var(--fs-md);
+}
+
+.md {
+  font-size: 17px;
+}
+
+.lg {
+  font-size: var(--fs-2xl);
+}
+
+.xl {
+  font-size: clamp(44px, 5.4vw, 76px);
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+}
+
+.reading {
+  display: grid;
+  justify-items: end;
+  gap: 2px;
+  min-width: 0;
+}
+
+.note {
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+}

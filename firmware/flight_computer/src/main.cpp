@@ -1,9 +1,11 @@
 // Ember flight computer — flight application.
 //
 // Boot order and error handling follow .claude/docs/safety.md: pyro lines are
-// safed before anything else, the deploy servo is commanded STOWED on attach,
-// and every fatal path lands in SafeState() (gimbal centered, chute stowed
-// unless already deployed, ERROR indicated).
+// safed before anything else, the servo calibrations and the kind of nozzle
+// mount are read next, so that the first command to every servo is already the
+// right one (the calibrated STOWED angle for the deploy servo), and every fatal
+// path lands in SafeState() (gimbal centered, chute stowed unless already
+// deployed, ERROR indicated).
 //
 // Loop architecture: the LSM6DSR gyro-DRDY interrupt only sets a flag; all
 // SPI happens in loop(). Attitude updates run at the IMU ODR (6.66 kHz),
@@ -12,6 +14,8 @@
 
 #include <Arduino.h>
 
+#include "actuators/calibration.h"
+#include "actuators/calibration_store.h"
 #include "actuators/servos.h"
 #include "app/builtin_tests.h"
 #include "comms/commands.h"
@@ -87,6 +91,16 @@ struct {
   uint32_t deploy_test_restow_ms = 0;  // 0 = no pending restow
 } g_state;
 
+// The nozzle mount and the servo calibrations by CalSlot(), which has one of J6
+// and J7 for each kind of mount: what the EEPROM holds, or else the defaults.
+// The servos use those of the present mount.
+struct {
+  actuators::Mount mount = actuators::kDefaultMount;
+  bool mount_stored = false;
+  actuators::ServoCal cal[actuators::kCalSlots] = {};
+  bool cal_stored[actuators::kCalSlots] = {};
+} g_setup;
+
 bool Armed() {
   const auto s = g_fsm.state();
   return s != proto::FlightState::kIdle && s != proto::FlightState::kError;
@@ -101,7 +115,7 @@ uint8_t Flags() {
   uint8_t f = 0;
   if (Armed())
     f |= proto::kFlagArmed;
-  if (g_deploy.released())
+  if (!g_deploy.stowed())  // by a release, but just as much by a test on the ground
     f |= proto::kFlagDeployed;
   if (g_logger.card_ok())
     f |= proto::kFlagSdOk;
@@ -121,6 +135,46 @@ bool DeployFlightPrecondition() {
 }
 bool DeployGroundTestPrecondition() {
   return g_fsm.state() == proto::FlightState::kIdle;
+}
+
+// --- Servo calibration and nozzle mount ---------------------------------------
+
+// Of a servo on the present mount.
+uint8_t CurrentSlot(uint8_t servo) {
+  return actuators::CalSlot(g_setup.mount.kind, servo);
+}
+
+void ApplyCal(uint8_t servo) {
+  const actuators::ServoCal& cal = g_setup.cal[CurrentSlot(servo)];
+  if (servo == actuators::kServoDeploy)
+    g_deploy.SetCalibration(cal);
+  else
+    g_gimbal.SetCalibration(servo - actuators::kServoJ6, cal);
+}
+
+// Also ends raw holds of J6 and J7 and centers the nozzle.
+void ApplyMount() {
+  g_controller.SetLimit(g_setup.mount.limit_deg);
+  g_gimbal.SetMount(g_setup.mount,
+                    g_setup.cal[CurrentSlot(actuators::kServoJ6)],
+                    g_setup.cal[CurrentSlot(actuators::kServoJ7)]);
+}
+
+// What has no valid record keeps its default.
+void LoadSetup() {
+  const auto load = [](uint8_t kind, uint8_t servo) {
+    const uint8_t slot = actuators::CalSlot(kind, servo);
+    g_setup.cal[slot] = actuators::DefaultCal(kind, servo);
+    g_setup.cal_stored[slot] = actuators::LoadCal(slot, &g_setup.cal[slot]);
+  };
+  load(actuators::kMountXy, actuators::kServoDeploy);  // the same with every mount
+  for (uint8_t kind = 0; kind < actuators::kMountKinds; ++kind) {
+    load(kind, actuators::kServoJ6);
+    load(kind, actuators::kServoJ7);
+  }
+  g_setup.mount_stored = actuators::LoadMount(&g_setup.mount);
+  ApplyCal(actuators::kServoDeploy);
+  ApplyMount();
 }
 
 // Motion-guarded, non-blocking gyro bias calibration. The old blocking
@@ -262,14 +316,18 @@ public:
       return proto::AckStatus::kWrongState;
     if (!g_state.imu_ok || !g_state.baro_ok)
       return proto::AckStatus::kWrongState;
+    // Nothing from here on can fail: a refused arm has changed nothing.
+    g_tests.StopGimbalSweep("stopped by arming");
     g_launch.Reset();
     g_burnout.Reset();
     g_apogee.Reset();
     g_landed.Reset();
     g_controller.Reset();
-    g_state.jog_x_deg = g_state.jog_y_deg = 0.0f;
-    g_state.jog_active = false;
-    g_gimbal.Center();
+    EndJog();
+    g_gimbal.Center();  // ends raw holds, too
+    // Whatever a ground test has left behind, the chute flies stowed.
+    g_state.deploy_test_restow_ms = 0;
+    g_deploy.Stow();
     g_fsm.ExternalArm();
     g_logger.StartLogging();
     return proto::AckStatus::kOk;
@@ -307,28 +365,106 @@ public:
   proto::AckStatus ServoTest(uint8_t servo, int16_t angle_cdeg) override {
     if (g_fsm.state() != proto::FlightState::kIdle)
       return proto::AckStatus::kWrongState;
+    const float deg = angle_cdeg / proto::kCenti;
     switch (servo) {
-      case 0:
-        g_deploy.TestAngle(angle_cdeg / 100);
+      case actuators::kServoDeploy:
+        g_deploy.TestAngle(deg);
         return proto::AckStatus::kOk;
-      case 1:
-        g_state.jog_x_deg = angle_cdeg / 100.0f;
+      case actuators::kServoJ6:
+      case actuators::kServoJ7: {
+        // Not of the servo but of the nozzle, in x or in y, with either mount.
+        if (g_tests.gimbal_sweeping())
+          return proto::AckStatus::kBusy;
+        const bool x_axis = servo == actuators::kServoJ6;
+        g_gimbal.EndHold(x_axis ? 0 : 1);
+        (x_axis ? g_state.jog_x_deg : g_state.jog_y_deg) = deg;
         g_state.jog_active = true;
         return proto::AckStatus::kOk;
-      case 2:
-        g_state.jog_y_deg = angle_cdeg / 100.0f;
-        g_state.jog_active = true;
-        return proto::AckStatus::kOk;
+      }
       default:
         return proto::AckStatus::kBadParam;
     }
   }
 
+  // For finding a calibration: unlike ServoTest, this is always an angle of the
+  // servo, for J6 and J7 past the limit of the mount and not slewed. The limits
+  // of the servo itself hold.
+  proto::AckStatus ServoRaw(uint8_t servo, uint16_t angle_cdeg) override {
+    if (g_fsm.state() != proto::FlightState::kIdle)
+      return proto::AckStatus::kWrongState;
+    if (servo >= actuators::kServoCount)
+      return proto::AckStatus::kBadParam;
+    const actuators::ServoCal& cal = g_setup.cal[CurrentSlot(servo)];
+    if (angle_cdeg < cal.low_cdeg || angle_cdeg > cal.high_cdeg)
+      return proto::AckStatus::kBadParam;
+    const float deg = angle_cdeg / proto::kCenti;
+    if (servo == actuators::kServoDeploy) {
+      g_state.deploy_test_restow_ms = 0;  // it would end the hold
+      g_deploy.TestAngle(deg);
+      return proto::AckStatus::kOk;
+    }
+    if (g_tests.gimbal_sweeping())
+      return proto::AckStatus::kBusy;
+    g_gimbal.HoldRaw(servo - actuators::kServoJ6, deg);
+    return proto::AckStatus::kOk;
+  }
+
+  proto::AckStatus GetCal(uint8_t servo, proto::CalData* out) override {
+    if (servo >= actuators::kServoCount)
+      return proto::AckStatus::kBadParam;
+    const uint8_t slot = CurrentSlot(servo);
+    const actuators::ServoCal& cal = g_setup.cal[slot];
+    const uint8_t flags = g_setup.cal_stored[slot] ? proto::kStored : 0;
+    *out = {servo, flags, cal.a, cal.b, cal.c, cal.low_cdeg, cal.high_cdeg};
+    return proto::AckStatus::kOk;
+  }
+
+  proto::AckStatus SetCal(const proto::CmdCalSet& cmd) override {
+    if (g_fsm.state() != proto::FlightState::kIdle)
+      return proto::AckStatus::kWrongState;
+    actuators::ServoCal cal{cmd.a, cmd.b, cmd.c, cmd.low_cdeg, cmd.high_cdeg};
+    if (!actuators::ValidCal(cmd.servo, cal))
+      return proto::AckStatus::kBadParam;
+    if (cmd.servo == actuators::kServoDeploy)
+      cal.c = 0.0f;  // it has none
+    const uint8_t slot = CurrentSlot(cmd.servo);
+    g_setup.cal[slot] = cal;
+    ApplyCal(cmd.servo);
+    g_setup.cal_stored[slot] = actuators::StoreCal(slot, cal);
+    return g_setup.cal_stored[slot] ? proto::AckStatus::kOk : proto::AckStatus::kStorageFailed;
+  }
+
+  proto::AckStatus GetMount(proto::MountData* out) override {
+    const actuators::Mount& mount = g_setup.mount;
+    const uint8_t flags = g_setup.mount_stored ? proto::kStored : 0;
+    *out = {mount.kind, flags, mount.limit_deg, mount.turn_dps};
+    return proto::AckStatus::kOk;
+  }
+
+  proto::AckStatus SetMount(const proto::CmdMountSet& cmd) override {
+    if (g_fsm.state() != proto::FlightState::kIdle)
+      return proto::AckStatus::kWrongState;
+    const actuators::Mount mount{cmd.kind, cmd.limit_deg, cmd.turn_dps};
+    if (!actuators::ValidMount(mount))
+      return proto::AckStatus::kBadParam;
+    if (g_tests.gimbal_sweeping())
+      return proto::AckStatus::kBusy;
+    EndJog();
+    g_setup.mount = mount;
+    ApplyMount();
+    g_setup.mount_stored = actuators::StoreMount(mount);
+    return g_setup.mount_stored ? proto::AckStatus::kOk : proto::AckStatus::kStorageFailed;
+  }
+
   proto::AckStatus GimbalJog(int16_t x_cdeg, int16_t y_cdeg) override {
     if (g_fsm.state() != proto::FlightState::kIdle)
       return proto::AckStatus::kWrongState;
-    g_state.jog_x_deg = x_cdeg / 100.0f;
-    g_state.jog_y_deg = y_cdeg / 100.0f;
+    if (g_tests.gimbal_sweeping())
+      return proto::AckStatus::kBusy;
+    g_gimbal.EndHold(0);
+    g_gimbal.EndHold(1);
+    g_state.jog_x_deg = x_cdeg / proto::kCenti;
+    g_state.jog_y_deg = y_cdeg / proto::kCenti;
     g_state.jog_active = true;
     return proto::AckStatus::kOk;
   }
@@ -419,7 +555,13 @@ public:
     // Actuator tests additionally require IDLE (not ERROR): they move things.
     if (id >= app::kTestGimbalSweep && g_fsm.state() != proto::FlightState::kIdle)
       return proto::AckStatus::kWrongState;
-    return g_tests.Start(id, *reply_to);
+    const proto::AckStatus status = g_tests.Start(id, *reply_to);
+    if (status == proto::AckStatus::kOk && id == app::kTestGimbalSweep) {
+      // The sweep has the nozzle to itself; a jog or a raw hold would fight it.
+      EndJog();
+      g_gimbal.Center();
+    }
+    return status;
   }
 
   // Contract note (mirrored in ground_station/docs/protocol.md): the test
@@ -433,6 +575,12 @@ public:
       SendTestResult(*reply_to, i, 2, app::TestName(i));
     }
     return proto::AckStatus::kOk;
+  }
+
+private:
+  static void EndJog() {
+    g_state.jog_x_deg = g_state.jog_y_deg = 0.0f;
+    g_state.jog_active = false;
   }
 };
 
@@ -499,9 +647,12 @@ void CaptureGroundPressure() {
 void setup() {
   PyroSafe();
 
-  // Recovery-critical actuators to safe positions before anything can fail.
+  // Recovery-critical actuators to safe positions before anything can fail. The
+  // calibrations and the mount come first: without them "stowed" and "centered"
+  // could be anywhere.
+  LoadSetup();
   g_deploy.Begin();  // commands STOWED
-  g_gimbal.Begin();  // centers both axes
+  g_gimbal.Begin();  // centers the nozzle
   g_indicators.Begin();
   g_indicators.PlayBootMelody();
   g_power.Begin();
@@ -541,6 +692,7 @@ void loop() {
   static elapsedMicros s_control_timer;
   static elapsedMillis s_usb_telem_timer;
   static elapsedMillis s_radio_telem_timer;
+  static elapsedMillis s_servo_telem_timer;
   static elapsedMillis s_status_timer;
   static elapsedMillis s_indicator_timer;
   static elapsedMillis s_imu_read_timer;
@@ -698,6 +850,19 @@ void loop() {
     s_radio_telem_timer = 0;
     g_radio.Send(proto::MsgType::kTelemFast, build_fast());
     g_radio.Send(proto::MsgType::kTelemImu, build_imu());
+  }
+  if (s_servo_telem_timer >= 100) {  // 10 Hz, not worth the radio's time
+    s_servo_telem_timer = 0;
+    proto::TelemServo sv{};
+    sv.t_ms = millis();
+    sv.angle_cdeg[actuators::kServoDeploy] = comms::PackServoDeg(g_deploy.servo_deg());
+    sv.held = g_deploy.held() ? 1 << actuators::kServoDeploy : 0;
+    for (int i = 0; i < 2; ++i) {
+      sv.angle_cdeg[actuators::kServoJ6 + i] = comms::PackServoDeg(g_gimbal.servo_deg(i));
+      if (g_gimbal.held(i))
+        sv.held |= 1 << (actuators::kServoJ6 + i);
+    }
+    g_usb.Send(proto::MsgType::kTelemServo, sv);
   }
   if (s_status_timer >= 1000 || g_state.status_requested) {
     s_status_timer = 0;

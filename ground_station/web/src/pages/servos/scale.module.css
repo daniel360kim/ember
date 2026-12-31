@@ -1,0 +1,153 @@
+.scale {
+  display: grid;
+  gap: 4px;
+}
+
+.bar {
+  position: relative;
+  height: 36px;
+  margin: 0 10px;
+}
+
+.bar > span {
+  position: absolute;
+}
+
+.track {
+  top: 7px;
+  right: 0;
+  left: 0;
+  height: 10px;
+  border-radius: 2px;
+  background: repeating-linear-gradient(135deg, var(--border-soft) 0 3px, transparent 3px 6px);
+}
+
+/* Where the servo may go. */
+.limits {
+  top: 7px;
+  height: 10px;
+  border: 1px solid var(--text-dim);
+  border-radius: 2px;
+  background: var(--border-strong);
+}
+
+/* What the nozzle or the parachute needs. */
+.working {
+  top: 10px;
+  height: 4px;
+  border-radius: 1px;
+  background: var(--ember);
+  opacity: 0.8;
+}
+
+.line {
+  top: 19px;
+  width: 1px;
+  height: 4px;
+  background: var(--border-strong);
+}
+
+.mark {
+  top: 5px;
+  width: 2px;
+  height: 14px;
+  margin-left: -1px;
+  background: var(--ember);
+}
+
+.edited {
+  top: 2px;
+  width: 2px;
+  height: 20px;
+  margin-left: -1px;
+  background: var(--warn);
+}
+
+.now {
+  top: 5px;
+  width: 14px;
+  height: 14px;
+  margin-left: -7px;
+  border: 2.5px solid var(--text);
+  border-radius: 50%;
+  background: var(--bg);
+}
+
+.label {
+  bottom: 0;
+  color: var(--text-dim);
+  font-size: var(--fs-xs);
+  line-height: 12px;
+  transform: translateX(-50%);
+}
+
+/* Two lines are kept free, which is what the longest warning needs. */
+.below {
+  display: flex;
+  gap: var(--s5);
+  min-height: 34px;
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+  line-height: 17px;
+}
+
+.legend {
+  display: flex;
+  flex: none;
+  gap: var(--s4);
+  height: 17px;
+}
+
+.legend li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.legend li::before {
+  content: "";
+  flex: none;
+  width: 12px;
+  height: 8px;
+  border-radius: 2px;
+}
+
+.legend [data-kind="limits"]::before {
+  border: 1px solid var(--text-dim);
+  background: var(--border-strong);
+}
+
+.legend [data-kind="working"]::before {
+  height: 4px;
+  background: var(--ember);
+}
+
+.legend [data-kind="now"]::before {
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--text);
+  border-radius: 50%;
+}
+
+.warning {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+}
+
+.warning[data-tone="warn"] {
+  color: var(--warn);
+}
+
+.warning svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+/* Room for the warning, which matters more than what the bar with a border is. */
+@container servos (max-width: 1260px) {
+  .legend [data-kind="limits"] {
+    display: none;
+  }
+}

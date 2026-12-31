@@ -1,0 +1,367 @@
+.drawer {
+  grid-area: drawer;
+  display: flex;
+  flex-direction: column;
+  width: 380px;
+  min-height: 0;
+  border-left: 1px solid var(--border);
+  background: var(--surface);
+}
+
+/* In a narrow window it lies over the page, which would have no room left beside it. */
+@media (max-width: 1220px) {
+  .drawer {
+    position: relative;
+    z-index: 30;
+    margin-left: -380px;
+    box-shadow: var(--shadow);
+  }
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+  flex: none;
+  min-height: 46px;
+  padding: 0 var(--s2) 0 var(--s4);
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.header h2 {
+  font-size: var(--fs-lg);
+  font-weight: 600;
+}
+
+.model {
+  flex: 1;
+  min-width: 0;
+  padding-left: var(--s2);
+  overflow: hidden;
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* --- conversation ------------------------------------------------------------------ */
+
+.conversation {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.scroll {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  height: 100%;
+  padding: var(--s4);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.scroll > * {
+  flex: none;
+}
+
+.user {
+  align-self: flex-end;
+  max-width: 88%;
+  margin-top: var(--s2);
+  padding: 7px 11px;
+  border-radius: var(--radius);
+  background: var(--hover);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.user:first-child {
+  margin-top: 0;
+}
+
+/* Several in a row belong together. */
+.scroll > :has(> .fold) + :has(> .fold) {
+  margin-top: -8px;
+}
+
+.fold summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 22px;
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+  list-style: none;
+  cursor: pointer;
+}
+
+.fold summary::-webkit-details-marker {
+  display: none;
+}
+
+.fold summary:hover {
+  color: var(--text);
+}
+
+.fold summary svg {
+  flex: none;
+}
+
+.chevron {
+  transition: transform var(--fast) var(--ease);
+}
+
+.fold[open] .chevron {
+  transform: rotate(90deg);
+}
+
+.fold[data-failed] summary > svg:last-child {
+  color: var(--danger);
+}
+
+.tool {
+  flex: none;
+}
+
+.input {
+  flex: 1;
+  color: var(--text-dim);
+  font-size: var(--fs-xs);
+}
+
+.thoughts,
+.inside {
+  margin: 4px 0 0 5px;
+  padding-left: 12px;
+  border-left: 1px solid var(--border-strong);
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+}
+
+.thoughts {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.inside dt {
+  font-size: var(--fs-xs);
+}
+
+.inside dd {
+  max-height: 260px;
+  margin-bottom: 6px;
+  overflow: auto;
+  color: var(--text);
+  font: var(--fs-xs) / 1.5 var(--mono);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.reason {
+  color: var(--danger);
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.fold + .reason {
+  padding-left: 18px;
+}
+
+.note,
+.waiting {
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+}
+
+.again {
+  align-self: flex-start;
+}
+
+.toEnd {
+  position: absolute;
+  bottom: var(--s2);
+  left: 50%;
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow);
+  transform: translateX(-50%);
+}
+
+/* --- question ---------------------------------------------------------------------- */
+
+.question {
+  --tone: var(--warn);
+  display: grid;
+  flex: none;
+  gap: var(--s2);
+  max-height: 55%;
+  padding: var(--s3) var(--s4) var(--s4);
+  overflow-y: auto;
+  border-top: 2px solid var(--tone);
+  background: var(--warn-dim);
+}
+
+.question[data-word] {
+  --tone: var(--danger);
+  background: var(--danger-dim);
+}
+
+.wants {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--tone);
+  font-size: var(--fs-sm);
+}
+
+.wants svg {
+  flex: none;
+}
+
+.question h3 {
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.detail {
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+.answers {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--s2);
+  margin-top: 4px;
+}
+
+.answers > * {
+  --control: 34px;
+}
+
+/* --- text field ---------------------------------------------------------------------- */
+
+.composer {
+  display: grid;
+  flex: none;
+  gap: var(--s2);
+  padding: var(--s3) var(--s4) var(--s4);
+  border-top: 1px solid var(--border-soft);
+}
+
+.field {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--s2);
+}
+
+.field textarea {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  line-height: 1.45;
+  resize: none;
+}
+
+.field textarea:focus {
+  border-color: var(--accent);
+  outline: none;
+}
+
+.field > button {
+  --control: 34px;
+  width: 78px;
+}
+
+/* --- before the first message ------------------------------------------------------------ */
+
+.first {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--s4);
+  min-height: 0;
+  padding: var(--s4);
+  overflow-y: auto;
+}
+
+.first p {
+  color: var(--text-dim);
+  line-height: 1.5;
+}
+
+.first ul {
+  display: grid;
+  gap: 6px;
+}
+
+.first button {
+  width: 100%;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+  text-align: left;
+  cursor: pointer;
+}
+
+.first button:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--hover);
+}
+
+.first button:disabled {
+  color: var(--text-disabled);
+  cursor: default;
+}
+
+.setup {
+  display: grid;
+  flex: none;
+  gap: var(--s3);
+  padding: var(--s4);
+  border-top: 1px solid var(--border-soft);
+  line-height: 1.5;
+}
+
+.header + .setup {
+  border-top: 0;
+}
+
+.setup h3 {
+  font-size: var(--fs-md);
+  font-weight: 600;
+}
+
+.setup dl {
+  display: grid;
+  gap: 2px;
+}
+
+.setup dt {
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+}
+
+.setup dd {
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+
+.setup dd + dt {
+  margin-top: 6px;
+}
+
+.setup code {
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
+}

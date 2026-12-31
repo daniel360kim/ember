@@ -1,0 +1,34 @@
+.chart {
+  min-width: 0;
+}
+
+.chart[data-fill] {
+  height: 100%;
+}
+
+/* Values in the legend change many times a second; their room does not. */
+.chart figcaption :global(.num),
+.chart :global(.num) {
+  min-width: 6ch;
+  text-align: right;
+}
+
+/* Its exports would silently hold only the rows that the picture needs. LiveChart has its own, with all of them. */
+.chart[data-live] figcaption button[aria-label^="Options for"] {
+  display: none;
+}
+
+/* The lines are a history and stay. The numbers would read as the values of now. */
+:global([data-stale="stale"]) .chart[data-live]:not(:hover) :global(.num) {
+  opacity: 0.45;
+}
+
+:global([data-stale="gone"]) .chart[data-live]:not(:hover) :global(.num) {
+  visibility: hidden;
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}

@@ -14,12 +14,12 @@ PING = bytes.fromhex("eb900020015bda")
 
 
 def test_encode_ping_golden():
-    assert encode_frame(0x20) == PING
+    assert encode_frame(0x20, version=1) == PING
 
 
 def test_encode_with_payload_golden():
     arm = bytes.fromhex("eb90042101214d5241cfc4")
-    assert encode_frame(0x21, bytes.fromhex("214d5241")) == arm
+    assert encode_frame(0x21, bytes.fromhex("214d5241"), 1) == arm
 
 
 def test_decode_roundtrip():
@@ -47,11 +47,12 @@ def test_bad_crc_counted_and_skipped():
     assert parser.crc_errors == 1
 
 
-def test_version_mismatch_counted():
-    frame = encode_frame(0x20, version=2)
+def test_both_versions_are_understood_and_others_counted():
     parser = FrameParser()
-    assert parser.feed(frame) == []
-    assert parser.version_errors == 1
+    assert [frame.version for frame in parser.feed(PING + encode_frame(0x20, version=2))] == [1, 2]
+    assert parser.version_errors == 0 and parser.foreign is None
+    assert parser.feed(encode_frame(0x20, version=3)) == []
+    assert parser.version_errors == 1 and parser.foreign == 3
 
 
 def test_oversize_length_field_resync():

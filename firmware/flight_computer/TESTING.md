@@ -78,11 +78,13 @@ Paste summary block:
       correct `DIV_BATT_SCALE` in `include/pins.h` and note it here
 - [ ] 6V buck: ______ V (window 5.7-6.3)
 - [ ] 5V LDO on battery: ______ V (window 4.75-5.25)
-- [ ] Gimbal X servo (J6) sweep, 60–120° only, confirmed (6V min during sweep: ______ V)
-- [ ] Gimbal Y servo (J7) sweep, 60–120° only, confirmed (6V min during sweep: ______ V)
+- [ ] Nozzle servo J6 sweep confirmed (6V min during sweep: ______ V)
+- [ ] Nozzle servo J7 sweep confirmed (6V min during sweep: ______ V)
+      — on a board without a saved mount and calibration both cover 60–120° only.
+      Otherwise the full deflection of the saved mount, but never past the limits
+      of the servo; J6 of a polar mount covers everything between its limits
 - [ ] Deploy servo (signal on J9 TX through 220 Ω, +6 V and GND from J7) stow → release → stow confirmed (6V min: ______ V)
-      — record the calibrated angles and update `DEPLOY_ANGLE_STOWED` /
-      `DEPLOY_ANGLE_RELEASED` in `include/pins.h`: stowed ____ °, released ____ °
+      — uses the saved calibration, see below: stowed ____ °, released ____ °
 - [ ] Nothing hot after several minutes on battery
 
 Paste summary block:
@@ -90,6 +92,37 @@ Paste summary block:
 ```
 (paste here)
 ```
+
+### Servo calibration
+
+Needs the flight firmware and battery power. Do it from the ground station; the
+board keeps the result in its EEPROM, and flight firmware and selftest both use
+it. The numbers in the firmware (`DefaultCal()` in `src/actuators/servos.h`) are
+only defaults, for a servo that has no saved calibration.
+
+Choose the mount first: J6 and J7 have a calibration for each kind, and a polar
+rocket on a board set to XY steers in the wrong directions. Set the limits of a
+servo before moving it far: nothing drives it past them, so they are what protects
+the linkage.
+
+- [ ] Mount: XY / polar, limit ______ °, for a polar one turn speed ______ °/s
+      (no faster than J6 can turn it with the motor in place)
+- [ ] Limits of the servos, inside the mechanical stops: parachute ____–____ °,
+      J6 ____–____ °, J7 ____–____ °
+- [ ] Servos calibrated: parachute stowed ____ °, released ____ °; J6 centre
+      ____ °, ratio ____, direction ____; J7 centre ____ °, ratio ____,
+      direction ____
+- [ ] CMD_SERVO_TEST with +x deflects the nozzle end towards body +x, with +y
+      towards body −y, with either mount
+- [ ] Gimbal sweep test from the ground station: first ±limit in x, then in y,
+      without touching a stop. On a polar mount J6 turns the plane in between
+- [ ] After switching the power off and on, the ground station still shows the
+      mount and all three calibrations as stored
+- [ ] Checked again after uploading new firmware: an upload should leave the
+      EEPROM alone, but the Teensy's 15-second restore erases it. Also, a
+      firmware with another record layout starts from the defaults
+- [ ] Battery suite repeated: the selftest prints "Mount: ..., saved" and
+      "Calibration: saved one" with the right limits for each servo
 
 ## 6. Pyro — SKIPPED on rev 1 hardware
 

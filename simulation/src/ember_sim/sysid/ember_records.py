@@ -37,7 +37,7 @@ SD_RECORD = np.dtype([
 _LONGEST_GAP = 10_000_000                       # us between two records of one log; the card never keeps the logger waiting that long
 
 _SYNC = b"\xeb\x90"
-_PROTOCOL = 1
+_PROTOCOLS = (1, 2)          # the same telemetry in both
 _TELEM_FAST, _TELEM_IMU = 0x10, 0x12
 _FAST = np.dtype([("t_ms", "<u4"), ("quaternion", "<i2", 3), ("gyro", "<i2", 3), ("gimbal", "<i2", 2), ("altitude", "<i2"), ("state", "u1"), ("flags", "u1")])
 _IMU = np.dtype([("t_ms", "<u4"), ("accel", "<i2", 3)])
@@ -159,7 +159,7 @@ def _frames(data: bytes) -> tuple[list[tuple[int, bytes]], list[Note]]:
         length = int.from_bytes(data[at + 4:at + 6], "little")
         frame, at = data[at + 6:at + 6 + length], at + 6 + length
         body = frame[2:-2]
-        if len(frame) < 7 or frame[:2] != _SYNC or binascii.crc_hqx(body, 0xFFFF) != int.from_bytes(frame[-2:], "little") or body[2] != _PROTOCOL:
+        if len(frame) < 7 or frame[:2] != _SYNC or binascii.crc_hqx(body, 0xFFFF) != int.from_bytes(frame[-2:], "little") or body[2] not in _PROTOCOLS:
             damaged += 1
         else:
             frames.append((body[1], body[3:]))

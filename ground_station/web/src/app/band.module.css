@@ -1,0 +1,335 @@
+/* Violet means: not a real rocket. Nothing else in the application has this color. */
+.band {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  height: 32px;
+  padding: 0 6px 0 var(--s4);
+  border-bottom: 1px solid color-mix(in srgb, var(--series-5) 45%, var(--bg));
+  background: color-mix(in srgb, var(--series-5) 26%, var(--bg));
+}
+
+.band strong {
+  flex: none;
+  font-weight: 600;
+}
+
+.about {
+  flex: 1;
+  min-width: 0;
+  color: color-mix(in srgb, var(--text) 72%, var(--series-5));
+}
+
+.action.action {
+  flex: none;
+  border-color: color-mix(in srgb, var(--series-5) 60%, var(--bg));
+  background: color-mix(in srgb, var(--series-5) 30%, var(--bg));
+}
+
+.action.action:hover {
+  background: color-mix(in srgb, var(--series-5) 45%, var(--bg));
+}
+
+.bandLink {
+  flex: none;
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.progress {
+  display: flex;
+  flex: 0 1 380px;
+  align-items: center;
+  gap: 10px;
+}
+
+.progress > :nth-child(2) {
+  --tone: var(--series-5) !important;
+  flex: 1;
+}
+
+/* --- alerts ----------------------------------------------------------------------- */
+
+.alerts {
+  display: flex;
+  align-items: stretch;
+  height: 52px;
+  border-bottom: 1px solid var(--border);
+  background: var(--warn-dim);
+}
+
+.alerts[data-tone="danger"] {
+  background: var(--danger-dim);
+}
+
+.alerts[data-tone="over"] {
+  background: var(--surface);
+}
+
+.first {
+  display: grid;
+  flex: 1;
+  align-content: center;
+  min-width: 0;
+  padding: 0 var(--s4);
+}
+
+.line {
+  --tone: var(--warn);
+  display: flex;
+  gap: 9px;
+  min-width: 0;
+}
+
+.line[data-tone="danger"] {
+  --tone: var(--danger);
+}
+
+.line.over {
+  --tone: var(--text-dim);
+  color: var(--text-dim);
+}
+
+.line svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--tone);
+}
+
+.line p {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-height: 20px;
+}
+
+.line strong {
+  margin-right: 9px;
+  color: var(--tone);
+  font-size: var(--fs-lg);
+  font-weight: 600;
+}
+
+.actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--s4);
+  padding-right: var(--s4);
+  white-space: nowrap;
+}
+
+.actions:empty {
+  display: none;
+}
+
+.actions a {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.press.press {
+  border-color: rgb(255 255 255 / 0.25);
+  background: rgb(255 255 255 / 0.07);
+}
+
+.press.press:hover {
+  background: rgb(255 255 255 / 0.14);
+}
+
+.more {
+  --tone: var(--warn);
+  display: grid;
+  flex: none;
+  align-content: center;
+  justify-items: start;
+  max-width: 216px;
+  padding: 0 var(--s4);
+  border: 0;
+  border-left: 1px solid rgb(255 255 255 / 0.1);
+  background: none;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+
+.more[data-tone="danger"] {
+  --tone: var(--danger);
+}
+
+.more strong {
+  max-width: 100%;
+  color: var(--tone);
+  font-weight: 600;
+}
+
+.more:hover {
+  background: rgb(255 255 255 / 0.05);
+}
+
+.more:focus-visible {
+  outline-offset: -3px;
+}
+
+.all.all {
+  width: min(560px, calc(100vw - 32px));
+  gap: var(--s4);
+  padding: var(--s3) var(--s4);
+  overflow-y: auto;
+}
+
+.all > div {
+  display: grid;
+  gap: 6px;
+}
+
+.all .line p {
+  display: block;
+}
+
+.all .actions {
+  padding-left: 25px;
+}
+
+/* The longest explanation takes three lines here. */
+@media (max-width: 1220px) {
+  .alerts {
+    height: 68px;
+  }
+
+  .line p {
+    -webkit-line-clamp: 3;
+  }
+
+  .more {
+    max-width: 160px;
+  }
+}
+
+/* --- controls of the simulated board ------------------------------------------------------ */
+
+.panel {
+  position: fixed;
+  right: var(--s4);
+  bottom: var(--s4);
+  z-index: 40;
+  width: 344px;
+  border: 1px solid color-mix(in srgb, var(--series-5) 55%, var(--bg));
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.panel > * + * {
+  border-top: 1px solid var(--border-soft);
+}
+
+.panelHeader {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 6px 0 var(--s3);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.panelHeader:active {
+  cursor: grabbing;
+}
+
+.panelHeader > svg {
+  color: var(--text-dim);
+}
+
+.panelHeader h2 {
+  flex: 1;
+  font-size: var(--fs-md);
+  font-weight: 600;
+}
+
+.lean {
+  display: flex;
+  gap: var(--s4);
+  align-items: center;
+  padding: var(--s3) var(--s4);
+}
+
+.leanText {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.leanText p {
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+}
+
+.leanText dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0 8px;
+}
+
+.leanText dt {
+  color: var(--text-dim);
+}
+
+.leanText dd {
+  min-width: 7ch;
+  text-align: right;
+  justify-self: start;
+}
+
+.switches {
+  display: flex;
+  gap: var(--s4);
+  padding: 10px var(--s4);
+}
+
+.faults {
+  margin-left: auto;
+}
+
+.mount {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  padding: 8px var(--s4);
+}
+
+.buttons {
+  display: flex;
+  gap: var(--s2);
+  padding: 10px var(--s4);
+}
+
+.truth {
+  display: grid;
+  gap: 4px;
+  padding: 10px var(--s4) var(--s3);
+  font-size: var(--fs-sm);
+}
+
+.truth div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s3);
+}
+
+.truth dt {
+  color: var(--text-dim);
+}
+
+.truth dd {
+  white-space: pre;
+}
+
+.truth [data-released] {
+  color: var(--warn);
+}

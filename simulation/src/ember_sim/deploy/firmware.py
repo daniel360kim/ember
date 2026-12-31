@@ -213,9 +213,9 @@ class FirmwareController(Controller):
     The reference is ignored, because the firmware knows only straight up. A flight that starts in
     mid-air, as in training or in ``control.analysis``, finds the flight computer in BOOST.
 
-    One thing is left to the vehicle file. The servo library of the Teensy takes whole degrees, which
-    moves the nozzle in steps of a sixth of a degree behind the linkage of ``gimbal_math.h``. That is
-    ``gimbal.resolution_deg``.
+    The servos are left to the vehicle file, with ``gimbal.resolution_deg`` among the rest. The
+    firmware itself sets them in steps of 0.04 degrees, less than a hundredth of a degree at the nozzle
+    behind the linkage of ``gimbal_math.h``, so that what they make of it is up to them.
 
     The memory holds every variable of the C++ objects; ``layout`` has their places by name.
     """
@@ -319,16 +319,18 @@ def check_launch(vehicle: "Vehicle", library: Library) -> LaunchCheck:
 # --- does the nozzle go where it is told? -----------------------------------------------------------------
 
 LINKAGE = Path("src", "actuators", "servos.h")
-_AXES = r"^ *AxisCal cal_x_\{(.*?)\}, cal_y_\{(.*?)\};$"
+_AXES = r"^inline constexpr AxisCal kXyJ6\{(.*?)\}, kXyJ7\{(.*?)\};$"     # J6 deflects the nozzle in x, J7 in y
 _AXIS = r"^  float (?:center_deg|deg_per_deg|sign) = (-?[\d.]+)f;"     # in gimbal_math.h, what an axis has if nobody says otherwise
 
 
 def linkage(gimbal: Gimbal, folder: Path) -> Edit | None:
-    """What to change in :data:`LINKAGE` for the nozzle to go where it is told, None if the vehicle file says that it does.
+    """What to change in :data:`LINKAGE` for the nozzle of an XY mount to go where it is told, None if the vehicle file says that it does.
 
     The servo of an axis goes to ``center + sign * angle * ratio`` for the ``angle`` that is wanted. If that takes the nozzle to
     ``zero + travel * angle``, it has to ask for ``(angle - zero) / travel``. After this change the vehicle file has to forget zero
     and travel, or they count twice.
+
+    These are the defaults of the firmware. A calibration that the ground station has stored on the board takes their place.
 
     Raises:
         BuildError: the file looks different from what this module knows.
@@ -343,8 +345,7 @@ def linkage(gimbal: Gimbal, folder: Path) -> Edit | None:
         own = [value.strip().rstrip("f") for value in given.split(",") if value.strip()]
         center, ratio, sign = map(float, [*own, *usual[len(own):]])
         axes.append(f"{{{center - sign * zero * ratio / travel:.2f}f, {ratio / travel:.3f}f, {sign:.1f}f}}")
-    indent = found[0][: -len(found[0].lstrip())]
-    return Edit(text[: found.start()].count("\n") + 1, found[0], f"{indent}AxisCal cal_x_{axes[0]}, cal_y_{axes[1]};")
+    return Edit(text[: found.start()].count("\n") + 1, found[0], f"inline constexpr AxisCal kXyJ6{axes[0]}, kXyJ7{axes[1]};")
 
 
 # --- does it push back? --------------------------------------------------------------------------------

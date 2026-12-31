@@ -1,0 +1,79 @@
+.lamps {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+  gap: 1px;
+  background: var(--border-soft);
+}
+
+.lamp {
+  --tone: var(--text-dim);
+  --face: transparent;
+  display: grid;
+  grid-template-columns: 11px minmax(0, 1fr);
+  align-items: center;
+  gap: 1px 9px;
+  min-width: 0;
+  padding: 9px var(--s3);
+  background: linear-gradient(var(--face), var(--face)) var(--bg);
+  color: var(--text);
+}
+
+.lamp[data-tone="accent"] {
+  --tone: var(--accent);
+}
+
+.lamp[data-tone="ember"] {
+  --tone: var(--ember);
+}
+
+.lamp[data-tone="ok"] {
+  --tone: var(--ok);
+}
+
+.lamp[data-tone="warn"] {
+  --tone: var(--warn);
+  --face: rgb(255 180 84 / 0.07);
+}
+
+.lamp[data-tone="danger"] {
+  --tone: var(--danger);
+  --face: rgb(255 92 92 / 0.1);
+}
+
+/* What was wrong a while ago is not a warning now. */
+:global([data-stale="gone"]) .lamp:not([data-still]) {
+  --tone: var(--text-dim);
+  --face: transparent;
+}
+
+a.lamp:hover {
+  background: var(--hover);
+  text-decoration: none;
+}
+
+a.lamp:focus-visible {
+  outline-offset: -2px;
+}
+
+.dot {
+  grid-row: 1 / 3;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--tone);
+}
+
+.title {
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+}
+
+.word {
+  font-size: var(--fs-lg);
+  font-weight: 600;
+}
+
+.lamp[data-tone="warn"] .word,
+.lamp[data-tone="danger"] .word {
+  color: var(--tone);
+}

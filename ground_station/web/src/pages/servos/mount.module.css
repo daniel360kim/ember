@@ -1,0 +1,195 @@
+/* --- settled: one line ------------------------------------------------------------ */
+
+.line {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  min-height: 42px;
+  padding: 0 var(--s4);
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.line strong {
+  font-size: var(--fs-lg);
+  font-weight: 600;
+}
+
+.remark {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-dim);
+}
+
+/* --- to be chosen ------------------------------------------------------------------- */
+
+.choice {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 260px;
+  gap: var(--s3) var(--s5);
+  padding: var(--s3) var(--s4) var(--s4);
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.choice[data-missing] {
+  background: var(--warn-dim);
+}
+
+.choice header {
+  display: flex;
+  grid-column: 1 / -1;
+  gap: var(--s3);
+}
+
+.choice header svg {
+  flex: none;
+  margin-top: 1px;
+  color: var(--warn);
+}
+
+.choice header div {
+  flex: 1;
+}
+
+.choice h2 {
+  font-size: var(--fs-lg);
+  font-weight: 600;
+}
+
+.choice header p {
+  color: var(--text-dim);
+}
+
+.choice[data-missing] :is(header p, .setting p, .calm) {
+  color: var(--text);
+}
+
+.kinds {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--s3);
+}
+
+.kind {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--bg);
+  text-align: left;
+  cursor: pointer;
+}
+
+.kind:hover {
+  background: var(--surface);
+}
+
+.kind[aria-checked="true"] {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.words {
+  display: grid;
+  gap: 4px;
+}
+
+.words strong {
+  font-size: var(--fs-lg);
+  font-weight: 600;
+}
+
+.words b {
+  font-weight: 600;
+}
+
+.settings {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+}
+
+.setting {
+  display: grid;
+  grid-template-columns: 1fr 104px;
+  align-items: center;
+  gap: 3px var(--s2);
+}
+
+.setting p {
+  grid-column: 1 / -1;
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+}
+
+.calm {
+  grid-column: 1 / -1;
+  color: var(--text-dim);
+}
+
+/* --- drawings: J6 is cyan and J7 white in both, and in the words next to them --------- */
+
+.drawing {
+  flex: none;
+}
+
+.drawing path,
+.drawing circle,
+.drawing rect {
+  fill: none;
+}
+
+.tube {
+  stroke: var(--border-strong);
+  stroke-width: 5;
+}
+
+.drawing .limit {
+  fill: var(--surface);
+  stroke: var(--text-dim);
+  stroke-dasharray: 3 3;
+}
+
+.plane {
+  stroke: var(--text-dim);
+  stroke-dasharray: 5 4;
+}
+
+.first {
+  stroke: var(--accent);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.second {
+  stroke: var(--text);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.drawing .nozzle {
+  fill: var(--ember);
+}
+
+.firstText,
+.secondText {
+  fill: var(--accent);
+  font: 600 13px var(--sans);
+  text-anchor: middle;
+}
+
+.secondText {
+  fill: var(--text);
+}
+
+.j6 {
+  color: var(--accent);
+}
+
+.j7 {
+  color: var(--text);
+}

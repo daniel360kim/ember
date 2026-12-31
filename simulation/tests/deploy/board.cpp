@@ -42,9 +42,6 @@ int digitalPinToInterrupt(int pin) {
 void attachInterrupt(int, void (*isr)(), int) {
   imu_interrupt = isr;
 }
-int constrain(int v, int lo, int hi) {
-  return std::clamp(v, lo, hi);
-}
 using std::min;
 
 template <uint32_t (*kClock)()>
@@ -68,15 +65,6 @@ using elapsedMillis = Elapsed<millis>;
 struct {
   void begin() {}
 } SPI;
-
-// Paul Stoffregen's PWMServo takes whole degrees, too.
-struct PWMServo {
-  int angle = -1;
-  void attach(int) {}
-  void write(int degrees) {
-    angle = degrees;
-  }
-};
 
 struct FsFile {
   bool open(const char*, int) {
@@ -238,7 +226,31 @@ struct Rf24Transport : SilentLink {
 };
 }  // namespace comms
 
+#include "actuators/calibration_store.h"
 #include "actuators/servos.h"
+
+// The servos stand where they are told to, nobody has calibrated them, and the nozzle hangs in
+// what it hangs in without a word from the ground station.
+namespace actuators {
+void ServoOutput::Attach(uint8_t pin) {
+  pin_ = pin;
+}
+void ServoOutput::Write(float deg) {
+  angle_deg_ = Clamp(deg, low_deg_, high_deg_);
+}
+bool LoadCal(uint8_t, ServoCal*) {
+  return false;
+}
+bool LoadMount(Mount*) {
+  return false;
+}
+bool StoreCal(uint8_t, const ServoCal&) {
+  return true;
+}
+bool StoreMount(const Mount&) {
+  return true;
+}
+}  // namespace actuators
 
 namespace app {
 enum : uint8_t { kTestGimbalSweep = 8, kTestCount = 11 };
@@ -256,9 +268,13 @@ struct BuiltinTests {
     const float *accel_mag, *gyro_mag;
   };
   explicit BuiltinTests(const Deps&) {}
+  bool gimbal_sweeping() const {
+    return false;
+  }
   bool owns_indicators() const {
     return false;
   }
+  void StopGimbalSweep(const char*) {}
   proto::AckStatus Start(uint8_t, comms::Transport&) {
     return proto::AckStatus::kOk;
   }
@@ -301,8 +317,8 @@ void ImuSample() {
 
 // Boots, waits on the pad for `pad_s` seconds at the first of the `ticks` readings, arms, and then
 // plays the others back, one every `tick_us`. A reading is gyro (3), accelerometer (3), altitude.
-// Writes for every tick: state, nozzle x and y in degrees behind the slew limit, the same in whole
-// servo degrees, attitude (w, x, y, z), altitude, climb rate, whether the parachute is released.
+// Writes for every tick: state, nozzle x and y in degrees behind the slew limit, the same in servo
+// degrees, attitude (w, x, y, z), altitude, climb rate, whether the parachute is released.
 extern "C" void board_fly(int ticks, int tick_us, double pad_s, const float* readings, float* log) {
   Sense(readings, readings, 0.0);
   board.pressure_pa = Pressure(0.0f);
@@ -323,8 +339,8 @@ extern "C" void board_fly(int ticks, int tick_us, double pad_s, const float* rea
     const float entry[] = {static_cast<float>(g_fsm.state()),
                            g_gimbal.x_deg(),
                            g_gimbal.y_deg(),
-                           static_cast<float>(g_gimbal.x_.angle),
-                           static_cast<float>(g_gimbal.y_.angle),
+                           g_gimbal.servo_deg(0),
+                           g_gimbal.servo_deg(1),
                            g_state.quat[0],
                            g_state.quat[1],
                            g_state.quat[2],

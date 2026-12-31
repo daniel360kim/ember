@@ -63,8 +63,8 @@ const TestCase kTests[] = {
     // SKIPs on rev 1 hardware — see .claude/docs/hardware-defects.md HW-002.
     {"pyro-logic", "Pyro logic-level (no pyro battery)", SUITE_USB, Kind::AUTO, TestPyroLogicLevel},
     // Battery-only (servo rail is the +6V buck)
-    {"servo-1", "Gimbal X servo sweep (J6)", SUITE_BATTERY, Kind::CONFIRM, TestServo1},
-    {"servo-2", "Gimbal Y servo sweep (J7)", SUITE_BATTERY, Kind::CONFIRM, TestServo2},
+    {"servo-1", "Nozzle servo sweep (J6)", SUITE_BATTERY, Kind::CONFIRM, TestServo1},
+    {"servo-2", "Nozzle servo sweep (J7)", SUITE_BATTERY, Kind::CONFIRM, TestServo2},
     {"deploy", "Parachute deploy servo (J9 TX)", SUITE_BATTERY, Kind::CONFIRM, TestDeployServo},
 };
 const size_t kTestCount = sizeof(kTests) / sizeof(kTests[0]);

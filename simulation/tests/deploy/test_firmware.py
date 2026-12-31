@@ -79,8 +79,7 @@ def test_it_does_what_main_cpp_does(tmp_path, steering):
     np.testing.assert_allclose(ours[:, at["climb"]][:, 0], log[:, CLIMB], atol=0.1)
     steers = np.abs(log[:, NOZZLE]).max(axis=1) > 0
     assert steers.sum() > 300 and np.abs(log[:, NOZZLE]).max() > 1.0
-    servo = np.trunc(90.0 + 6.0 * log[:, NOZZLE])
-    np.testing.assert_array_equal(log[:, SERVO], servo, err_msg="the servo library cuts off fractions of a degree")
+    np.testing.assert_allclose(log[:, SERVO], 90.0 + 6.0 * log[:, NOZZLE], atol=1e-3, err_msg="behind the default linkage")
 
     ordered, first = computer.orders(torch.as_tensor(ours)).recovery[:, 0].numpy(), int(np.argmax(log[:, RELEASED]))
     np.testing.assert_array_equal(ordered < NEVER, log[:, RELEASED] == 1.0, err_msg="the order is the servo that lets the parachute go")
@@ -236,7 +235,7 @@ def test_the_flight_computer_can_make_up_for_a_linkage_that_is_off(tmp_path):
     change = linkage(gimbal, folder)
     header = folder / firmware.LINKAGE
     lines = header.read_text().splitlines()
-    assert lines[change.line - 1] == change.old == "  AxisCal cal_x_{}, cal_y_{};"
+    assert lines[change.line - 1] == change.old == "inline constexpr AxisCal kXyJ6{}, kXyJ7{};"
 
     settings = [[float(v.rstrip("f")) for v in axis.split(", ")] for axis in re.findall(r"\{(.*?)\}", change.new)]
     wanted = np.array([[0.0, 0.0], [2.0, -1.0], [-4.0, 3.0]])                   # x_deg and y_deg
@@ -247,8 +246,8 @@ def test_the_flight_computer_can_make_up_for_a_linkage_that_is_off(tmp_path):
 
     header.write_text(header.read_text().replace(change.old, change.new))
     again = linkage(Gimbal(pivot=0.07, zero_deg=(0.0, 0.1), travel=(1.0, 1.0)), folder)
-    assert again.old == change.new and again.new.startswith(change.new.split(", cal_y_")[0]), "what is there already counts, and x stays"
-    header.write_text(header.read_text().replace("cal_x_", "calibration_x_"))
+    assert again.old == change.new and again.new.startswith(change.new.split(", kXyJ7")[0]), "what is there already counts, and x stays"
+    header.write_text(header.read_text().replace("kXyJ6", "kSquareJ6"))
     with pytest.raises(native.BuildError, match="has been rearranged"):
         linkage(gimbal, folder)
 

@@ -1,20 +1,25 @@
-// Pure gimbal command conditioning: deflection clamp, slew limiting, and the
-// gimbal-degree -> servo-angle mapping. No Arduino.h — unit-tested on native.
+// Pure helpers for driving a servo behind a linkage: clamp, slew limiting, and
+// the mapping between the servo's angle and that of what it moves. No Arduino.h
+// — unit-tested on native. What a mount makes of its two servos is in mount.h.
 
 #pragma once
 
 namespace actuators {
 
-// TVC deflection limit, matches the mechanism (±5°).
+// TVC deflection limit on each axis (±5°) of an XY mount, unless the ground
+// station has set another one (CMD_MOUNT_SET).
 inline constexpr float kMaxGimbalDeg = 5.0f;
 
-// Per-axis calibration: servo angle = center + sign * gimbal_deg * gain.
-// PLACEHOLDERS — calibrate against the real linkage before flight (a gimbal
-// commanded to +2° must move the nozzle +2°; sign convention per
-// control/pid_controller.h).
+// Calibration of J6 or J7: servo angle = center + sign * angle * ratio, where
+// the angle is the one of the mount that this servo sets: x or y of an XY mount,
+// the plane or the tilt of a polar one.
+// The numbers here are only DEFAULTS, for a board whose EEPROM holds nothing
+// for the servo (DefaultCal() in servos.h). Calibrate against the real linkage
+// before flight: a nozzle commanded to +2° must move +2°; sign convention per
+// control/pid_controller.h.
 struct AxisCal {
-  float center_deg = 90.0f;  // servo angle at zero deflection
-  float deg_per_deg = 6.0f;  // servo degrees per gimbal degree (linkage ratio)
+  float center_deg = 90.0f;  // servo angle at angle 0 of the mount
+  float deg_per_deg = 6.0f;  // servo degrees per degree of the mount (linkage ratio)
   float sign = 1.0f;
 };
 
@@ -46,11 +51,15 @@ private:
   float current_ = 0.0f;
 };
 
-// Full conditioning for one axis: clamp to ±kMaxGimbalDeg, then map to a servo
-// angle, then clamp to the servo's physical range.
-inline float GimbalToServoDeg(float deflection_deg, const AxisCal& cal) {
-  const float d = Clamp(deflection_deg, -kMaxGimbalDeg, kMaxGimbalDeg);
-  return Clamp(cal.center_deg + cal.sign * d * cal.deg_per_deg, 0.0f, 180.0f);
+// Where the servo has to stand for an angle of the mount. Not clamped to the
+// limits of the servo.
+inline float MountToServoDeg(float mount_deg, const AxisCal& cal) {
+  return cal.center_deg + cal.sign * mount_deg * cal.deg_per_deg;
+}
+
+// The angle of the mount at which the servo stands at `servo_deg`.
+inline float ServoToMountDeg(float servo_deg, const AxisCal& cal) {
+  return (servo_deg - cal.center_deg) / (cal.sign * cal.deg_per_deg);
 }
 
 }  // namespace actuators

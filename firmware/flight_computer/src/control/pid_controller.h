@@ -15,7 +15,8 @@
 //     the tilt.
 //   - Gain axis 0 = gimbal X, axis 1 = gimbal Y (matches proto::CmdPidSet).
 //
-// Commands are clamped to the ±5 deg mechanical gimbal range.
+// Commands are clamped to ± the limit of the nozzle mount on each axis. A polar
+// mount then cuts them to its circle (actuators/mount.h).
 //
 // Pure C++17 — no Arduino.h (compiled by the native test env).
 
@@ -29,7 +30,7 @@ namespace ctrl {
 
 class PidController : public Controller {
 public:
-  static constexpr float kGimbalLimitDeg = 5.0f;
+  static constexpr float kGimbalLimitDeg = 5.0f;  // default, see SetLimit()
 
   // Default gains, deg gimbal per deg tilt. PLACEHOLDERS — conservative
   // bench-start values, to be tuned in simulation / on the stand via
@@ -51,7 +52,11 @@ public:
   void SetGains(int axis, float kp, float ki, float kd);
   void GetGains(int axis, float* kp, float* ki, float* kd) const;
 
+  // The most that Update() commands on either axis, deg. Comes with the mount.
+  void SetLimit(float limit_deg);
+
 private:
+  float limit_deg_ = kGimbalLimitDeg;
   Pid pid_x_;  // drives x_deg from tilt about body Y
   Pid pid_y_;  // drives y_deg from tilt about body X
 };

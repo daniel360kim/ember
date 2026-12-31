@@ -36,8 +36,8 @@ def load_dotenv() -> list[str]:
     loaded: list[str] = []
     for path in candidates:
         try:
-            text = path.read_text()
-        except OSError:
+            text = path.read_text(encoding="utf-8-sig")     # Notepad writes a mark in front
+        except (OSError, UnicodeDecodeError):
             continue
         for line in text.splitlines():
             parsed = _parse_line(line)

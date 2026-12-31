@@ -4,6 +4,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <initializer_list>
 
 #include "../../src/control/attitude_filter.h"
 #include "../../src/control/pid.h"
@@ -270,6 +271,30 @@ static void test_pid_controller_output_clamped_to_gimbal_range() {
   TEST_ASSERT_TRUE(std::fabs(cmd.x_deg) <= 5.0f);
 }
 
+static void test_pid_controller_limit_follows_the_mount() {
+  PidController c;
+  c.SetGains(0, 1.0f, 0.0f, 0.0f);
+  c.SetGains(1, 1.0f, 0.0f, 0.0f);
+  const float half = 15.0f * kPi / 180.0f;  // 30 deg, of which sin(30) counts: 28.6 deg
+  const float s = std::sin(half) * std::sqrt(0.5f);
+  const float q[4] = {std::cos(half), s, s, 0.0f};
+  for (const float limit : {8.0f, 1.5f, 15.0f}) {
+    c.SetLimit(limit);
+    c.Reset();
+    // Per axis: a polar mount cuts its circle out of this square itself.
+    const GimbalCmd cmd = c.Update(MakeInput(q), 0.01f);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, -limit, cmd.x_deg);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, -limit, cmd.y_deg);
+  }
+  // Below the limit nothing changes, and neither do the gains.
+  float kp, ki, kd;
+  c.GetGains(0, &kp, &ki, &kd);
+  TEST_ASSERT_EQUAL_FLOAT(1.0f, kp);
+  c.SetLimit(100.0f);
+  c.Reset();
+  TEST_ASSERT_FLOAT_WITHIN(0.01f, -20.26f, c.Update(MakeInput(q), 0.01f).x_deg);
+}
+
 static void test_pid_controller_gain_roundtrip() {
   PidController c;
   c.SetGains(0, 1.5f, 0.25f, 0.35f);
@@ -307,6 +332,7 @@ int main() {
   RUN_TEST(test_pid_controller_tilt_sign_convention);
   RUN_TEST(test_pid_controller_opposes_tilt_at_any_roll);
   RUN_TEST(test_pid_controller_output_clamped_to_gimbal_range);
+  RUN_TEST(test_pid_controller_limit_follows_the_mount);
   RUN_TEST(test_pid_controller_gain_roundtrip);
   return UNITY_END();
 }

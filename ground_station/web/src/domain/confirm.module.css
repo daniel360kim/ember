@@ -1,0 +1,80 @@
+.form {
+  display: grid;
+  gap: var(--s4);
+}
+
+.about {
+  color: var(--text-dim);
+  line-height: 1.55;
+}
+
+.notReady {
+  display: grid;
+  gap: 6px;
+  padding: 10px var(--s3);
+  border-left: 2px solid var(--warn);
+  background: var(--bg);
+}
+
+.notReady[data-ready] {
+  border-color: var(--ok);
+}
+
+.notReady[data-overridden] {
+  border-left-style: dashed;
+}
+
+.notReady ul {
+  display: grid;
+  gap: 5px;
+  max-height: 190px;
+  overflow-y: auto;
+}
+
+.notReady ul:empty {
+  display: none;
+}
+
+.notReady li {
+  display: flex;
+  gap: 8px;
+}
+
+.notReady svg {
+  flex: none;
+  margin-top: 2.5px;
+  color: var(--warn);
+}
+
+.notReady [data-tone="danger"] svg {
+  color: var(--danger);
+}
+
+.notReady strong {
+  font-weight: 500;
+}
+
+.ask {
+  display: grid;
+  gap: 6px;
+}
+
+.ask strong {
+  font-weight: 600;
+}
+
+.ask > :last-child {
+  --control: 44px;
+  font-size: var(--fs-xl);
+  letter-spacing: 0.08em;
+}
+
+.note {
+  min-height: 1.45em;
+  margin-top: -8px;
+  color: var(--text-dim);
+}
+
+.note[data-failed] {
+  color: var(--danger);
+}

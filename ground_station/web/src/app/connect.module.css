@@ -1,0 +1,283 @@
+/* --- button in the top bar ----------------------------------------------------- */
+
+.button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 14px;
+  align-content: center;
+  align-items: center;
+  gap: 1px 8px;
+  flex: 0 1 250px;
+  min-width: 150px;
+  padding: 0 12px;
+  border: 0;
+  border-left: 1px solid var(--border-soft);
+  background: none;
+  line-height: 1.3;
+  text-align: left;
+  cursor: pointer;
+}
+
+.button:hover,
+.button[aria-expanded="true"] {
+  background: var(--hover);
+}
+
+.button:focus-visible {
+  outline-offset: -3px;
+}
+
+.button > svg {
+  grid-area: 1 / 2 / 3;
+  color: var(--text-dim);
+}
+
+.buttonLabel {
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+}
+
+.buttonState {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 25px;
+  font-size: 17px;
+  white-space: nowrap;
+}
+
+.buttonState strong {
+  font-weight: 600;
+}
+
+.buttonState strong[data-tone="warn"] {
+  color: var(--warn);
+}
+
+.buttonState strong[data-tone="danger"] {
+  color: var(--danger);
+}
+
+/* --- menu -------------------------------------------------------------------------- */
+
+.menu.menu {
+  width: 400px;
+  max-height: min(640px, calc(100vh - 72px));
+}
+
+.scroll {
+  overflow-y: auto;
+}
+
+.connected {
+  display: grid;
+  flex: none;
+  gap: var(--s3);
+  padding: var(--s3) var(--s4);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.connected header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s3);
+}
+
+.connected header > div {
+  min-width: 0;
+}
+
+.connectedLabel {
+  font-size: var(--fs-lg);
+  font-weight: 600;
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+}
+
+.facts dt {
+  color: var(--text-dim);
+  font-size: var(--fs-xs);
+}
+
+.facts dd {
+  font-size: var(--fs-lg);
+}
+
+.facts dd[data-warn] {
+  color: var(--warn);
+}
+
+.group {
+  display: grid;
+  gap: var(--s2);
+  padding: var(--s3) var(--s4);
+}
+
+.group + .group {
+  border-top: 1px solid var(--border-soft);
+}
+
+.sim {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+
+.note {
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+}
+
+.footer {
+  flex: none;
+  padding: 10px var(--s4);
+  border-top: 1px solid var(--border);
+}
+
+/* --- ports ------------------------------------------------------------------------- */
+
+.ports {
+  display: grid;
+  gap: 6px;
+}
+
+.port {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0 10px;
+  width: 100%;
+  padding: 7px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+  text-align: left;
+  cursor: pointer;
+}
+
+.port:hover {
+  border-color: var(--border-strong);
+  background: var(--hover);
+}
+
+.port:disabled {
+  cursor: default;
+}
+
+.port svg {
+  grid-row: 1 / 3;
+  color: var(--text-dim);
+}
+
+.board svg {
+  color: var(--accent);
+}
+
+.portName {
+  font-weight: 500;
+}
+
+.device {
+  grid-area: 2 / 2;
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+}
+
+.portAction {
+  grid-area: 1 / 3 / 3;
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.port:disabled .portAction {
+  color: var(--text-dim);
+}
+
+.none {
+  color: var(--text-dim);
+}
+
+.othersHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 6px;
+}
+
+.baud {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+}
+
+.baud > :last-child {
+  width: 92px;
+}
+
+/* --- nothing connected ---------------------------------------------------------------- */
+
+.nothing {
+  display: grid;
+  height: 100%;
+  overflow: auto;
+}
+
+.nothingBody {
+  display: grid;
+  gap: var(--s3);
+  justify-items: center;
+  width: min(480px, 100%);
+  margin: auto;
+  padding: var(--s5);
+}
+
+.nothingBody > [role="alert"] {
+  width: 100%;
+}
+
+.nothingBody h2 {
+  font-size: var(--fs-xl);
+  font-weight: 600;
+  text-align: center;
+  text-wrap: balance;
+}
+
+.nothingBody > p {
+  max-width: 46ch;
+  color: var(--text-dim);
+  line-height: 1.5;
+  text-align: center;
+}
+
+.nothingBody code {
+  color: var(--text);
+  font-family: var(--mono);
+}
+
+.choice {
+  width: 100%;
+  margin-top: var(--s2);
+}
+
+.choice .none {
+  padding: var(--s4);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius);
+  text-align: center;
+}
+
+.instead {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s4);
+  margin-top: var(--s2);
+}

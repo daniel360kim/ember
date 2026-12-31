@@ -1,4 +1,8 @@
-"""Typed message dataclasses for the Ember wire protocol v1.
+"""Typed message dataclasses for the Ember wire protocol, versions 1 and 2.
+
+Version 2 adds the servo calibration with its limits (CMD_CAL_GET, CMD_CAL_SET, CAL_DATA), the kind of nozzle mount
+(CMD_MOUNT_GET, CMD_MOUNT_SET, MOUNT_DATA), CMD_SERVO_RAW, TELEM_SERVO and the acknowledgement STORAGE_FAILED. Nothing
+that version 1 had has changed.
 
 Mirrors firmware/flight_computer/include/protocol.h exactly. All payloads are
 packed little-endian. Golden vectors: ground_station/shared/test_vectors.json.
@@ -13,7 +17,7 @@ from enum import IntEnum
 
 from .errors import DecodeError, UnknownMessageError
 
-PROTOCOL_VERSION = 1
+PROTOCOL_VERSION = 2
 
 ARM_MAGIC = 0x41524D21  # "ARM!"
 DEPLOY_MAGIC = 0x44504C59  # "DPLY"
@@ -24,6 +28,7 @@ class MsgType(IntEnum):
     TELEM_FAST = 0x10
     TELEM_STATUS = 0x11
     TELEM_IMU = 0x12
+    TELEM_SERVO = 0x13  # version 2
     # Commands (uplink) 0x20-0x3F
     CMD_PING = 0x20
     CMD_ARM = 0x21
@@ -40,6 +45,11 @@ class MsgType(IntEnum):
     CMD_LOG_READ = 0x2C
     CMD_TEST_RUN = 0x2D
     CMD_TEST_LIST = 0x2E
+    CMD_CAL_GET = 0x2F  # version 2
+    CMD_CAL_SET = 0x30  # version 2
+    CMD_SERVO_RAW = 0x31  # version 2
+    CMD_MOUNT_GET = 0x32  # version 2
+    CMD_MOUNT_SET = 0x33  # version 2
     # Replies (downlink) 0x40+
     ACK = 0x40
     PID_GAINS = 0x45
@@ -47,6 +57,8 @@ class MsgType(IntEnum):
     LOG_CHUNK = 0x47
     LOG_END = 0x48
     TEST_RESULT = 0x49
+    CAL_DATA = 0x4A  # version 2
+    MOUNT_DATA = 0x4B  # version 2
 
 
 class FlightState(IntEnum):
@@ -68,6 +80,7 @@ class AckStatus(IntEnum):
     UNKNOWN_CMD = 4
     BUSY = 5
     NOT_SUPPORTED = 6
+    STORAGE_FAILED = 7  # version 2: the calibration could not be written
 
 
 class TestVerdict(IntEnum):
@@ -241,6 +254,29 @@ class TelemStatus(_Fixed):
     flags: int = 0
 
 
+@_register
+@dataclass
+class TelemServo(_Fixed):
+    """Ten times a second over USB: the angles that the servos are commanded to, after every limit."""
+
+    TYPE = MsgType.TELEM_SERVO
+    FMT = "<I3HB"
+
+    t_ms: int = 0
+    angle_cdeg: tuple[int, int, int] = (0, 0, 0)  # by servo number
+    held: int = 0  # bit per servo number: stands where CMD_SERVO_RAW has put it
+
+    def pack(self) -> bytes:
+        return struct.pack(self.FMT, self.t_ms, *self.angle_cdeg, self.held)
+
+    @classmethod
+    def unpack(cls, payload: bytes) -> "TelemServo":
+        if len(payload) != struct.calcsize(cls.FMT):
+            raise DecodeError(f"TelemServo: bad payload length {len(payload)}")
+        v = struct.unpack(cls.FMT, payload)
+        return cls(t_ms=v[0], angle_cdeg=(v[1], v[2], v[3]), held=v[4])
+
+
 # --- Commands --------------------------------------------------------------
 
 
@@ -363,6 +399,73 @@ class CmdTestList(_Fixed):
     FMT = "<"
 
 
+# Servo numbers, as in CMD_SERVO_TEST. On a polar mount J6 turns the plane in which J7 tilts the nozzle.
+SERVO_DEPLOY, SERVO_J6, SERVO_J7 = 0, 1, 2
+
+# Kinds of nozzle mount
+MOUNT_XY, MOUNT_POLAR = 0, 1
+
+# CalData.flags, MountData.flags
+STORED = 1 << 0  # kept in the EEPROM; clear: the defaults of the firmware
+
+
+@_register
+@dataclass
+class CmdCalGet(_Fixed):
+    """Answered with one CalData and an Ack."""
+
+    TYPE = MsgType.CMD_CAL_GET
+    FMT = "<B"
+    servo: int = 0
+
+
+@_register
+@dataclass
+class CmdCalSet(_Fixed):
+    """Applies a calibration and stores it; IDLE only. The numbers are those of CalData."""
+
+    TYPE = MsgType.CMD_CAL_SET
+    FMT = "<B3f2H"
+    servo: int = 0
+    a: float = 0.0
+    b: float = 0.0
+    c: float = 0.0
+    low_cdeg: int = 0
+    high_cdeg: int = 18000
+
+
+@_register
+@dataclass
+class CmdServoRaw(_Fixed):
+    """Holds a servo at an angle, past the calibration but not past its limits; IDLE only."""
+
+    TYPE = MsgType.CMD_SERVO_RAW
+    FMT = "<BH"
+    servo: int = 0
+    angle_cdeg: int = 0
+
+
+@_register
+@dataclass
+class CmdMountGet(_Fixed):
+    """Answered with one MountData and an Ack."""
+
+    TYPE = MsgType.CMD_MOUNT_GET
+    FMT = "<"
+
+
+@_register
+@dataclass
+class CmdMountSet(_Fixed):
+    """Applies and stores what the nozzle hangs in; IDLE only. J6 and J7 have a calibration for each kind."""
+
+    TYPE = MsgType.CMD_MOUNT_SET
+    FMT = "<B2f"
+    kind: int = MOUNT_XY
+    limit_deg: float = 5.0
+    turn_dps: float = 400.0
+
+
 # --- Replies ---------------------------------------------------------------
 
 
@@ -455,6 +558,36 @@ class TestResult(_Fixed):
         if len(payload) != 25:
             raise DecodeError(f"TestResult: bad payload length {len(payload)}")
         return cls(test_id=payload[0], verdict=payload[1], detail=_cstr(payload[2:25]))
+
+
+@_register
+@dataclass
+class CalData(_Fixed):
+    """J6 and J7: servo angle = a + c * b * angle of the mount, with c = +1 or -1. Parachute servo: a = angle that holds,
+    b = angle that releases, c = 0. No servo is ever driven past its limits."""
+
+    TYPE = MsgType.CAL_DATA
+    FMT = "<BB3f2H"
+    servo: int = 0
+    flags: int = 0
+    a: float = 0.0
+    b: float = 0.0
+    c: float = 0.0
+    low_cdeg: int = 0
+    high_cdeg: int = 18000
+
+
+@_register
+@dataclass
+class MountData(_Fixed):
+    """limit_deg: how far the nozzle may go, on each axis (XY) or in any direction (polar). turn_dps: how fast J6 turns a polar mount."""
+
+    TYPE = MsgType.MOUNT_DATA
+    FMT = "<BB2f"
+    kind: int = MOUNT_XY
+    flags: int = 0
+    limit_deg: float = 5.0
+    turn_dps: float = 400.0
 
 
 # ---------------------------------------------------------------------------

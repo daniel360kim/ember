@@ -1,117 +1,99 @@
-"""Application entry point.
-
-`ember-gs` launches the GUI; `python -m ember_gs.main --smoke` runs a
-headless self-check (connects the simulator, verifies telemetry arrives).
-"""
+"""``ember-gs``: starts the ground station and shows it in the browser."""
 
 from __future__ import annotations
 
 import argparse
+import errno
+import signal
+import socket
 import sys
+import tempfile
+import threading
+import time
+import webbrowser
+from pathlib import Path
+
+import uvicorn
+
+from .core.dotenv import load_dotenv
+from .core.files import data_folder
+from .core.station import Station
+from .core.transport import TransportError
+from .server.app import create_app
+
+DEFAULT_PORT = 8100
 
 
 def main(argv: list[str] | None = None) -> int:
-    from ember_gs.core.dotenv import load_dotenv
-
-    load_dotenv()  # per-developer .env (API keys etc.); real env vars win
-    parser = argparse.ArgumentParser(prog="ember-gs", description="Ember ground station")
-    parser.add_argument("--smoke", action="store_true",
-                        help="headless smoke test: sim transport, ~2 s, exit")
-    parser.add_argument("--port", help="serial port to auto-connect on startup")
-    parser.add_argument("--baud", type=int, default=115200, help="baud for --port")
-    parser.add_argument("--screenshot", metavar="PATH", help=argparse.SUPPRESS)
-    parser.add_argument("--screenshot-assistant", metavar="PATH", help=argparse.SUPPRESS)
+    parser = argparse.ArgumentParser(prog="ember-gs", description="Ember ground station. Connects by itself when exactly one flight computer is plugged in.")
+    parser.add_argument("--port", metavar="NAME", help="connect to this serial port, for example COM5 or /dev/cu.usbmodem1101")
+    parser.add_argument("--sim", action="store_true", help="connect to the simulated board")
+    parser.add_argument("--data", type=Path, metavar="FOLDER", help="where flights and settings are kept (default: ~/Ember/Ground Station)")
+    parser.add_argument("--http-port", type=int, metavar="N", help=f"port of the page (default: the first free one from {DEFAULT_PORT})")
+    parser.add_argument("--no-browser", action="store_true", help="do not open the page")
+    parser.add_argument("--smoke", action="store_true", help="only check that the program runs: listen to the simulated board for two seconds")
     args = parser.parse_args(argv)
-
-    from PySide6.QtWidgets import QApplication
-
-    app = QApplication.instance() or QApplication(sys.argv[:1])
-
-    from ember_gs.ui import theme
-
-    theme.apply(app)
-
-    from ember_gs.ui.main_window import MainWindow
-
-    if args.screenshot:
-        return _screenshot(app, args.screenshot)
-    if args.screenshot_assistant:
-        return _screenshot(app, args.screenshot_assistant, assistant=True)
-
-    win = MainWindow()
-
     if args.smoke:
-        return _smoke(app, win)
+        return _smoke()
+    load_dotenv()
 
-    if args.port:
-        from ember_gs.core.transport import SerialTransport
-
-        def factory(port=args.port, baud=args.baud):
-            return SerialTransport(port, baud)
-
-        win.connect_transport(factory(), factory=factory)
-
-    win.show()
-    return app.exec()
-
-
-def _smoke(app, win) -> int:
-    from PySide6.QtCore import QTimer
-
-    from ember_gs.core.sim_transport import SimTransport
-
-    win.connect_transport(SimTransport())
-    QTimer.singleShot(2000, app.quit)
-    app.exec()
-    frames = win.link.frames_received if win.link else 0
-    win.disconnect_transport()
-    win.close()
-    if frames <= 0:
-        print("SMOKE FAIL: no frames received from simulator", file=sys.stderr)
+    try:
+        sock = listen(args.http_port)
+    except OSError as e:
+        print(f"The ground station cannot start: {e}", file=sys.stderr)
         return 1
-    print(f"SMOKE OK: {frames} frames received")
+    station = Station(args.data or data_folder())
+    try:
+        if args.sim:
+            station.connect_sim()
+        elif args.port:
+            station.connect_serial(args.port)
+        else:
+            station.connect_by_itself = True
+    except TransportError as e:
+        print(e, file=sys.stderr)       # the page has the list of ports
+    address = f"http://127.0.0.1:{sock.getsockname()[1]}/"
+    print(f"Ember ground station   {address}\nFlights and settings   {station.folder}\nCtrl-C stops it.", flush=True)
+
+    server = uvicorn.Server(uvicorn.Config(create_app(station), lifespan="on", log_level="warning", access_log=False, timeout_graceful_shutdown=2, ws_max_size=2**16))
+    if hasattr(signal, "SIGHUP") and signal.getsignal(signal.SIGHUP) != signal.SIG_IGN:    # the terminal was closed
+        signal.signal(signal.SIGHUP, lambda *_: setattr(server, "should_exit", True))
+    if not args.no_browser:
+        threading.Thread(target=webbrowser.open, args=(address,), daemon=True).start()
+    try:
+        server.run(sockets=[sock])
+    except KeyboardInterrupt:
+        pass    # uvicorn repeats the signal after it has shut down in order
+    finally:
+        station.close()     # keeps the recording, also when the server did not get to it
     return 0
 
 
-def _screenshot(app, path: str, assistant: bool = False) -> int:
-    """Hidden dev flag: sim telemetry for ~3 s, grab the window, exit.
-    With assistant=True the Assistant tab is raised and populated with a
-    canned local conversation (no API calls)."""
-    from PySide6.QtCore import QTimer
+def listen(port: int | None) -> socket.socket:
+    """An open port on this computer only."""
+    candidates = range(DEFAULT_PORT, DEFAULT_PORT + 20) if port is None else [port]
+    for candidate in candidates:
+        try:
+            return socket.create_server(("127.0.0.1", candidate))
+        except OSError as e:
+            if e.errno not in (errno.EADDRINUSE, errno.EACCES):      # Windows says EACCES for ports that others have reserved
+                raise
+    raise OSError(f"port {port} is in use; choose another one with --http-port" if port is not None else
+                  f"ports {candidates[0]} to {candidates[-1]} are all in use; choose one with --http-port")
 
-    import os
 
-    from ember_gs.core.sim_transport import SimTransport
-    from ember_gs.ui.main_window import MainWindow
-
-    # Never pull the developer's real conversation into a screenshot.
-    os.environ.setdefault("EMBER_GS_ASSISTANT_HISTORY", "/dev/null/none.json")
-
-    win = MainWindow(restore_geometry=False)
-    win.resize(1600, 950)
-    win.show()
-    win.connect_bar.mode.set_current_index(1)  # SIM
-    win.connect_bar._mode_changed(1)
-    win.connect_transport(SimTransport())
-    win.connect_bar._set_connected(True)
-
-    if assistant:
-        for dock in win._docks:
-            if dock.widget() is win.assistant_panel:
-                dock.raise_()
-        win.assistant_panel.demo_populate()
-
-    def grab():
-        win.resize(1600, 950)
-        app.processEvents()
-        ok = win.grab().save(path)
-        print(f"screenshot {'saved to ' + path if ok else 'FAILED'}")
-        win.disconnect_transport()
-        win.close()
-        app.quit()
-
-    QTimer.singleShot(3000, grab)
-    app.exec()
+def _smoke() -> int:
+    with tempfile.TemporaryDirectory() as folder:
+        station = Station(Path(folder))
+        station.connect_sim()
+        time.sleep(2.0)
+        view = station.view()
+        station.close()
+    rows, checks = view["link"]["rate"], len(view["checks"]["auto"])
+    if view["link"]["status"] != "live" or view["servos"]["known"] != "board":
+        print(f"The simulated board does not answer: {view['link']}", file=sys.stderr)
+        return 1
+    print(f"In order: {rows} messages a second, {checks} checks")
     return 0
 
 

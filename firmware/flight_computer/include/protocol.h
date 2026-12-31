@@ -1,5 +1,10 @@
-// Ember wire protocol v1 — the single source of truth for the frame format
+// Ember wire protocol v2 — the single source of truth for the frame format
 // spoken over USB serial and the NRF24 link (identical bytes on both).
+//
+// Version 2 added the servo calibration with its limits (kCmdCalGet, kCmdCalSet,
+// kCalData), the kind of nozzle mount (kCmdMountGet, kCmdMountSet, kMountData),
+// kCmdServoRaw, kTelemServo and AckStatus::kStorageFailed. Of what version 1 had,
+// only the version byte has changed.
 //
 // Mirrored by the ground station: ground_station/docs/protocol.md (spec) and
 // ground_station/src/ember_proto/ (Python implementation). Golden test vectors
@@ -25,7 +30,7 @@ namespace proto {
 
 inline constexpr uint8_t SYNC0 = 0xEB;
 inline constexpr uint8_t SYNC1 = 0x90;
-inline constexpr uint8_t PROTOCOL_VERSION = 1;
+inline constexpr uint8_t PROTOCOL_VERSION = 2;
 inline constexpr size_t MAX_PAYLOAD = 25;
 inline constexpr size_t FRAME_OVERHEAD = 7;  // sync(2) + len + type + ver + crc(2)
 inline constexpr size_t MAX_FRAME = MAX_PAYLOAD + FRAME_OVERHEAD;  // 32
@@ -39,11 +44,12 @@ enum class MsgType : uint8_t {
   kTelemFast = 0x10,    // full rate: attitude, gyro, gimbal, alt, state
   kTelemStatus = 0x11,  // 1 Hz: rails, temp, vz, max alt, loop health
   kTelemImu = 0x12,     // full rate: raw accelerometer
+  kTelemServo = 0x13,   // v2; 10 Hz, USB only: where the servos are commanded to
 
   // Commands (uplink) 0x20–0x3F
   kCmdPing = 0x20,
   kCmdArm = 0x21,         // u32 ARM_MAGIC
-  kCmdDisarm = 0x22,      // no payload — disarm is always allowed
+  kCmdDisarm = 0x22,      // no payload; refused from launch to landing
   kCmdDeployTest = 0x23,  // u32 DEPLOY_MAGIC; ground + disarmed only
   kCmdStatusReq = 0x24,   // request an immediate TelemStatus
   kCmdPidSet = 0x25,
@@ -56,6 +62,11 @@ enum class MsgType : uint8_t {
   kCmdLogRead = 0x2C,  // USB only
   kCmdTestRun = 0x2D,
   kCmdTestList = 0x2E,
+  kCmdCalGet = 0x2F,    // v2; answered with kCalData
+  kCmdCalSet = 0x30,    // v2; IDLE only
+  kCmdServoRaw = 0x31,  // v2; IDLE only
+  kCmdMountGet = 0x32,  // v2; answered with kMountData
+  kCmdMountSet = 0x33,  // v2; IDLE only
 
   // Replies (downlink) 0x40+
   kAck = 0x40,  // every command is answered with one Ack (status may be error)
@@ -64,6 +75,8 @@ enum class MsgType : uint8_t {
   kLogChunk = 0x47,
   kLogEnd = 0x48,
   kTestResult = 0x49,
+  kCalData = 0x4A,    // v2
+  kMountData = 0x4B,  // v2
 };
 
 enum class FlightState : uint8_t {
@@ -79,7 +92,7 @@ enum class FlightState : uint8_t {
 
 // TelemFast.flags bits
 inline constexpr uint8_t kFlagArmed = 1 << 0;
-inline constexpr uint8_t kFlagDeployed = 1 << 1;
+inline constexpr uint8_t kFlagDeployed = 1 << 1;  // parachute servo is not at its stowed angle
 inline constexpr uint8_t kFlagSdOk = 1 << 2;
 inline constexpr uint8_t kFlagLowBatt = 1 << 3;
 inline constexpr uint8_t kFlagSensorErr = 1 << 4;
@@ -93,7 +106,8 @@ enum class AckStatus : uint8_t {
   kBadParam = 3,
   kUnknownCmd = 4,
   kBusy = 5,
-  kNotSupported = 6,  // e.g. log transfer requested over the radio
+  kNotSupported = 6,   // e.g. log transfer requested over the radio
+  kStorageFailed = 7,  // v2: calibration or mount apply, but only until switched off
 };
 
 // Fixed-point scale factors
@@ -145,6 +159,15 @@ struct TelemImu {
 };  // 10 B
 static_assert(sizeof(TelemImu) == 10);
 
+// 0x13 — sent 10 times a second over USB only.
+struct TelemServo {
+  uint32_t t_ms;
+  uint16_t angle_cdeg[3];  // by servo number: angle as commanded, after every limit
+  uint8_t held;            // bit per servo number: stands where a raw command has put it,
+                           // the deploy servo also where kCmdServoTest has
+};  // 11 B
+static_assert(sizeof(TelemServo) == 11);
+
 struct CmdArm {
   uint32_t magic;  // ARM_MAGIC
 };
@@ -167,7 +190,7 @@ struct CmdPidGet {
 static_assert(sizeof(CmdPidGet) == 1);
 
 struct CmdServoTest {
-  uint8_t servo;       // 0 = deploy, 1 = gimbal X, 2 = gimbal Y
+  uint8_t servo;       // 0 = deploy: servo angle. 1, 2 = deflection of the nozzle in x, y
   int16_t angle_cdeg;  // commanded angle, centidegrees
 };
 static_assert(sizeof(CmdServoTest) == 3);
@@ -192,6 +215,36 @@ struct CmdTestRun {
   uint8_t test_id;
 };
 static_assert(sizeof(CmdTestRun) == 1);
+
+struct CmdCalGet {
+  uint8_t servo;  // 0 = deploy, 1 = J6, 2 = J7 on the present mount
+};
+static_assert(sizeof(CmdCalGet) == 1);
+
+// The numbers of a calibration, here and in CalData:
+//   deploy:  a = servo angle that holds the chute, b = angle that releases it, c = 0
+//   J6, J7:  servo angle = a + c * b * angle of the mount, with c = +1 or -1. That is the
+//            deflection x or y of an XY mount, the plane r or the tilt t of a polar one
+//   low, high: servo angles that nothing ever drives the servo past
+struct CmdCalSet {
+  uint8_t servo;
+  float a, b, c;
+  uint16_t low_cdeg, high_cdeg;
+};
+static_assert(sizeof(CmdCalSet) == 17);
+
+struct CmdServoRaw {
+  uint8_t servo;
+  uint16_t angle_cdeg;  // servo angle, past the calibration but within its limits
+};
+static_assert(sizeof(CmdServoRaw) == 3);
+
+struct CmdMountSet {
+  uint8_t kind;     // 0 = XY, 1 = polar
+  float limit_deg;  // of the deflection: on each axis (XY), in any direction (polar)
+  float turn_dps;   // how fast J6 turns a polar mount
+};
+static_assert(sizeof(CmdMountSet) == 9);
 
 struct Ack {
   uint8_t cmd;     // MsgType of the command being answered
@@ -232,6 +285,24 @@ struct TestResult {
   char detail[23];  // NUL-padded
 };
 static_assert(sizeof(TestResult) == 25);
+
+// CalData.flags and MountData.flags bits
+inline constexpr uint8_t kStored = 1 << 0;  // kept in the EEPROM
+
+struct CalData {
+  uint8_t servo;
+  uint8_t flags;  // kStored
+  float a, b, c;  // see CmdCalSet
+  uint16_t low_cdeg, high_cdeg;
+};
+static_assert(sizeof(CalData) == 18);
+
+struct MountData {
+  uint8_t kind;   // see CmdMountSet
+  uint8_t flags;  // kStored
+  float limit_deg, turn_dps;
+};
+static_assert(sizeof(MountData) == 10);
 
 #pragma pack(pop)
 

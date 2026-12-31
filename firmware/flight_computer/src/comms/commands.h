@@ -35,6 +35,13 @@ public:
   virtual proto::AckStatus StartLogRead(uint16_t index) = 0;
   virtual proto::AckStatus RunTest(uint8_t test_id) = 0;
   virtual proto::AckStatus ListTests() = 0;
+  // On success the dispatcher sends the CalData frame.
+  virtual proto::AckStatus GetCal(uint8_t servo, proto::CalData* out) = 0;
+  virtual proto::AckStatus SetCal(const proto::CmdCalSet& cal) = 0;
+  virtual proto::AckStatus ServoRaw(uint8_t servo, uint16_t angle_cdeg) = 0;
+  // On success the dispatcher sends the MountData frame.
+  virtual proto::AckStatus GetMount(proto::MountData* out) = 0;
+  virtual proto::AckStatus SetMount(const proto::CmdMountSet& mount) = 0;
 };
 
 class CommandDispatcher {

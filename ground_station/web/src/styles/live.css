@@ -1,0 +1,47 @@
+/*
+ * An old value never looks like a live one. The root element carries data-stale="live", "stale" or "gone"; whatever shows a
+ * value that comes from the board has the class "live" and follows by itself. A recorded flight is no such thing: what lies
+ * inside an element with data-recorded stays as it is.
+ */
+
+.live {
+  transition: opacity var(--fast);
+}
+
+[data-stale="stale"] .live:not([data-recorded] *) {
+  opacity: 0.45;
+}
+
+/* The text keeps its room, so that nothing moves when the values come back. */
+[data-stale="gone"] .live:not([data-recorded] *) {
+  position: relative;
+  color: transparent !important;
+}
+
+[data-stale="gone"] .live:not([data-recorded] *) > * {
+  visibility: hidden;
+}
+
+[data-stale="gone"] .live:not([data-recorded] *)::after {
+  content: "–";
+  position: absolute;
+  inset: 0;
+  color: var(--text-dim);
+  text-align: inherit;
+}
+
+/* Pictures of a state, where a dash would not fit. */
+[data-stale="stale"] .live-picture:not([data-recorded] *) {
+  opacity: 0.4;
+}
+
+/* Not "visibility": what is inside may set its own. */
+[data-stale="gone"] .live-picture:not([data-recorded] *) {
+  opacity: 0 !important;
+  pointer-events: none;
+}
+
+/* Notices stay above what lies along the lower edge: the states on the Flight page, the buttons of the guided calibration. */
+[role="region"][aria-label="Notices"]:not([data-modal]) {
+  bottom: 72px;
+}
