@@ -1,0 +1,66 @@
+# Tests the ground station on the systems it is used on, its pages, and the firmware it talks to.
+name: Ground station and firmware
+
+on:
+  push:
+    paths: [".github/workflows/ground-station.yml", "ground_station/**", "firmware/flight_computer/**", "simulation/web/src/**"]
+  pull_request:
+    paths: [".github/workflows/ground-station.yml", "ground_station/**", "firmware/flight_computer/**", "simulation/web/src/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ground-station-${{ github.head_ref || github.ref_name }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  app:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: ground_station
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --extra dev --frozen
+      - run: uv run --frozen pytest -q
+      - run: uv run --frozen ember-gs --smoke
+
+  pages:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: ground_station/web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: ground_station/web/package-lock.json }
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - name: The built pages in the repository are those of this source
+        run: |
+          git add -A ../src/ember_gs/static
+          git diff --cached --stat --exit-code -- ../src/ember_gs/static
+
+  firmware:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: firmware/flight_computer
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - uses: actions/cache@v4
+        with: { path: ~/.platformio, key: "platformio-${{ hashFiles('firmware/flight_computer/platformio.ini') }}" }
+      - run: uv tool install platformio
+      - run: pio test -e native
+      - run: pio run
