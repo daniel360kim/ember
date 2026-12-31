@@ -61,19 +61,25 @@ The board is told once in which mount the nozzle hangs, and keeps a calibration 
 | X/Y (`xy`) | deflects the nozzle in x | deflects it in y |
 | Polar (`polar`) | turns the plane in which the nozzle tilts, 180° | tilts it to both sides |
 
-- Servo angle = centre + sign * ratio * angle of the mount, never past `low` and `high`: not in a test, not in flight.
-- For the rotation of a polar mount the angle is that of the plane, from body +x towards +y; at the centre the nozzle
+- Servo angle = center + sign * ratio * angle of the mount, never past `low` and `high`: not in a test, not in flight.
+- For the rotation of a polar mount the angle is that of the plane, from body +x towards +y; at the center the nozzle
   tilts in the plane of body x. Half a turn reaches every direction, because the tilt goes to both sides. When the servo
   does not turn all of it, `mount.range` says which directions are left.
 - A polar mount has to turn before it can push the other way, so it steers later than an X/Y mount. The page says so
   where the mount is chosen and in Preflight, calmly: "Fly it in Ember Studio first".
+- What the board assumes until somebody calibrates it: X/Y 90°, 6 servo degrees for one of the nozzle, limits 30° to 150°. Polar as
+  measured on the real mount: rotation 90°, 1 to 1, 0° to 180°; tilt 90°, 4.5 to 1, limits 67° to 113°, because its arm touches the
+  body tube at about 5.7° of tilt. The nozzle may go 5° with both.
+- The nozzle follows with at most 200° per second in x and y. A polar mount turns with at most 400° and tilts with at most 130° per second.
+- The board only knows that it keeps numbers, not that somebody has measured them. Numbers equal to those it starts with count as
+  calibrated only when they were saved as measured from this computer (`servo_measured.json`).
 - With firmware of protocol 1 there is only X/Y, the calibration is in the source, and limits are kept on this computer.
 
 ## Every element of the old window, and what replaces it
 
 | Old | Trouble | New |
 | --- | --- | --- |
-| Mode switch SERIAL / SIM / REPLAY | The three look the same once connected | One connection menu: boards first, then the simulated board and recordings; simulated and replayed data has a coloured band on every page |
+| Mode switch SERIAL / SIM / REPLAY | The three look the same once connected | One connection menu: boards first, then the simulated board and recordings; simulated and replayed data has a colored band on every page |
 | Port list, Rescan, baud rate | Bluetooth ports among them; the baud rate has no effect on USB | The list renews itself, Teensy boards come first and are named; baud rate only for ports that are not a Teensy; reconnects by itself |
 | Dot, "LINK UP", "50 fps · crc 0" | Jargon | One word (Live, Stale, Lost) with the age of the last frame; details in the connection menu |
 | ERROR as a state | No word about the reason | The station asks the board by itself; the reason and what to do are in the strip on every page, in Preflight and next to the phase |
@@ -91,7 +97,7 @@ The board is told once in which mount the nozzle hangs, and keeps a calibration 
 | DISARM button | One among many | In the top bar of every page from ARMED on, shortcut `mod+.` |
 | "CMD_ARM: OK" label | One line, next message hides it | Result where the button is, and an event log |
 | Servo test: list, slider, Send | No exact angle; the parachute servo started at 90° and moved with one click | One card per servo: typed angle, steps of 0.1°, 1° and 5°, arrow keys, named positions; limits that can be set to where the servo stands; the parachute is locked until DEPLOY is typed |
-| Jog sliders X and Y | Same | Exact fields for the nozzle angle, the pad for dragging, Centre |
+| Jog sliders X and Y | Same | Exact fields for the nozzle angle, the pad for dragging, Center |
 | (missing) calibration | Constants in the firmware | Guided calibration for both mounts, saved on the board |
 | (missing) kind of mount | Only X/Y | Chosen on the Servos page, saved on the board |
 | Zero altitude | Nothing said it also calibrates the gyro | "Set zero here", says what it does, that it takes 2 s of stillness, and shows whether the rocket is still |

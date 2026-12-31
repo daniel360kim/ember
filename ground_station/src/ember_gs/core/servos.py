@@ -41,6 +41,8 @@ class Servos(Part):
     def __init__(self, station) -> None:
         super().__init__(station)
         self._file = station.folder / "servo_limits.json"      # only for firmware that cannot keep them
+        self._measured_file = station.folder / "servo_measured.json"
+        self._measured: dict[str, list[float]] = read_json(self._measured_file, {})      # by mount and servo: center and ratio
         self._steering: threading.Event | None = None
         self.unlocked_until = 0.0
         self.forget()
@@ -236,14 +238,24 @@ class Servos(Part):
         got = self.cal[servo]
         if not got["saved"] or any(abs(got[name] - wanted[name]) > 0.011 for name in wanted if name != "saved"):
             raise Refused("The board has other numbers now than the ones that were sent. Read them and try again.")
+        if {"center", "ratio"} <= set(changes):
+            self._measured[self._place(servo)] = [got["center"], got["ratio"]]
+            write_json(self._measured_file, self._measured)
         return "Saved on the board. It keeps them when it is switched off."
 
+    def _place(self, servo: str) -> str:
+        return f"{self.mount['kind']}.{servo}"
+
     def calibrated(self, servo: str) -> bool:
-        """Whether somebody has measured these numbers. The board only knows that it keeps them, which it also does when nothing but a limit has been changed."""
+        """
+        Whether somebody has measured these numbers. The board only knows that it keeps them, which it also does when nothing but a limit has been
+        changed. So the numbers that every board starts with only count when they were saved as measured from this computer.
+        """
         cal = self.cal[servo]
-        if servo == "chute":
+        if servo == "chute" or not cal["saved"]:
             return cal["saved"]
-        return cal["saved"] and not (cal["center"] == 90 and cal["sign"] == 1 and abs(cal["ratio"] - _ASSUMED[self.mount["kind"]][servo]) < 1e-3)
+        assumed = cal["center"] == 90 and cal["sign"] == 1 and abs(cal["ratio"] - _ASSUMED[self.mount["kind"]][servo]) < 1e-3
+        return not assumed or self._measured.get(self._place(servo)) == [cal["center"], cal["ratio"]]
 
     def _valid(self, servo: str, cal: dict) -> dict:
         """The rules of the firmware, with reasons."""

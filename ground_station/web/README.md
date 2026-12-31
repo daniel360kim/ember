@@ -48,7 +48,7 @@ Imports go down this list or sideways. The exceptions are `app/router.ts` and `a
    export default function ServosPage() {
      if (!useConnected()) return <NothingConnected />;
      return (
-       <Page title="Servos" actions={<CommandButton name="center">Centre the nozzle</CommandButton>}>
+       <Page title="Servos" actions={<CommandButton name="center">Center the nozzle</CommandButton>}>
          <Panel title="Nozzle">...</Panel>
        </Page>
      );
@@ -59,7 +59,7 @@ Imports go down this list or sideways. The exceptions are `app/router.ts` and `a
 
 The page gets what follows its name in the address from `useRoute().args`, keeps small choices with `useQueryParam("tab", "a")`
 and links with `href("flights", [id])`. An error in it stays in it. Styles go into a CSS module in its folder. Shortcuts and entries
-of the command palette come with `useCommands([{ id: "servos.center", section: "Servos", title: "Centre the nozzle", run }])` from
+of the command palette come with `useCommands([{ id: "servos.center", section: "Servos", title: "Center the nozzle", run }])` from
 `@studio/ui`; `mod+k`, `mod+i`, `mod+.` and, with `ChartControls`, `h` are taken.
 
 ## Live data (`src/live`)
@@ -94,8 +94,8 @@ with `data-recorded`, and `Value` and `Lamp` have `still` for it.
 | `CommandButton` | `<CommandButton name="zero" explain>Set zero here</CommandButton>`. Disabled with the reason as a tooltip; `explain` (or `"beside"`) also writes it, and the outcome, next to the button in a place that is kept free. `unless` is a reason of your own. Takes the props of `Button` |
 | `ArmButton` | `<ArmButton />`: shows what is not ready, asks for the word, arms |
 | `ConfirmWord` | `{asking && <ConfirmWord title="Try the parachute" word="DEPLOY" action="Release" pointless={refusal} onConfirm={(confirm) => run({ confirm })} onClose={close}>What will happen</ConfirmWord>}` |
-| `StepField` | `<StepField label="Nozzle servo x" value={v} onChange={hold} min={45} max={135} steps={[5, 1, 0.1]} positions={[{ label: "Centre", value: 93.4 }]} scale actual={now} disabled={refusal} />`. Typed values count with Enter; keys: arrows, Shift coarse, Alt fine. `steps` may be two, `integer` takes whole numbers only, `remark` is said below while there is nothing else to say, `bare` leaves out the buttons |
-| `Value`, `Reading` | `<Reading label="Altitude" value={altitude} of="altitude" size="xl" />`: right digits, unit and a fixed width. `xl` is for two metres away |
+| `StepField` | `<StepField label="Nozzle servo x" value={v} onChange={hold} min={45} max={135} steps={[5, 1, 0.1]} positions={[{ label: "Center", value: 93.4 }]} scale actual={now} disabled={refusal} />`. Typed values count with Enter; keys: arrows, Shift coarse, Alt fine. `steps` may be two, `integer` takes whole numbers only, `remark` is said below while there is nothing else to say, `bare` leaves out the buttons |
+| `Value`, `Reading` | `<Reading label="Altitude" value={altitude} of="altitude" size="xl" />`: right digits, unit and a fixed width. `xl` is for two meters away |
 | `Lamp`, `Lamps` | `<Lamps><Lamp title="Memory card" word="Ready" tone="ok" href={href("flights")} /></Lamps>` |
 | `Level` | `<Level lean={lean} size={260} reading />`: where the nose leans, rings at 5°, 15°, 45°. `onLean` makes it a control |
 | `NozzlePad` | `<NozzlePad command={gimbal} lean={lean} real={sim?.nozzle} limit={mount.limit} round={mount.kind === "polar"} reading onDrag={jog} onDrop={(x, y) => void run("jog", { x, y })} disabled={refusal} />`. Of a polar mount also `plane`, where it is turned to, and `range`, what it reaches; `reading="legend"` leaves out the numbers |
@@ -111,8 +111,8 @@ with `data-recorded`, and `Value` and `Lamp` have `still` for it.
 
 Those of Studio, and:
 
-- What matters in the field is read from two metres: `size="xl"` or `"lg"`. At most one page area has more than one such number in a row.
-- A state is a word. Its colour only helps to find it: amber asks for attention, red is a fault or danger, green is good.
+- What matters in the field is read from two meters: `size="xl"` or `"lg"`. At most one page area has more than one such number in a row.
+- A state is a word. Its color only helps to find it: amber asks for attention, red is a fault or danger, green is good.
 - Nothing moves while values change. Numbers have a fixed width, and what may appear has its place kept free.
 - Violet (`--series-5`) means that it is not a real rocket: the band over simulated and replayed data, the real nozzle of the simulated board.
 - Orange is the burning motor, the nozzle, and the one primary button of a page.

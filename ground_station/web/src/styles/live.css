@@ -40,3 +40,8 @@
   opacity: 0 !important;
   pointer-events: none;
 }
+
+/* Notices stay above what lies along the lower edge: the states on the Flight page, the buttons of the guided calibration. */
+[role="region"][aria-label="Notices"]:not([data-modal]) {
+  bottom: 72px;
+}

@@ -21,7 +21,7 @@ export function unsaved({ servos, numbers }: Session): Record<NozzleServoName, P
   const of = (servo: NozzleServoName) => {
     const { low, high, center, ratio } = numbers[servo];
     const wanted = servos.storable ? { center, ratio, low, high } : { low, high };
-    return changes(servos[servo], wanted).length || (servos.storable && !servos[servo].saved) ? wanted : null;
+    return changes(servos[servo], wanted).length || (servos.storable && !servos[servo].calibrated) ? wanted : null;
   };
   return { j6: of("j6"), j7: of("j7") };
 }

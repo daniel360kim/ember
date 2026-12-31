@@ -241,9 +241,10 @@ def alerts(station: Station) -> list[dict]:
         if station.servos.chute_open and board.phase in ("IDLE", "ARMED"):
             alert("chute", "danger" if board.phase == "ARMED" else "warn", "The parachute servo is not stowed", "It does not stand where it holds the parachute. Stow it before you pack." if board.phase == "IDLE" else "Disarm and stow it.", 2)
         if board.restarts and station.since_restart is not None and station.since_restart < 60:
-            alert("restart", "danger" if station.restarted_in in ("ARMED", *FLYING) else "warn", "The board has started again",
-                  f"It was in {station.restarted_in} before. It has forgotten the gains{' and is no longer armed' if station.restarted_in in ('ARMED', *FLYING) else ''}."
-                  if station.restarted_in else "It has forgotten the gains that were set.", 2)
+            armed = station.restarted_in in ("ARMED", *FLYING)
+            alert("restart", "danger" if armed else "warn", "The board has started again", " ".join(filter(None, (
+                f"It was in {station.restarted_in} before{', and is no longer armed' if armed else ''}." if station.restarted_in else None,
+                "It has forgotten the gains that were set." if station.gains.forgotten else None))), 2)
         if station.foreign:
             alert("version", "warn", "Some messages are in another version of the protocol", f"Version {station.foreign}. They are left out.", 8)
     return [entry for _, entry in sorted(out, key=lambda pair: pair[0])]

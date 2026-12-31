@@ -168,7 +168,7 @@ export function NozzlePad({ command, lean, real, limit = 5, round = false, plane
             <span data-kind="nozzle">Nozzle</span>
             {lean !== undefined && <span data-kind="lean">Lean</span>}
             {plane !== null && <span data-kind="plane">Tilt plane</span>}
-            {real && <span data-kind="real">Really</span>}
+            {real && <span data-kind="real">Real nozzle</span>}
           </span>
         </figcaption>
       )}

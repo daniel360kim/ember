@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { cx } from "@studio/lib/dom";
 import { Notice, Panel, StatusDot } from "@studio/ui";
 import type { LinkInfo } from "@/api/types";
-import { LINK_WORDS } from "@/app/link";
+import { linkWords } from "@/app/link";
 import { clockTime, show } from "@/domain/format";
 import { useBoard, useLink, useLive, useStaleness } from "@/live";
 import { NO_DAMAGE, useRecentDamage, type Damage } from "./damage";
@@ -18,7 +18,7 @@ const firmwareOf = (protocol: number | null): string =>
 export function Connection() {
   const { state } = useStaleness();
   const link = useLink((l) => ({ source: l.source, label: l.label, port: l.port, error: l.error, protocol: l.protocol, progress: l.progress }));
-  const { word, tone, about } = LINK_WORDS[state];
+  const { word, tone, about } = linkWords(state, link?.source);
   const known = link !== null && state !== "off" && link.label !== "";
   return (
     <Panel title="Connection" className={styles.connection}>

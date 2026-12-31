@@ -67,13 +67,13 @@ Pyro/arming logic gets extra scrutiny — see `.claude/docs/safety.md`
 before touching anything related to `FIRE_x`/`ARM_x`. The deployment servo
 (`DEPLOY_SERVO`) now carries the recovery event and gets the same scrutiny.
 
-## Ground station GUI (design-ahead)
+## Ground station
 
-A separate PySide6 GUI project will connect over USB serial *or* an NRF24
-telemetry relay board, and expects both to carry the same message format.
-Read `.claude/docs/ground-station.md` before designing telemetry/command
-handling — framed & versioned messages decoupled from the transport, not
-ad hoc `Serial.printf` debug text.
+`ground_station/` is a local web application that connects over USB serial, and
+later over an NRF24 relay board, which has no firmware yet. Both carry the same
+framed and versioned messages, decoupled from the transport. Read
+`.claude/docs/ground-station.md` before changing telemetry or command handling,
+and keep `ground_station/docs/protocol.md` and `src/ember_gs_sim` in step.
 
 ## Hardware schematics
 

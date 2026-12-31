@@ -185,7 +185,7 @@
   gap: var(--s2);
 }
 
-.buttons button {
+.buttons > button {
   min-width: 84px;
 }
 

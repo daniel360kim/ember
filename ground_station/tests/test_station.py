@@ -114,6 +114,16 @@ def test_calibration_and_mount_outlive_the_power(connected):
     assert (j6["center"], j6["ratio"], j6["low"], j6["high"], j6["saved"], j6["calibrated"]) == (93.5, 4.8, 65, 122, True, True)
 
 
+def test_numbers_that_every_board_starts_with_only_count_once_measured(connected):
+    ok(connected, "save_mount", kind="polar", limit=5)
+    ok(connected, "save_servo", servo="j6", low=5)
+    assert connected.view()["servos"]["j6"]["saved"] and not connected.servos.calibrated("j6")
+    ok(connected, "save_servo", servo="j6", center=90, ratio=1, low=0, high=180)
+    assert connected.servos.calibrated("j6")
+    ok(connected, "save_mount", kind="xy", limit=5)
+    assert not connected.servos.calibrated("j6")
+
+
 def test_servos_never_pass_their_limits(connected):
     ok(connected, "save_servo", servo="j6", low=80, high=100)
     assert refused(connected, "servo_hold", servo="j6", angle=100.5) == "The angle has to be between 80 and 100."
@@ -269,7 +279,7 @@ def test_restart_is_told_once_and_gains_can_be_brought_back(connected):
     view = connected.view()
     assert view["gains"]["forgotten"] == {"x": tuned, "y": tuned}
     alert = next(alert for alert in view["alerts"] if alert["id"] == "restart")
-    assert alert["tone"] == "danger" and alert["detail"] == "It was in ARMED before. It has forgotten the gains and is no longer armed."
+    assert alert["tone"] == "danger" and alert["detail"] == "It was in ARMED before, and is no longer armed. It has forgotten the gains that were set."
     time.sleep(0.3)
     assert texts(connected).count("The board has started again") == 1
     ok(connected, "write_gains", x=view["gains"]["defaults"], y=view["gains"]["defaults"])

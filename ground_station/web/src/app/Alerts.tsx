@@ -99,7 +99,8 @@ const PLACES: Record<string, { label: string; page: PageId }> = {
   restart: { label: "Open Gains", page: "gains" },
   battery: { label: "Open Preflight", page: "preflight" },
   log: { label: "Open Preflight", page: "preflight" },
-  frozen: { label: "Open Preflight", page: "preflight" },
+  frozen_imu: { label: "Open Preflight", page: "preflight" },
+  frozen_baro: { label: "Open Preflight", page: "preflight" },
   error: { label: "Open Preflight", page: "preflight" },
   link: { label: "Open Flight", page: "flight" },
 };
@@ -109,7 +110,8 @@ function Action({ alert: { id } }: { alert: Alert }) {
   const { state } = useStaleness();
   const { page } = useRoute();
   // The start page has the list of ports when nothing is connected.
-  const place = id === "link" && state !== "closed" ? undefined : PLACES[id];
+  const nothingThere = useLive((s) => id === "restart" && !s.gains.forgotten);
+  const place = nothingThere || (id === "link" && state !== "closed") ? undefined : PLACES[id];
   return (
     <span className={styles.actions}>
       {action?.command && (

@@ -21,7 +21,7 @@ function obey(name: string, args: Record<string, unknown>): void {
   const { servos } = state;
   const servo = args.servo as "j6" | "j7" | "chute";
   if (name === "servo_hold") change({ angle: { ...servos.angle, [servo]: args.angle as number }, held: { ...servos.held, [servo]: true } });
-  if (name === "save_servo") change({ [servo]: { ...servos[servo], ...args, saved: true } });
+  if (name === "save_servo") change({ [servo]: { ...servos[servo], ...args, saved: true, calibrated: true } });
   if (name === "save_mount") change({ mount: { ...servos.mount, ...args, saved: true } });
   if (name === "steering") change({ steering: args.on as boolean });
   if (name === "chute_unlock") change({ chuteUnlocked: 600 });
