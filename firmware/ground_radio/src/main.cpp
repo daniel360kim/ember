@@ -22,7 +22,12 @@ constexpr uint8_t kPipe = 1;
 constexpr uint32_t kHeardMs = 1000;
 constexpr uint32_t kCheckMs = 1000;
 
-RF24 g_radio(pins::NRF_CE, pins::NRF_CSN);
+// The default of 10 MHz is too fast for jumper wires on a bus with three other
+// chips: the module answered, but settings arrived with wrong bits (channel 78
+// instead of 76) and nothing was heard. A packet takes 0.3 ms at 1 MHz.
+constexpr uint32_t kSpiHz = 1000000;
+
+RF24 g_radio(pins::NRF_CE, pins::NRF_CSN, kSpiHz);
 
 class Rf24AckPayloads : public ground::AckPayloads {
 public:
