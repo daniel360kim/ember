@@ -21,8 +21,12 @@ For the board that says "Rev2" on its front. The labels are on its back. Unplug 
 | 7 | MISO | MISO | MISO |
 | 8 | IRQ | open | |
 
-Never connect VCC to +5V. A module with a screwed-on antenna needs the antenna before it gets power, and 10 to 100 µF between VCC
-and GND right at the module.
+Never connect VCC to +5V. A module with a screwed-on antenna needs the antenna before it gets power.
+
+Put 10 to 100 µF between VCC and GND right at the module, whichever kind it is. Without it, the bench setup lost the link every one
+to four minutes: some settings of the module had gone back to their defaults, as after a dip of its supply. The firmware compares the
+settings 20 times a second and repairs them. `pio run -e report` builds a version that sends the registers when that happens, as
+a frame of type 0x7E under Link in the ground station.
 
 ## LED
 
